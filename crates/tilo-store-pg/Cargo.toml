@@ -10,11 +10,14 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-fiscal.workspace = true
+tilo-referentiel.workspace = true
+serde_json.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "migrate", "macros"] }
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tilo-referentiel.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 
 [lints]

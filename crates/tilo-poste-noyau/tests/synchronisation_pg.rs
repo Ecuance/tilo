@@ -241,6 +241,8 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     let tete = depot_test.tete(&source).await.unwrap().unwrap();
     assert_eq!(tete.dernier_seq, etat.reel.tete.seq);
     assert!(!tete.bloquee);
+    // Z : il est précédé du SYNC_OK des acquittements en attente (D-INA-09).
+    p.cloture_z(None).unwrap();
     tache.arreter().await;
     p.arreter().unwrap();
     drop(p);
@@ -264,5 +266,23 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     let codes = codes_jet(&enrs);
     assert!(codes.iter().any(|c| c == "HORS_LIGNE"), "{codes:?}");
     assert!(codes.iter().any(|c| c == "EN_LIGNE"), "{codes:?}");
+    // SYNC_OK agrégé : un au premier acquittement (puis au plus un par heure), un avant le Z ;
+    // aucun pour les cycles vides ni pour l'acquittement du SYNC_OK lui-même.
+    let sync_ok: Vec<usize> = codes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| *c == "SYNC_OK")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(sync_ok.len(), 2, "{codes:?}");
+    let z = codes.iter().position(|c| c == "CLOTURE_EFFECTUEE").unwrap();
+    assert!(sync_ok[1] < z, "{codes:?}");
+    let premier = jets(&enrs)
+        .into_iter()
+        .find(|e| e.code.nom() == "SYNC_OK")
+        .unwrap();
+    for cle in ["lots", "seq_de", "seq_a", "dernier_ack"] {
+        assert!(premier.details.contains_key(cle), "{cle}");
+    }
     assert_eq!(verifier_journal(&enrs, 120_000), vec![]);
 }

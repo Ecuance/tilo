@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::ticket::{
-    LigneSource, LigneTicket, NatureTicket, ReferenceDocument, TicketValide, assembler,
+    Assemblage, LigneSource, LigneTicket, NatureTicket, ReferenceDocument, TicketValide, assembler,
 };
-use crate::calcul::{MOTEUR_V, plus_fort_reste};
+use crate::calcul::{MOTEUR_V, MontantsLigne, plus_fort_reste};
 use crate::catalogue::{RemiseAppliquee, RoleLigne};
 use crate::erreurs::{ErreurCalcul, ErreurVente};
 use crate::reglement::{MoyensPaiement, Reglement, ReglementSaisi, calculer_rendu};
@@ -195,6 +195,43 @@ impl TicketValide {
         remboursements: &[ReglementSaisi],
         moyens: &MoyensPaiement,
     ) -> Result<TicketValide, ErreurVente> {
+        let a = self.assembler_retour(demandes, cumul)?;
+        let reglements = calculer_rendu(a.totaux.ttc, remboursements, moyens)?;
+        let t = TicketValide {
+            nature: NatureTicket::Retour,
+            devise: self.devise,
+            base_calcul: self.base_calcul,
+            moteur_v: MOTEUR_V,
+            origine: Some(origine),
+            lignes: a.lignes,
+            remises: a.remises,
+            tva: a.tva,
+            totaux: a.totaux,
+            reglements,
+            evenements: Vec::new(),
+        };
+        t.verifier_invariants()?;
+        Ok(t)
+    }
+
+    /// Montants (négatifs) d'un retour **sans le valider** : même calcul que
+    /// [`TicketValide::retour`] (prorata au plus fort reste du restant, cumul des retours
+    /// antérieurs contrôlé, INV-INALT-06). Sert à proposer le remboursement exact à l'écran ;
+    /// le ticket de retour reste calculé et contrôlé par `retour` à la validation.
+    pub fn montants_retour(
+        &self,
+        demandes: &[DemandeRetour],
+        cumul: &CumulRetours,
+    ) -> Result<MontantsLigne, ErreurVente> {
+        Ok(self.assembler_retour(demandes, cumul)?.totaux)
+    }
+
+    /// Lignes, remises, TVA et totaux (négatifs) du retour demandé.
+    fn assembler_retour(
+        &self,
+        demandes: &[DemandeRetour],
+        cumul: &CumulRetours,
+    ) -> Result<Assemblage, ErreurVente> {
         if self.nature != NatureTicket::Vente {
             return Err(ErreurVente::CorrectionInvalide(
                 "seule une vente donne lieu à retour".to_owned(),
@@ -311,22 +348,11 @@ impl TicketValide {
         for v in &mut tva {
             v.montants = -v.montants;
         }
-        let totaux = -a.totaux;
-        let reglements = calculer_rendu(totaux.ttc, remboursements, moyens)?;
-        let t = TicketValide {
-            nature: NatureTicket::Retour,
-            devise: self.devise,
-            base_calcul: self.base_calcul,
-            moteur_v: MOTEUR_V,
-            origine: Some(origine),
+        Ok(Assemblage {
             lignes,
             remises,
             tva,
-            totaux,
-            reglements,
-            evenements: Vec::new(),
-        };
-        t.verifier_invariants()?;
-        Ok(t)
+            totaux: -a.totaux,
+        })
     }
 }

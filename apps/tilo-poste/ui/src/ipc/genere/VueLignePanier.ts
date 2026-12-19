@@ -35,4 +35,8 @@ taux_bp: number | null,
 /**
  * Libellés des remises de la ligne.
  */
-remises: Array<string>, };
+remises: Array<string>, 
+/**
+ * Libellé de la remise manuelle de la ligne (retirable par `RETIRER_REMISE_LIGNE`).
+ */
+remise_manuelle: string | null, };

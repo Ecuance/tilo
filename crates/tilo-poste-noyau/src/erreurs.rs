@@ -64,6 +64,10 @@ pub enum ErreurNoyau {
     /// Verrou interne empoisonné.
     #[error("verrou interne empoisonné")]
     Verrou,
+    /// Périphérique (imprimante, tiroir) en échec ; l'échec est tracé dans la chaîne quand il
+    /// concerne une remise (INA § 8.3).
+    #[error("périphérique : {0}")]
+    Peripherique(String),
 }
 
 impl ErreurNoyau {
@@ -103,6 +107,7 @@ impl ErreurNoyau {
             ErreurNoyau::Configuration(_) => "CONFIGURATION",
             ErreurNoyau::Bloque(_) => "BLOQUE",
             ErreurNoyau::Verrou => "VERROU",
+            ErreurNoyau::Peripherique(_) => "PERIPHERIQUE",
         }
     }
 }

@@ -1,0 +1,23 @@
+[package]
+name = "tilo-referentiel"
+description = "Jeu de catalogue Tilo sans I/O : versions canoniques, manifeste, sélection dans le temps, instantané tilo-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-domain.workspace = true
+tilo-fiscal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

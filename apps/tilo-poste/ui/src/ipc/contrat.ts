@@ -6,10 +6,14 @@
  */
 import type {ErreurIpc} from './genere/ErreurIpc';
 
+export type {AutorisationDto} from './genere/AutorisationDto';
 export type {ComptageDto} from './genere/ComptageDto';
 export type {CoupureDto} from './genere/CoupureDto';
 export type {ErreurIpc} from './genere/ErreurIpc';
 export type {EtatPoste} from './genere/EtatPoste';
+export type {FiltreTicketsDto} from './genere/FiltreTicketsDto';
+export type {MotifTiroirDto} from './genere/MotifTiroirDto';
+export type {PageTickets} from './genere/PageTickets';
 export type {LigneRetourDto} from './genere/LigneRetourDto';
 export type {NatureMouvementDto} from './genere/NatureMouvementDto';
 export type {ReglementDto} from './genere/ReglementDto';
@@ -34,6 +38,10 @@ export type {VueSession} from './genere/VueSession';
 export type {VueTicket} from './genere/VueTicket';
 export type {VueTicketResume} from './genere/VueTicketResume';
 export type {VueTva} from './genere/VueTva';
+export type {VueEvaluationRetour} from './genere/VueEvaluationRetour';
+export type {VueLigneRetournable} from './genere/VueLigneRetournable';
+export type {VueResumeTicket} from './genere/VueResumeTicket';
+export type {VueTiroir} from './genere/VueTiroir';
 
 export const VERSION_CONTRAT = 2;
 
@@ -115,6 +123,14 @@ export const LIBELLES_NIVEAUX: Record<string, string> = {
   J: 'Clôture journalière (Z)',
   M: 'Clôture mensuelle',
   A: "Clôture d'exercice",
+};
+
+/** Motifs d'ouverture du tiroir sans vente (liste fermée du JET TIROIR_SANS_VENTE). */
+export const LIBELLES_MOTIFS_TIROIR: Record<string, string> = {
+  MONNAIE: 'Faire de la monnaie',
+  CONTROLE: 'Contrôle du tiroir',
+  FOND: 'Fond de caisse',
+  AUTRE: 'Autre motif',
 };
 
 /** Libellé d'un moyen de paiement à partir des moyens renvoyés par Rust. */

@@ -25,6 +25,8 @@ tilo-poste-noyau.workspace = true
 tilo-domain.workspace = true
 tilo-fiscal.workspace = true
 tilo-sync.workspace = true
+tilo-referentiel.workspace = true
+tokio = { workspace = true, features = ["time"] }
 tilo-api-types.workspace = true
 rustls.workspace = true
 # Génération des clés logicielles de développement (ADR 0001 : ML-DSA-87, ECDSA P-384).

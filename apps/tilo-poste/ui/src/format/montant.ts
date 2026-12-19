@@ -65,6 +65,24 @@ export function analyserCentiemes(saisie: string): number | null {
   return Number.isSafeInteger(valeur) ? valeur : null;
 }
 
+/**
+ * Analyse une saisie de quantité (trois chiffres après la virgule au plus) et renvoie l'entier
+ * en millièmes : « 1,5 » -> 1500. Renvoie `null` si la saisie est invalide.
+ */
+export function analyserMilliemes(saisie: string): number | null {
+  const s = saisie.replace(/\s/g, '');
+  const m = /^(\d{1,12})(?:[.,](\d{0,3}))?$/.exec(s);
+  if (!m) return null;
+  const valeur = Number.parseInt((m[1] ?? '0') + (m[2] ?? '').padEnd(3, '0'), 10);
+  return Number.isSafeInteger(valeur) ? valeur : null;
+}
+
+/** Journée commerciale `AAAA-MM-JJ` -> « JJ/MM/AAAA » (manipulation de chaîne). */
+export function formaterDateMetier(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : date;
+}
+
 /** Horodatage RFC 3339 -> date et heure locales en français. */
 export function formaterHorodatage(rfc3339: string): string {
   const d = new Date(rfc3339);

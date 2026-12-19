@@ -18,6 +18,8 @@
 //! Aucune fonction de modification ni de suppression n'existe, par construction (le blocage d'une
 //! source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout).
 
+pub mod catalogue;
+
 use std::collections::BTreeMap;
 
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -74,6 +76,9 @@ pub enum ErreurDepot {
     /// Scellement d'un enregistrement de la chaîne serveur impossible (accusé, JET).
     #[error("scellement serveur : {0}")]
     Scellement(String),
+    /// Catalogue : import ou publication refusé (réécriture, jeu incohérent, validation).
+    #[error("référentiel : {0}")]
+    Referentiel(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {

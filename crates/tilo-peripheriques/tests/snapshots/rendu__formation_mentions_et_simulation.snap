@@ -1,0 +1,55 @@
+---
+source: crates/tilo-peripheriques/tests/rendu.rs
+expression: texte
+---
+      F O R M A T I O N   -   N E   P A S
+               E N C A I S S E R
+                Café de la Gare
+         1 place de la Gare, 69000 Lyon
+              SIRET 12345678900017
+              Caisse 1 (F-E01-P01)
+------------------------------------------------
+                TICKET DE CAISSE
+Ticket n°                     F-E01-P01-00000001
+Date                            15/03/2027 11:42
+Opérateur                                 Élodie
+          *** SIMULATION – FACTICE ***
+------------------------------------------------
+Article 1                                   1,00
+  1 x 1,00 TVA 20 %
+Article 2                                   1,00
+  1 x 1,00 TVA 20 %
+Article 3                                   1,00
+  1 x 1,00 TVA 20 %
+Article 4                                   1,00
+  1 x 1,00 TVA 20 %
+Article 5                                   1,00
+  1 x 1,00 TVA 20 %
+          *** SIMULATION – FACTICE ***
+Article 6                                   1,00
+  1 x 1,00 TVA 20 %
+Article 7                                   1,00
+  1 x 1,00 TVA 20 %
+          *** SIMULATION – FACTICE ***
+------------------------------------------------
+Taux                 HT         TVA         TTC
+20 %               5,81        1,19        7,00
+          *** SIMULATION – FACTICE ***
+------------------------------------------------
+Total HT                                    5,81
+Total TVA                                   1,19
+TOTAL TTC                                 7,00 €
+          *** SIMULATION – FACTICE ***
+------------------------------------------------
+ESPECES                                    11,76
+  Rendu                                     4,76
+          *** SIMULATION – FACTICE ***
+------------------------------------------------
+     Émis hors ligne — non encore transmis
+           Empreinte 5a5a5a5a5a5a5a5a
+              Logiciel Tilo 0.1.0
+          *** SIMULATION – FACTICE ***
+             Merci de votre visite
+      F O R M A T I O N   -   N E   P A S
+               E N C A I S S E R
+[COUPE]

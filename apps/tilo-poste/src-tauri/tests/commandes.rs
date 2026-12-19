@@ -323,3 +323,144 @@ fn redemarrage_puis_base_alteree_refusee() {
     assert_eq!(e.code, "BASE_ALTEREE");
     assert!(e.message.contains("altérée"), "{}", e.message);
 }
+
+/// Horloge injectée réglée sur `date` à `hh`:00 UTC (journée commerciale = `date`).
+fn instant(date: &str, hh: u8) -> tilo_poste_noyau::InstantPoste {
+    tilo_poste_noyau::InstantPoste {
+        horodatage: tilo_fiscal::temps::Horodatage::depuis_rfc3339(&format!(
+            "{date}T{hh:02}:00:00.000Z"
+        ))
+        .unwrap(),
+        tz_min: 60,
+        date_metier: tilo_fiscal::temps::DateMetier::depuis_texte(date).unwrap(),
+    }
+}
+
+/// Consultation persistante (requête `TICKETS` du noyau, pagination), tiroir sans vente,
+/// retour partiel évalué par Rust, puis Z de secours produit au redémarrage du lendemain.
+#[test]
+fn consultation_tiroir_retour_partiel_et_z_de_secours() {
+    let dir = tempfile::tempdir().unwrap();
+    let horloge = std::sync::Arc::new(tilo_poste_noyau::HorlogeManuelle::nouvelle(instant(
+        "2027-01-04",
+        9,
+    )));
+    let opts = || OptionsDemarrage {
+        horloge: Some(horloge.clone()),
+        ..options()
+    };
+    let mut numeros = Vec::new();
+    {
+        let s = ServicePoste::demarrer(dir.path(), opts());
+        requete(
+            &s,
+            json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}),
+        );
+        requete(
+            &s,
+            json!({"type": "OUVRIR_SESSION", "fond": {"coupures": []}}),
+        );
+        for _ in 0..3 {
+            requete(
+                &s,
+                json!({"type": "AJOUTER_LIGNE", "code_article": "CAFE", "quantite_milli": 2000}),
+            );
+            let Reponse::Panier(p) = requete(&s, json!({"type": "PANIER"})) else {
+                panic!("panier attendu")
+            };
+            let Reponse::Ticket(t) = requete(
+                &s,
+                json!({"type": "VALIDER", "reglements": [{"moyen": "CB", "montant": p.totaux.ttc}]}),
+            ) else {
+                panic!("ticket attendu")
+            };
+            numeros.push(t.numero.clone());
+        }
+        // Retour d'un demi-café : remboursement calculé par Rust (noyau et application).
+        let lignes = json!([{"num": 1, "quantite_milli": 500}]);
+        let Reponse::EvaluationRetour(e) = requete(
+            &s,
+            json!({"type": "EVALUER_RETOUR", "numero": numeros[0], "lignes": lignes}),
+        ) else {
+            panic!("évaluation attendue")
+        };
+        assert_eq!(e.lignes[0].retournable, 2000);
+        let m = s
+            .traiter_poste(
+                serde_json::from_value(
+                    json!({"type": "EVALUER_RETOUR", "numero": numeros[0], "lignes": lignes}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&m).unwrap(),
+            json!({"type": "MONTANT", "donnees": e.remboursement})
+        );
+        requete(
+            &s,
+            json!({"type": "RETOURNER", "numero": numeros[0], "lignes": lignes,
+                "remboursements": [{"moyen": "CB", "montant": e.remboursement}],
+                "motif_code": "RETOUR"}),
+        );
+        // Tiroir sans vente : journalisé, commandé par le pilote ESC/POS simulé (configuration de
+        // développement, chantier périphériques).
+        let Reponse::Tiroir(t) = requete(
+            &s,
+            json!({"type": "OUVRIR_TIROIR", "motif": "MONNAIE", "commentaire": "rouleau de 2 €"}),
+        ) else {
+            panic!("tiroir attendu")
+        };
+        assert_eq!((t.rang_session, t.commande.as_str()), (1, "COMMANDEE"));
+        requete(
+            &s,
+            json!({"type": "FERMER_SESSION", "comptage": {"coupures": []}}),
+        );
+        s.arreter();
+    }
+    // Lendemain : la journée du 4 n'a pas de Z, aucune session ouverte → Z de secours.
+    horloge.regler(instant("2027-01-05", 8)).unwrap();
+    let s = ServicePoste::demarrer(dir.path(), opts());
+    assert!(s.demarrage().pret, "{:?}", s.demarrage().refus);
+    let Reponse::Etat(e) = requete(&s, json!({"type": "ETAT"})) else {
+        panic!("état attendu")
+    };
+    assert_eq!(e.reel.date_close.as_deref(), Some("2027-01-04"));
+    assert!(e.journee_non_cloturee.is_none());
+    // Tickets persistants, relus depuis la base, par pages de 2.
+    let Reponse::Tickets(p1) = requete(&s, json!({"type": "TICKETS", "filtre": {"limite": 2}}))
+    else {
+        panic!("page attendue")
+    };
+    assert_eq!(p1.tickets.len(), 2);
+    assert_eq!(p1.tickets[0].nature, "RETOUR");
+    let Reponse::Tickets(p2) = requete(
+        &s,
+        json!({"type": "TICKETS", "filtre": {"limite": 2, "avant_seq": p1.suivant}}),
+    ) else {
+        panic!("page attendue")
+    };
+    let mut vus: Vec<String> = p1
+        .tickets
+        .iter()
+        .chain(&p2.tickets)
+        .map(|t| t.numero.clone())
+        .collect();
+    vus.remove(0);
+    numeros.reverse();
+    assert_eq!(vus, numeros);
+    assert!(p2.suivant.is_none());
+    let Reponse::Ticket(t) = requete(&s, json!({"type": "LIRE_TICKET", "numero": numeros[2]}))
+    else {
+        panic!("ticket attendu")
+    };
+    assert_eq!(t.numero, numeros[2]);
+    // Compatibilité : TICKETS / TICKET de l'application lisent aussi la base.
+    let liste = s
+        .traiter_poste(serde_json::from_value(json!({"type": "TICKETS"})).unwrap())
+        .unwrap();
+    let liste = serde_json::to_value(&liste).unwrap();
+    assert_eq!(liste["donnees"].as_array().unwrap().len(), 4);
+    assert_eq!(liste["donnees"][3]["corrige"], true);
+    s.arreter();
+}

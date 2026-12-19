@@ -50,4 +50,9 @@ derniere_erreur_sync: string | null,
 /**
  * Blocage (redémarrage requis).
  */
-bloque: string | null, };
+bloque: string | null, 
+/**
+ * Journée commerciale réelle antérieure à aujourd'hui dont le Z n'est pas fait (Z de
+ * secours à produire, CL § 5.2) : à afficher « Journée du … non clôturée ».
+ */
+journee_non_cloturee: string | null, };

@@ -1,0 +1,552 @@
+{
+  "versions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "categorie": {
+          "code": "BOISSONS"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "categorie": {
+          "code": "VIENNOISERIES"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "categorie": {
+          "code": "BOUTIQUE"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "classe_fiscale": {
+          "code": "BOISSON",
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "classe_fiscale": {
+          "code": "ALCOOL",
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "classe_fiscale": {
+          "code": "ALIMENT",
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000104",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "classe_fiscale": {
+          "code": "STANDARD",
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000201",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "taux_tva": {
+          "code_taux": "NORMAL",
+          "territoire": "METROPOLE",
+          "periodes": [
+            {
+              "debut": "2026-12-01",
+              "taux_bp": 2000,
+              "categorie": "S"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000202",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "taux_tva": {
+          "code_taux": "INTERMEDIAIRE",
+          "territoire": "METROPOLE",
+          "periodes": [
+            {
+              "debut": "2026-12-01",
+              "taux_bp": 1000,
+              "categorie": "S"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000203",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "taux_tva": {
+          "code_taux": "REDUIT",
+          "territoire": "METROPOLE",
+          "periodes": [
+            {
+              "debut": "2026-12-01",
+              "taux_bp": 550,
+              "categorie": "S"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000301",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "regle_tva": {
+          "portee": "TERRITOIRE",
+          "territoire": "METROPOLE",
+          "actif": true,
+          "entrees": [
+            {
+              "classe": "00000000-0000-4000-8000-000000000101",
+              "regime": "SUR_PLACE",
+              "debut": "2026-12-01",
+              "code_taux": "INTERMEDIAIRE"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000101",
+              "regime": "A_EMPORTER",
+              "debut": "2026-12-01",
+              "code_taux": "REDUIT"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000101",
+              "regime": "LIVRAISON",
+              "debut": "2026-12-01",
+              "code_taux": "REDUIT"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000101",
+              "regime": "SANS_OBJET",
+              "debut": "2026-12-01",
+              "code_taux": "REDUIT"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000102",
+              "regime": "SUR_PLACE",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000102",
+              "regime": "A_EMPORTER",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000102",
+              "regime": "LIVRAISON",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000102",
+              "regime": "SANS_OBJET",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000103",
+              "regime": "SUR_PLACE",
+              "debut": "2026-12-01",
+              "code_taux": "INTERMEDIAIRE"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000103",
+              "regime": "A_EMPORTER",
+              "debut": "2026-12-01",
+              "code_taux": "REDUIT"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000103",
+              "regime": "LIVRAISON",
+              "debut": "2026-12-01",
+              "code_taux": "REDUIT"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000103",
+              "regime": "SANS_OBJET",
+              "debut": "2026-12-01",
+              "code_taux": "REDUIT"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000104",
+              "regime": "SUR_PLACE",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000104",
+              "regime": "A_EMPORTER",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000104",
+              "regime": "LIVRAISON",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            },
+            {
+              "classe": "00000000-0000-4000-8000-000000000104",
+              "regime": "SANS_OBJET",
+              "debut": "2026-12-01",
+              "code_taux": "NORMAL"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000401",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "article": {
+          "code": "CAFE",
+          "libelle": "Café",
+          "categorie": "00000000-0000-4000-8000-000000000010",
+          "classe_fiscale": "00000000-0000-4000-8000-000000000101",
+          "nature": "STANDARD",
+          "nature_operation": "BIEN",
+          "unite": "PIECE",
+          "mode_quantite": "ENTIERE",
+          "prix_libre": false,
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000402",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "article": {
+          "code": "BIERE",
+          "libelle": "Bière pression",
+          "categorie": "00000000-0000-4000-8000-000000000010",
+          "classe_fiscale": "00000000-0000-4000-8000-000000000102",
+          "nature": "STANDARD",
+          "nature_operation": "BIEN",
+          "unite": "PIECE",
+          "mode_quantite": "ENTIERE",
+          "prix_libre": false,
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000403",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "article": {
+          "code": "CROISSANT",
+          "libelle": "Croissant",
+          "categorie": "00000000-0000-4000-8000-000000000011",
+          "classe_fiscale": "00000000-0000-4000-8000-000000000103",
+          "nature": "STANDARD",
+          "nature_operation": "BIEN",
+          "unite": "PIECE",
+          "mode_quantite": "ENTIERE",
+          "prix_libre": false,
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000404",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "article": {
+          "code": "MUG",
+          "libelle": "Mug Tilo",
+          "categorie": "00000000-0000-4000-8000-000000000012",
+          "classe_fiscale": "00000000-0000-4000-8000-000000000104",
+          "nature": "STANDARD",
+          "nature_operation": "BIEN",
+          "unite": "PIECE",
+          "mode_quantite": "ENTIERE",
+          "prix_libre": false,
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000501",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "liste_prix": {
+          "code": "BASE",
+          "type_liste": "BASE",
+          "base_prix": "TTC",
+          "priorite": 0,
+          "actif": true
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000502",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "liste_prix": {
+          "code": "ETAB-E01",
+          "type_liste": "ETABLISSEMENT",
+          "base_prix": "TTC",
+          "priorite": 10,
+          "actif": true,
+          "etablissements": [
+            "E01"
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000503",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "liste_prix": {
+          "code": "ETAB-E02",
+          "type_liste": "ETABLISSEMENT",
+          "base_prix": "TTC",
+          "priorite": 10,
+          "actif": true,
+          "etablissements": [
+            "E02"
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000601",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000501",
+          "article": "00000000-0000-4000-8000-000000000401",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2026-12-01T00:00:00.000Z",
+              "montant": 180
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000601",
+      "version": 2,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2027-03-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000501",
+          "article": "00000000-0000-4000-8000-000000000401",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2027-02-28T23:00:00.000Z",
+              "montant": 190
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000602",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000501",
+          "article": "00000000-0000-4000-8000-000000000402",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2026-12-01T00:00:00.000Z",
+              "montant": 500
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000603",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000501",
+          "article": "00000000-0000-4000-8000-000000000403",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2026-12-01T00:00:00.000Z",
+              "montant": 120
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000604",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000501",
+          "article": "00000000-0000-4000-8000-000000000404",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2026-12-01T00:00:00.000Z",
+              "montant": 1200
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000605",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000502",
+          "article": "00000000-0000-4000-8000-000000000404",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2026-12-01T00:00:00.000Z",
+              "montant": 1000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000606",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "prix": {
+          "liste": "00000000-0000-4000-8000-000000000503",
+          "article": "00000000-0000-4000-8000-000000000404",
+          "actif": true,
+          "periodes": [
+            {
+              "palier_milli": 0,
+              "debut": "2026-12-01T00:00:00.000Z",
+              "montant": 900
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000701",
+      "version": 1,
+      "valide_depuis": "2026-12-01T00:00:00.000Z",
+      "effet": "2026-12-01",
+      "contenu": {
+        "regle_prix": {
+          "code": "PROMO-CROISSANT",
+          "libelle": "Croissant du matin",
+          "valeur": {
+            "remise_montant": 20
+          },
+          "debut": "2026-12-01T00:00:00.000Z",
+          "etablissements": [
+            "E01"
+          ],
+          "cibles": [
+            {
+              "article": "00000000-0000-4000-8000-000000000403"
+            }
+          ],
+          "quantite_min_milli": 1000,
+          "cumulable": false,
+          "priorite": 1,
+          "actif": true
+        }
+      }
+    }
+  ]
+}

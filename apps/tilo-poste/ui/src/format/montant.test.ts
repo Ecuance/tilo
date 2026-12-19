@@ -1,6 +1,13 @@
 import {describe, expect, it} from 'vitest';
 
-import {analyserCentiemes, formaterCentimes, formaterQuantite, formaterTaux} from './montant';
+import {
+  analyserCentiemes,
+  analyserMilliemes,
+  formaterCentimes,
+  formaterDateMetier,
+  formaterQuantite,
+  formaterTaux,
+} from './montant';
 
 const fine = String.fromCodePoint(0x202f);
 const insec = String.fromCodePoint(0xa0);
@@ -58,5 +65,27 @@ describe('analyserCentiemes', () => {
     expect(analyserCentiemes('1,234')).toBeNull();
     expect(analyserCentiemes('-5')).toBeNull();
     expect(analyserCentiemes('1e3')).toBeNull();
+  });
+});
+
+describe('analyserMilliemes', () => {
+  it('convertit une quantité saisie en millièmes, sans flottant', () => {
+    expect(analyserMilliemes('1')).toBe(1000);
+    expect(analyserMilliemes('1,5')).toBe(1500);
+    expect(analyserMilliemes('0.25')).toBe(250);
+    expect(analyserMilliemes('2,125')).toBe(2125);
+  });
+  it('refuse les saisies invalides', () => {
+    expect(analyserMilliemes('')).toBeNull();
+    expect(analyserMilliemes('1,2345')).toBeNull();
+    expect(analyserMilliemes('-1')).toBeNull();
+    expect(analyserMilliemes('abc')).toBeNull();
+  });
+});
+
+describe('formaterDateMetier', () => {
+  it('formate une journée commerciale en JJ/MM/AAAA', () => {
+    expect(formaterDateMetier('2026-12-18')).toBe('18/12/2026');
+    expect(formaterDateMetier('invalide')).toBe('invalide');
   });
 });

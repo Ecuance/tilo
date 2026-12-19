@@ -22,4 +22,7 @@ enrôlement et premier enregistrement atomiques.
 - Authorizer SQLite (couche 2, INA § 3.11), `integrity_check` après arrêt anormal.
 - Segmentation par exercice (`segment_genese`), vérification depuis le dernier Z au lieu de la chaîne complète.
 - Anti-retour (dernier ACK et état du signataire dans `technique.db`), signature orpheline, état `RESTAURE`.
-- Projections (`ticket`, `jet`, `cloture`…), référentiel local, table `politique` et certificats.
+- Projections (`ticket`, `jet`, `cloture`…), table `politique` et certificats. Le référentiel
+  local est un fichier distinct (`CacheReferentiel`, `referentiel-<source>.db`, ajout seul) ; la
+  colonne `ref_jeu` sur les tickets (CAT § 6.4) n'est pas encore posée : la preuve du jeu utilisé
+  est le JET `REFERENTIEL_APPLIQUE` qui précède la vente dans la chaîne.

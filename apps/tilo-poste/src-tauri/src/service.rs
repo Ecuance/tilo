@@ -12,9 +12,15 @@ use tilo_fiscal::hachage::sha512;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::session::Comptage;
 use tilo_poste_noyau::ipc::{
-    ComptageDto, LigneRetourDto, ModePoste, ReglementDto, Reponse, Requete, VueTicket,
+    ComptageDto, FiltreTicketsDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueTicket,
 };
-use tilo_poste_noyau::{ConfigPoste, ErreurIpc, Horloge, PosteNoyau, Services, TacheSync};
+use tilo_poste_noyau::{
+    ConfigPoste, ErreurIpc, Horloge, OrigineClotureAuto, PosteNoyau, Services, TacheClotureAuto,
+    TacheSync,
+};
+
+/// Période du contrôle du Z automatique (précision du Z après l'heure de coupure).
+const PERIODE_CLOTURES_AUTO: Duration = Duration::from_secs(60);
 
 use crate::config::ConfigFichier;
 use crate::contrat::{
@@ -33,6 +39,9 @@ pub struct OptionsDemarrage {
     pub version: Option<VersionLogicielle>,
     /// Démarrer la tâche de synchronisation si elle est configurée et active.
     pub synchronisation: bool,
+    /// Démarrer le contrôle périodique du Z automatique (si `z_automatique` est configuré) ;
+    /// le contrôle au démarrage (Z de secours) a lieu dans tous les cas.
+    pub clotures_automatiques: bool,
 }
 
 impl core::fmt::Debug for OptionsDemarrage {
@@ -50,6 +59,7 @@ impl OptionsDemarrage {
     pub fn application() -> Self {
         OptionsDemarrage {
             synchronisation: true,
+            clotures_automatiques: true,
             ..Self::default()
         }
     }
@@ -61,10 +71,9 @@ struct Poste {
     moyens: MoyensPaiement,
     articles: Vec<VueArticle>,
     operateurs: Vec<VueOperateurConnu>,
-    /// Tickets émis depuis le lancement (réponses du noyau), pour la consultation à l'écran.
-    /// Le noyau n'expose pas encore de consultation de la chaîne (écart signalé).
-    journal: Mutex<Vec<VueTicket>>,
     sync: Mutex<Option<TacheSync>>,
+    /// Contrôle périodique du Z automatique (CL § 5.2).
+    clotures_auto: Mutex<Option<TacheClotureAuto>>,
 }
 
 /// Service géré par Tauri : poste démarré, ou refus de démarrer (poste bloqué).
@@ -183,7 +192,11 @@ impl ServicePoste {
             version_logicielle: version.as_str().to_owned(),
             developpement: fichier.developpement,
             signataires: cles::NATURE_SIGNATAIRES.to_owned(),
-            referentiel: developpement::NATURE_REFERENTIEL.to_owned(),
+            referentiel: if fichier.utilise_catalogue_developpement() {
+                developpement::NATURE_REFERENTIEL.to_owned()
+            } else {
+                crate::referentiel::NATURE_REFERENTIEL.to_owned()
+            },
             seuil_ecart: fichier.seuil_ecart,
             moyens: developpement::vues_moyens(),
             synchronisation: vue_sync.clone(),
@@ -205,14 +218,38 @@ impl ServicePoste {
             moyens: moyens.clone(),
             seuil_ecart: fichier.seuil_ecart,
         };
+        // Référentiel signé du serveur ; catalogue de développement sur demande explicite.
+        let referentiel = (!fichier.utilise_catalogue_developpement()).then(|| {
+            Arc::new(tilo_poste_noyau::CatalogueReferentiel::nouveau(
+                crate::referentiel::parametres_vente(&fichier),
+            ))
+        });
+        let catalogue: Arc<dyn tilo_poste_noyau::Catalogue> = match &referentiel {
+            Some(c) => c.clone(),
+            None => Arc::new(cf(&chemin_cfg, developpement::catalogue())?),
+        };
         let services = Services {
             horloge,
             authentificateur: Arc::new(developpement::authentificateur()),
-            catalogue: Arc::new(cf(&chemin_cfg, developpement::catalogue())?),
+            catalogue,
             signataires: Arc::new(cles::charger_ou_generer(repertoire, "reel")?),
             signataires_formation: Arc::new(cles::charger_ou_generer(repertoire, "formation")?),
         };
         let noyau = PosteNoyau::demarrer(config, services)?;
+        // Imprimante ESC/POS et tiroir-caisse (simulés par défaut, `peripheriques` du fichier).
+        let peripheriques =
+            tilo_poste_noyau::Peripheriques::depuis_config(fichier.peripheriques.clone())
+                .map_err(|e| e.to_string());
+        noyau.brancher_peripheriques(cf(&chemin_cfg, peripheriques)?)?;
+        if let Some(cat) = &referentiel {
+            crate::referentiel::brancher(
+                repertoire,
+                &fichier,
+                &noyau,
+                cat,
+                options.synchronisation,
+            );
+        }
         tracing::warn!(
             "poste démarré avec des clés et un référentiel de DÉVELOPPEMENT (aucune valeur probante)"
         );
@@ -229,13 +266,32 @@ impl ServicePoste {
         if let Some(i) = infos.as_mut() {
             i.synchronisation = vue_sync;
         }
+        // Z automatique (CL § 5.1-5.3) : Z de secours au démarrage si la journée précédente
+        // n'est pas close, puis contrôle périodique (Z à l'heure de coupure). Un échec est
+        // journalisé sans empêcher le démarrage : le moteur bloque alors l'encaissement.
+        let mut clotures_auto = None;
+        if fichier.z_automatique {
+            match noyau.cloture_automatique(OrigineClotureAuto::Demarrage) {
+                Ok(c) if !c.is_empty() => {
+                    tracing::info!(nb = c.len(), "Z de secours produit au démarrage");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::error!(erreur = %e, "Z de secours au démarrage en échec"),
+            }
+            if options.clotures_automatiques {
+                let n = noyau.clone();
+                clotures_auto = Some(tauri::async_runtime::block_on(async move {
+                    n.demarrer_clotures_automatiques(PERIODE_CLOTURES_AUTO)
+                }));
+            }
+        }
         Ok(Poste {
             noyau,
             moyens,
             articles: developpement::articles(),
             operateurs: developpement::operateurs(),
-            journal: Mutex::new(Vec::new()),
             sync: Mutex::new(tache),
+            clotures_auto: Mutex::new(clotures_auto),
         })
     }
 
@@ -256,14 +312,8 @@ impl ServicePoste {
         let ecriture_a_envoyer = matches!(
             requete,
             Requete::Valider { .. } | Requete::Annuler { .. } | Requete::Retourner { .. }
-        );
+        ) || matches!(requete, Requete::OuvrirTiroir { .. });
         let reponse = p.noyau.traiter(requete)?;
-        if let Reponse::Ticket(t) = &reponse {
-            let mut j = verrou(&p.journal)?;
-            if !j.iter().any(|x| x.numero == t.numero && x.mode == t.mode) {
-                j.push((**t).clone());
-            }
-        }
         if ecriture_a_envoyer && let Some(s) = verrou(&p.sync)?.as_ref() {
             s.declencher();
         }
@@ -310,6 +360,10 @@ impl ServicePoste {
     /// démarrage signale un arrêt anormal).
     pub fn arreter(&self) {
         let Ok(p) = self.poste() else { return };
+        let clotures = p.clotures_auto.lock().ok().and_then(|mut s| s.take());
+        if let Some(t) = clotures {
+            tauri::async_runtime::block_on(t.arreter());
+        }
         let tache = p.sync.lock().ok().and_then(|mut s| s.take());
         if let Some(t) = tache {
             tauri::async_runtime::block_on(t.arreter());
@@ -354,10 +408,6 @@ fn evaluer_comptage(c: ComptageDto) -> Result<VueComptage, ErreurIpc> {
 }
 
 impl Poste {
-    fn mode(&self) -> Result<ModePoste, ErreurIpc> {
-        Ok(self.noyau.etat().map_err(ErreurIpc::from)?.mode)
-    }
-
     /// Reste dû, rendu et validité : même fonction que la validation par le noyau
     /// (`calculer_rendu`, MET § 4.6, I-VEN-07).
     fn evaluer_reglements(
@@ -399,71 +449,47 @@ impl Poste {
         })
     }
 
+    /// Ticket scellé du mode courant, relu depuis la base locale par le noyau (lecture seule).
     fn ticket(&self, numero: &str) -> Result<VueTicket, ErreurIpc> {
-        let mode = self.mode()?;
-        verrou(&self.journal)?
-            .iter()
-            .find(|t| t.numero == numero && t.mode == mode)
-            .cloned()
-            .ok_or_else(|| {
-                erreur(
-                    "DOCUMENT_INCONNU",
-                    format!(
-                        "ticket {numero} indisponible : seuls les tickets émis depuis le \
-                         lancement du poste sont consultables"
-                    ),
-                )
-            })
+        self.noyau.lire_ticket(numero).map_err(ErreurIpc::from)
     }
 
+    /// Tickets scellés du mode courant (compatibilité de `TICKETS` : 200 plus récents), relus
+    /// depuis la base locale par le noyau ; la consultation paginée et filtrée passe par la
+    /// requête `TICKETS` du noyau.
     fn tickets(&self) -> Result<Vec<VueTicketResume>, ErreurIpc> {
-        let mode = self.mode()?;
-        let j = verrou(&self.journal)?;
-        Ok(j.iter()
-            .rev()
-            .filter(|t| t.mode == mode)
+        let page = self
+            .noyau
+            .tickets(&FiltreTicketsDto {
+                limite: Some(200),
+                ..FiltreTicketsDto::default()
+            })
+            .map_err(ErreurIpc::from)?;
+        Ok(page
+            .tickets
+            .into_iter()
             .map(|t| VueTicketResume {
-                numero: t.numero.clone(),
-                nature: t.nature.clone(),
-                horodatage: t.horodatage.clone(),
-                ttc: t.totaux.ttc,
-                origine: t.origine.clone(),
-                corrige: j
-                    .iter()
-                    .any(|c| c.mode == mode && c.origine.as_deref() == Some(t.numero.as_str())),
+                numero: t.numero,
+                nature: t.nature,
+                horodatage: t.horodatage,
+                ttc: t.ttc,
+                origine: t.origine,
+                corrige: t.corrige,
             })
             .collect())
     }
 
-    /// Remboursement exact d'un retour de **lignes entières** : opposé de la somme des nets TTC
-    /// figés dans le ticket d'origine (remise de ticket déjà répartie). Le noyau recalcule et
-    /// refuse tout montant inexact (LEG-INALT-02, INV-INALT-06).
+    /// Remboursement exact (négatif) d'un retour, quantités partielles comprises : calculé au
+    /// prorata par le noyau (`EVALUER_RETOUR`, même calcul que la validation, cumul des retours
+    /// antérieurs contrôlé, INV-INALT-06).
     fn evaluer_retour(&self, numero: &str, lignes: &[LigneRetourDto]) -> Result<i64, ErreurIpc> {
-        let t = self.ticket(numero)?;
-        if t.nature != "VENTE" {
-            return Err(metier(
-                "seul un ticket de vente peut faire l'objet d'un retour",
-            ));
-        }
         if lignes.is_empty() {
             return Err(metier("aucune ligne retournée"));
         }
-        let nets = lignes
-            .iter()
-            .map(|l| {
-                let o = t
-                    .lignes
-                    .iter()
-                    .find(|x| x.num == l.num)
-                    .ok_or_else(|| metier(format!("ligne {} absente du ticket", l.num)))?;
-                if l.quantite_milli != o.quantite_milli {
-                    return Err(metier("évaluation limitée au retour de lignes entières"));
-                }
-                Ok(o.net.ttc)
-            })
-            .collect::<Result<Vec<_>, ErreurIpc>>()?;
-        somme(nets)?
-            .checked_neg()
-            .ok_or_else(|| metier("dépassement de capacité"))
+        Ok(self
+            .noyau
+            .evaluer_retour(numero, lignes)
+            .map_err(ErreurIpc::from)?
+            .remboursement)
     }
 }

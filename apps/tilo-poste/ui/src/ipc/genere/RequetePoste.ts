@@ -20,7 +20,7 @@ comptage: ComptageDto, } | { "type": "EVALUER_RETOUR",
  */
 numero: string, 
 /**
- * Lignes retournées (quantité entière de la ligne).
+ * Lignes et quantités retournées (millièmes, partielles admises).
  */
 lignes: Array<LigneRetourDto>, } | { "type": "TICKETS" } | { "type": "TICKET", 
 /**

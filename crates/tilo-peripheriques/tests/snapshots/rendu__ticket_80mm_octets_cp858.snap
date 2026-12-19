@@ -1,0 +1,40 @@
+---
+source: crates/tilo-peripheriques/tests/rendu.rs
+expression: lisible(&octets)
+---
+\x1b@\x1bt\x13\x1ba\x01\x1bE\x01Caf\x82 de la Gare\x0a
+\x1bE\x00\x1ba\x00\x1ba\x011 place de la Gare, 69000 Lyon\x0a
+\x1ba\x00\x1ba\x01SIRET 12345678900017\x0a
+\x1ba\x00\x1ba\x01Caisse 1 (P-E01-P01)\x0a
+\x1ba\x00------------------------------------------------\x0a
+\x1ba\x01\x1bE\x01TICKET DE CAISSE\x0a
+\x1bE\x00\x1ba\x00\x1bE\x01Ticket n\xf8                       E01-P01-00000001\x0a
+\x1bE\x00Date                            15/03/2027 11:42\x0a
+Op\x82rateur                                 \x90lodie\x0a
+------------------------------------------------\x0a
+Caf\x82 cr\x8ame                                  5,00\x0a
+  2 x 2,50 TVA 10 %\x0a
+Bi\x8are pression \xae maison \xaf tr\x8as longue       5,00\x0a
+d\x82signation\x0a
+  1 x 5,00 TVA 20 %\x0a
+Pommes (kg)                                 5,23\x0a
+  1,5 x 3,49 TVA 5,5 %\x0a
+------------------------------------------------\x0a
+\x1bE\x01Taux                 HT         TVA         TTC\x0a
+\x1bE\x005,5 %              4,95        0,28        5,23\x0a
+10 %               4,54        0,46        5,00\x0a
+20 %               4,16        0,84        5,00\x0a
+------------------------------------------------\x0a
+Total HT                                   13,65\x0a
+Total TVA                                   1,58\x0a
+\x1bE\x01TOTAL TTC                                15,23 \xd5\x0a
+\x1bE\x00------------------------------------------------\x0a
+ESPECES                                    19,99\x0a
+  Rendu                                     4,76\x0a
+------------------------------------------------\x0a
+\x1ba\x01\x90mis hors ligne - non encore transmis\x0a
+\x1ba\x00\x1ba\x01Empreinte 5a5a5a5a5a5a5a5a\x0a
+\x1ba\x00\x1ba\x01Logiciel Tilo 0.1.0\x0a
+\x1ba\x00\x1ba\x01\x1d(k\x04\x001A2\x00\x1d(k\x03\x001C\x04\x1d(k\x03\x001E1\x1d(k\x97\x001P0tilo:v1:P-E01-P01:4:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\x1d(k\x03\x001Q0\x1ba\x00\x1ba\x01V\x82rifiable avec tilo-verify\x0a
+\x1ba\x00\x1ba\x01Merci de votre visite\x0a
+\x1ba\x00\x1bd\x02\x1dVB\x03

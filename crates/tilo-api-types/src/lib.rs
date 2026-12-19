@@ -6,6 +6,7 @@
 //! (LEG-INALT-01, ADR 0001). Les octets binaires sont en base64 standard, les empreintes en
 //! hexadécimal minuscule.
 
+pub mod referentiel;
 pub mod tls;
 
 use base64::Engine as _;

@@ -51,7 +51,7 @@ apps/tilo-poste/
 │   ├── build.rs              manifeste d'application : permissions allow-tilo et allow-poste
 │   ├── capabilities/poste.json  capacité unique : les 2 commandes, rien d'autre
 │   ├── src/
-│   │   ├── service.rs        démarrage du noyau (refus conservé), journal des tickets, évaluations
+│   │   ├── service.rs        démarrage du noyau (refus conservé), Z automatiques, évaluations
 │   │   ├── contrat.rs        commandes tilo / poste, types de l'application, test des types TS
 │   │   ├── config.rs         tilo-poste.json (développement au premier lancement)
 │   │   ├── cles.rs           signataires logiciels de DÉVELOPPEMENT (ML-DSA-87 + ECDSA P-384)
@@ -107,8 +107,8 @@ en CI (bloquant).
   répertoire de données) : TPM / HSM à brancher (D-STO).
 - Référentiel de développement codé en dur (PIN en clair) : référentiel local synchronisé,
   PIN dérivés et verrouillage à brancher (D-STO-09).
-- Tickets consultables : seulement ceux émis depuis le lancement (journal en mémoire de
-  l'application) ; le noyau n'expose pas encore de consultation de la chaîne.
-- Retour évalué par lignes entières seulement ; ouverture du tiroir sans vente, impression
-  ESC/POS, afficheur client : à faire côté Rust.
+- Consultation des tickets : relue en base par le noyau (`TICKETS` / `LIRE_TICKET` paginés) ;
+  les requêtes `poste` `TICKETS` / `TICKET` restent pour compatibilité (adossées au noyau).
+- Z automatique (`z_automatique`, à l'heure de coupure, tâche toutes les 60 s) ; afficheur
+  client : à faire côté Rust.
 - Accessibilité RGAA / EAA à vérifier (D-FON-10) ; Astryx en bêta (versions figées).

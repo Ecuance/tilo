@@ -2,6 +2,8 @@
 //!
 //! - `GET  /sante` : vivacité et accès à la base ;
 //! - `GET  /v1/sources/{source_id}/tete` : tête connue du serveur ;
+//! - référentiel (catalogue) servi aux postes de l'établissement : voir
+//!   [`tilo_api_types::referentiel`] ;
 //! - `POST /v1/sources/{source_id}/lots` : ingestion d'un lot (200 accusé signé, 409 trou, 422
 //!   invalide ou fork en quarantaine, 423 source bloquée, 404 source inconnue, 403 identité TLS
 //!   différente de la source).
@@ -14,6 +16,7 @@
 //! (`SRV-<etab>`), doublement signé ; refus, trous, forks et blocages sont inscrits à son JET
 //! (`tilo-store-pg`).
 
+mod referentiel;
 pub mod tls;
 
 use std::sync::Arc;
@@ -54,6 +57,18 @@ pub fn routeur(etat: EtatServeur) -> Router {
         .route("/sante", get(sante))
         .route("/v1/sources/{source_id}/tete", get(tete))
         .route("/v1/sources/{source_id}/lots", post(lots))
+        .route(
+            "/v1/etablissements/{etab}/referentiel/tete",
+            get(referentiel::tete),
+        )
+        .route(
+            "/v1/etablissements/{etab}/referentiel/jeux/{jeu_hash}/manifeste",
+            get(referentiel::manifeste),
+        )
+        .route(
+            "/v1/etablissements/{etab}/referentiel/jeux/{jeu_hash}/versions",
+            post(referentiel::versions),
+        )
         .layer(DefaultBodyLimit::max(TAILLE_MAX_CORPS))
         .with_state(etat)
 }

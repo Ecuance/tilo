@@ -12,6 +12,8 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 tilo-fiscal.workspace = true
 tilo-api-types.workspace = true
 tilo-store-pg.workspace = true
+tilo-referentiel.workspace = true
+clap.workspace = true
 axum.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal"] }
 serde_json.workspace = true

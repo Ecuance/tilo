@@ -431,3 +431,82 @@ proptest! {
         prop_assert!(t.lignes().iter().all(|l| !l.montants_nets.ttc.est_negatif()));
     }
 }
+
+/// `montants_retour` donne exactement le remboursement exigé par `retour` (prorata, cumul
+/// des retours antérieurs, INV-INALT-06), et un retour partiel puis le solde remboursent le net.
+#[test]
+fn montants_retour_identiques_au_retour_valide() {
+    let mut p = Panier::nouveau(BasePrix::Ttc);
+    let n = p.ajouter(ligne(CAFE, 3000)).unwrap();
+    p.ajouter_remise_ticket(RemiseTicket {
+        type_remise: TypeRemiseTicket::Pourcent(333),
+        libelle: lib("Remise"),
+        motif: None,
+    })
+    .unwrap();
+    let t = p.valider(&[reglement("ESPECES", 2000)], &moyens()).unwrap();
+    let mut cumul = CumulRetours::nouveau();
+    let mut rembourse = Montant::ZERO;
+    for milli in [1500, 1500] {
+        let d = [DemandeRetour {
+            num: n,
+            quantite: q(milli),
+        }];
+        let m = t.montants_retour(&d, &cumul).unwrap();
+        assert!(m.ttc.est_negatif());
+        let r = t
+            .retour(
+                reference(),
+                &d,
+                &cumul,
+                &[reglement("CB", m.ttc.centimes())],
+                &moyens(),
+            )
+            .unwrap();
+        assert_eq!(r.totaux(), m);
+        rembourse = rembourse.checked_add(m.ttc).unwrap();
+        cumul.enregistrer(&r).unwrap();
+    }
+    assert_eq!(rembourse, -t.lignes()[0].montants_nets.ttc);
+    assert!(
+        t.montants_retour(
+            &[DemandeRetour {
+                num: n,
+                quantite: q(1)
+            }],
+            &cumul
+        )
+        .is_err()
+    );
+}
+
+/// Retrait d'une remise manuelle de ligne et d'une remise de ticket (panier non validé).
+#[test]
+fn retrait_des_remises_du_panier() {
+    let mut p = Panier::nouveau(BasePrix::Ttc);
+    let n = p.ajouter(ligne(CAFE, 2000)).unwrap();
+    let sans = p.totaux().unwrap();
+    p.remise_ligne(
+        n,
+        RemiseManuelle {
+            type_remise: TypeRemiseLigne::Offert,
+            libelle: lib("Offert"),
+            motif: None,
+        },
+    )
+    .unwrap();
+    assert!(p.totaux().unwrap().ttc.est_nul());
+    p.retirer_remise_ligne(n).unwrap();
+    assert_eq!(p.totaux().unwrap(), sans);
+    assert!(p.retirer_remise_ligne(n).is_err());
+    p.ajouter_remise_ticket(RemiseTicket {
+        type_remise: TypeRemiseTicket::Pourcent(1000),
+        libelle: lib("Dix"),
+        motif: None,
+    })
+    .unwrap();
+    assert!(p.retirer_remise_ticket(1).is_err());
+    p.retirer_remise_ticket(0).unwrap();
+    assert!(p.remises_ticket().is_empty());
+    assert_eq!(p.totaux().unwrap(), sans);
+}

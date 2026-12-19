@@ -1,4 +1,6 @@
-//! Catalogue normatif des événements du JET, `code_v = 1` (INA § 6.4, 79 codes ; MS § 3.4.6).
+//! Catalogue normatif des événements du JET, `code_v = 1` (INA § 6.4, 79 codes ; MS § 3.4.6),
+//! plus `REFERENTIEL_PUBLIE` (schema-catalogue-prix § 8.3, D-CAT-20 a : intégré au catalogue
+//! `code_v = 1` tant que celui-ci n'est pas gelé, D-INA-02).
 //!
 //! Pour chaque code : déclencheur, gravités admises (la première est la gravité par défaut),
 //! chaînes d'émission autorisées (P poste, W poste virtuel web, S `SRV-<etab>`, A `SRV-A`),
@@ -164,8 +166,11 @@ catalogue! {
     // 6.4.6 Paramètres, référentiel, horloge
     ParamModifie = "PARAM_MODIFIE", "nouvelle version d'une donnée de référence non fiscale", [I], [S, A, P], [], Some("domaine table id version hash_contenu resume_diff auteur");
     ParamFiscalModifie = "PARAM_FISCAL_MODIFIE", "nouvelle version d'une donnée de référence fiscale", [A], [S, A], [], Some("domaine table id version hash_contenu resume_diff auteur effet_au validateurs");
-    // Hypothèse : jeu_precedent facultatif (absent lors de la première application).
-    ReferentielApplique = "REFERENTIEL_APPLIQUE", "application d'un jeu de référentiel", [I], [P, W], [], Some("hash_jeu nb_versions jeu_precedent?");
+    // Hypothèse : jeu_precedent facultatif (absent lors de la première application) ;
+    // publication_ref et bascules_futures_nb : compléments de schema-catalogue-prix § 8.3.
+    ReferentielApplique = "REFERENTIEL_APPLIQUE", "application d'un jeu de référentiel", [I], [P, W], [], Some("hash_jeu nb_versions jeu_precedent? publication_ref? bascules_futures_nb?");
+    // D-CAT-20 a (schema-catalogue-prix § 6.4, § 8.3) : authentifie le jeu publié par le serveur.
+    ReferentielPublie = "REFERENTIEL_PUBLIE", "publication d'un jeu de référentiel par le serveur", [I], [S], [], Some("perimetre etablissement jeu_hash jeu_precedent? nb_versions nb_nouvelles bascules_futures bascules_futures_nb version_logicielle_min?");
     ExerciceDefini = "EXERCICE_DEFINI", "définition ou modification d'un exercice", [I], [A], [], Some("exercice_id debut fin version");
     HorlogeAnomalie = "HORLOGE_ANOMALIE", "écart ou recul d'horloge, NTP indisponible", [A], [P, S], [], Some("ecart_ms reference action");
     HeureCorrigee = "HEURE_CORRIGEE", "correction de l'heure confirmée par un responsable", [A], [P, S], [], Some("avant apres source ecart_ms");
@@ -274,9 +279,14 @@ mod tests {
 
     #[test]
     fn catalogue_complet_et_coherent() {
-        assert_eq!(CodeJet::TOUS.len(), 79, "INA § 6.4 : 79 codes");
+        // INA § 6.4 : 79 codes, plus REFERENTIEL_PUBLIE (D-CAT-20).
+        assert_eq!(
+            CodeJet::TOUS.len(),
+            80,
+            "INA § 6.4 : 79 codes + REFERENTIEL_PUBLIE"
+        );
         let noms: BTreeSet<&str> = CodeJet::TOUS.iter().map(|c| c.nom()).collect();
-        assert_eq!(noms.len(), 79, "noms uniques");
+        assert_eq!(noms.len(), 80, "noms uniques");
         for code in CodeJet::TOUS {
             assert_eq!(CodeJet::depuis_nom(code.nom()), Some(*code));
             assert!(!code.gravites_admises().is_empty());

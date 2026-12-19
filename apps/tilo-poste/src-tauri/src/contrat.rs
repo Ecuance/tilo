@@ -51,16 +51,19 @@ pub enum RequetePoste {
         /// Comptage.
         comptage: ComptageDto,
     },
-    /// Remboursement exact (négatif) d'un retour de lignes entières.
+    /// Remboursement exact (négatif) d'un retour, quantités partielles comprises (calcul du
+    /// noyau au prorata ; détail par ligne : requête `EVALUER_RETOUR` du noyau).
     EvaluerRetour {
         /// Ticket d'origine.
         numero: String,
-        /// Lignes retournées (quantité entière de la ligne).
+        /// Lignes et quantités retournées (millièmes, partielles admises).
         lignes: Vec<LigneRetourDto>,
     },
-    /// Tickets émis depuis le lancement, dans le mode courant (plus récent d'abord).
+    /// 200 tickets scellés les plus récents du mode courant, relus depuis la base locale
+    /// (persistants après redémarrage ; consultation paginée : requête `TICKETS` du noyau).
     Tickets,
-    /// Ticket émis depuis le lancement (consultation, sans JET ni réimpression).
+    /// Ticket scellé du mode courant, relu depuis la base locale (consultation, sans JET ni
+    /// réimpression).
     Ticket {
         /// Numéro.
         numero: String,

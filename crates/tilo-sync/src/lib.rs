@@ -15,6 +15,7 @@
 //! (LEG-INALT-01). Exigences : MS § 7.1-7.3, INV-INALT-02, INV-INALT-10, ADR 0001.
 
 mod file;
+pub mod referentiel;
 
 pub use file::{ErreurFileMemoire, FileEnvoi, FileMemoire};
 
@@ -111,6 +112,9 @@ pub enum ErreurSync {
     /// Erreur de la file d'envoi.
     #[error("file d'envoi : {0}")]
     File(Box<dyn std::error::Error + Send + Sync>),
+    /// Référentiel publié invalide (signature, racine, manifeste) : **non appliqué**.
+    #[error("référentiel invalide : {0}")]
+    ReferentielInvalide(#[from] tilo_fiscal::referentiel::ErreurReferentiel),
 }
 
 fn erreur_file<E: std::error::Error + Send + Sync + 'static>(e: E) -> ErreurSync {

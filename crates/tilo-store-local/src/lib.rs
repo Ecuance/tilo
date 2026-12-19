@@ -22,15 +22,21 @@
 //!
 //! Aucune fonction de modification ni de suppression n'existe, par construction.
 
+mod consultation;
 mod depot;
 mod erreurs;
 mod lot;
 mod outbox;
+mod referentiel;
 pub mod schema;
 
+pub use consultation::{FiltreConsultation, LIMITE_MAX_CONSULTATION};
 pub use depot::{
     Enrolement, Metadonnees, OptionsOuverture, SourcePrecedente, StoreLocal, nom_fichier,
 };
 pub use erreurs::{Alteration, ErreurStoreLocal};
 pub use lot::LotEcriture;
 pub use outbox::{AccuseReception, BornesLot, FileEnvoi, LotSortant, ResultatAccuse};
+pub use referentiel::{
+    ApplicationCache, CacheReferentiel, CleVersionCache, ErreurCacheReferentiel, JeuCache,
+};

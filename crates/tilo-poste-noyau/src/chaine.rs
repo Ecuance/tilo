@@ -61,6 +61,8 @@ pub(crate) struct Chaine<M: ModeCloture> {
     pub(crate) corrections: BTreeMap<String, Vec<String>>,
     /// Duplicatas émis par numéro de document.
     pub(crate) duplicatas: BTreeMap<String, u32>,
+    /// Documents déjà remis (enregistrements `IMPRESSION`, INA § 8.1).
+    pub(crate) impressions: crate::peripheriques::RegistreImpressions,
     /// Version du dernier événement JET (INV-INALT-14).
     pub(crate) derniere_version_jet: Option<VersionLogicielle>,
     /// Code du dernier événement JET (arrêt anormal : dernier JET ≠ `ARRET`).
@@ -281,6 +283,7 @@ impl<M: ModeCloture> Chaine<M> {
             tickets: BTreeMap::new(),
             corrections: BTreeMap::new(),
             duplicatas: BTreeMap::new(),
+            impressions: crate::peripheriques::RegistreImpressions::default(),
             derniere_version_jet: None,
             dernier_code_jet: None,
             nb_enregistrements: 0,
@@ -369,13 +372,16 @@ impl<M: ModeCloture> Chaine<M> {
         } else if *t == TypeEnr::JET {
             let ev = EvenementJet::depuis_canon(&enr.canon)?;
             if ev.code == CodeJet::Duplicata
-                && let Some(ValeurCanonique::Chaine(doc)) = ev.details.get("document_ref")
+                && let Some(doc) = crate::peripheriques::numero_document_ref(&ev.details)
             {
-                let n = self.duplicatas.entry(doc.clone()).or_insert(0);
+                self.impressions.marquer_remis(&doc);
+                let n = self.duplicatas.entry(doc).or_insert(0);
                 *n = n.saturating_add(1);
             }
             self.derniere_version_jet = Some(ev.version_logicielle);
             self.dernier_code_jet = Some(ev.code);
+        } else if *t == TypeEnr::IMPRESSION {
+            self.impressions.observer(enr)?;
         } else if *t == TypeEnr::SESSION_FERMETURE {
             let f = SessionFermetureCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
             if let Some(compte) = f.especes.compte {

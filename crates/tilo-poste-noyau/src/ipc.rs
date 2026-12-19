@@ -254,6 +254,54 @@ pub enum Requete {
     SortirFormation,
     /// Arrêt propre (JET `ARRET`).
     Arret,
+    /// Consultation des tickets scellés du mode courant, relus depuis la base locale (lecture
+    /// seule, persistants après redémarrage), du plus récent au plus ancien, par page.
+    Tickets {
+        /// Filtre et pagination.
+        #[serde(default)]
+        filtre: FiltreTicketsDto,
+    },
+    /// Lecture d'un ticket scellé du mode courant (lecture seule : ni JET ni réimpression).
+    LireTicket {
+        /// Numéro de document (`<etab>-<poste>-<séquence>`).
+        numero: String,
+    },
+    /// Ouverture du tiroir sans vente, motivée (JET `TIROIR_SANS_VENTE`, F-SES-03).
+    OuvrirTiroir {
+        /// Motif (liste fermée).
+        motif: MotifTiroirDto,
+        /// Commentaire libre.
+        #[serde(default)]
+        commentaire: Option<String>,
+        /// Autorisation d'un responsable, exigée au-delà du seuil d'ouvertures par session.
+        #[serde(default)]
+        responsable: Option<AutorisationDto>,
+    },
+    /// Retrait de la remise manuelle d'une ligne du panier (avant validation, sans effet fiscal).
+    RetirerRemiseLigne {
+        /// Numéro de ligne.
+        num: u32,
+    },
+    /// Retrait d'une remise de ticket du panier (avant validation, sans effet fiscal).
+    RetirerRemiseTicket {
+        /// Indice de la remise dans `VuePanier.remises_ticket` (à partir de 0).
+        indice: u32,
+    },
+    /// Évaluation d'un retour (quantités restantes retournables, remboursement exact calculé au
+    /// prorata par `tilo-domain`, cumul des retours antérieurs vérifié), sans écriture.
+    EvaluerRetour {
+        /// Ticket d'origine.
+        numero: String,
+        /// Lignes et quantités envisagées (vide : seulement les quantités retournables).
+        #[serde(default)]
+        lignes: Vec<LigneRetourDto>,
+    },
+    /// Impression de l'**original** d'un ticket du mode courant (enregistrement `IMPRESSION`,
+    /// MS § 3.4.5) ; refusée si le ticket a déjà été remis (demander un duplicata).
+    Imprimer {
+        /// Numéro du ticket.
+        numero: String,
+    },
 }
 
 /// Opérateur connecté.
@@ -288,6 +336,9 @@ pub struct VueLignePanier {
     pub taux_bp: Option<u16>,
     /// Libellés des remises de la ligne.
     pub remises: Vec<String>,
+    /// Libellé de la remise manuelle de la ligne (retirable par `RETIRER_REMISE_LIGNE`).
+    #[serde(default)]
+    pub remise_manuelle: Option<String>,
 }
 
 /// Panier en cours.
@@ -507,6 +558,10 @@ pub struct EtatPoste {
     pub derniere_erreur_sync: Option<String>,
     /// Blocage (redémarrage requis).
     pub bloque: Option<String>,
+    /// Journée commerciale réelle antérieure à aujourd'hui dont le Z n'est pas fait (Z de
+    /// secours à produire, CL § 5.2) : à afficher « Journée du … non clôturée ».
+    #[serde(default)]
+    pub journee_non_cloturee: Option<String>,
 }
 
 /// Réponse du noyau. Sérialisée `{"type": "...", "donnees": ...}`.
@@ -530,4 +585,172 @@ pub enum Reponse {
     Fermeture(VueFermeture),
     /// Clôtures scellées (Z, puis M et A en cascade).
     Clotures(Vec<VueCloture>),
+    /// Page de tickets scellés.
+    Tickets(PageTickets),
+    /// Ouverture du tiroir sans vente journalisée.
+    Tiroir(VueTiroir),
+    /// Évaluation d'un retour.
+    EvaluationRetour(VueEvaluationRetour),
+    /// Remise d'un justificatif (impression de l'original).
+    Impression(VueImpression),
+}
+
+/// Filtre de consultation des tickets (tous les champs sont facultatifs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FiltreTicketsDto {
+    /// Journée commerciale minimale (`AAAA-MM-JJ`, incluse).
+    #[serde(default)]
+    pub date_du: Option<String>,
+    /// Journée commerciale maximale (`AAAA-MM-JJ`, incluse).
+    #[serde(default)]
+    pub date_au: Option<String>,
+    /// Session de caisse (`seq` de son ouverture).
+    #[serde(default)]
+    pub session_seq: Option<u64>,
+    /// Curseur : tickets de `seq` strictement inférieur (valeur `suivant` de la page précédente).
+    #[serde(default)]
+    pub avant_seq: Option<u64>,
+    /// Taille de page (50 par défaut, 200 au plus).
+    #[serde(default)]
+    pub limite: Option<u32>,
+}
+
+/// Résumé d'un ticket scellé (liste de consultation).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueResumeTicket {
+    /// Numéro de document.
+    pub numero: String,
+    /// Position dans la chaîne.
+    pub seq: u64,
+    /// Nature (`VENTE`, `ANNULATION`, `RETOUR`).
+    pub nature: String,
+    /// Journée commerciale.
+    pub date_metier: String,
+    /// Instant (RFC 3339).
+    pub horodatage: String,
+    /// Total TTC, centimes.
+    pub ttc: i64,
+    /// Opérateur.
+    pub operateur: Option<String>,
+    /// Session de caisse (`seq` de son ouverture).
+    pub session_seq: Option<u64>,
+    /// Ticket d'origine (correction).
+    pub origine: Option<String>,
+    /// Au moins une correction (annulation, retour) de la chaîne référence ce ticket.
+    pub corrige: bool,
+    /// Émis hors ligne.
+    pub hors_ligne: bool,
+}
+
+/// Page de consultation des tickets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PageTickets {
+    /// Mode de la chaîne consultée.
+    pub mode: ModePoste,
+    /// Marquages (`FORMATION`).
+    pub marquages: Vec<String>,
+    /// Tickets, du plus récent au plus ancien.
+    pub tickets: Vec<VueResumeTicket>,
+    /// Curseur de la page suivante (`avant_seq`), absent en fin de liste.
+    pub suivant: Option<u64>,
+}
+
+/// Motif d'une ouverture du tiroir sans vente (INA § 6.4.3, liste fermée).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MotifTiroirDto {
+    /// Faire de la monnaie.
+    Monnaie,
+    /// Contrôle du contenu.
+    Controle,
+    /// Fond de caisse.
+    Fond,
+    /// Autre motif (commentaire recommandé).
+    Autre,
+}
+
+/// Autorisation ponctuelle d'un responsable (identifiant et PIN, jamais journalisé).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AutorisationDto {
+    /// Identifiant du responsable.
+    pub responsable_id: String,
+    /// PIN du responsable.
+    pub pin: String,
+}
+
+/// Résultat d'une ouverture du tiroir sans vente.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueTiroir {
+    /// `seq` du JET `TIROIR_SANS_VENTE` qui justifie l'ouverture.
+    pub seq: u64,
+    /// Empreinte du JET (hex).
+    pub hash: String,
+    /// Rang de cette ouverture sans vente dans la session.
+    pub rang_session: u32,
+    /// Seuil d'ouvertures par session au-delà duquel un responsable est exigé (D-INA-06).
+    pub seuil_session: u32,
+    /// Gravité ALERTE (au-delà du seuil).
+    pub alerte: bool,
+    /// Commande physique : `COMMANDEE`, `AUCUN_PILOTE` (pilote non branché) ou `ECHEC`.
+    pub commande: String,
+    /// Erreur du pilote, en français.
+    pub erreur_commande: Option<String>,
+}
+
+/// Ligne d'un ticket de vente et sa quantité encore retournable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueLigneRetournable {
+    /// Numéro de la ligne dans le ticket d'origine.
+    pub num: u32,
+    /// Code article.
+    pub code_article: String,
+    /// Libellé.
+    pub libelle: String,
+    /// Quantité vendue, millièmes.
+    pub quantite_vendue: i64,
+    /// Quantité déjà retournée (retours antérieurs de la chaîne), millièmes.
+    pub deja_retournee: i64,
+    /// Quantité encore retournable, millièmes.
+    pub retournable: i64,
+}
+
+/// Évaluation d'un retour, calculée par Rust (le front ne calcule rien).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueEvaluationRetour {
+    /// Ticket d'origine.
+    pub numero: String,
+    /// Lignes retournables (lignes de premier niveau).
+    pub lignes: Vec<VueLigneRetournable>,
+    /// Montants (négatifs) du retour demandé ; zéro sans ligne demandée.
+    pub montants: MontantsDto,
+    /// Remboursement exact à saisir (négatif), centimes.
+    pub remboursement: i64,
+}
+
+/// Remise d'un justificatif imprimé (enregistrement `IMPRESSION` scellé, MS § 3.4.5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueImpression {
+    /// Identifiant de l'enregistrement `IMPRESSION` (`<source>-I<num_doc>`, INA § 8.2).
+    pub identifiant: String,
+    /// Numéro du document remis.
+    pub document: String,
+    /// Nature (`ORIGINAL`, `DUPLICATA`, `ECHEC_IMPRESSION`).
+    pub nature: String,
+    /// Rang du duplicata.
+    pub rang: Option<u32>,
+    /// Envoi réussi au périphérique.
+    pub imprime: bool,
+    /// Erreur du périphérique, en français (échec tracé dans la chaîne).
+    pub erreur: Option<String>,
+    /// Aperçu texte du justificatif rendu depuis le canon scellé.
+    pub apercu: Vec<String>,
 }

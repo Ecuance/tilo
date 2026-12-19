@@ -54,10 +54,16 @@ Erreur : `ErreurIpc { code, message }` (codes stables : `BASE_ALTEREE`, `NON_CON
 | `MOUVEMENT_ESPECES` | `nature: APPORT\|PRELEVEMENT\|DEPENSE`, `montant`, `motif_code`, `motif?`, `justificatif?` | `SESSION` | `MOUVEMENT_ESPECES` + JET miroir `MOUVEMENT_ESPECES` |
 | `FERMER_SESSION` | `comptage`, `motif_ecart?` | `FERMETURE` | `SESSION_FERMETURE` + JET `SESSION_FERMEE` (motif exigé au-delà du seuil) |
 | `CLOTURE_Z` | `cascade_mensuelle?` (facultatif, compatibilité) | `CLOTURES` | un lot : fermeture d'office + `SESSION_FERMEE {forcee_par_z}`, Z (journée en retard le cas échéant), M / A en cascade, JET `CLOTURE_EFFECTUEE` ; puis M / A différées dues |
-| `DUPLICATA` | `numero`, `motif` | `TICKET` (marquage `DUPLICATA n`) | JET `DUPLICATA` |
+| `DUPLICATA` | `numero`, `motif` | `TICKET` (marquage `DUPLICATA n`) | un lot : `IMPRESSION {DUPLICATA, rang, motif, gabarit}` + JET `DUPLICATA` (miroir), puis impression ; échec → `IMPRESSION {ECHEC_IMPRESSION}` + JET, erreur `PERIPHERIQUE` |
+| `IMPRIMER` | `numero` | `IMPRESSION` (`VueImpression` : identifiant, nature, aperçu) | original rendu depuis le canon scellé puis `IMPRESSION {ORIGINAL}` ; refusé (`INTERDIT`) si déjà remis |
 | `ENTRER_FORMATION` | `responsable_id`, `pin` | `ETAT` | JET `ENTREE_ECOLE` (chaîne réelle) |
 | `SORTIR_FORMATION` | — | `ETAT` | JET `SORTIE_ECOLE` (chaîne réelle) |
 | `ARRET` | — | `OK` | JET `ARRET` |
+| `TICKETS` | `filtre: {date_du?, date_au?, session_seq?, avant_seq?, limite?}` | `TICKETS` (`PageTickets`, curseur `suivant`) | — (lecture seule des tickets scellés en base, persistants) |
+| `LIRE_TICKET` | `numero` | `TICKET` | — (relu depuis la base) |
+| `OUVRIR_TIROIR` | `motif: MONNAIE\|CONTROLE\|FOND\|AUTRE`, `commentaire?`, `responsable?: {responsable_id, pin}` | `TIROIR` | JET `TIROIR_SANS_VENTE` (ALERTE + responsable au-delà de 5 par session, D-INA-06), puis pilote `CommandeTiroir` ; refusé en formation (D-STO-12) |
+| `RETIRER_REMISE_LIGNE` / `RETIRER_REMISE_TICKET` | `num` / `indice` | `PANIER` | — (avant validation) |
+| `EVALUER_RETOUR` | `numero`, `lignes` | `EVALUATION_RETOUR` | — (quantités retournables, montants au prorata, cumul INV-INALT-06) |
 
 Chaque méthode existe aussi en Rust (`connecter`, `ouvrir_session`, `ajouter_ligne`, `valider`,
 `annuler`, `retourner`, `mouvement_especes`, `fermer_session`, `cloture_z`, `duplicata`,
@@ -91,12 +97,27 @@ reprise avec un `tilo-serveur` réel (PostgreSQL, mTLS), ignoré sans `TILO_TEST
 
 ## Écarts et reste à faire
 
-- `DUPLICATA` cite le ticket dupliqué faute d'enregistrement `IMPRESSION` ; pas de `SYNC_OK`
-  (seules les transitions réseau sont journalisées) ; `CLE_ENROLEMENT` sans attestation matérielle
+- Périphériques (`peripheriques.rs`, `noyau/impression.rs`, crate `tilo-peripheriques`) :
+  imprimante simulée par défaut ; `brancher_peripheriques` branche aussi le pilote du tiroir
+  (impulsion après un encaissement ou un mouvement d'espèces **réel**, jamais en formation) ;
+  impression automatique après vente si `imprimer_apres_vente` (désactivée par défaut,
+  LEG-TICKET-01). Non faits : responsable exigé dès le 2e duplicata (D-INA-06), impression des
+  Z / X, envoi électronique.
+- `SYNC_OK` agrégé (au plus un par heure + un avant chaque Z, D-INA-09) : la fenêtre d'une heure
+  repart à zéro au redémarrage ; `CLE_ENROLEMENT` sans attestation matérielle
   (`empreinte_attestation = AUCUNE`, clés logicielles).
 - `HorlogeSysteme` à fuseau fixe (pas de changement d'heure), `ntp` non vérifié.
-- `CatalogueFixe` seulement : brancher `InstantaneCatalogue` + `resoudre_ligne` (référentiel local).
+- Référentiel du serveur (`referentiel.rs`, `noyau/referentiel.rs`, D-CAT-20) :
+  `CatalogueReferentiel` résout prix et taux depuis le jeu appliqué (bascules programmées
+  appliquées hors ligne) ; `synchroniser_referentiel` / `appliquer_referentiel` vérifient la
+  publication `REFERENTIEL_PUBLIE`, la racine et chaque empreinte, journalisent
+  `REFERENTIEL_APPLIQUE` (ou `ANOMALIE_INTEGRITE` sur refus) ; `charger_referentiel` revérifie
+  le jeu au démarrage. Reste : vue des articles pour l'IHM depuis le jeu, menus, promotions
+  avancées ; `CatalogueFixe` reste pour les tests et le catalogue de développement.
 - Index des tickets en mémoire (toute la chaîne relue au démarrage) ; menus non reconstruits
   pour les corrections ; remises `PRIX_MODIFIE` / `REMISE_SEUIL` non exposées.
-- Impression ESC/POS, tiroir (JET `TIROIR_SANS_VENTE`), rapport X, Z automatique à l'heure de
-  coupure, verrouillage des comptes après échecs.
+- Z automatique (`cloture_automatique`, `demarrer_clotures_automatiques`) : à l'heure de coupure
+  si le poste tourne (fermeture forcée, `AUTO_HEURE_FIXE`), SECOURS au démarrage sans session ;
+  avec une session ouverte au démarrage, attente de la confirmation de l'opérateur (CLOTURE_Z
+  manuel). Reste : rapport X, verrouillage des comptes après échecs, JET `PERIPHERIQUE_ERREUR`
+  sur échec du pilote du tiroir.

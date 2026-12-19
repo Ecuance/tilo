@@ -13,6 +13,7 @@ tilo-fiscal.workspace = true
 tilo-api-types.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }

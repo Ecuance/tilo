@@ -7,8 +7,11 @@ import {invoke, isTauri} from '@tauri-apps/api/core';
 
 import {extraire} from './contrat';
 import type {
+  AutorisationDto,
   ComptageDto,
+  FiltreTicketsDto,
   LigneRetourDto,
+  MotifTiroirDto,
   NatureMouvementDto,
   ReglementDto,
   RemiseDto,
@@ -95,6 +98,26 @@ export function creerClient(t: Transport) {
     entrerFormation: async (responsable_id: string, pin: string) =>
       extraire(await tilo({type: 'ENTRER_FORMATION', responsable_id, pin}), 'ETAT'),
     sortirFormation: async () => extraire(await tilo({type: 'SORTIR_FORMATION'}), 'ETAT'),
+
+    // Consultation des tickets scellés relus depuis la base locale (persistants, paginés).
+    pageTickets: async (filtre: Partial<FiltreTicketsDto> = {}) =>
+      extraire(
+        await tilo({
+          type: 'TICKETS',
+          filtre: {date_du: null, date_au: null, session_seq: null, avant_seq: null, limite: null, ...filtre},
+        }),
+        'TICKETS',
+      ),
+    lireTicket: async (numero: string) => extraire(await tilo({type: 'LIRE_TICKET', numero}), 'TICKET'),
+    // Tiroir sans vente : JET TIROIR_SANS_VENTE scellé avant toute commande physique.
+    ouvrirTiroir: async (motif: MotifTiroirDto, commentaire: string | null, responsable: AutorisationDto | null = null) =>
+      extraire(await tilo({type: 'OUVRIR_TIROIR', motif, commentaire, responsable}), 'TIROIR'),
+    retirerRemiseLigne: async (num: number) => extraire(await tilo({type: 'RETIRER_REMISE_LIGNE', num}), 'PANIER'),
+    retirerRemiseTicket: async (indice: number) =>
+      extraire(await tilo({type: 'RETIRER_REMISE_TICKET', indice}), 'PANIER'),
+    // Retour : quantités retournables et remboursement exact calculés par Rust (prorata, cumul).
+    evaluerRetourDetail: async (numero: string, lignes: LigneRetourDto[]) =>
+      extraire(await tilo({type: 'EVALUER_RETOUR', numero, lignes}), 'EVALUATION_RETOUR'),
   };
 }
 

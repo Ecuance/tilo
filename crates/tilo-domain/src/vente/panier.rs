@@ -359,6 +359,38 @@ impl Panier {
         self.remises_ticket.clear();
     }
 
+    /// Retire la remise manuelle d'une ligne (panier non validé, sans effet fiscal). Refusé si
+    /// la ligne n'a pas de remise manuelle ; les remises de ticket sont recalculées.
+    pub fn retirer_remise_ligne(&mut self, num: u32) -> Result<(), ErreurVente> {
+        let l = self.ligne_mut(num)?;
+        let Some(ancienne) = l.remise_manuelle.take() else {
+            return Err(ErreurVente::OperationInterdite(format!(
+                "la ligne {num} n'a pas de remise manuelle"
+            )));
+        };
+        if let Err(e) = self.calculer() {
+            self.ligne_mut(num)?.remise_manuelle = Some(ancienne);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Retire la remise de ticket d'indice `indice` (ordre de saisie, à partir de 0) ; les
+    /// remises suivantes s'appliquent alors sur le net restant recalculé.
+    pub fn retirer_remise_ticket(&mut self, indice: usize) -> Result<(), ErreurVente> {
+        if indice >= self.remises_ticket.len() {
+            return Err(ErreurVente::OperationInterdite(format!(
+                "remise de ticket {indice} inconnue"
+            )));
+        }
+        let ancienne = self.remises_ticket.remove(indice);
+        if let Err(e) = self.calculer() {
+            self.remises_ticket.insert(indice, ancienne);
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Prépare les lignes sources : brut, remises de ligne, parts de remises de ticket au plus
     /// fort reste, recopiées sur chaque ligne (hypothèse D-MET-09 a). // I-VEN-11
     fn sources(&self) -> Result<Vec<LigneSource>, ErreurVente> {

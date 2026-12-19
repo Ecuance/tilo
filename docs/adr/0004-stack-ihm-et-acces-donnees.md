@@ -26,7 +26,7 @@
 8. **Écartés** :
    - **Toasty** (ORM Rust) : doublon de l'ORM de Laravel Rust, et pas de `SELECT … FOR UPDATE` documenté, alors que l'ADR 0002 en dépend ;
    - **DynamoDB** : service propriétaire AWS (contraire à l'indépendance) ; de même, le pilote SQS des files de Laravel Rust et l'offre Laravel Cloud ne sont pas utilisés ;
-   - **pgrust** : pas d'extensions PostgreSQL, or `btree_gist` est requise ;
+   - **pgrust** en production : bêta, réécriture largement produite par IA, compatibilité non qualifiée. *Révision 2026-12-19 :* l'objection initiale « pas d'extensions » est infirmée pour pgrust 0.4-beta (`CREATE EXTENSION btree_gist` et les contraintes `EXCLUDE` fonctionnent, testé par `tilo-store-pg/tests/catalogue.rs`). pgrust est retenu comme base de **développement** sur le homelab ; la cible de production reste PostgreSQL 18 ;
    - **Slint** : licence commerciale ou licence royalty-free excluant les terminaux de point de vente (déjà exclu par l'étude IHM § 0) ;
    - **Leptos** et **egui** pour le poste ne sont plus la cible ; egui reste le repli si le PoC Tauri + React échoue ou si D-IHM-02 refuse WebView2.
 9. **Contrôle des licences npm** : les dépendances JavaScript (React, Astryx, Inertia, Vite, etc.) sont soumises à la même politique que `cargo-deny` : liste d'autorisations identique à `deny.toml` (MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0, CC0…), copyleft signalé et bloqué, contrôle **bloquant en CI** avec un outil open source de vérification des licences du graphe npm (outil à choisir), fichier de verrouillage versionné et audit des vulnérabilités.

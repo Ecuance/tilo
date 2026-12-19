@@ -51,6 +51,7 @@ export function etatPoste(modif: Partial<EtatPoste> = {}): EtatPoste {
     en_attente_sync: 3,
     derniere_erreur_sync: null,
     bloque: null,
+    journee_non_cloturee: null,
     ...modif,
   };
 }
@@ -100,6 +101,8 @@ export function transportFactice(options: {
         return {type: 'ETAT', donnees: options.etat ?? etatPoste()};
       case 'PANIER':
         return {type: 'PANIER', donnees: panierVide};
+      case 'TICKETS':
+        return {type: 'TICKETS', donnees: {mode: 'REEL', marquages: [], tickets: [], suivant: null}};
       default:
         return {type: 'OK'};
     }

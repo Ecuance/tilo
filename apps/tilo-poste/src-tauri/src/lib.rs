@@ -15,6 +15,7 @@ pub mod config;
 pub mod contrat;
 pub mod developpement;
 pub mod erreurs;
+pub mod referentiel;
 pub mod service;
 pub mod synchro;
 

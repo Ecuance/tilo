@@ -1,0 +1,22 @@
+[package]
+name = "tilo-peripheriques"
+description = "Périphériques du poste de caisse Tilo, implémentés en interne : encodeur ESC/POS, tiroir-caisse, transports (TCP 9100, fichier série/USB, simulé), rendu des justificatifs depuis le canon scellé"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-fiscal.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -3,36 +3,81 @@ import {Button, Card, Dialog, Heading, HStack, Text, TextInput, VStack} from '@a
 
 import {Erreur} from '../composants/Erreur';
 import {TicketImprime} from '../composants/TicketImprime';
-import {formaterCentimes, formaterHorodatage, formaterQuantite} from '../format/montant';
+import {analyserMilliemes, formaterCentimes, formaterHorodatage, formaterQuantite} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
 import {
   LIBELLES_NATURES,
   versErreur,
   type ErreurIpc,
   type VueMoyen,
+  type FiltreTicketsDto,
+  type LigneRetourDto,
+  type VueEvaluationRetour,
+  type VueResumeTicket,
   type VueTicket,
-  type VueTicketResume,
 } from '../ipc/contrat';
 
+/** Taille d'une page de consultation. */
+const TAILLE_PAGE = 50;
+
 /**
- * Tickets émis depuis le lancement : consultation, duplicata (JET DUPLICATA), annulation et retour.
+ * Tickets scellés relus depuis la base locale (persistants après redémarrage, paginés, filtrables
+ * par journée ou session) : consultation en lecture seule, duplicata (JET DUPLICATA), annulation et retour.
  * Une correction crée un NOUVEAU ticket qui référence l'original, jamais une modification
  * (CLAUDE.md règle 1, LEG-INALT-02).
  */
-export function Tickets({etablissement, moyens}: {etablissement: string; moyens: VueMoyen[]}) {
+export function Tickets({
+  etablissement,
+  moyens,
+  sessionSeq = null,
+}: {
+  etablissement: string;
+  moyens: VueMoyen[];
+  sessionSeq?: number | null;
+}) {
   const client = useClient();
-  const [liste, setListe] = useState<VueTicketResume[]>([]);
+  const [liste, setListe] = useState<VueResumeTicket[]>([]);
+  const [suivant, setSuivant] = useState<number | null>(null);
+  const [dateDu, setDateDu] = useState('');
+  const [dateAu, setDateAu] = useState('');
+  const [sessionCourante, setSessionCourante] = useState(false);
   const [ticket, setTicket] = useState<VueTicket | null>(null);
   const [correction, setCorrection] = useState<'annulation' | 'retour' | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
 
+  const filtre = useCallback(
+    (avant: number | null): Partial<FiltreTicketsDto> => ({
+      date_du: dateDu.trim() || null,
+      date_au: dateAu.trim() || null,
+      session_seq: sessionCourante ? sessionSeq : null,
+      avant_seq: avant,
+      limite: TAILLE_PAGE,
+    }),
+    [dateDu, dateAu, sessionCourante, sessionSeq],
+  );
+
   const charger = useCallback(async () => {
+    setErreur(null);
     try {
-      setListe(await client.tickets());
+      const page = await client.pageTickets(filtre(null));
+      setListe(page.tickets);
+      setSuivant(page.suivant);
     } catch (e) {
       setErreur(versErreur(e));
     }
-  }, [client]);
+  }, [client, filtre]);
+
+  const plusAnciens = async () => {
+    if (suivant === null) return;
+    setErreur(null);
+    try {
+      const page = await client.pageTickets(filtre(suivant));
+      setListe((l) => [...l, ...page.tickets]);
+      setSuivant(page.suivant);
+    } catch (e) {
+      setErreur(versErreur(e));
+    }
+  };
 
   useEffect(() => {
     void charger();
@@ -41,7 +86,7 @@ export function Tickets({etablissement, moyens}: {etablissement: string; moyens:
   const ouvrir = async (numero: string, duplicata = false) => {
     setErreur(null);
     try {
-      setTicket(duplicata ? await client.duplicata(numero, 'DEMANDE_CLIENT') : await client.ticket(numero));
+      setTicket(duplicata ? await client.duplicata(numero, 'DEMANDE_CLIENT') : await client.lireTicket(numero));
     } catch (e) {
       setErreur(versErreur(e));
     }
@@ -53,8 +98,21 @@ export function Tickets({etablissement, moyens}: {etablissement: string; moyens:
         <VStack gap={2}>
           <Heading level={1}>Tickets émis</Heading>
           <Text size="sm" color="secondary">
-            Tickets émis depuis le lancement du poste, dans le mode courant.
+            Tickets scellés du mode courant, du plus récent au plus ancien.
           </Text>
+          <HStack gap={2} align="end">
+            <TextInput label="Du (AAAA-MM-JJ)" value={dateDu} onChange={setDateDu} />
+            <TextInput label="Au (AAAA-MM-JJ)" value={dateAu} onChange={setDateAu} />
+            <label>
+              <input
+                type="checkbox"
+                checked={sessionCourante}
+                disabled={sessionSeq === null}
+                onChange={(e) => setSessionCourante(e.target.checked)}
+              />{' '}
+              Session en cours
+            </label>
+          </HStack>
           {liste.length === 0 && <Text color="secondary">Aucun ticket.</Text>}
           <table className="tableau">
             <tbody>
@@ -78,6 +136,7 @@ export function Tickets({etablissement, moyens}: {etablissement: string; moyens:
               ))}
             </tbody>
           </table>
+          {suivant !== null && <Button label="Plus anciens" variant="secondary" clickAction={plusAnciens} />}
         </VStack>
       </Card>
       <VStack gap={3}>
@@ -135,30 +194,41 @@ function DialogueCorrection({
   const client = useClient();
   const [motif, setMotif] = useState('');
   const [moyen, setMoyen] = useState<string>(moyens[0]?.code ?? 'ESPECES');
-  const [lignes, setLignes] = useState<number[]>([]);
-  const [remboursement, setRemboursement] = useState<number | null>(null);
+  // Quantités retournées saisies par ligne (texte), converties en millièmes sans flottant.
+  const [saisies, setSaisies] = useState<Record<number, string>>({});
+  const [evaluation, setEvaluation] = useState<VueEvaluationRetour | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
 
-  const retournees = ticket.lignes
-    .filter((l) => lignes.includes(l.num))
-    .map((l) => ({num: l.num, quantite_milli: l.quantite_milli}));
-  const cle = JSON.stringify(retournees);
+  const demandes: LigneRetourDto[] = [];
+  let saisieInvalide = false;
+  for (const [num, texte] of Object.entries(saisies)) {
+    if (texte.trim() === '') continue;
+    const q = analyserMilliemes(texte);
+    if (q === null) saisieInvalide = true;
+    else if (q > 0) demandes.push({num: Number(num), quantite_milli: q});
+  }
+  const cle = JSON.stringify(demandes);
 
-  // Remboursement exact calculé par Rust (EVALUER_RETOUR) : lignes entières seulement.
+  // Lignes retournables, cumul des retours antérieurs et remboursement exact (prorata) calculés
+  // par Rust (EVALUER_RETOUR, INV-INALT-06) : le front ne calcule rien.
   useEffect(() => {
-    if (nature !== 'retour' || cle === '[]') {
-      setRemboursement(null);
-      return;
-    }
+    if (nature !== 'retour') return;
     let actif = true;
     client
-      .evaluerRetour(ticket.numero, JSON.parse(cle) as {num: number; quantite_milli: number}[])
-      .then((m) => actif && setRemboursement(m))
+      .evaluerRetourDetail(ticket.numero, JSON.parse(cle) as LigneRetourDto[])
+      .then((ev) => {
+        if (!actif) return;
+        setErreur(null);
+        setEvaluation(ev);
+      })
       .catch((e: unknown) => actif && setErreur(versErreur(e)));
     return () => {
       actif = false;
     };
   }, [client, cle, nature, ticket.numero]);
+
+  const remboursement = demandes.length > 0 && !saisieInvalide && evaluation ? evaluation.remboursement : null;
+  const retournees = demandes;
 
   const valider = async () => {
     setErreur(null);
@@ -190,19 +260,18 @@ function DialogueCorrection({
         </Heading>
         {nature === 'retour' && (
           <fieldset>
-            <legend>Lignes retournées (entières)</legend>
-            {ticket.lignes.map((l) => (
-              <label key={l.num} style={{display: 'block', padding: '0.5rem 0'}}>
-                <input
-                  type="checkbox"
-                  checked={lignes.includes(l.num)}
-                  onChange={(e) =>
-                    setLignes((ls) => (e.target.checked ? [...ls, l.num] : ls.filter((x) => x !== l.num)))
-                  }
-                />{' '}
-                {formaterQuantite(l.quantite_milli)} x {l.libelle} ({formaterCentimes(l.net.ttc)})
-              </label>
+            <legend>Quantités retournées</legend>
+            {evaluation?.lignes.map((l) => (
+              <TextInput
+                key={l.num}
+                label={`${l.libelle} (vendu ${formaterQuantite(l.quantite_vendue)}, retournable ${formaterQuantite(l.retournable)})`}
+                inputMode="decimal"
+                value={saisies[l.num] ?? ''}
+                isDisabled={l.retournable === 0}
+                onChange={(v) => setSaisies((s) => ({...s, [l.num]: v}))}
+              />
             ))}
+            {saisieInvalide && <Text color="secondary">Quantité invalide : trois décimales au plus.</Text>}
             {remboursement !== null && <Text weight="bold">À rembourser : {formaterCentimes(remboursement)}</Text>}
           </fieldset>
         )}

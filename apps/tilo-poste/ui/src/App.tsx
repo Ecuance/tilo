@@ -16,6 +16,7 @@ import {Paiement} from './ecrans/Paiement';
 import {RefusDemarrage} from './ecrans/RefusDemarrage';
 import {Tickets} from './ecrans/Tickets';
 import {Vente} from './ecrans/Vente';
+import {formaterDateMetier} from './format/montant';
 import {dansTauri} from './ipc/client';
 import {useClient} from './ipc/ClientContext';
 import {
@@ -185,7 +186,7 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
       </VStack>
     );
   } else if (ecran === 'tickets') {
-    contenu = <Tickets etablissement={etablissement} moyens={moyens} />;
+    contenu = <Tickets etablissement={etablissement} moyens={moyens} sessionSeq={session?.seq ?? null} />;
   } else if (ecran === 'especes') {
     contenu = <Especes />;
   } else if (ecran === 'fermeture') {
@@ -261,6 +262,13 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
       <main className="poste-contenu">
         {etat.bloque && (
           <Banner status="error" title="Poste bloqué : redémarrage requis" description={etat.bloque} />
+        )}
+        {etat.journee_non_cloturee && (
+          <Banner
+            status="warning"
+            title={`Journée du ${formaterDateMetier(etat.journee_non_cloturee)} non clôturée`}
+            description="La clôture Z de secours sera produite dès la fermeture de la session, ou lancez-la depuis l'onglet Clôture Z."
+          />
         )}
         <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
         {contenu}

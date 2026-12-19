@@ -23,7 +23,8 @@
 //!   perpétuel et recalcul normatif d'une clôture (base de `tilo-verify`) ;
 //! - [`session`] : canons des sessions de caisse et des espèces, suivi pur des espèces (INV-CLO-14) ;
 //! - [`cumul`] : cumul des corrections sur l'original (INV-INALT-06) ;
-//! - [`archive`] : manifeste d'archive et canon `ARCHIVE` (sans écriture du ZIP).
+//! - [`archive`] : manifeste d'archive et canon `ARCHIVE` (sans écriture du ZIP) ;
+//! - [`impression`] : canon `IMPRESSION` (original, duplicata, échecs ; gabarit scellé, D-MET-14).
 //!
 //! Licence Apache-2.0 OR MIT (ADR 0003) : aucune dépendance vers une crate propriétaire
 //! (`tilo-domain` notamment) ; la conversion du modèle métier vit dans `tilo-scellement`.
@@ -39,10 +40,12 @@ pub mod cumul;
 pub mod domaine;
 pub mod hachage;
 mod hex;
+pub mod impression;
 pub mod jet;
 pub mod merkle;
 pub mod numerotation;
 pub mod politique;
+pub mod referentiel;
 pub mod schema;
 pub mod session;
 pub mod signature;

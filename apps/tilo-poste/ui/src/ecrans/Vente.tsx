@@ -4,7 +4,16 @@ import {Button, Card, Dialog, Heading, HStack, Text, TextInput, VStack} from '@a
 import {Erreur} from '../composants/Erreur';
 import {analyserCentiemes, formaterCentimes, formaterQuantite} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
-import {versErreur, type ErreurIpc, type RemiseDto, type VueArticle, type VuePanier} from '../ipc/contrat';
+import {
+  LIBELLES_MOTIFS_TIROIR,
+  versErreur,
+  type ErreurIpc,
+  type MotifTiroirDto,
+  type RemiseDto,
+  type VueArticle,
+  type VuePanier,
+  type VueTiroir,
+} from '../ipc/contrat';
 
 /** Cible d'une remise : ligne du panier (numéro) ou ticket entier. */
 type CibleRemise = {type: 'ticket'} | {type: 'ligne'; num: number};
@@ -23,6 +32,8 @@ export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Prop
   const [categorie, setCategorie] = useState<string | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
   const [remise, setRemise] = useState<CibleRemise | null>(null);
+  const [tiroir, setTiroir] = useState(false);
+  const [tiroirOuvert, setTiroirOuvert] = useState<VueTiroir | null>(null);
 
   const categories = useMemo(() => [...new Set(articles.map((a) => a.categorie))], [articles]);
   const visibles = categorie ? articles.filter((a) => a.categorie === categorie) : articles;
@@ -124,6 +135,15 @@ export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Prop
                           aria-label={`Remise sur ${l.libelle}`}
                           onClick={() => setRemise({type: 'ligne', num: l.num})}
                         />
+                        {l.remise_manuelle && (
+                          <Button
+                            label="Sans remise"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Retirer la remise sur ${l.libelle}`}
+                            onClick={() => void executer(() => client.retirerRemiseLigne(l.num))}
+                          />
+                        )}
                         <Button
                           label="Retirer"
                           size="sm"
@@ -138,9 +158,24 @@ export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Prop
               </tbody>
             </table>
           )}
-          {panier.remises_ticket.map((r) => (
-            <Text key={r}>{r}</Text>
+          {panier.remises_ticket.map((r, indice) => (
+            <HStack key={`${indice}-${r}`} justify="between" align="center">
+              <Text>{r}</Text>
+              <Button
+                label="Retirer"
+                size="sm"
+                variant="ghost"
+                aria-label={`Retirer la remise ${r}`}
+                onClick={() => void executer(() => client.retirerRemiseTicket(indice))}
+              />
+            </HStack>
           ))}
+          {tiroirOuvert && (
+            <Text size="sm" color="secondary" role="status">
+              Tiroir : ouverture n° {tiroirOuvert.rang_session} de la session tracée au journal
+              {tiroirOuvert.commande === 'COMMANDEE' ? '.' : tiroirOuvert.commande === 'ECHEC' ? ` (échec de la commande : ${tiroirOuvert.erreur_commande ?? 'inconnue'}).` : ' (aucun tiroir piloté).'}
+            </Text>
+          )}
           <HStack justify="between">
             <Text color="secondary">Total HT : {formaterCentimes(panier.totaux.ht)}</Text>
             <Text color="secondary">TVA : {formaterCentimes(panier.totaux.tva)}</Text>
@@ -153,12 +188,28 @@ export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Prop
           </HStack>
           <div className="liste-boutons">
             <Button label="Remise ticket" className="tactile" isDisabled={vide} onClick={() => setRemise({type: 'ticket'})} />
+            <Button
+              label="Ouvrir le tiroir"
+              className="tactile"
+              variant="secondary"
+              isDisabled={panier.mode === 'FORMATION'}
+              onClick={() => setTiroir(true)}
+            />
             <Button label="Abandonner" className="tactile" variant="destructive" isDisabled={vide} clickAction={abandonner} />
             <Button label="Encaisser" className="tactile" variant="primary" size="lg" isDisabled={vide} onClick={onEncaisser} />
           </div>
         </VStack>
       </Card>
 
+      {tiroir && (
+        <DialogueTiroir
+          onFermer={() => setTiroir(false)}
+          onOuvrir={async (motif, commentaire, responsable) => {
+            setTiroirOuvert(await client.ouvrirTiroir(motif, commentaire, responsable));
+            setTiroir(false);
+          }}
+        />
+      )}
       {remise && (
         <DialogueRemise
           cible={remise}
@@ -249,6 +300,70 @@ function DialogueRemise({
                   })
             }
           />
+        </HStack>
+      </VStack>
+    </Dialog>
+  );
+}
+
+/**
+ * Ouverture du tiroir sans vente : motif obligatoire (liste fermée), JET TIROIR_SANS_VENTE scellé
+ * avant toute commande physique. Au-delà du seuil de la session, un responsable autorise (D-INA-06).
+ */
+function DialogueTiroir({
+  onFermer,
+  onOuvrir,
+}: {
+  onFermer: () => void;
+  onOuvrir: (motif: MotifTiroirDto, commentaire: string | null, responsable: {responsable_id: string; pin: string} | null) => Promise<void>;
+}) {
+  const [motif, setMotif] = useState<MotifTiroirDto>('MONNAIE');
+  const [commentaire, setCommentaire] = useState('');
+  const [responsableId, setResponsableId] = useState('');
+  const [pin, setPin] = useState('');
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+  // Les champs responsable apparaissent quand le noyau exige une habilitation supérieure.
+  const autorisation = erreur?.code === 'HABILITATION' || erreur?.code === 'AUTHENTIFICATION_REFUSEE' || responsableId !== '';
+
+  const ouvrir = async () => {
+    setErreur(null);
+    try {
+      await onOuvrir(
+        motif,
+        commentaire.trim() || null,
+        responsableId.trim() ? {responsable_id: responsableId.trim(), pin} : null,
+      );
+    } catch (e) {
+      setErreur(versErreur(e));
+    }
+  };
+
+  return (
+    <Dialog isOpen onOpenChange={(ouvert) => !ouvert && onFermer()} purpose="form" width={460}>
+      <VStack gap={3}>
+        <Heading level={2}>Ouvrir le tiroir sans vente</Heading>
+        <div className="liste-boutons" role="group" aria-label="Motif">
+          {(Object.keys(LIBELLES_MOTIFS_TIROIR) as MotifTiroirDto[]).map((m) => (
+            <Button
+              key={m}
+              label={LIBELLES_MOTIFS_TIROIR[m] ?? m}
+              variant={motif === m ? 'primary' : 'secondary'}
+              aria-pressed={motif === m}
+              onClick={() => setMotif(m)}
+            />
+          ))}
+        </div>
+        <TextInput label="Commentaire" value={commentaire} onChange={setCommentaire} />
+        {autorisation && (
+          <>
+            <TextInput label="Identifiant du responsable" value={responsableId} onChange={setResponsableId} />
+            <TextInput label="PIN du responsable" type="password" inputMode="numeric" value={pin} onChange={setPin} />
+          </>
+        )}
+        <Erreur erreur={erreur} />
+        <HStack gap={2} justify="end">
+          <Button label="Annuler" variant="secondary" onClick={onFermer} />
+          <Button label="Ouvrir" variant="primary" clickAction={ouvrir} />
         </HStack>
       </VStack>
     </Dialog>

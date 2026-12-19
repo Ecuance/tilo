@@ -1,0 +1,35 @@
+---
+source: crates/tilo-peripheriques/tests/rendu.rs
+expression: texte
+---
+                Café de la Gare
+         1 place de la Gare, 69000 Lyon
+              SIRET 12345678900017
+              Caisse 1 (P-E01-P01)
+------------------------------------------------
+              A N N U L A T I O N
+Annule le ticket n° E01-P01-00000001
+Motif : ERREUR_SAISIE
+Ticket n°                       E01-P01-00000001
+Date                            15/03/2027 11:42
+Opérateur                                 Élodie
+------------------------------------------------
+Café crème                                 -5,00
+  -2 x 2,50 TVA 10 % (ligne 1 de l'original)
+------------------------------------------------
+Taux                 HT         TVA         TTC
+10 %              -4,54       -0,46       -5,00
+------------------------------------------------
+Total HT                                   -4,54
+Total TVA                                  -0,46
+TOTAL TTC                                -5,00 €
+------------------------------------------------
+ESPECES                                    -5,00
+------------------------------------------------
+     Émis hors ligne — non encore transmis
+           Empreinte 5a5a5a5a5a5a5a5a
+              Logiciel Tilo 0.1.0
+[QR tilo:v1:P-E01-P01:4:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a]
+          Vérifiable avec tilo-verify
+             Merci de votre visite
+[COUPE]

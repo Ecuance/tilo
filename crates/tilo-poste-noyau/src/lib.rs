@@ -25,16 +25,25 @@ pub mod erreurs;
 pub mod ipc;
 mod noyau;
 mod operations;
+mod peripheriques;
 mod reconstruction;
+pub mod referentiel;
 pub mod services;
 mod sync;
 mod vues;
 
 pub use erreurs::{ErreurIpc, ErreurNoyau};
 pub use noyau::PosteNoyau;
+pub use noyau::{
+    CommandeTiroir, OrigineClotureAuto, PermisTiroir, SEUIL_TIROIR_SESSION, TacheClotureAuto,
+};
+pub use peripheriques::Peripheriques;
+pub use referentiel::CatalogueReferentiel;
 pub use services::{
     Authentificateur, AuthentificateurMemoire, Catalogue, CatalogueFixe, ConfigPoste, Horloge,
     HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur, RoleOperateur,
     Services, SignatairesLogiciels,
 };
 pub use sync::{FileOutbox, TacheSync};
+/// Pilotes des périphériques (configuration, transports, rendu ESC/POS).
+pub use tilo_peripheriques as pilotes;

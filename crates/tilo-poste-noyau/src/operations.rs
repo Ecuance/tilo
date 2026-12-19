@@ -714,6 +714,18 @@ pub(crate) fn cloture_z<M: ModeCloture>(
     cascade_mensuelle: Option<bool>,
 ) -> Result<Vec<ClotureScellee>, ErreurNoyau> {
     x.operateur()?;
+    cloturer_journee(c, x, cascade_mensuelle, Declenchement::Manuel)
+}
+
+/// Corps commun du Z manuel ([`cloture_z`]) et du Z automatique ou de secours (CL § 5.2) :
+/// même lot atomique, seul le `declenchement` change (recopié dans le Z et dans le miroir
+/// `CLOTURE_EFFECTUEE`). L'opérateur peut être absent (« système »).
+pub(crate) fn cloturer_journee<M: ModeCloture>(
+    c: &mut Chaine<M>,
+    x: &Ctx<'_>,
+    cascade_mensuelle: Option<bool>,
+    declenchement: Declenchement,
+) -> Result<Vec<ClotureScellee>, ErreurNoyau> {
     let aujourd_hui = x.inst.date_metier;
     let jour = c
         .moteur
@@ -723,7 +735,7 @@ pub(crate) fn cloture_z<M: ModeCloture>(
     let xj = x.pour_journee(jour);
     let mut clotures = rattraper(c, &xj, jour)?;
     let ctx_session = xj.session(c);
-    let ctx_z = xj.cloture(Declenchement::Manuel);
+    let ctx_z = xj.cloture(declenchement);
     let ctx_cascade = xj.cloture(Declenchement::Cascade);
     let seuil = x.cfg.seuil_ecart;
     let du_lot = c.lot(|lot| {
@@ -767,7 +779,7 @@ pub(crate) fn cloture_z<M: ModeCloture>(
                 faites.push(ClotureScellee::depuis_enregistrement(&ea).map_err(donnee)?);
             }
         }
-        miroir_clotures(lot, &xj, &faites, "MANUEL")?;
+        miroir_clotures(lot, &xj, &faites, declenchement.code())?;
         Ok(faites)
     })?;
     clotures.extend(du_lot);
@@ -775,51 +787,6 @@ pub(crate) fn cloture_z<M: ModeCloture>(
         clotures.extend(rattraper(c, x, aujourd_hui)?);
     }
     Ok(clotures)
-}
-
-/// Duplicata : JET `DUPLICATA` (rang croissant) et vue marquée « DUPLICATA ».
-pub(crate) fn duplicata<M: ModeCloture>(
-    c: &mut Chaine<M>,
-    x: &Ctx<'_>,
-    numero: &str,
-    motif: &str,
-) -> Result<VueTicket, ErreurNoyau> {
-    x.operateur()?;
-    let entree = c
-        .tickets
-        .get(numero)
-        .cloned()
-        .ok_or_else(|| ErreurNoyau::DocumentInconnu(numero.to_owned()))?;
-    let rang = c
-        .duplicatas
-        .get(numero)
-        .copied()
-        .unwrap_or(0)
-        .saturating_add(1);
-    // Hypothèse : en l'absence d'enregistrement IMPRESSION, le miroir cite le document dupliqué.
-    let ev = c
-        .evenement(
-            CodeJet::Duplicata,
-            &x.inst,
-            &x.cfg.version,
-            x.operateur.map(Operateur::reference),
-        )
-        .avec_ref(entree.enr.reference(), RoleRef::MiroirDe)
-        .avec_detail(
-            "impression_ref",
-            ValeurCanonique::chaine(&format!("DUP-{numero}-{rang}")),
-        )
-        .avec_detail("document_ref", ValeurCanonique::chaine(numero))
-        .avec_detail("type_document", ValeurCanonique::chaine("TICKET"))
-        .avec_detail("rang", entier(u64::from(rang)))
-        .avec_detail("motif", ValeurCanonique::chaine(motif))
-        .avec_detail("canal", ValeurCanonique::chaine("IMPRESSION"));
-    c.ecrire_jet(&ev, &x.meta())?;
-    Ok(vue_ticket(
-        &entree.enr,
-        &entree.canon,
-        &[format!("DUPLICATA {rang}")],
-    ))
 }
 
 /// Code de motif optionnel.

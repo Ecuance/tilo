@@ -164,6 +164,10 @@ pub(crate) fn vue_panier(panier: Option<&Panier>, mode: Mode) -> Result<VuePanie
         if let Some(m) = &l.remise_manuelle {
             remises.push(m.libelle.as_str().to_owned());
         }
+        let remise_manuelle = l
+            .remise_manuelle
+            .as_ref()
+            .map(|m| m.libelle.as_str().to_owned());
         lignes.push(VueLignePanier {
             num: l.num,
             code_article: r.code_article.as_str().to_owned(),
@@ -173,6 +177,7 @@ pub(crate) fn vue_panier(panier: Option<&Panier>, mode: Mode) -> Result<VuePanie
             brut: brut(r.prix.pu, r.quantite).map_err(metier)?.centimes(),
             taux_bp: r.taux.as_ref().map(|t| t.taux.points_de_base()),
             remises,
+            remise_manuelle,
         });
     }
     let totaux = if p.lignes().is_empty() {

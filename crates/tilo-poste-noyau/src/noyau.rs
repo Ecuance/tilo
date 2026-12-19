@@ -59,6 +59,8 @@ pub(crate) struct EtatSync {
     pub(crate) en_ligne: bool,
     pub(crate) hors_ligne_depuis: Option<Horodatage>,
     pub(crate) derniere_erreur: Option<String>,
+    /// Acquittements en attente de `SYNC_OK` agrégé (D-INA-09).
+    pub(crate) sync_ok: journal_sync::AgregatSyncOk,
 }
 
 /// Cœur du poste (sous verrou).
@@ -75,6 +77,12 @@ pub(crate) struct Coeur {
     tickets_formation: u64,
     demarre_le: Horodatage,
     pub(crate) sync: EtatSync,
+    /// Journée commerciale du démarrage (Z automatique à l'heure de coupure, CL § 5.2).
+    demarre_jour: tilo_fiscal::temps::DateMetier,
+    /// Pilote physique du tiroir (point d'extension, INA § 10.4).
+    tiroir: Option<Arc<dyn CommandeTiroir>>,
+    /// Ouvertures du tiroir sans vente de la session réelle : (`seq` de la session, nombre).
+    tiroir_session: Option<(u64, u32)>,
 }
 
 fn texte(s: &str) -> ValeurCanonique {
@@ -120,6 +128,19 @@ macro_rules! ctx {
         }
     };
 }
+
+// Compléments du poste (consultation, tiroir, remises, retours, Z automatique, SYNC_OK) : modules
+// enfants, déclarés après les macros qu'ils peuvent utiliser.
+mod automatique;
+mod complements;
+mod consultation;
+mod impression;
+mod journal_sync;
+mod referentiel;
+mod tiroir;
+
+pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
+pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
 
 impl Coeur {
     fn maintenant(&self) -> Result<InstantPoste, ErreurNoyau> {
@@ -522,6 +543,7 @@ impl Coeur {
                 .bloque
                 .clone()
                 .or_else(|| self.formation.bloque.clone()),
+            journee_non_cloturee: self.journee_non_cloturee(),
         })
     }
 
@@ -605,6 +627,9 @@ impl Coeur {
         if let Some(Err(e)) = ecrit {
             tracing::warn!(erreur = %e, "JET de synchronisation non écrit");
         }
+        if let Ok(bilan) = resultat {
+            self.journaliser_sync_ok(bilan, inst);
+        }
     }
 }
 
@@ -615,6 +640,9 @@ impl Coeur {
 pub struct PosteNoyau {
     coeur: Arc<Mutex<Coeur>>,
     source: tilo_fiscal::numerotation::SourceId,
+    /// Imprimante et tiroir (simulés tant que [`PosteNoyau::brancher_peripheriques`] n'est pas
+    /// appelé).
+    peripheriques: Arc<crate::peripheriques::PeripheriquesPoste>,
 }
 
 impl core::fmt::Debug for PosteNoyau {
@@ -659,11 +687,16 @@ impl PosteNoyau {
             tickets_formation: 0,
             demarre_le: inst.horodatage,
             sync: EtatSync::default(),
+            demarre_jour: inst.date_metier,
+            tiroir: None,
+            tiroir_session: None,
         };
         coeur.journaliser_demarrage(inst)?;
+        let (simules, _) = crate::peripheriques::Peripheriques::simules()?;
         Ok(PosteNoyau {
             coeur: Arc::new(Mutex::new(coeur)),
             source,
+            peripheriques: Arc::new(crate::peripheriques::PeripheriquesPoste::nouveau(simules)),
         })
     }
 
@@ -739,7 +772,10 @@ impl PosteNoyau {
     /// Valide le panier avec ses règlements : `TicketValide` → scellement → stockage atomique
     /// → file d'envoi. Hors ligne, la vente est toujours possible (`hors_ligne` dans le canon).
     pub fn valider(&self, reglements: &[ReglementDto]) -> Result<VueTicket, ErreurNoyau> {
-        self.verrou()?.valider(reglements)
+        let vue = self.verrou()?.valider(reglements)?;
+        // Après la validation, hors verrou : tiroir (espèces) puis impression (INA § 9.1).
+        self.apres_encaissement(&vue);
+        Ok(vue)
     }
 
     /// Annulation totale d'un ticket de la chaîne du mode courant.
@@ -757,6 +793,8 @@ impl PosteNoyau {
         let vue =
             dans_chaine!(coeur, c => op::annuler(c, &x, numero, motif_code.to_owned(), motif))?;
         coeur.compter_formation();
+        drop(g);
+        self.apres_encaissement(&vue);
         Ok(vue)
     }
 
@@ -781,6 +819,8 @@ impl PosteNoyau {
         let x = ctx!(coeur, inst);
         let vue = dans_chaine!(coeur, c => op::retourner(c, &x, numero, &demandes, &rembs, motif_code.to_owned(), motif))?;
         coeur.compter_formation();
+        drop(g);
+        self.apres_encaissement(&vue);
         Ok(vue)
     }
 
@@ -802,7 +842,14 @@ impl PosteNoyau {
         let inst = g.maintenant()?;
         let coeur = &mut *g;
         let x = ctx!(coeur, inst);
-        dans_chaine!(coeur, c => op::mouvement(c, &x, nature, montant, motif_code.to_owned(), motif, justificatif))
+        let reel = coeur.mode == Mode::Reel;
+        let vue = dans_chaine!(coeur, c => op::mouvement(c, &x, nature, montant, motif_code.to_owned(), motif, justificatif))?;
+        drop(g);
+        if reel {
+            // Le mouvement est scellé avant l'impulsion (INA § 10.4), jamais en formation (D-12).
+            self.tiroir_apres_especes();
+        }
+        Ok(vue)
     }
 
     /// Ferme la session avec comptage.
@@ -827,19 +874,20 @@ impl PosteNoyau {
         let mut g = self.verrou()?;
         g.sans_panier()?;
         let inst = g.maintenant()?;
+        if g.mode == Mode::Reel && g.operateur.is_some() {
+            // « Plus un SYNC_OK à chaque Z » (D-INA-09).
+            g.vider_sync_ok(inst)?;
+        }
         let coeur = &mut *g;
         let x = ctx!(coeur, inst);
         let clotures = dans_chaine!(coeur, c => op::cloture_z(c, &x, cascade_mensuelle))?;
         Ok(clotures.iter().map(vue_cloture).collect())
     }
 
-    /// Duplicata d'un ticket (JET `DUPLICATA`, marquage « DUPLICATA n »).
+    /// Duplicata d'un ticket : enregistrement `IMPRESSION {DUPLICATA}` et son miroir JET
+    /// `DUPLICATA` dans une transaction, puis impression marquée « DUPLICATA n » (INA § 8).
     pub fn duplicata(&self, numero: &str, motif: &str) -> Result<VueTicket, ErreurNoyau> {
-        let mut g = self.verrou()?;
-        let inst = g.maintenant()?;
-        let coeur = &mut *g;
-        let x = ctx!(coeur, inst);
-        dans_chaine!(coeur, c => op::duplicata(c, &x, numero, motif))
+        self.imprimer_duplicata(numero, motif)
     }
 
     /// Entrée en mode formation autorisée par un responsable : JET `ENTREE_ECOLE` dans la
@@ -965,6 +1013,21 @@ impl PosteNoyau {
                 self.arreter()?;
                 Reponse::Ok
             }
+            Requete::Tickets { filtre } => Reponse::Tickets(self.tickets(&filtre)?),
+            Requete::LireTicket { numero } => Reponse::Ticket(Box::new(self.lire_ticket(&numero)?)),
+            Requete::OuvrirTiroir {
+                motif,
+                commentaire,
+                responsable,
+            } => Reponse::Tiroir(self.ouvrir_tiroir(motif, commentaire, responsable)?),
+            Requete::RetirerRemiseLigne { num } => Reponse::Panier(self.retirer_remise_ligne(num)?),
+            Requete::RetirerRemiseTicket { indice } => {
+                Reponse::Panier(self.retirer_remise_ticket(indice)?)
+            }
+            Requete::EvaluerRetour { numero, lignes } => {
+                Reponse::EvaluationRetour(self.evaluer_retour(&numero, &lignes)?)
+            }
+            Requete::Imprimer { numero } => Reponse::Impression(self.imprimer(&numero)?),
         })
     }
 }

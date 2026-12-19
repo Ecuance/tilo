@@ -98,14 +98,30 @@ pub struct ConfigFichier {
     pub fuseau: String,
     /// Décalage local fixe en minutes (limite connue de `HorlogeSysteme` : pas d'heure d'été).
     pub decalage_minutes: i16,
-    /// Heure de coupure de la journée commerciale (`HH:MM`).
+    /// Heure de coupure de la journée commerciale (`HH:MM`) ; c'est aussi l'heure du Z
+    /// automatique (D-CLO-01).
     pub heure_coupure: String,
+    /// Z automatique (CL § 5.1, activé par défaut) : Z de secours au démarrage si la journée
+    /// précédente n'est pas close, et Z à l'heure de coupure si le poste est allumé.
+    #[serde(default = "z_automatique_par_defaut")]
+    pub z_automatique: bool,
     /// Seuil d'écart de caisse exigeant un motif, en centimes (D-INA-06).
     pub seuil_ecart: i64,
     /// Référence de la justification fiscale de la version (JET `VERSION_LOGICIEL`).
     pub justification_version: Option<String>,
     /// Synchronisation.
     pub synchronisation: ConfigSyncFichier,
+    /// Périphériques (imprimante ESC/POS, tiroir-caisse) : imprimante **simulée** par défaut.
+    #[serde(default)]
+    pub peripheriques: tilo_poste_noyau::pilotes::config::ConfigPeripheriques,
+    /// Catalogue statique de développement (sans valeur fiscale) au lieu du référentiel signé
+    /// publié par le serveur (schema-catalogue-prix § 6.4). Absent : suit `developpement`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue_developpement: Option<bool>,
+}
+
+fn z_automatique_par_defaut() -> bool {
+    true
 }
 
 fn date(texte: &str, champ: &str) -> Result<DateMetier, String> {
@@ -163,12 +179,15 @@ impl ConfigFichier {
             fuseau: "Europe/Paris".to_owned(),
             decalage_minutes: 60,
             heure_coupure: "04:00".to_owned(),
+            z_automatique: true,
             seuil_ecart: 1_000,
             justification_version: None,
             synchronisation: ConfigSyncFichier {
                 periode_secondes: 30,
                 ..ConfigSyncFichier::default()
             },
+            peripheriques: tilo_poste_noyau::pilotes::config::ConfigPeripheriques::default(),
+            catalogue_developpement: Some(true),
         })
     }
 
@@ -194,6 +213,13 @@ impl ConfigFichier {
             }
             Err(e) => Err(erreur(e.to_string())),
         }
+    }
+
+    /// Vrai si le catalogue statique de développement est demandé (explicitement, ou par une
+    /// configuration de développement antérieure à ce choix).
+    #[must_use]
+    pub fn utilise_catalogue_developpement(&self) -> bool {
+        self.catalogue_developpement.unwrap_or(self.developpement)
     }
 
     /// Source réelle `P-<etab>-<poste>`.
