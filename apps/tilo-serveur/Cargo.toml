@@ -1,0 +1,28 @@
+[package]
+name = "tilo-serveur"
+description = "Serveur de stockage fiscal Tilo (axum) : têtes de chaîne et ingestion des lots des postes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-fiscal.workspace = true
+tilo-api-types.workspace = true
+tilo-store-pg.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+http-body-util.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

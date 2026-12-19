@@ -1,0 +1,332 @@
+//! Corrections : annulation (inverse exact) et retour lié ligne à ligne (MET § 2.8, IN § 4.2-4.4).
+//!
+//! Toutes les valeurs viennent **du ticket d'origine** (IN § 4.3 règle 3), jamais d'une nouvelle
+//! résolution du catalogue. Hypothèse D-INA-04 a : aucun retour sans ticket d'origine (le type
+//! l'impose : une correction ne se construit que depuis un [`TicketValide`] de vente).
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use super::ticket::{
+    LigneSource, LigneTicket, NatureTicket, ReferenceDocument, TicketValide, assembler,
+};
+use crate::calcul::{MOTEUR_V, plus_fort_reste};
+use crate::catalogue::{RemiseAppliquee, RoleLigne};
+use crate::erreurs::{ErreurCalcul, ErreurVente};
+use crate::reglement::{MoyensPaiement, Reglement, ReglementSaisi, calculer_rendu};
+use crate::valeurs::{Code, Libelle, Montant, Quantite};
+
+/// Demande de retour d'une ligne de premier niveau (article ou menu entier) de l'original.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+pub struct DemandeRetour {
+    /// Numéro de la ligne dans l'original.
+    pub num: u32,
+    /// Quantité retournée (positive).
+    pub quantite: Quantite,
+}
+
+/// Cumul déjà retourné pour une ligne de l'original (valeurs absolues).
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct CumulLigne {
+    /// Quantité déjà retournée.
+    pub quantite: Quantite,
+    /// Brut déjà remboursé.
+    pub brut: Montant,
+    /// Remises de ligne déjà reprises (dans l'ordre des remises de la ligne).
+    pub remises: Vec<Montant>,
+    /// Parts de remise de ticket déjà reprises (dans l'ordre des remises de ticket).
+    pub parts: Vec<Montant>,
+}
+
+/// Cumul des retours d'un ticket, par ligne de l'original (F-COR-09). Tenu par l'appelant
+/// (serveur) à partir des tickets de retour déjà scellés.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct CumulRetours(BTreeMap<u32, CumulLigne>);
+
+fn plus(a: Option<&Montant>, b: Montant) -> Result<Montant, ErreurCalcul> {
+    a.copied().unwrap_or(Montant::ZERO).checked_add(b.abs())
+}
+
+impl CumulRetours {
+    /// Cumul vide.
+    pub fn nouveau() -> Self {
+        Self::default()
+    }
+
+    /// Cumul d'une ligne de l'original.
+    pub fn ligne(&self, num: u32) -> CumulLigne {
+        self.0.get(&num).cloned().unwrap_or_default()
+    }
+
+    /// Ajoute un ticket de retour déjà validé au cumul.
+    pub fn enregistrer(&mut self, retour: &TicketValide) -> Result<(), ErreurVente> {
+        if retour.nature() != NatureTicket::Retour {
+            return Err(ErreurVente::CorrectionInvalide(
+                "seul un retour s'ajoute au cumul".to_owned(),
+            ));
+        }
+        for l in retour.lignes() {
+            let Some(n) = l.ref_num else { continue };
+            let c = self.0.entry(n).or_default();
+            c.quantite = c.quantite.checked_add(-l.quantite)?;
+            c.brut = c.brut.checked_add(l.brut.abs())?;
+            let mut remises = Vec::with_capacity(l.remises.len());
+            for (i, r) in l.remises.iter().enumerate() {
+                remises.push(plus(c.remises.get(i), r.montant)?);
+            }
+            c.remises = remises;
+            let mut parts = Vec::with_capacity(l.parts_remise_ticket.len());
+            for (i, p) in l.parts_remise_ticket.iter().enumerate() {
+                parts.push(plus(c.parts.get(i), *p)?);
+            }
+            c.parts = parts;
+        }
+        Ok(())
+    }
+}
+
+/// Part au plus fort reste du restant `r` pour les poids `[retour, reste]`.
+fn part(r: i64, poids: &[i64; 2]) -> Result<i64, ErreurCalcul> {
+    if r == 0 {
+        return Ok(0);
+    }
+    plus_fort_reste(r, poids)?
+        .first()
+        .copied()
+        .ok_or(ErreurCalcul::RepartitionImpossible)
+}
+
+fn part_montant(total: Montant, deja: Montant, poids: &[i64; 2]) -> Result<Montant, ErreurCalcul> {
+    let restant = total.checked_sub(deja)?;
+    Montant::depuis_centimes(part(restant.centimes(), poids)?)
+        .map_err(|_| ErreurCalcul::Depassement)
+}
+
+fn negatif_ligne(mut l: LigneTicket) -> LigneTicket {
+    l.quantite = -l.quantite;
+    l.brut = -l.brut;
+    for r in &mut l.remises {
+        r.montant = -r.montant;
+    }
+    l.remise_totale = -l.remise_totale;
+    l.montants = -l.montants;
+    for p in &mut l.parts_remise_ticket {
+        *p = -*p;
+    }
+    l.part_remise_ticket = -l.part_remise_ticket;
+    l.montants_nets = -l.montants_nets;
+    l
+}
+
+impl TicketValide {
+    /// Annulation totale : **inverse exact** de la vente (lignes, remises, `tva[]`, totaux,
+    /// règlements au signe près, remboursés par les moyens d'origine, sans rendu). // I-VEN-12
+    pub fn annulation(&self, origine: ReferenceDocument) -> Result<TicketValide, ErreurVente> {
+        if self.nature != NatureTicket::Vente {
+            return Err(ErreurVente::CorrectionInvalide(
+                "seule une vente s'annule".to_owned(),
+            ));
+        }
+        let lignes = self
+            .lignes
+            .iter()
+            .map(|l| {
+                let mut n = negatif_ligne(l.clone());
+                n.ref_num = Some(l.num);
+                n
+            })
+            .collect();
+        let mut remises = self.remises.clone();
+        for r in &mut remises {
+            r.montant = -r.montant;
+            for v in &mut r.ventilation {
+                v.montants = -v.montants;
+            }
+        }
+        let mut tva = self.tva.clone();
+        for v in &mut tva {
+            v.montants = -v.montants;
+        }
+        let mut reglements = Vec::with_capacity(self.reglements.len());
+        for r in &self.reglements {
+            let net = r.net()?;
+            if net.est_nul() {
+                continue;
+            }
+            reglements.push(Reglement {
+                num: u32::try_from(reglements.len())
+                    .map_err(|_| ErreurCalcul::Depassement)?
+                    .saturating_add(1),
+                moyen: r.moyen.clone(),
+                montant: -net,
+                rendu: Montant::ZERO,
+                ref_externe: r.ref_externe.clone(),
+            });
+        }
+        let t = TicketValide {
+            nature: NatureTicket::Annulation,
+            devise: self.devise,
+            base_calcul: self.base_calcul,
+            moteur_v: self.moteur_v,
+            origine: Some(origine),
+            lignes,
+            remises,
+            tva,
+            totaux: -self.totaux,
+            reglements,
+            evenements: Vec::new(),
+        };
+        t.verifier_invariants()?;
+        Ok(t)
+    }
+
+    /// Retour lié ligne à ligne : quantités négatives, PU, taux et valeurs recopiés de l'original.
+    /// Brut, remises de ligne et parts de remise de ticket sont repris **au plus fort reste du
+    /// restant** (poids `[retourné, restant après retour]`), de sorte que la somme des retours
+    /// d'une ligne ne rembourse jamais plus que l'original, et que le retour de tout le restant
+    /// rembourse exactement le restant. Un menu se retourne entier (ses composants suivent).
+    /// Le remboursement doit être exact (`remboursements` négatifs, sans rendu).
+    pub fn retour(
+        &self,
+        origine: ReferenceDocument,
+        demandes: &[DemandeRetour],
+        cumul: &CumulRetours,
+        remboursements: &[ReglementSaisi],
+        moyens: &MoyensPaiement,
+    ) -> Result<TicketValide, ErreurVente> {
+        if self.nature != NatureTicket::Vente {
+            return Err(ErreurVente::CorrectionInvalide(
+                "seule une vente donne lieu à retour".to_owned(),
+            ));
+        }
+        if demandes.is_empty() {
+            return Err(ErreurVente::CorrectionInvalide(
+                "aucune ligne retournée".to_owned(),
+            ));
+        }
+        // Poids de prorata par ligne de premier niveau, propagés aux descendants.
+        let mut poids: BTreeMap<u32, [i64; 2]> = BTreeMap::new();
+        for d in demandes {
+            let l = self.lignes.iter().find(|l| l.num == d.num).ok_or_else(|| {
+                ErreurVente::CorrectionInvalide(format!("ligne {} inconnue", d.num))
+            })?;
+            if l.parent_num.is_some()
+                || !matches!(
+                    l.description.role,
+                    RoleLigne::Article | RoleLigne::Composition
+                )
+            {
+                return Err(ErreurVente::CorrectionInvalide(format!(
+                    "ligne {} : retourner la ligne parent",
+                    d.num
+                )));
+            }
+            let restant = l.quantite.checked_sub(cumul.ligne(l.num).quantite)?;
+            if !d.quantite.est_positive() || d.quantite > restant {
+                return Err(ErreurVente::CorrectionInvalide(format!(
+                    "ligne {} : quantité hors restant",
+                    d.num
+                )));
+            }
+            let w = [
+                d.quantite.milliemes(),
+                restant.checked_sub(d.quantite)?.milliemes(),
+            ];
+            if poids.insert(l.num, w).is_some() {
+                return Err(ErreurVente::CorrectionInvalide(format!(
+                    "ligne {} demandée deux fois",
+                    d.num
+                )));
+            }
+        }
+        let mut sources = Vec::new();
+        let mut nouveaux: BTreeMap<u32, u32> = BTreeMap::new();
+        for l in &self.lignes {
+            let w = match l.parent_num {
+                None => poids.get(&l.num).copied(),
+                Some(p) => {
+                    let w = nouveaux.get(&p).and_then(|_| poids.get(&p).copied());
+                    if let Some(w) = w {
+                        poids.insert(l.num, w);
+                    }
+                    w
+                }
+            };
+            let Some(w) = w else { continue };
+            let c = cumul.ligne(l.num);
+            let q = Quantite::depuis_milliemes(part(
+                l.quantite.checked_sub(c.quantite)?.milliemes(),
+                &w,
+            )?)
+            .map_err(|_| ErreurCalcul::Depassement)?;
+            let brut = part_montant(l.brut, c.brut, &w)?;
+            let mut remises = Vec::with_capacity(l.remises.len());
+            for (i, r) in l.remises.iter().enumerate() {
+                let deja = c.remises.get(i).copied().unwrap_or(Montant::ZERO);
+                remises.push(RemiseAppliquee {
+                    origine: r.origine.clone(),
+                    libelle: r.libelle.clone(),
+                    montant: part_montant(r.montant, deja, &w)?,
+                });
+            }
+            let mut parts = Vec::with_capacity(l.parts_remise_ticket.len());
+            for (i, p) in l.parts_remise_ticket.iter().enumerate() {
+                parts.push(part_montant(
+                    *p,
+                    c.parts.get(i).copied().unwrap_or(Montant::ZERO),
+                    &w,
+                )?);
+            }
+            let num = u32::try_from(sources.len())
+                .map_err(|_| ErreurCalcul::Depassement)?
+                .saturating_add(1);
+            nouveaux.insert(l.num, num);
+            sources.push(LigneSource {
+                num,
+                parent_num: l.parent_num.and_then(|p| nouveaux.get(&p).copied()),
+                ref_num: Some(l.num),
+                description: l.description.clone(),
+                quantite: q,
+                brut,
+                remises,
+                parts,
+            });
+        }
+        let defs: Vec<(Libelle, Option<Code>)> = self
+            .remises
+            .iter()
+            .map(|r| (r.libelle.clone(), r.motif.clone()))
+            .collect();
+        let a = assembler(self.base_calcul, sources, &defs)?;
+        let lignes: Vec<LigneTicket> = a.lignes.into_iter().map(negatif_ligne).collect();
+        let mut remises = a.remises;
+        for r in &mut remises {
+            r.montant = -r.montant;
+            for v in &mut r.ventilation {
+                v.montants = -v.montants;
+            }
+        }
+        let mut tva = a.tva;
+        for v in &mut tva {
+            v.montants = -v.montants;
+        }
+        let totaux = -a.totaux;
+        let reglements = calculer_rendu(totaux.ttc, remboursements, moyens)?;
+        let t = TicketValide {
+            nature: NatureTicket::Retour,
+            devise: self.devise,
+            base_calcul: self.base_calcul,
+            moteur_v: MOTEUR_V,
+            origine: Some(origine),
+            lignes,
+            remises,
+            tva,
+            totaux,
+            reglements,
+            evenements: Vec::new(),
+        };
+        t.verifier_invariants()?;
+        Ok(t)
+    }
+}

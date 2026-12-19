@@ -1,0 +1,438 @@
+---
+source: crates/tilo-domain/tests/vente.rs
+expression: t
+---
+{
+  "nature": "VENTE",
+  "devise": "EUR",
+  "base_calcul": "TTC",
+  "moteur_v": 1,
+  "origine": null,
+  "lignes": [
+    {
+      "num": 1,
+      "parent_num": null,
+      "ref_num": null,
+      "role": "ARTICLE",
+      "article": {
+        "id": "00000000-0000-0000-0000-0000000003e8",
+        "version": 1
+      },
+      "code_article": "CAFE",
+      "libelle": "CAFE",
+      "categorie": "BOISSONS",
+      "unite": "PIECE",
+      "nature_operation": "BIEN",
+      "pu": 250,
+      "base_calcul": "TTC",
+      "origine_prix": {
+        "LISTE": {
+          "liste": "BASE",
+          "version_prix": 1,
+          "palier": 0
+        }
+      },
+      "pu_affiche": null,
+      "prix_reference": null,
+      "motif_prix": null,
+      "prix_barre": null,
+      "taux": {
+        "taux": 550,
+        "code_taux": "REDUIT",
+        "categorie": "S",
+        "vatex": null,
+        "mention": null,
+        "classe": "ALIMENTAIRE",
+        "regime": "A_EMPORTER",
+        "version_regle": 1,
+        "version_taux": 1
+      },
+      "regime": "CA",
+      "quantite": 2000,
+      "brut": 500,
+      "remises": [
+        {
+          "origine": {
+            "MANUELLE": {
+              "motif": null
+            }
+          },
+          "libelle": "Fidélité",
+          "montant": 50
+        }
+      ],
+      "remise_totale": 50,
+      "montants": {
+        "ht": 427,
+        "tva": 23,
+        "ttc": 450
+      },
+      "parts_remise_ticket": [
+        19
+      ],
+      "part_remise_ticket": 19,
+      "montants_nets": {
+        "ht": 409,
+        "tva": 22,
+        "ttc": 431
+      }
+    },
+    {
+      "num": 2,
+      "parent_num": null,
+      "ref_num": null,
+      "role": "ARTICLE",
+      "article": {
+        "id": "00000000-0000-0000-0000-0000000003e9",
+        "version": 1
+      },
+      "code_article": "BIERE",
+      "libelle": "BIERE",
+      "categorie": "BOISSONS",
+      "unite": "PIECE",
+      "nature_operation": "BIEN",
+      "pu": 500,
+      "base_calcul": "TTC",
+      "origine_prix": {
+        "LISTE": {
+          "liste": "BASE",
+          "version_prix": 1,
+          "palier": 0
+        }
+      },
+      "pu_affiche": null,
+      "prix_reference": null,
+      "motif_prix": null,
+      "prix_barre": null,
+      "taux": {
+        "taux": 2000,
+        "code_taux": "NORMAL",
+        "categorie": "S",
+        "vatex": null,
+        "mention": null,
+        "classe": "ALCOOL",
+        "regime": "A_EMPORTER",
+        "version_regle": 1,
+        "version_taux": 1
+      },
+      "regime": "CA",
+      "quantite": 1000,
+      "brut": 500,
+      "remises": [
+        {
+          "origine": {
+            "PROMOTION": {
+              "code": "HAPPY_HOUR",
+              "version": 1
+            }
+          },
+          "libelle": "Happy hour -50 %",
+          "montant": 250
+        }
+      ],
+      "remise_totale": 250,
+      "montants": {
+        "ht": 208,
+        "tva": 42,
+        "ttc": 250
+      },
+      "parts_remise_ticket": [
+        11
+      ],
+      "part_remise_ticket": 11,
+      "montants_nets": {
+        "ht": 199,
+        "tva": 40,
+        "ttc": 239
+      }
+    },
+    {
+      "num": 3,
+      "parent_num": null,
+      "ref_num": null,
+      "role": "ARTICLE",
+      "article": {
+        "id": "00000000-0000-0000-0000-0000000003ea",
+        "version": 1
+      },
+      "code_article": "POMMES",
+      "libelle": "POMMES",
+      "categorie": "EPICERIE",
+      "unite": "KG",
+      "nature_operation": "BIEN",
+      "pu": 349,
+      "base_calcul": "TTC",
+      "origine_prix": {
+        "LISTE": {
+          "liste": "BASE",
+          "version_prix": 1,
+          "palier": 0
+        }
+      },
+      "pu_affiche": null,
+      "prix_reference": null,
+      "motif_prix": null,
+      "prix_barre": 349,
+      "taux": {
+        "taux": 550,
+        "code_taux": "REDUIT",
+        "categorie": "S",
+        "vatex": null,
+        "mention": null,
+        "classe": "ALIMENTAIRE",
+        "regime": "A_EMPORTER",
+        "version_regle": 1,
+        "version_taux": 1
+      },
+      "regime": "CA",
+      "quantite": 1500,
+      "brut": 524,
+      "remises": [
+        {
+          "origine": {
+            "PROMOTION": {
+              "code": "PROMO_EPICERIE",
+              "version": 1
+            }
+          },
+          "libelle": "Promo épicerie",
+          "montant": 75
+        }
+      ],
+      "remise_totale": 75,
+      "montants": {
+        "ht": 426,
+        "tva": 23,
+        "ttc": 449
+      },
+      "parts_remise_ticket": [
+        19
+      ],
+      "part_remise_ticket": 19,
+      "montants_nets": {
+        "ht": 408,
+        "tva": 22,
+        "ttc": 430
+      }
+    },
+    {
+      "num": 4,
+      "parent_num": null,
+      "ref_num": null,
+      "role": "COMPOSITION",
+      "article": {
+        "id": "00000000-0000-0000-0000-0000000003ec",
+        "version": 1
+      },
+      "code_article": "MENU_MIDI",
+      "libelle": "MENU_MIDI",
+      "categorie": "FROID",
+      "unite": "PIECE",
+      "nature_operation": "BIEN",
+      "pu": 0,
+      "base_calcul": "TTC",
+      "origine_prix": {
+        "LISTE": {
+          "liste": "BASE",
+          "version_prix": 1,
+          "palier": 0
+        }
+      },
+      "pu_affiche": 1200,
+      "prix_reference": null,
+      "motif_prix": null,
+      "prix_barre": null,
+      "taux": null,
+      "regime": "CA",
+      "quantite": 1000,
+      "brut": 0,
+      "remises": [],
+      "remise_totale": 0,
+      "montants": {
+        "ht": 0,
+        "tva": 0,
+        "ttc": 0
+      },
+      "parts_remise_ticket": [
+        0
+      ],
+      "part_remise_ticket": 0,
+      "montants_nets": {
+        "ht": 0,
+        "tva": 0,
+        "ttc": 0
+      }
+    },
+    {
+      "num": 5,
+      "parent_num": 4,
+      "ref_num": null,
+      "role": "COMPOSANT",
+      "article": {
+        "id": "00000000-0000-0000-0000-0000000003eb",
+        "version": 1
+      },
+      "code_article": "SANDWICH",
+      "libelle": "Sandwich jambon",
+      "categorie": "FROID",
+      "unite": "PIECE",
+      "nature_operation": "BIEN",
+      "pu": 867,
+      "base_calcul": "TTC",
+      "origine_prix": {
+        "VENTILATION_MENU": {
+          "menu": "MENU_MIDI",
+          "methode": "PRORATA_PRIX_CARTE"
+        }
+      },
+      "pu_affiche": null,
+      "prix_reference": null,
+      "motif_prix": null,
+      "prix_barre": null,
+      "taux": {
+        "taux": 550,
+        "code_taux": "REDUIT",
+        "categorie": "S",
+        "vatex": null,
+        "mention": null,
+        "classe": "ALIMENTAIRE",
+        "regime": "A_EMPORTER",
+        "version_regle": 1,
+        "version_taux": 1
+      },
+      "regime": "CA",
+      "quantite": 1000,
+      "brut": 867,
+      "remises": [],
+      "remise_totale": 0,
+      "montants": {
+        "ht": 822,
+        "tva": 45,
+        "ttc": 867
+      },
+      "parts_remise_ticket": [
+        37
+      ],
+      "part_remise_ticket": 37,
+      "montants_nets": {
+        "ht": 787,
+        "tva": 43,
+        "ttc": 830
+      }
+    },
+    {
+      "num": 6,
+      "parent_num": 4,
+      "ref_num": null,
+      "role": "COMPOSANT",
+      "article": {
+        "id": "00000000-0000-0000-0000-0000000003e8",
+        "version": 1
+      },
+      "code_article": "CAFE",
+      "libelle": "CAFE",
+      "categorie": "BOISSONS",
+      "unite": "PIECE",
+      "nature_operation": "BIEN",
+      "pu": 333,
+      "base_calcul": "TTC",
+      "origine_prix": {
+        "VENTILATION_MENU": {
+          "menu": "MENU_MIDI",
+          "methode": "PRORATA_PRIX_CARTE"
+        }
+      },
+      "pu_affiche": null,
+      "prix_reference": null,
+      "motif_prix": null,
+      "prix_barre": null,
+      "taux": {
+        "taux": 550,
+        "code_taux": "REDUIT",
+        "categorie": "S",
+        "vatex": null,
+        "mention": null,
+        "classe": "ALIMENTAIRE",
+        "regime": "A_EMPORTER",
+        "version_regle": 1,
+        "version_taux": 1
+      },
+      "regime": "CA",
+      "quantite": 1000,
+      "brut": 333,
+      "remises": [],
+      "remise_totale": 0,
+      "montants": {
+        "ht": 316,
+        "tva": 17,
+        "ttc": 333
+      },
+      "parts_remise_ticket": [
+        14
+      ],
+      "part_remise_ticket": 14,
+      "montants_nets": {
+        "ht": 302,
+        "tva": 17,
+        "ttc": 319
+      }
+    }
+  ],
+  "remises": [
+    {
+      "libelle": "Geste",
+      "motif": "GESTE_COMMERCIAL",
+      "montant": 100,
+      "ventilation": [
+        {
+          "taux": 550,
+          "ht": 85,
+          "tva": 4,
+          "ttc": 89
+        },
+        {
+          "taux": 2000,
+          "ht": 9,
+          "tva": 2,
+          "ttc": 11
+        }
+      ]
+    }
+  ],
+  "tva": [
+    {
+      "taux": 550,
+      "ht": 1906,
+      "tva": 104,
+      "ttc": 2010
+    },
+    {
+      "taux": 2000,
+      "ht": 199,
+      "tva": 40,
+      "ttc": 239
+    }
+  ],
+  "totaux": {
+    "ht": 2105,
+    "tva": 144,
+    "ttc": 2249
+  },
+  "reglements": [
+    {
+      "num": 1,
+      "moyen": "CB",
+      "montant": 1000,
+      "rendu": 0,
+      "ref_externe": null
+    },
+    {
+      "num": 2,
+      "moyen": "ESPECES",
+      "montant": 1500,
+      "rendu": 251,
+      "ref_externe": null
+    }
+  ],
+  "evenements": []
+}

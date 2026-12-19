@@ -1,0 +1,21 @@
+[package]
+name = "tilo-api-types"
+description = "Types d'échange du protocole de synchronisation Tilo (MS § 7.2) et conversions vers tilo-fiscal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-fiscal.workspace = true
+serde.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
