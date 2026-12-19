@@ -17,9 +17,16 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "sig
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+hyper = { workspace = true, features = ["server", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["server-auto", "tokio", "service"] }
+tower = { workspace = true, features = ["util"] }
+x509-parser.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
-tower = { workspace = true, features = ["util"] }
+rcgen.workspace = true
 http-body-util.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 serde_json.workspace = true

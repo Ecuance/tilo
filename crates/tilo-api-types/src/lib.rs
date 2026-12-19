@@ -6,6 +6,8 @@
 //! (LEG-INALT-01, ADR 0001). Les octets binaires sont en base64 standard, les empreintes en
 //! hexadécimal minuscule.
 
+pub mod tls;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
@@ -123,10 +125,15 @@ pub struct TeteDto {
     pub bloquee: bool,
 }
 
-/// Accusé de réception d'un lot (200). PROVISOIRE : deviendra l'enregistrement `LOT_INGESTION`
-/// contre-signé par le serveur (MS § 7.2 étape 5).
+/// Accusé de réception d'un lot (200, MS § 7.2 étapes 5-6). La preuve est `accuse` :
+/// l'enregistrement `ACCUSE_RECEPTION` de la chaîne serveur, doublement signé
+/// (`tilo_fiscal::accuse`), que le poste **vérifie avant de l'enregistrer**. Les autres champs
+/// ne sont qu'un résumé lisible, sans valeur probante.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AccuseDto {
+    /// Accusé signé (enregistrement de la chaîne serveur).
+    pub accuse: EnregistrementDto,
     /// Source.
     pub source_id: String,
     /// Premier `seq` acquitté.

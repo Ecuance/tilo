@@ -2,14 +2,31 @@
 //!
 //! Variables d'environnement :
 //! - `TILO_DATABASE_URL` (obligatoire) : URL PostgreSQL du rôle applicatif ;
-//! - `TILO_ECOUTE` (défaut `127.0.0.1:8080`) : adresse d'écoute ;
+//! - `TILO_ECOUTE` (défaut `127.0.0.1:8443`) : adresse d'écoute ;
 //! - `TILO_MIGRER=1` : applique les migrations au démarrage (développement ; en production, les
-//!   migrations sont passées par le rôle de migration, jamais par le rôle applicatif).
+//!   migrations sont passées par le rôle de migration, jamais par le rôle applicatif) ;
+//! - chaîne du serveur (accusés, JET serveur) : `TILO_SERVEUR_SOURCE` (ex. `SRV-E01`),
+//!   `TILO_SIREN`, `TILO_SERVEUR_LIBELLE` (défaut « Serveur Tilo »), clés de signature PKCS#8 DER
+//!   `TILO_CLE_MLDSA87` et `TILO_CLE_ECDSA_P384` (PROVISOIRE : fichiers, HSM à venir, MS § 5.2) ;
+//! - mTLS (MS § 7.1) : `TILO_TLS_CERT` (chaîne PEM du serveur, ECDSA P-384), `TILO_TLS_CLE`
+//!   (clé PEM PKCS#8), `TILO_TLS_CA_POSTES` (autorité PEM des certificats de poste) ;
+//! - `TILO_SANS_TLS=1` : HTTP clair, **développement uniquement**, refusé hors boucle locale.
+//!
+//! La version logicielle inscrite dans les accusés et le JET (CLAUDE.md règle 10) est
+//! `<semver>+<SHA-512 du binaire>`.
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use tilo_store_pg::DepotPg;
+use rustls::RootCertStore;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tilo_fiscal::hachage::sha512;
+use tilo_fiscal::jet::VersionLogicielle;
+use tilo_fiscal::numerotation::{Siren, SourceId};
+use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_serveur::EtatServeur;
+use tilo_store_pg::{ChaineServeur, DepotPg};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -28,22 +45,94 @@ async fn main() -> ExitCode {
     }
 }
 
+fn variable(nom: &str) -> Result<String, String> {
+    std::env::var(nom).map_err(|_| format!("{nom} manquante"))
+}
+
+fn lire(chemin: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))
+}
+
+fn version_logicielle() -> Result<VersionLogicielle, String> {
+    let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
+    let empreinte = sha512(&std::fs::read(&binaire).map_err(|e| e.to_string())?);
+    VersionLogicielle::nouvelle(&format!(
+        "{}+{}",
+        env!("CARGO_PKG_VERSION"),
+        empreinte.en_hex()
+    ))
+    .map_err(|e| e.to_string())
+}
+
+fn chaine_serveur() -> Result<ChaineServeur, String> {
+    let source = SourceId::nouveau(&variable("TILO_SERVEUR_SOURCE")?).map_err(|e| e.to_string())?;
+    let siren = Siren::nouveau(&variable("TILO_SIREN")?).map_err(|e| e.to_string())?;
+    let libelle =
+        std::env::var("TILO_SERVEUR_LIBELLE").unwrap_or_else(|_| "Serveur Tilo".to_owned());
+    let pq = SignataireMlDsa87::depuis_pkcs8(&lire(&variable("TILO_CLE_MLDSA87")?)?)
+        .map_err(|e| e.to_string())?;
+    let cl = SignataireEcdsaP384::depuis_pkcs8(&lire(&variable("TILO_CLE_ECDSA_P384")?)?)
+        .map_err(|e| e.to_string())?;
+    ChaineServeur::nouvelle(source, &libelle, siren, pq, cl, version_logicielle()?)
+        .map_err(|e| e.to_string())
+}
+
+fn config_tls() -> Result<rustls::ServerConfig, String> {
+    let cert = variable("TILO_TLS_CERT")?;
+    let chaine = CertificateDer::pem_file_iter(&cert)
+        .and_then(|i| i.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("{cert} : {e}"))?;
+    let cle_chemin = variable("TILO_TLS_CLE")?;
+    let cle =
+        PrivateKeyDer::from_pem_file(&cle_chemin).map_err(|e| format!("{cle_chemin} : {e}"))?;
+    let ca = variable("TILO_TLS_CA_POSTES")?;
+    let mut racines = RootCertStore::empty();
+    for certificat in CertificateDer::pem_file_iter(&ca).map_err(|e| format!("{ca} : {e}"))? {
+        racines
+            .add(certificat.map_err(|e| format!("{ca} : {e}"))?)
+            .map_err(|e| format!("{ca} : {e}"))?;
+    }
+    tilo_api_types::tls::config_serveur(chaine, cle, racines).map_err(|e| e.to_string())
+}
+
 async fn demarrer() -> Result<(), String> {
-    let url =
-        std::env::var("TILO_DATABASE_URL").map_err(|_| "TILO_DATABASE_URL manquante".to_owned())?;
-    let ecoute = std::env::var("TILO_ECOUTE").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let url = variable("TILO_DATABASE_URL")?;
+    let ecoute = std::env::var("TILO_ECOUTE").unwrap_or_else(|_| "127.0.0.1:8443".to_owned());
+    let sans_tls = std::env::var("TILO_SANS_TLS").is_ok_and(|v| v == "1");
     let depot = DepotPg::connecter(&url).await.map_err(|e| e.to_string())?;
     if std::env::var("TILO_MIGRER").is_ok_and(|v| v == "1") {
         depot.migrer().await.map_err(|e| e.to_string())?;
     }
+    let serveur = chaine_serveur()?;
+    depot
+        .enroler_serveur(&serveur)
+        .await
+        .map_err(|e| e.to_string())?;
     let ecouteur = tokio::net::TcpListener::bind(&ecoute)
         .await
         .map_err(|e| format!("écoute sur {ecoute} : {e}"))?;
-    tracing::info!(%ecoute, version = env!("CARGO_PKG_VERSION"), "serveur Tilo démarré");
-    axum::serve(ecouteur, tilo_serveur::routeur(Arc::new(depot)))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+    let etat = EtatServeur {
+        depot: Arc::new(depot),
+        serveur: Arc::new(serveur),
+        exiger_mtls: !sans_tls,
+    };
+    let arret = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    if sans_tls {
+        let local = ecouteur.local_addr().map_err(|e| e.to_string())?;
+        if !local.ip().is_loopback() {
+            return Err("TILO_SANS_TLS=1 refusé hors boucle locale".to_owned());
+        }
+        tracing::warn!(%ecoute, "HTTP clair sans mTLS : développement uniquement");
+        return axum::serve(ecouteur, tilo_serveur::routeur(etat))
+            .with_graceful_shutdown(arret)
+            .await
+            .map_err(|e| e.to_string());
+    }
+    let config = Arc::new(config_tls()?);
+    tracing::info!(%ecoute, version = env!("CARGO_PKG_VERSION"), "serveur Tilo démarré (mTLS)");
+    tilo_serveur::tls::servir(ecouteur, config, tilo_serveur::routeur(etat), arret)
         .await
         .map_err(|e| e.to_string())
 }

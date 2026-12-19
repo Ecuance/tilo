@@ -2,7 +2,9 @@
 
 use tilo_fiscal::chaine::ErreurScellement;
 use tilo_fiscal::cloture::{ErreurCloture, ErreurTotaux, IncoherenceCloture};
+use tilo_fiscal::cumul::ErreurCumul;
 use tilo_fiscal::schema::ErreurSchema;
+use tilo_fiscal::session::ErreurSession;
 use tilo_fiscal::temps::{DateMetier, ErreurTemps};
 use tilo_fiscal::ticket::ErreurTicket;
 
@@ -26,6 +28,18 @@ pub enum Erreur {
     /// Moteur de totaux.
     #[error(transparent)]
     Totaux(#[from] ErreurTotaux),
+    /// Canon de session refusé ou suivi des espèces incohérent (INV-CLO-14).
+    #[error(transparent)]
+    Session(#[from] ErreurSession),
+    /// Correction refusée par le cumul sur l'original (INV-INALT-06).
+    #[error(transparent)]
+    Cumul(#[from] ErreurCumul),
+    /// Z demandé alors qu'une session est ouverte : sceller d'abord sa fermeture (motif `Z`).
+    #[error("session de caisse ouverte : la fermer (fermeture forcée, motif Z) avant le Z")]
+    SessionOuverte,
+    /// Fermeture demandée sans session ouverte.
+    #[error("aucune session de caisse ouverte")]
+    AucuneSessionOuverte,
     /// Schéma ou dépassement.
     #[error(transparent)]
     Schema(#[from] ErreurSchema),

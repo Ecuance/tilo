@@ -1,0 +1,31 @@
+//! # tilo-store-local — stockage fiscal du poste de caisse (SQLite)
+//!
+//! Registre local **en ajout seul** du poste Tilo (MS § 3.7, § 6.2 ; ADR 0002 ; INA § 3.10–3.13) :
+//! - fichier SQLite (`rusqlite`, SQLite embarqué), mode WAL, `synchronous = FULL`, verrou
+//!   exclusif par défaut (D-INA-03), tables `STRICT`, `application_id` propre au mode ;
+//! - migrations versionnées ([`schema`]) ; chaque table fiscale porte une paire de triggers qui
+//!   refusent `UPDATE` et `DELETE` (LEG-INALT-01), même en SQL direct ; un trigger revérifie la
+//!   contiguïté de la chaîne (INV-01, INV-02) ; signatures dans une table séparée ;
+//! - allocation **sans trou** : la tête est relue dans une transaction `BEGIN IMMEDIATE`, le
+//!   scellement (`tilo-fiscal`, signataires passés en paramètre) se fait sous ce verrou, puis
+//!   l'insertion et la validation ; un échec annule tout et ne consomme aucun numéro (ADR 0002) ;
+//! - vérification d'intégrité au démarrage (`quick_check`, clés étrangères, empreinte du schéma,
+//!   genèses, chaînes complètes avec double signature vérifiée par deux implémentations,
+//!   cohérence des accusés) : une base altérée est **refusée** ([`ErreurStoreLocal::BaseAlteree`]) ;
+//! - file d'envoi (outbox, [`FileEnvoi`]) : enregistrements non acquittés par ordre de `seq`, en
+//!   lots bornés ; accusés du serveur en **ajout seul**, l'état « acquitté » se déduit par jointure ;
+//! - mode formation : fichier distinct, `application_id` et mode inscrits dans la base, sources
+//!   `F-*` seulement (INV-10, CLAUDE.md règle 4).
+//!
+//! Aucune fonction de modification ni de suppression n'existe, par construction.
+
+mod depot;
+mod erreurs;
+mod outbox;
+pub mod schema;
+
+pub use depot::{
+    Enrolement, Metadonnees, OptionsOuverture, SourcePrecedente, StoreLocal, nom_fichier,
+};
+pub use erreurs::{Alteration, ErreurStoreLocal};
+pub use outbox::{AccuseReception, BornesLot, FileEnvoi, LotSortant, ResultatAccuse};

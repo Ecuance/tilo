@@ -348,6 +348,8 @@ fn cloture_exemple() -> ClotureCanonV1 {
         inclusions: None,
         gt_periode: agregats.ca,
         agregats,
+        especes: None,
+        sessions: None,
         cumuls_a_date: cumuls,
         perpetuel,
         precedente: None,

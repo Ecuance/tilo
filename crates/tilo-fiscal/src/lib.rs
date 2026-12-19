@@ -20,16 +20,22 @@
 //! - [`schema`] : lecture stricte des canons métier (schéma fermé), sommes bornées ;
 //! - [`ticket`] : canon `TICKET` (lignes, TVA, règlements, corrections) en types simples ;
 //! - [`cloture`] : canon `CLOTURE` (J, M, exercice), moteur unique de totaux, grand total
-//!   perpétuel et recalcul normatif d'une clôture (base de `tilo-verify`).
+//!   perpétuel et recalcul normatif d'une clôture (base de `tilo-verify`) ;
+//! - [`session`] : canons des sessions de caisse et des espèces, suivi pur des espèces (INV-CLO-14) ;
+//! - [`cumul`] : cumul des corrections sur l'original (INV-INALT-06) ;
+//! - [`archive`] : manifeste d'archive et canon `ARCHIVE` (sans écriture du ZIP).
 //!
 //! Licence Apache-2.0 OR MIT (ADR 0003) : aucune dépendance vers une crate propriétaire
 //! (`tilo-domain` notamment) ; la conversion du modèle métier vit dans `tilo-scellement`.
 //!
 //! Exigences : LEG-INALT-*, LEG-SECU-*, TECH-JET-*, CLAUDE.md règles 1, 2, 3, 8, 10.
 
+pub mod accuse;
+pub mod archive;
 pub mod canon;
 pub mod chaine;
 pub mod cloture;
+pub mod cumul;
 pub mod domaine;
 pub mod hachage;
 mod hex;
@@ -38,6 +44,7 @@ pub mod merkle;
 pub mod numerotation;
 pub mod politique;
 pub mod schema;
+pub mod session;
 pub mod signature;
 pub mod temps;
 pub mod ticket;

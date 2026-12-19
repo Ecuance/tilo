@@ -2,37 +2,60 @@
 //!
 //! - `GET  /sante` : vivacité et accès à la base ;
 //! - `GET  /v1/sources/{source_id}/tete` : tête connue du serveur ;
-//! - `POST /v1/sources/{source_id}/lots` : ingestion d'un lot (200 accusé, 409 trou, 422 invalide
-//!   ou fork en quarantaine, 423 source bloquée, 404 source inconnue).
+//! - `POST /v1/sources/{source_id}/lots` : ingestion d'un lot (200 accusé signé, 409 trou, 422
+//!   invalide ou fork en quarantaine, 423 source bloquée, 404 source inconnue, 403 identité TLS
+//!   différente de la source).
 //!
-//! PROVISOIRE (jalon serveur 1) : pas encore de mTLS (MS § 7.1), d'accusé `LOT_INGESTION`
-//! contre-signé, ni de JET serveur (`FORK_DETECTE`, blocage de source). Le serveur écoute par
-//! défaut sur la boucle locale uniquement.
+//! Transport ([`tls`]) : TLS 1.3 avec authentification mutuelle, échange de clés ML-KEM-1024
+//! (ADR 0001) ; le poste est identifié par son certificat client (CN = `source_id`), qui doit
+//! correspondre à la source de l'URL (MS § 7.2 étape 1).
+//!
+//! À l'acceptation d'un lot, le serveur renvoie l'accusé `ACCUSE_RECEPTION` de sa chaîne
+//! (`SRV-<etab>`), doublement signé ; refus, trous, forks et blocages sont inscrits à son JET
+//! (`tilo-store-pg`).
+
+pub mod tls;
 
 use std::sync::Arc;
 
-use axum::Json;
-use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use tilo_api_types::{AccuseDto, LotDto, RefusDto, TeteDto};
-use tilo_fiscal::numerotation::SourceId;
-use tilo_store_pg::{DepotPg, ResultatLot};
+use axum::{Extension, Json, Router};
+use tilo_api_types::{AccuseDto, EnregistrementDto, LotDto, RefusDto, TeteDto};
+use tilo_fiscal::numerotation::{NatureSource, SourceId};
+use tilo_fiscal::temps::Horodatage;
+use tilo_store_pg::{ChaineServeur, DepotPg, IssueLot, ResultatLot};
 
 /// Taille maximale d'un lot (MS § 7.2 : 8 Mo, plus la marge du base64 et du JSON).
 pub const TAILLE_MAX_CORPS: usize = 12 * 1024 * 1024;
 
+/// Identité du client établie par mTLS (CN du certificat client vérifié), insérée dans chaque
+/// requête de la connexion par [`tls::servir`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentiteClient(pub SourceId);
+
+/// État partagé du serveur.
+#[derive(Clone)]
+pub struct EtatServeur {
+    /// Registre fiscal.
+    pub depot: Arc<DepotPg>,
+    /// Chaîne du serveur (accusés, JET serveur).
+    pub serveur: Arc<ChaineServeur>,
+    /// Exige l'identité mTLS (production). `false` seulement pour les tests sans TLS.
+    pub exiger_mtls: bool,
+}
+
 /// Construit le routeur de l'API.
-pub fn routeur(depot: Arc<DepotPg>) -> Router {
+pub fn routeur(etat: EtatServeur) -> Router {
     Router::new()
         .route("/sante", get(sante))
         .route("/v1/sources/{source_id}/tete", get(tete))
         .route("/v1/sources/{source_id}/lots", post(lots))
         .layer(DefaultBodyLimit::max(TAILLE_MAX_CORPS))
-        .with_state(depot)
+        .with_state(etat)
 }
 
 fn refus(statut: StatusCode, code: &str, motif: impl Into<String>) -> Response {
@@ -49,7 +72,7 @@ fn refus(statut: StatusCode, code: &str, motif: impl Into<String>) -> Response {
         .into_response()
 }
 
-fn erreur_interne(e: &tilo_store_pg::ErreurDepot) -> Response {
+fn erreur_interne(e: &dyn core::fmt::Display) -> Response {
     tracing::error!(erreur = %e, "erreur interne");
     refus(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -58,27 +81,68 @@ fn erreur_interne(e: &tilo_store_pg::ErreurDepot) -> Response {
     )
 }
 
-async fn sante(State(depot): State<Arc<DepotPg>>) -> Response {
-    match sqlx_ping(&depot).await {
+/// Heure serveur (NTP) : la seule horloge du protocole côté serveur (MS § 7.4).
+fn maintenant() -> Result<Horodatage, String> {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let ms = i64::try_from(ms).map_err(|e| e.to_string())?;
+    Horodatage::depuis_ms_unix(ms).map_err(|e| e.to_string())
+}
+
+async fn sante(State(etat): State<EtatServeur>) -> Response {
+    match etat.depot.verifier_connexion().await {
         Ok(()) => (StatusCode::OK, "ok").into_response(),
         Err(e) => erreur_interne(&e),
     }
 }
 
-async fn sqlx_ping(depot: &DepotPg) -> Result<(), tilo_store_pg::ErreurDepot> {
-    depot.verifier_connexion().await
+/// Source de l'URL, contrôlée contre l'identité mTLS : un poste ne lit et n'alimente que sa
+/// propre chaîne (MS § 7.2 étape 1) ; seules les sources de poste et web sont synchronisées.
+fn source_autorisee(
+    etat: &EtatServeur,
+    texte: &str,
+    identite: Option<&IdentiteClient>,
+) -> Result<SourceId, Response> {
+    let source = SourceId::nouveau(texte)
+        .map_err(|e| refus(StatusCode::BAD_REQUEST, "REQUETE", e.to_string()))?;
+    if !matches!(source.nature(), NatureSource::Poste | NatureSource::Web) {
+        return Err(refus(
+            StatusCode::FORBIDDEN,
+            "IDENTITE",
+            "seules les sources de poste ou web se synchronisent",
+        ));
+    }
+    match identite {
+        Some(IdentiteClient(id)) if *id == source => Ok(source),
+        Some(IdentiteClient(id)) => {
+            tracing::warn!(certificat = %id, url = %source, "identité TLS différente de la source");
+            Err(refus(
+                StatusCode::FORBIDDEN,
+                "IDENTITE",
+                "le certificat client ne correspond pas à la source",
+            ))
+        }
+        None if etat.exiger_mtls => Err(refus(
+            StatusCode::FORBIDDEN,
+            "IDENTITE",
+            "certificat client exigé",
+        )),
+        None => Ok(source),
+    }
 }
 
-fn source(texte: &str) -> Result<SourceId, Response> {
-    SourceId::nouveau(texte).map_err(|e| refus(StatusCode::BAD_REQUEST, "REQUETE", e.to_string()))
-}
-
-async fn tete(State(depot): State<Arc<DepotPg>>, Path(source_id): Path<String>) -> Response {
-    let source = match source(&source_id) {
+async fn tete(
+    State(etat): State<EtatServeur>,
+    identite: Option<Extension<IdentiteClient>>,
+    Path(source_id): Path<String>,
+) -> Response {
+    let source = match source_autorisee(&etat, &source_id, identite.as_deref()) {
         Ok(s) => s,
         Err(r) => return r,
     };
-    match depot.tete(&source).await {
+    match etat.depot.tete(&source).await {
         Ok(Some(t)) => Json(TeteDto {
             source_id: t.source_id.as_str().to_owned(),
             dernier_seq: t.dernier_seq,
@@ -96,11 +160,12 @@ async fn tete(State(depot): State<Arc<DepotPg>>, Path(source_id): Path<String>) 
 }
 
 async fn lots(
-    State(depot): State<Arc<DepotPg>>,
+    State(etat): State<EtatServeur>,
+    identite: Option<Extension<IdentiteClient>>,
     Path(source_id): Path<String>,
     corps: Bytes,
 ) -> Response {
-    let source = match source(&source_id) {
+    let source = match source_autorisee(&etat, &source_id, identite.as_deref()) {
         Ok(s) => s,
         Err(r) => return r,
     };
@@ -112,21 +177,40 @@ async fn lots(
         Ok(e) => e,
         Err(e) => return refus(StatusCode::UNPROCESSABLE_ENTITY, "INVALIDE", e.to_string()),
     };
-    match depot.ingerer_lot(&source, &enregistrements, &corps).await {
-        Ok(ResultatLot::Accepte {
+    let recu_le = match maintenant() {
+        Ok(h) => h,
+        Err(e) => return erreur_interne(&e),
+    };
+    let issue = etat
+        .depot
+        .ingerer_lot_contresigne(&source, &enregistrements, &corps, &etat.serveur, recu_le)
+        .await;
+    match issue {
+        Ok(issue) => reponse_lot(&source, issue),
+        Err(e) => erreur_interne(&e),
+    }
+}
+
+fn reponse_lot(source: &SourceId, issue: IssueLot) -> Response {
+    match issue.resultat {
+        ResultatLot::Accepte {
             de_seq,
             a_seq,
             tete_hash,
             idempotent,
-        }) => Json(AccuseDto {
-            source_id: source.as_str().to_owned(),
-            de_seq,
-            a_seq,
-            tete_hash: tete_hash.en_hex(),
-            idempotent,
-        })
-        .into_response(),
-        Ok(ResultatLot::Trou { attendu }) => (
+        } => match issue.accuse {
+            Some(accuse) => Json(AccuseDto {
+                accuse: EnregistrementDto::from(&accuse),
+                source_id: source.as_str().to_owned(),
+                de_seq,
+                a_seq,
+                tete_hash: tete_hash.en_hex(),
+                idempotent,
+            })
+            .into_response(),
+            None => erreur_interne(&"lot accepté sans accusé"),
+        },
+        ResultatLot::Trou { attendu } => (
             StatusCode::CONFLICT,
             Json(RefusDto {
                 code: "TROU".to_owned(),
@@ -137,22 +221,24 @@ async fn lots(
             }),
         )
             .into_response(),
-        Ok(ResultatLot::Fork { seq }) => (
+        ResultatLot::Fork { seq } => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(RefusDto {
                 code: "FORK".to_owned(),
-                motif: format!("contenu différent pour le seq {seq} déjà accepté : quarantaine"),
+                motif: format!(
+                    "contenu différent pour le seq {seq} déjà accepté : quarantaine, source bloquée"
+                ),
                 attendu_seq: None,
                 seq: Some(seq),
                 invariant: Some("INV-INALT-03".to_owned()),
             }),
         )
             .into_response(),
-        Ok(ResultatLot::Invalide {
+        ResultatLot::Invalide {
             seq,
             motif,
             invariant,
-        }) => (
+        } => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(RefusDto {
                 code: "INVALIDE".to_owned(),
@@ -163,16 +249,15 @@ async fn lots(
             }),
         )
             .into_response(),
-        Ok(ResultatLot::SourceBloquee) => refus(
+        ResultatLot::SourceBloquee => refus(
             StatusCode::LOCKED,
             "SOURCE_BLOQUEE",
             "source bloquée : intervention humaine requise",
         ),
-        Ok(ResultatLot::SourceInconnue) => refus(
+        ResultatLot::SourceInconnue => refus(
             StatusCode::NOT_FOUND,
             "SOURCE_INCONNUE",
             "source non enrôlée",
         ),
-        Err(e) => erreur_interne(&e),
     }
 }

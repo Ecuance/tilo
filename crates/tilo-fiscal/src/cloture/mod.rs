@@ -11,7 +11,9 @@
 //!
 //! Périmètre implémenté : clôtures de **source** (J, M, A). Les clôtures d'établissement et
 //! d'assujetti (serveur) réutiliseront ces types (`Perimetre`), les champs `sources_manquantes`,
-//! `rattrapage`, `especes`, `sessions` et `report` restent à ajouter (README).
+//! `rattrapage` et `report` restent à ajouter (README). Les rubriques `especes` et `sessions`
+//! (CL § 3.4, § 8.2 ; INV-CLO-14) sont présentes dès qu'une période contient une session ou un
+//! mouvement d'espèces, et omises sinon (rétrocompatibilité des clôtures sans session).
 
 mod totaux;
 mod verification;
@@ -33,6 +35,7 @@ use crate::merkle;
 use crate::numerotation::{NumDoc, Seq, Siren, SourceId, TypeEnr};
 use crate::politique::PolitiqueVerification;
 use crate::schema::{Champs, ErreurSchema, Objet, entier_u64, invalide, somme, texte_valide};
+use crate::session::{EspecesCloture, SessionCloture};
 use crate::signature::Signataire;
 use crate::temps::{DateMetier, Horodatage};
 use crate::ticket::{
@@ -409,6 +412,11 @@ pub struct ClotureCanonV1 {
     pub inclusions: Option<(Vec<Inclusion>, Empreinte512)>,
     /// Agrégats de la période.
     pub agregats: Agregats,
+    /// Rubrique espèces (fond, encaissé, mouvements, attendu, compté, écart ; CL § 3.4), jamais
+    /// additionnée au CA. Absente si la période ne contient ni session ni mouvement d'espèces.
+    pub especes: Option<EspecesCloture>,
+    /// Sessions de caisse fermées dans l'intervalle (Z de source seulement, INV-CLO-14).
+    pub sessions: Option<Vec<SessionCloture>>,
     /// Grand total de la période (= CA, champ explicite exigé par BOI § 170).
     pub gt_periode: Montants,
     /// Cumuls à date.
@@ -534,6 +542,32 @@ impl ClotureCanonV1 {
             "LEG-CLOT-02",
             "gt_periode ≠ CA",
         )?;
+        exiger(
+            self.niveau == Niveau::J || self.sessions.is_none(),
+            "CL-8.2",
+            "sessions[] réservé au Z journalier",
+        )?;
+        exiger(
+            self.especes
+                .as_ref()
+                .is_none_or(EspecesCloture::est_coherente),
+            "CL-3.4",
+            "rubrique espèces incohérente",
+        )?;
+        exiger(
+            self.niveau != Niveau::J || self.especes.is_some() == self.sessions.is_some(),
+            "INV-CLO-14",
+            "especes et sessions vont ensemble dans un Z",
+        )?;
+        if let (Some(e), Some(s)) = (&self.especes, &self.sessions) {
+            let forcees = s.iter().filter(|x| x.forcee).count();
+            exiger(
+                usize::try_from(e.nb_sessions).ok() == Some(s.len())
+                    && usize::try_from(e.nb_sessions_forcees).ok() == Some(forcees),
+                "INV-CLO-14",
+                "compteurs de sessions ≠ sessions[]",
+            )?;
+        }
         if let Some(e) = verification::coherence_agregats(&self.agregats)
             .into_iter()
             .next()
@@ -673,7 +707,14 @@ impl ClotureCanonV1 {
                     .map(Empreinte512::en_hex)
                     .as_deref(),
             )
-            .ch("version_logicielle", self.version_logicielle.as_str());
+            .ch("version_logicielle", self.version_logicielle.as_str())
+            .opt_val("especes", self.especes.as_ref().map(EspecesCloture::valeur))
+            .opt_val(
+                "sessions",
+                self.sessions.as_ref().map(|l| {
+                    ValeurCanonique::Tableau(l.iter().map(SessionCloture::valeur).collect())
+                }),
+            );
         if let Some((inclusions, racine)) = &self.inclusions {
             o.val(
                 "inclusions",
@@ -851,6 +892,18 @@ impl ClotureCanonV1 {
                 Some((liste, c.empreinte("merkle_racine")?))
             }
         };
+        let especes = c
+            .objet_opt("especes")?
+            .map(EspecesCloture::lire)
+            .transpose()?;
+        let sessions = c
+            .tableau_opt("sessions")?
+            .map(|l| {
+                l.into_iter()
+                    .map(|v| SessionCloture::lire(Champs::depuis(v, "sessions")?))
+                    .collect::<Result<Vec<_>, ErreurSchema>>()
+            })
+            .transpose()?;
         let agregats = Agregats::lire(&mut c)?;
         c.terminer()?;
         Ok(ClotureCanonV1 {
@@ -872,6 +925,8 @@ impl ClotureCanonV1 {
             couverture,
             inclusions,
             agregats,
+            especes,
+            sessions,
             gt_periode,
             cumuls_a_date,
             perpetuel,

@@ -13,7 +13,12 @@
 //! - INV-CLO-02 : un Z couvre les enregistrements depuis la dernière clôture ; hypothèse : la
 //!   cascade M / A suit **immédiatement** le Z (aucun enregistrement intercalé) ;
 //! - CLAUDE.md règle 4, INV-CLO-13 : le mode est un paramètre de type ; un moteur réel refuse une
-//!   source `F-*` et réciproquement.
+//!   source `F-*` et réciproquement ;
+//! - INV-CLO-14, CL § 3.4 : sessions de caisse et espèces suivies par le suivi pur de
+//!   `tilo-fiscal` (`SuiviEspeces`) ; le Z refuse une session encore ouverte (la fermeture
+//!   forcée, motif `Z`, est scellée **avant** lui) et porte la rubrique `especes` ;
+//! - INV-INALT-06 : cumul des corrections sur l'original (`RegistreCorrections`) contrôlé avant
+//!   le scellement d'une correction visant un ticket de la même source.
 
 use std::marker::PhantomData;
 
@@ -24,12 +29,18 @@ use tilo_fiscal::cloture::{
     Exercice, MOTEUR_V, Niveau, ParametresCloture, Perimetre, Perpetuel, agreger, sceller_cloture,
     verifier_cloture_superieure, verifier_z,
 };
+use tilo_fiscal::cumul::RegistreCorrections;
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::{RefOperateur, VersionLogicielle};
 use tilo_fiscal::merkle;
 use tilo_fiscal::numerotation::{Seq, SourceId, TypeEnr};
 use tilo_fiscal::politique::PolitiqueVerification;
+use tilo_fiscal::session::{
+    Comptage, ComptageCanonV1, ContexteSession, ErreurSession, EspecesCloture, MotifFermeture,
+    MouvementEspecesCanonV1, SessionCloture, SessionEnCours, SessionFermetureCanonV1,
+    SessionOuvertureCanonV1, SuiviEspeces,
+};
 use tilo_fiscal::signature::Signataire;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::ticket::{Etablissement, TicketCanonV1, sceller_ticket};
@@ -109,6 +120,8 @@ pub struct MoteurCloture<M: ModeCloture> {
     z_non_inclus: Vec<ClotureScellee>,
     m_non_incluses: Vec<ClotureScellee>,
     date_close: Option<DateMetier>,
+    especes: SuiviEspeces,
+    corrections: RegistreCorrections,
     _mode: PhantomData<M>,
 }
 
@@ -141,6 +154,8 @@ impl<M: ModeCloture> MoteurCloture<M> {
             z_non_inclus: Vec::new(),
             m_non_incluses: Vec::new(),
             date_close: None,
+            especes: SuiviEspeces::nouveau(),
+            corrections: RegistreCorrections::nouveau(),
             _mode: PhantomData,
         })
     }
@@ -227,6 +242,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
             match c.cloture.niveau {
                 Niveau::J => {
                     self.en_cours.clear();
+                    self.especes = SuiviEspeces::nouveau();
                     self.z_non_inclus.push(c.clone());
                     self.dernier_z = Some(c);
                 }
@@ -251,10 +267,41 @@ impl<M: ModeCloture> MoteurCloture<M> {
             if h.type_enr == TypeEnr::TICKET {
                 let t = TicketCanonV1::depuis_enregistrement(enr)?;
                 self.controler_date(t.date_metier)?;
+                self.enregistrer_correction(enr, &t)?;
             }
+            self.especes.observer(enr)?;
             self.en_cours.push(enr.clone());
         }
         self.dernier_seq = Some(h.seq);
+        Ok(())
+    }
+
+    /// Session de caisse ouverte (reconstruite à partir de la chaîne), s'il y en a une.
+    #[must_use]
+    pub fn session_ouverte(&self) -> Option<&SessionEnCours> {
+        self.especes.session_ouverte()
+    }
+
+    /// Une correction vise-t-elle un original de cette source ? (le cumul inter-sources est
+    /// recalculé par le serveur, IN § 4.4).
+    fn correction_locale(&self, t: &TicketCanonV1) -> bool {
+        t.correction
+            .as_ref()
+            .is_some_and(|c| c.origine.source_id == self.source_id)
+    }
+
+    fn enregistrer_correction(
+        &mut self,
+        enr: &EnregistrementScelle,
+        t: &TicketCanonV1,
+    ) -> Result<(), Erreur> {
+        if self.correction_locale(t) || t.correction.is_none() {
+            self.corrections.enregistrer(&enr.reference(), t)?;
+        } else {
+            let mut sans = t.clone();
+            sans.correction = None;
+            self.corrections.enregistrer(&enr.reference(), &sans)?;
+        }
         Ok(())
     }
 
@@ -278,8 +325,105 @@ impl<M: ModeCloture> MoteurCloture<M> {
         self.verifier_tete(etat)?;
         self.controler_date(ctx.date_metier)?;
         let canon = ticket_canon(ticket, ctx)?;
+        self.especes.controler_ticket(&canon)?;
+        if self.correction_locale(&canon) {
+            self.corrections.controler(&canon)?;
+        }
         let enr = sceller_ticket(etat, &canon, politique, signataires)?;
         Ok((canon, enr))
+    }
+
+    /// Contrôles communs aux enregistrements de session : tête, période, puis rejeu de
+    /// l'enregistrement scellé dans une copie du suivi des espèces (INV-CLO-14).
+    fn sceller_session(
+        &self,
+        etat: &EtatChaine,
+        date: DateMetier,
+        sceller: impl FnOnce() -> Result<EnregistrementScelle, ErreurSession>,
+    ) -> Result<EnregistrementScelle, Erreur> {
+        self.verifier_tete(etat)?;
+        self.controler_date(date)?;
+        let enr = sceller()?;
+        let mut essai = self.especes.clone();
+        essai.observer(&enr)?;
+        Ok(enr)
+    }
+
+    /// Scelle l'ouverture d'une session (fond de caisse compté). Ne modifie rien.
+    pub fn sceller_ouverture(
+        &self,
+        etat: &EtatChaine,
+        canon: &SessionOuvertureCanonV1,
+        politique: &PolitiqueVerification,
+        signataires: &[&dyn Signataire],
+    ) -> Result<EnregistrementScelle, Erreur> {
+        self.sceller_session(etat, canon.contexte.date_metier, || {
+            canon.sceller(etat, politique, signataires)
+        })
+    }
+
+    /// Scelle un mouvement d'espèces de la session ouverte. Ne modifie rien.
+    pub fn sceller_mouvement(
+        &self,
+        etat: &EtatChaine,
+        canon: &MouvementEspecesCanonV1,
+        politique: &PolitiqueVerification,
+        signataires: &[&dyn Signataire],
+    ) -> Result<EnregistrementScelle, Erreur> {
+        self.sceller_session(etat, canon.contexte.date_metier, || {
+            canon.sceller(etat, politique, signataires)
+        })
+    }
+
+    /// Scelle un comptage intermédiaire de la session ouverte. Ne modifie rien.
+    pub fn sceller_comptage(
+        &self,
+        etat: &EtatChaine,
+        canon: &ComptageCanonV1,
+        politique: &PolitiqueVerification,
+        signataires: &[&dyn Signataire],
+    ) -> Result<EnregistrementScelle, Erreur> {
+        self.sceller_session(etat, canon.contexte.date_metier, || {
+            canon.sceller(etat, politique, signataires)
+        })
+    }
+
+    /// Prépare la fermeture de la session ouverte : attendus par le moteur unique, compté et
+    /// écarts si `comptage` (fermeture par l'opérateur) ; `motif = Z` et pas de comptage pour la
+    /// fermeture d'office qui précède le Z.
+    pub fn preparer_fermeture(
+        &self,
+        contexte: ContexteSession,
+        motif: MotifFermeture,
+        comptage: Option<Comptage>,
+        seuil_ecart: i64,
+        motif_ecart: Option<String>,
+    ) -> Result<SessionFermetureCanonV1, Erreur> {
+        let s = self
+            .especes
+            .session_ouverte()
+            .ok_or(Erreur::AucuneSessionOuverte)?;
+        Ok(SessionFermetureCanonV1::preparer(
+            contexte,
+            s,
+            motif,
+            comptage,
+            seuil_ecart,
+            motif_ecart,
+        )?)
+    }
+
+    /// Scelle la fermeture de la session ouverte. Ne modifie rien.
+    pub fn sceller_fermeture(
+        &self,
+        etat: &EtatChaine,
+        canon: &SessionFermetureCanonV1,
+        politique: &PolitiqueVerification,
+        signataires: &[&dyn Signataire],
+    ) -> Result<EnregistrementScelle, Erreur> {
+        self.sceller_session(etat, canon.contexte.date_metier, || {
+            canon.sceller(etat, politique, signataires)
+        })
     }
 
     fn cible(&self) -> Cible {
@@ -308,6 +452,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
         niveau: Niveau,
         dates: (DateMetier, DateMetier),
         agregats: Agregats,
+        especes: (Option<EspecesCloture>, Option<Vec<SessionCloture>>),
         couverture: Option<Couverture>,
         inclus: Option<&[ClotureScellee]>,
         precedente: Option<&ClotureScellee>,
@@ -350,6 +495,8 @@ impl<M: ModeCloture> MoteurCloture<M> {
             inclusions,
             gt_periode: agregats.ca,
             agregats,
+            especes: especes.0,
+            sessions: especes.1,
             cumuls_a_date,
             perpetuel,
             precedente: precedente.map(ClotureScellee::comme_precedente),
@@ -375,6 +522,10 @@ impl<M: ModeCloture> MoteurCloture<M> {
         if self.en_cours.is_empty() {
             return Err(Erreur::AucuneActivite);
         }
+        if self.especes.session_ouverte().is_some() {
+            return Err(Erreur::SessionOuverte);
+        }
+        let especes = self.especes.terminer()?;
         let mut tickets = Vec::new();
         for e in self
             .en_cours
@@ -396,6 +547,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
             Niveau::J,
             (date, date),
             agregats,
+            especes,
             Some(couverture),
             None,
             self.dernier_z.as_ref(),
@@ -430,10 +582,13 @@ impl<M: ModeCloture> MoteurCloture<M> {
         for z in &inclus {
             agregats = agregats.fusionner(&z.cloture.agregats)?;
         }
+        let especes =
+            EspecesCloture::fusionner_toutes(inclus.iter().map(|z| z.cloture.especes.as_ref()))?;
         self.assembler(
             Niveau::M,
             (debut, fin),
             agregats,
+            (especes, None),
             None,
             Some(&inclus),
             self.derniere_m.as_ref(),
@@ -469,10 +624,16 @@ impl<M: ModeCloture> MoteurCloture<M> {
         for m in &self.m_non_incluses {
             agregats = agregats.fusionner(&m.cloture.agregats)?;
         }
+        let especes = EspecesCloture::fusionner_toutes(
+            self.m_non_incluses
+                .iter()
+                .map(|m| m.cloture.especes.as_ref()),
+        )?;
         self.assembler(
             Niveau::A,
             (ex.debut, ex.fin),
             agregats,
+            (especes, None),
             None,
             Some(&self.m_non_incluses),
             self.derniere_a.as_ref(),

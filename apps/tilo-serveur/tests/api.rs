@@ -14,10 +14,11 @@ use http_body_util::BodyExt as _;
 use tilo_api_types::{AccuseDto, LotDto, RefusDto, TeteDto};
 use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::EtatChaine;
+use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
 use tilo_fiscal::politique::PolitiqueVerification;
 use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
-use tilo_store_pg::{DepotPg, Enrolement};
+use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 use tower::ServiceExt as _;
 
 async fn base_neuve() -> Option<DepotPg> {
@@ -71,7 +72,22 @@ async fn synchronisation_de_bout_en_bout() {
         })
         .await
         .unwrap();
-    let app = tilo_serveur::routeur(Arc::new(depot));
+    let serveur = ChaineServeur::nouvelle(
+        SourceId::nouveau("SRV-E01").unwrap(),
+        "Serveur",
+        Siren::nouveau("123456789").unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap();
+    depot.enroler_serveur(&serveur).await.unwrap();
+    // Sans TLS (oneshot) : identité mTLS non exigée ; le mTLS est testé dans tilo-sync.
+    let app = tilo_serveur::routeur(tilo_serveur::EtatServeur {
+        depot: Arc::new(depot),
+        serveur: Arc::new(serveur),
+        exiger_mtls: false,
+    });
 
     let politique = PolitiqueVerification::pol_fr_2027_1();
     let signataires: [&dyn Signataire; 2] = [&pq, &cl];
@@ -109,6 +125,9 @@ async fn synchronisation_de_bout_en_bout() {
         (accuse.de_seq, accuse.a_seq, accuse.idempotent),
         (1, 4, false)
     );
+    assert_eq!(accuse.accuse.entete.source_id, "SRV-E01");
+    assert_eq!(accuse.accuse.entete.type_enr, "ACCUSE_RECEPTION");
+    assert_eq!(accuse.accuse.signatures.len(), 2);
 
     // Tête.
     let (s, corps) = appel(

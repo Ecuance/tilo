@@ -6,6 +6,7 @@ use crate::chaine::EnregistrementScelle;
 use crate::merkle;
 use crate::numerotation::TypeEnr;
 use crate::schema::somme;
+use crate::session::{EspecesCloture, SuiviEspeces};
 use crate::ticket::{Montants, TicketCanonV1};
 
 use super::{Agregats, ClotureScellee, CumulsADate, Niveau, Perimetre, Perpetuel, agreger};
@@ -195,6 +196,42 @@ pub fn verifier_z(
             "chevauchement avec le Z précédent",
         );
     }
+    // INV-CLO-14 : sessions et espèces recalculées (une seule session ouverte, mouvements et
+    // fermetures rattachés à la session ouverte, attendus stockés = recalculés, rubrique du Z).
+    let mut suivi = SuiviEspeces::nouveau();
+    let mut suivi_ok = true;
+    for e in couverts {
+        if let Err(err) = suivi.observer(e) {
+            ecart(
+                &mut sortie,
+                "INV-CLO-14",
+                format!("seq {} : {err}", e.en_tete.seq),
+            );
+            suivi_ok = false;
+            break;
+        }
+    }
+    if suivi_ok {
+        match suivi.terminer() {
+            Err(err) => ecart(&mut sortie, "INV-CLO-14", err.to_string()),
+            Ok((especes, sessions)) => {
+                if especes != c.especes {
+                    ecart(
+                        &mut sortie,
+                        "INV-CLO-14",
+                        "rubrique espèces recalculée différente",
+                    );
+                }
+                if sessions != c.sessions {
+                    ecart(
+                        &mut sortie,
+                        "INV-CLO-14",
+                        "sessions[] recalculées différentes",
+                    );
+                }
+            }
+        }
+    }
     // INV-CLO-01 : recalcul des agrégats à partir des tickets scellés.
     let mut tickets: Vec<TicketCanonV1> = Vec::new();
     for e in couverts {
@@ -326,6 +363,16 @@ pub fn verifier_cloture_superieure(
                 return sortie;
             }
         }
+    }
+    // INV-CLO-07 : additivité de la rubrique espèces (absente si aucune clôture incluse n'en a).
+    match EspecesCloture::fusionner_toutes(inclus.iter().map(|x| x.cloture.especes.as_ref())) {
+        Ok(e) if e == z.especes => {}
+        Ok(_) => ecart(
+            &mut sortie,
+            "INV-CLO-07",
+            "rubrique espèces ≠ Σ des clôtures incluses",
+        ),
+        Err(e) => ecart(&mut sortie, "INV-CLO-07", e.to_string()),
     }
     controles_communs(c, &attendus, precedente, &mut sortie);
     sortie

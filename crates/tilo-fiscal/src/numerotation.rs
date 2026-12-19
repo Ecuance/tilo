@@ -271,6 +271,8 @@ impl TypeEnr {
     pub const SESSION_OUVERTURE: TypeEnr = TypeEnr(Cow::Borrowed("SESSION_OUVERTURE"));
     /// Fermeture de session de caisse.
     pub const SESSION_FERMETURE: TypeEnr = TypeEnr(Cow::Borrowed("SESSION_FERMETURE"));
+    /// Comptage intermédiaire d'une session de caisse.
+    pub const COMPTAGE: TypeEnr = TypeEnr(Cow::Borrowed("COMPTAGE"));
     /// Mouvement d'espèces.
     pub const MOUVEMENT_ESPECES: TypeEnr = TypeEnr(Cow::Borrowed("MOUVEMENT_ESPECES"));
     /// Archive.
