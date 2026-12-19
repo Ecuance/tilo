@@ -48,6 +48,44 @@ updates:
       js-mineures-et-correctifs:
         update-types: [minor, patch]
 
+  # Images de base des conteneurs (docker/Dockerfile, épinglées par étiquette + empreinte).
+  # rust et oven/bun suivent rust-toolchain.toml et BUN_VERSION (ci.yml) : seules les nouvelles
+  # empreintes d'une même étiquette sont proposées, un changement de version reste manuel
+  # (contrôle « Cohérence des versions » de docker.yml).
+  - package-ecosystem: docker
+    directory: "/docker"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    commit-message:
+      prefix: "Images Docker"
+    labels: [dependances, ci]
+    ignore:
+      - dependency-name: rust
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: oven/bun
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+    groups:
+      images-de-base:
+        patterns: ["*"]
+
+  # Lancement rapide (docker-compose.yml) : PostgreSQL 18 reste en version majeure 18 (ADR 0004).
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    commit-message:
+      prefix: "Images Docker (compose)"
+    labels: [dependances, ci]
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

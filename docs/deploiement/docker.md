@@ -1,0 +1,165 @@
+# Déploiement par conteneurs Docker
+
+> **Mode démonstration ≠ production fiscale.** Le lancement rapide (`docker-compose.yml`)
+> génère des clés de signature et des certificats **jetables** dans un volume, sans HSM ni
+> cérémonie, n'utilise **aucun horodatage qualifié** (RFC 3161), **aucun stockage WORM** et
+> **aucune sauvegarde**. Il sert à découvrir Tilo, jamais à enregistrer des ventes réelles.
+> Tilo n'est ni certifié ni attesté (voir le [README](../../README.md)).
+
+## Images publiées
+
+Construites par [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) à partir de
+[`docker/Dockerfile`](../../docker/Dockerfile) (une cible par image) et publiées sur
+[ghcr.io/ecuance](https://github.com/orgs/Ecuance/packages?repo_name=tilo) :
+
+| Image | Contenu | Licence | Port / santé |
+|---|---|---|---|
+| `ghcr.io/ecuance/tilo-serveur` | serveur de stockage fiscal (`tilo-serveur`) et outil `tilo-catalogue` | `LicenseRef-Tilo-Proprietaire` | 8443 (TLS 1.3 + mTLS) ; `GET /sante` avec un certificat de poste |
+| `ghcr.io/ecuance/tilo-backoffice` | back-office (Laravel Rust) et son front (construit par bun) | `LicenseRef-Tilo-Proprietaire` | 8000 (HTTP) ; `GET /up` |
+| `ghcr.io/ecuance/tilo-mcp` | serveur MCP d'administration (stdio ; `http` en option) | `LicenseRef-Tilo-Proprietaire` | 8765 sur la boucle locale (mode `http`) |
+| `ghcr.io/ecuance/tilo-verify` | vérificateur d'intégrité pour les contrôleurs | **Apache-2.0 OR MIT** | — |
+| `ghcr.io/ecuance/tilo-demo-amorcage` | **démonstration uniquement** : clés, certificats et `APP_KEY` jetables | `LicenseRef-Tilo-Proprietaire` | — |
+
+Étiquettes : `edge` et `sha-<commit>` pour chaque commit de `main` ; `X.Y.Z` et `X.Y` pour
+chaque tag `vX.Y.Z` (le tag doit égaler la version du workspace). Plateforme : `linux/amd64`
+(arm64 à venir, avec des exécuteurs natifs). Chaque image publiée porte une **attestation de
+provenance** (SLSA, `mode=max`) et un **SBOM** produits par BuildKit, consultables par
+`docker buildx imagetools inspect <image> --format '{{json .Provenance}}'` (ou `.SBOM`).
+
+Caractéristiques communes :
+
+- construction multi-étapes, toolchain Rust **1.100.1** (identique à `rust-toolchain.toml`,
+  contrôlée par la CI), `Cargo.lock` figé (`--locked`), cache des dépendances par cargo-chef ;
+- image finale `gcr.io/distroless/cc-debian13:nonroot` (sans shell ni gestionnaire de paquets),
+  utilisateur **non root** 65532 ; l'image d'amorçage de démonstration est une Debian slim
+  (openssl, curl) ;
+- labels OCI : source, révision (commit), version, licence ;
+- **version logicielle** (CLAUDE.md, règle 10) : chaque binaire calcule et inscrit au JET
+  `<semver>+<SHA-512 du binaire>` ; la même valeur est écrite dans `/usr/share/tilo/VERSION` ;
+- **aucun secret dans les images** : clés PKCS#8, certificats mTLS, URL de base et `APP_KEY` sont
+  fournis à l'exécution (variables, volumes, secrets Docker). Aucune clé de production n'est
+  générée au démarrage.
+
+Les images n'ont pas d'instruction `HEALTHCHECK` (pas de client HTTP dans une image distroless) :
+la santé se contrôle depuis l'extérieur par `/up` et `/sante` (voir « Vérifier » ci-dessous).
+
+## Démarrage en 3 commandes (démonstration)
+
+Prérequis : Docker Engine 24+ avec Compose v2, `openssl` sur l'hôte.
+
+```sh
+git clone https://github.com/Ecuance/tilo.git && cd tilo
+cp .env.exemple .env && echo "TILO_PG_MOT_DE_PASSE=$(openssl rand -hex 24)" >> .env
+docker compose up -d
+```
+
+Puis créer le premier administrateur (mot de passe demandé, 12 caractères au moins selon la
+politique du back-office) et ouvrir <http://localhost:8000> :
+
+```sh
+docker compose exec backoffice tilo-backoffice compte:creer admin "Administrateur" --role ADMIN
+```
+
+Ce que fait `docker compose up` :
+
+1. `postgres` : PostgreSQL 18 (base `tilo`, extension `btree_gist` disponible), volume `postgres` ;
+2. `amorcage` (une seule fois) : clés de la chaîne serveur ML-DSA-87 + ECDSA P-384 (PKCS#8, par
+   `tilo-backoffice cles:generer`), autorité, certificat serveur et certificat du poste
+   `P-E01-P01` (ECDSA P-384), `APP_KEY` du back-office, dans le volume `demo` ;
+3. `serveur` : migrations fiscales au démarrage (`TILO_MIGRER=1`), enrôlement de la chaîne
+   `SRV-E01`, écoute mTLS sur 8443 ;
+4. `backoffice-migrations` puis `backoffice` : schéma `backoffice`, puis l'application sur 8000.
+
+Valkey n'est pas déployé : le back-office n'en a pas besoin à ce stade (sessions en base, cache
+en mémoire).
+
+Les ports ne sont publiés que sur la boucle locale (`TILO_PUBLICATION_HOTE=127.0.0.1`).
+Le second facteur WebAuthn est exigé pour les écritures fiscales (`TILO_SECOND_FACTEUR`) ;
+`http://localhost` est un contexte sécurisé pour les navigateurs.
+
+### Vérifier
+
+```sh
+docker compose ps -a
+docker compose run --rm --no-deps amorcage sante     # /up (back-office) et /sante (mTLS)
+docker compose logs -f serveur backoffice
+```
+
+### Construire les images localement
+
+```sh
+docker compose build                    # toutes les cibles de docker/Dockerfile
+TILO_VERSION=local docker compose build && TILO_VERSION=local docker compose up -d
+```
+
+### Serveur MCP d'administration (optionnel)
+
+Créer un jeton de service (affiché une seule fois), le placer dans `.env` (`TILO_MCP_JETON=`),
+puis :
+
+```sh
+docker compose exec backoffice tilo-backoffice jeton:creer admin "Agent" --role LECTEUR --jours 30
+# stdio, par exemple pour Claude Code :
+claude mcp add --scope local tilo-admin -- docker compose -f "$PWD/docker-compose.yml" --profile mcp run --rm -i -T mcp
+# HTTP streamable (Linux, ou Docker Desktop avec le réseau « host » activé) :
+docker compose --profile mcp-http up -d mcp-http
+claude mcp add --scope local --transport http tilo-admin http://127.0.0.1:8765/mcp --header "Authorization: Bearer <jeton>"
+```
+
+`tilo-mcp` n'écoute en HTTP que sur la boucle locale (choix de sécurité de l'application) : le
+service `mcp-http` partage donc le réseau de l'hôte et joint PostgreSQL par le port publié
+`127.0.0.1:55432`. Toute exposition au-delà passe par un mandataire TLS 1.3 (ADR 0001).
+
+### Vérifier un export avec tilo-verify
+
+```sh
+docker compose cp backoffice:/var/lib/tilo/exports ./exports
+docker run --rm -v "$PWD/exports:/donnees:ro" ghcr.io/ecuance/tilo-verify:edge export /donnees/<export>
+```
+
+L'outil ne demande ni réseau (`--network none` possible) ni secret.
+
+### Arrêter, réinitialiser
+
+```sh
+docker compose down          # conserve les volumes (base, clés de démonstration, exports)
+docker compose down -v       # SUPPRIME la base et les clés de démonstration
+```
+
+`down -v` détruit des enregistrements chaînés : acceptable pour une démonstration, **interdit**
+pour des données fiscales réelles (CLAUDE.md, règles 1 et 6).
+
+## Production : ce que la démonstration ne fait pas
+
+| Sujet | Démonstration | Exigé en production |
+|---|---|---|
+| Clés de signature (ML-DSA-87, ECDSA P-384) | générées en clair dans un volume | générées et conservées hors conteneur (HSM à venir, MS § 5.2), montées en lecture seule par des secrets Docker / Kubernetes ; jamais générées au démarrage |
+| Certificats mTLS | autorité unique jetable | PKI des postes et du serveur distinctes et gérées (D-STO-02, D-STO-03) |
+| Rôle de base de données | propriétaire de la base, migrations au démarrage | migrations par le rôle de migration ; serveur et back-office avec le rôle applicatif (`REVOKE UPDATE/DELETE/TRUNCATE`) ; `TILO_MIGRER` absent |
+| Horodatage | aucun | TSA RFC 3161 (`TILO_ARCHIVE_TSA_URL`), ré-horodatage RFC 4998 |
+| Archives | aucune | archive annuelle scellée sur stockage objet WORM (S3 Object Lock, mode compliance), rétention ≥ 10 ans |
+| Sauvegardes | aucune | sauvegardes PostgreSQL chiffrées et testées ; aucune purge sans archive vérifiée |
+| Exposition | boucle locale, HTTP pour le back-office | TLS 1.3 (groupes ML-KEM-1024) devant le back-office, second facteur WebAuthn |
+| Images | étiquette `edge` | version figée (`X.Y.Z`) épinglée par empreinte ; tout changement d'image est un **changement de version logicielle** inscrit au JET |
+
+Signature des images : les images ne sont **pas signées** pour l'instant. La signature cosign
+« keyless » (Sigstore) repose sur ECDSA P-256, interdit par l'ADR 0001 ; la question est
+suivie par la décision ouverte **D-DEP-01** ([registre](../decisions-ouvertes.md)), à rapprocher
+de D-IHM-06. Les attestations de provenance et le SBOM ne remplacent pas une signature.
+
+## Variables d'environnement
+
+Celles de chaque application, documentées dans leur README :
+[tilo-serveur](../../apps/tilo-serveur/src/main.rs), [tilo-backoffice](../../apps/tilo-backoffice/README.md),
+[tilo-mcp](../../apps/tilo-mcp/README.md). Celles du lancement rapide sont dans
+[`.env.exemple`](../../.env.exemple). Ajouts propres aux images :
+
+| Image | Variable fixée | Valeur |
+|---|---|---|
+| tilo-serveur | `TILO_ECOUTE` | `0.0.0.0:8443` (mTLS obligatoire hors boucle locale) |
+| tilo-backoffice | `APP_BASE_PATH`, `SERVER_HOST`, `SERVER_PORT`, `APP_ENV` | `/app`, `0.0.0.0`, `8000`, `production` |
+| tilo-backoffice | `TILO_EXPORTS_REPERTOIRE` | `/var/lib/tilo/exports` (volume conseillé) |
+
+Le back-office lit `APP_KEY` dans l'environnement ou dans le fichier `.env` du répertoire
+courant : la démonstration place ce répertoire dans le volume d'amorçage ; en production,
+fournir `APP_KEY` par un secret.
