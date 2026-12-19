@@ -40,6 +40,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 # --- Compilation (release, Cargo.lock figé) ---------------------------------------------------
 FROM chef AS builder
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-verify"
 # tilo-mcp : transport HTTP et production d'archives compilés (activés à l'exécution seulement).
 ARG FONCTIONNALITES="tilo-mcp/http,tilo-mcp/archivage"
