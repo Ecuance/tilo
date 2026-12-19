@@ -104,7 +104,8 @@ COPY --from=builder /out/tilo-backoffice /usr/local/bin/
 COPY --from=builder /out/tilo-backoffice.version /usr/share/tilo/VERSION
 COPY --from=front /front/public /app/public
 COPY apps/tilo-backoffice/resources/views /app/resources/views
-COPY --from=builder --chown=65532:65532 /etat/var/lib/tilo/exports /var/lib/tilo/exports
+# Copie du parent : le répertoire « exports » lui-même appartient à l'utilisateur non root.
+COPY --from=builder --chown=65532:65532 /etat/var/lib/tilo /var/lib/tilo
 # Laravel Rust lit .env dans le répertoire courant : en démonstration, docker-compose.yml place
 # le répertoire courant dans le volume d'amorçage (APP_KEY générée, jamais dans l'image).
 ENV APP_BASE_PATH=/app \
@@ -157,7 +158,7 @@ RUN apt-get update \
 COPY --from=builder /out/tilo-backoffice /usr/local/bin/
 COPY --from=builder /out/tilo-backoffice.version /usr/share/tilo/VERSION
 COPY --chmod=0755 docker/amorcage-demo.sh /usr/local/bin/tilo-amorcage-demo
-COPY --from=builder --chown=65532:65532 /etat/var/lib/tilo/demo /var/lib/tilo/demo
+COPY --from=builder --chown=65532:65532 /etat/var/lib/tilo /var/lib/tilo
 USER 65532:65532
 WORKDIR /tmp
 ENTRYPOINT ["/usr/local/bin/tilo-amorcage-demo"]
