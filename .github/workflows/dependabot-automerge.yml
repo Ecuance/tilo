@@ -1,0 +1,41 @@
+# Fusion automatique des PR Dependabot vertes : correctifs et versions mineures uniquement.
+# La fusion n'a lieu qu'une fois les checks requis de la protection de main (ci.yml) au vert
+# (« auto-merge » du dépôt). Les versions majeures et laravel-rust (bêta épinglée, ADR 0004)
+# restent à revue humaine. Aucun code de la PR n'est extrait ni exécuté ici.
+name: Fusion auto Dependabot
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  fusion-auto:
+    name: Fusion auto (correctifs et mineures)
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'Ecuance/tilo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Métadonnées Dependabot
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Activer la fusion automatique (squash)
+        if: >-
+          steps.meta.outputs.update-type != 'version-update:semver-major'
+          && !contains(steps.meta.outputs.dependency-names, 'laravel-rust')
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: "Version majeure ou dépendance sensible : revue humaine"
+        if: >-
+          steps.meta.outputs.update-type == 'version-update:semver-major'
+          || contains(steps.meta.outputs.dependency-names, 'laravel-rust')
+        run: echo "::notice::Mise à jour ${{ steps.meta.outputs.update-type }} de ${{ steps.meta.outputs.dependency-names }} laissée à revue humaine."

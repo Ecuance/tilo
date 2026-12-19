@@ -1,0 +1,169 @@
+# Intégration continue Tilo (CLAUDE.md, « Conventions de développement ») :
+# formatage, clippy -D warnings, tests (PostgreSQL 18 réel), cargo-deny, fronts (build, Vitest,
+# licences npm), compilation et tests Windows. Aucun secret requis, rien n'est publié.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  NODE_VERSION: "24"
+  # Dépendances système Linux de Tauri 2 (apps/tilo-poste/src-tauri, membre du workspace).
+  TAURI_DEPS_LINUX: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
+
+jobs:
+  fmt:
+    name: Formatage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dépendances système (Tauri 2)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS_LINUX
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/tilo-poste/ui/package-lock.json
+      - &front-poste
+        name: Front du poste (ui/dist, requis par tauri::generate_context!)
+        working-directory: apps/tilo-poste/ui
+        run: npm ci && npm run build
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Rôle superutilisateur du conteneur jetable : les tests créent une base par test
+      # (CREATE DATABASE) et les rôles de cluster caisse_app / caisse_lecture (migrations) ; le
+      # back-office (Laravel Rust) crée ses bases tilo_backoffice_test*.
+      TILO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dépendances système (Tauri 2)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS_LINUX
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - *setup-node
+      - *front-poste
+      - run: cargo test --workspace --locked
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Licences, sources, interdits, avis de sécurité (workspace, back-office compris)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          arguments: --all-features
+
+  front:
+    name: Front (${{ matrix.nom }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: poste
+            dossier: apps/tilo-poste/ui
+          - nom: back-office
+            dossier: apps/tilo-backoffice
+    defaults:
+      run:
+        working-directory: ${{ matrix.dossier }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ matrix.dossier }}/package-lock.json
+      - run: npm ci
+      - name: Build (tsc + Vite)
+        run: npm run build
+      - name: Tests (Vitest)
+        run: npm test
+        env:
+          # laravel-vite-plugin refuse de démarrer quand CI est défini (garde contre le serveur
+          # HMR) ; Vitest n'en lance pas.
+          LARAVEL_BYPASS_ENV_CHECK: "1"
+      - name: Licences npm (liste blanche de deny.toml)
+        run: npm run licences
+
+  windows:
+    name: Windows (build et tests)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - *setup-node
+      - *front-poste
+      # Pas de PostgreSQL sur le runner Windows : les tests PostgreSQL des crates s'ignorent sans
+      # TILO_TEST_DATABASE_URL ; ceux du back-office l'exigent, il est donc compilé mais testé
+      # seulement sous Linux (job Tests).
+      - run: cargo build --workspace --all-targets --locked
+      - run: cargo test --workspace --locked --exclude tilo-backoffice
