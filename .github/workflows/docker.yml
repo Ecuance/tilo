@@ -154,7 +154,7 @@ jobs:
           set -eu
           cp .env.exemple .env
           echo "TILO_PG_MOT_DE_PASSE=$(openssl rand -hex 24)" >> .env
-          docker compose up -d --no-build --pull never
+          docker compose up -d --no-build --pull missing
           for i in $(seq 1 60); do
             if docker compose run --rm --no-deps amorcage sante; then
               echo "Démonstration opérationnelle."
