@@ -1,0 +1,61 @@
+# Mises à jour automatiques des dépendances (CLAUDE.md, « Indépendance et licences »).
+# Chaque PR passe la CI complète (dont cargo-deny et le contrôle des licences npm) ; les PR de
+# correctifs et de versions mineures vertes sont fusionnées automatiquement
+# (.github/workflows/dependabot-automerge.yml), les versions majeures restent à revue humaine.
+#
+# Hors du périmètre automatique :
+# - rust-toolchain.toml (toolchain figée) : l'écosystème « rust-toolchain » n'est pas configuré,
+#   un changement de toolchain reste une décision manuelle (changement de version logicielle).
+# - laravel-rust, épinglé « =0.4.0 » (bêta, ADR 0004) : mineures et majeures ignorées ; un
+#   correctif éventuel ouvre une PR, jamais fusionnée automatiquement.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    # Workspace unique (back-office compris) : un seul Cargo.lock à la racine.
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "Dépendances Rust"
+    labels: [dependances, rust]
+    ignore:
+      - dependency-name: laravel-rust
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    groups:
+      rust-mineures-et-correctifs:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directories:
+      - "/apps/tilo-poste/ui"
+      - "/apps/tilo-backoffice"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "Dépendances npm"
+    labels: [dependances, javascript]
+    groups:
+      npm-mineures-et-correctifs:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    commit-message:
+      prefix: "Actions GitHub"
+    labels: [dependances, ci]
+    groups:
+      actions-mineures-et-correctifs:
+        update-types: [minor, patch]
