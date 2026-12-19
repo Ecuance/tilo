@@ -1,0 +1,25 @@
+# Contexte de construction des images (docker/Dockerfile) : jamais de secret, de clé, de
+# données tierces (references/) ni d'outil local (.claude/).
+.git/
+.github/
+.claude/
+.mcp.json
+.ignore
+references/
+graft/
+target/
+docs/
+**/node_modules/
+apps/tilo-poste/ui/dist/
+apps/tilo-backoffice/public/build/
+apps/tilo-backoffice/public/hot
+apps/tilo-backoffice/storage/
+**/.env
+**/.env.*
+!**/.env.example
+.env.exemple
+**/*.pem
+**/*.key
+**/*.pk8
+**/*.p12
+docker-compose*.yml

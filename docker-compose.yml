@@ -1,0 +1,192 @@
+# Lancement rapide de Tilo en DÉMONSTRATION (docs/deploiement/docker.md).
+#
+#   cp .env.exemple .env && echo "TILO_PG_MOT_DE_PASSE=$(openssl rand -hex 24)" >> .env
+#   docker compose up -d
+#   → back-office : http://localhost:8000 ; serveur fiscal (mTLS) : https://localhost:8443
+#
+# ATTENTION : mode démonstration ≠ production fiscale. Les clés de signature et les certificats
+# sont générés par le service « amorcage » dans un volume, sans HSM ; pas d'horodatage qualifié,
+# pas de stockage WORM, pas de sauvegarde. Ne jamais y saisir de ventes réelles.
+#
+# Profils optionnels :
+#   docker compose --profile mcp run --rm -i -T mcp      serveur MCP (stdio)
+#   docker compose --profile mcp-http up -d mcp-http     serveur MCP HTTP (127.0.0.1:8765, hôte)
+name: tilo
+
+x-env-base: &env-base
+  # Une seule base « tilo » : schémas fiscaux (tilo-store-pg) et schéma « backoffice ».
+  # Démonstration : rôle propriétaire de la base (migrations au démarrage). En production, le
+  # serveur se connecte avec le rôle applicatif, jamais avec le rôle de migration.
+  TILO_DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@postgres:5432/tilo"
+  TILO_SERVEUR_SOURCE: "${TILO_SERVEUR_SOURCE:-SRV-E01}"
+  TILO_SIREN: "${TILO_SIREN:-000000000}"
+  TILO_SERVEUR_LIBELLE: "${TILO_SERVEUR_LIBELLE:-Serveur Tilo (DÉMONSTRATION)}"
+  TILO_CLE_MLDSA87: /var/lib/tilo/demo/cles/mldsa87.pk8
+  TILO_CLE_ECDSA_P384: /var/lib/tilo/demo/cles/ecdsa-p384.pk8
+  RUST_LOG: "${RUST_LOG:-info}"
+
+x-env-backoffice: &env-backoffice
+  <<: *env-base
+  APP_NAME: "Tilo back-office (DÉMONSTRATION)"
+  APP_URL: "${TILO_BACKOFFICE_URL:-http://localhost:8000}"
+  DB_CONNECTION: postgres
+  DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@postgres:5432/tilo"
+  SESSION_DRIVER: database
+  SESSION_ENCRYPT: "true"
+  CACHE_STORE: memory
+  QUEUE_CONNECTION: sync
+  INERTIA_SSR: "false"
+  TILO_SECOND_FACTEUR: "${TILO_SECOND_FACTEUR:-DROITS_FISCAUX}"
+  TILO_WEBAUTHN_RP_ID: "${TILO_WEBAUTHN_RP_ID:-localhost}"
+  TILO_WEBAUTHN_ORIGINE: "${TILO_BACKOFFICE_URL:-http://localhost:8000}"
+  TILO_EXPORTS_REPERTOIRE: /var/lib/tilo/exports
+
+services:
+  postgres:
+    # PostgreSQL 18 (ADR 0004) ; btree_gist fait partie des extensions « contrib » de l'image
+    # (CREATE EXTENSION par les migrations de tilo-store-pg).
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    environment:
+      POSTGRES_DB: tilo
+      POSTGRES_USER: "${TILO_PG_UTILISATEUR:-tilo}"
+      POSTGRES_PASSWORD: "${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}"
+    volumes:
+      - postgres:/var/lib/postgresql
+    # Boucle locale de l'hôte seulement (outils d'administration, profil mcp-http).
+    ports:
+      - "127.0.0.1:${TILO_PG_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d tilo"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  amorcage:
+    # DÉMONSTRATION UNIQUEMENT : clés et certificats jetables (une seule fois, volume « demo »).
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-demo-amorcage:${TILO_VERSION:-edge}"
+    build: &build
+      context: .
+      dockerfile: docker/Dockerfile
+      target: tilo-demo-amorcage
+    environment:
+      TILO_DEMO_POSTE: "${TILO_DEMO_POSTE:-P-E01-P01}"
+    volumes:
+      - demo:/var/lib/tilo/demo
+    restart: "no"
+
+  serveur:
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-serveur:${TILO_VERSION:-edge}"
+    build:
+      <<: *build
+      target: tilo-serveur
+    depends_on:
+      postgres:
+        condition: service_healthy
+      amorcage:
+        condition: service_completed_successfully
+    environment:
+      <<: *env-base
+      # Migrations fiscales au démarrage (démonstration).
+      TILO_MIGRER: "1"
+      TILO_ECOUTE: 0.0.0.0:8443
+      TILO_TLS_CERT: /var/lib/tilo/demo/tls/serveur.pem
+      TILO_TLS_CLE: /var/lib/tilo/demo/tls/serveur.key
+      TILO_TLS_CA_POSTES: /var/lib/tilo/demo/tls/ca.pem
+    volumes:
+      - demo:/var/lib/tilo/demo:ro
+    ports:
+      - "${TILO_PUBLICATION_HOTE:-127.0.0.1}:${TILO_SERVEUR_PORT:-8443}:8443"
+    restart: unless-stopped
+
+  backoffice-migrations:
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-backoffice:${TILO_VERSION:-edge}"
+    build:
+      <<: *build
+      target: tilo-backoffice
+    command: ["migrate", "--force"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      amorcage:
+        condition: service_completed_successfully
+    environment: *env-backoffice
+    # Laravel Rust lit .env (APP_KEY) dans le répertoire courant.
+    working_dir: /var/lib/tilo/demo/backoffice
+    volumes:
+      - demo:/var/lib/tilo/demo:ro
+    restart: "no"
+
+  backoffice:
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-backoffice:${TILO_VERSION:-edge}"
+    build:
+      <<: *build
+      target: tilo-backoffice
+    depends_on:
+      backoffice-migrations:
+        condition: service_completed_successfully
+      serveur:
+        condition: service_started
+    environment: *env-backoffice
+    working_dir: /var/lib/tilo/demo/backoffice
+    volumes:
+      - demo:/var/lib/tilo/demo:ro
+      - exports:/var/lib/tilo/exports
+    ports:
+      - "${TILO_PUBLICATION_HOTE:-127.0.0.1}:${TILO_BACKOFFICE_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  mcp:
+    # Serveur MCP d'administration en stdio (profil « mcp ») : lancé par le client MCP, par
+    # exemple « docker compose --profile mcp run --rm -i -T mcp ».
+    profiles: [mcp]
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-mcp:${TILO_VERSION:-edge}"
+    build:
+      <<: *build
+      target: tilo-mcp
+    command: ["stdio"]
+    stdin_open: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &env-mcp
+      <<: *env-backoffice
+      TILO_MCP_JETON: "${TILO_MCP_JETON:-}"
+      TILO_MCP_PUBLICATION: "${TILO_MCP_PUBLICATION:-}"
+      TILO_MCP_GESTION_COMPTES: "${TILO_MCP_GESTION_COMPTES:-}"
+    working_dir: /var/lib/tilo/demo/backoffice
+    volumes:
+      - demo:/var/lib/tilo/demo:ro
+      - exports:/var/lib/tilo/exports
+    restart: "no"
+
+  mcp-http:
+    # Transport HTTP streamable (profil « mcp-http ») : tilo-mcp n'écoute que sur la boucle
+    # locale ; le conteneur partage donc le réseau de l'hôte (127.0.0.1:8765) et joint
+    # PostgreSQL par le port publié sur la boucle locale. Linux, ou Docker Desktop avec
+    # « host networking » activé.
+    profiles: [mcp-http]
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-mcp:${TILO_VERSION:-edge}"
+    build:
+      <<: *build
+      target: tilo-mcp
+    command: ["http"]
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *env-mcp
+      TILO_DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@127.0.0.1:${TILO_PG_PORT:-55432}/tilo"
+      DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@127.0.0.1:${TILO_PG_PORT:-55432}/tilo"
+      TILO_MCP_HTTP_ADRESSE: "127.0.0.1:${TILO_MCP_PORT:-8765}"
+    working_dir: /var/lib/tilo/demo/backoffice
+    volumes:
+      - demo:/var/lib/tilo/demo:ro
+      - exports:/var/lib/tilo/exports
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  demo:
+  exports:
