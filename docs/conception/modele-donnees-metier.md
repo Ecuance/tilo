@@ -8,6 +8,25 @@
 - **Décisions ouvertes** : aucune n'est tranchée ici. Quand une règle en dépend, l'option par défaut est appliquée et citée sous la forme **[défaut D-xxx]**. Les nouvelles décisions identifiées sont regroupées au § 8.1 sous l'identifiant proposé **D-MET-xx** (préfixe inutilisé au 2026-12-18) ; [decisions-ouvertes.md](../decisions-ouvertes.md) n'est pas modifié.
 - **Conventions** : montants en **centimes entiers** (`i64`, newtype `Centimes`) ; `rust_decimal` uniquement pour les calculs intermédiaires ; quantités en **millièmes** ; taux en **points de base** (MS § 3.2). « [à vérifier] » signale ce qui n'est pas confirmé par une source primaire ou par le certificateur.
 
+> **Encadré de mise en cohérence (2026-12-19).** Ce document n'a pas été réécrit ; les points ci-dessous **prévalent** sur le texte qui suit en cas d'écart.
+>
+> **1. Écarts volontaires introduits par [schema-catalogue-prix.md](schema-catalogue-prix.md) § 1 (CAT), soumis aux décisions D-CAT du registre** :
+>
+> | # | Point de ce document ou de MS / MET | Écart retenu par CAT | Décision |
+> |---|---|---|---|
+> | E-01 | `article_version` porte `prix_ttc`, `taux_tva_bp`, `categorie TEXT` (MS § 3.6, MET § 2.3.2) | `prix_ttc` et `taux_tva_bp` retirés : prix de base = ligne de la liste `BASE` (`prix_version`), taux toujours résolu ; `categorie_id` | D-CAT-15 |
+> | E-02 | `article_version.contenu JSONB` (MS § 3.6) | colonnes typées + `extensions JSONB`, comme REF | D-CAT-15 |
+> | E-03 | `taux_tva_version` = une ligne par période (MET § 2.4.1) | une série par (code de taux, territoire) avec chronologie `taux_tva_periode` | D-CAT-16 |
+> | E-04 | résolution du taux « à la date métier » (MET § 2.4.1, § 2.4.4) | version choisie selon REF § 1.4 ; **période fiscale lue à la date civile locale** de l'ajout de la ligne | D-CAT-17 |
+> | E-05 | `options[].prix_ttc` dans le groupe d'options (MET § 2.3.6) | prix de l'option = article `OPTION` résolu par les listes de prix | D-CAT-23 |
+> | E-06 | `cout_achat` dans `article_version` (MET § 2.3.2) | coût d'achat dans `metier.article_fournisseur` (catégorie C) | D-CAT-24 |
+> | E-07 | catégorie UNTDID 5305 / VATEX sur la classe fiscale (étude B § 9.2) | portées par la période de taux (code × territoire), surchargeables | D-CAT-26 |
+> | E-08 | authentification du jeu de référentiel non décrite (MS § 3.5 règle 3, IN § 2.3) | JET `REFERENTIEL_PUBLIE` scellé dans `SRV-<etab>` portant la racine du jeu ; colonne `ref_jeu.publication` | D-CAT-20 |
+> | E-09 | unicité des codes-barres « parmi les versions actives » (MET § 2.3.4) | l'objet code-barres **est** la valeur du code (figée, unique en version 1) | D-CAT-27 |
+> | E-10 | paramètre `balance.prefixes_prix_integre` (REF § 8) | entité `regle_balance_version` (retirée de REF en révision 2) | D-CAT-13 |
+>
+> **2. Décisions du lot 1 tranchées le 2026-12-18** (détail : [decisions-ouvertes.md](../decisions-ouvertes.md) § 6 ; les mentions **[défaut D-…]** ou **[décision]** de ce document sur ces points sont donc des règles) : D-CERT-01 à 04 et D-STO-13 ([ADR 0003](../adr/0003-diffusion-justification-licences.md) : certification LNE, `tilo-fiscal` et `tilo-verify` sous Apache-2.0 OR MIT, reste propriétaire) ; D-INA-01 et D-ARB-02 ([ADR 0002](../adr/0002-allocation-sequences-et-verrous.md) accepté : registre monotone + `SELECT … FOR UPDATE`, plus de verrou consultatif) ; D-STO-06 (`aws-lc-rs` + vérification différentielle RustCrypto) ; D-MET-02 (crate du référentiel dans le périmètre fiscal) ; D-INA-10 (8 chiffres minimum, suffixe de génération `P03B`) ; D-CLO-10 (préfixe `F-` des sources formation) ; D-ARB-01 et D-CLO-05 (`CORRECTION_REGLEMENT` conservé, pas de nature dédiée au MVP) ; D-INA-04 (pas de retour sans ticket d'origine au MVP) ; D-CLO-06 (pas d'arrondi de caisse) ; D-MET-21 (demi-unité en s'éloignant de zéro) ; D-MET-03, 04, 05, 09, 10, 06, D-STO-09, D-CLO-04, D-MET-14 (format du canon `TICKET` / `IMPRESSION`) ; D-INA-12, D-INA-02 (JET) ; D-CLO-08 (exercices). Plusieurs sont tranchées par délégation et **à confirmer** par l'expert-comptable ou le certificateur. D-CAT-22 (lot 1, ouverte) rouvre partiellement D-MET-05.
+
 ---
 
 ## Table des matières
@@ -40,7 +59,7 @@
 | Corrections | Typologie d'IN § 4.2 sans changement : annulation, retour lié ligne à ligne, échange (deux tickets liés), avoir (= retour réglé par `AVOIR_EMIS`), correction de moyen de paiement (= annulation + réémission, [défaut D-CLO-05]) |
 | Restauration | Commandes ouvertes non fiscales ; **addition** = `JUSTIFICATIF_PROVISOIRE` ; envoi en préparation par poste de préparation ; partage d'addition par article (N tickets) ou par montant (1 ticket, N règlements) |
 | Web | Chaque site est un **poste virtuel** `WEB-<site>` : le ticket est scellé par le serveur au moment du paiement en ligne (MS § 7.6) |
-| Code | `caisse-domain` (types et règles, sans I/O) : newtypes `Centimes`, `Quantite`, `TauxTva`, `PrixUnitaire` ; typestate `Panier` → `TicketCalcule` → (dans `caisse-fiscal`) `TicketBrouillon<N>` → `TicketScelle<N, M>` (IN § 10.3) |
+| Code | `tilo-domain` (types et règles, sans I/O) : newtypes `Centimes`, `Quantite`, `TauxTva`, `PrixUnitaire` ; typestate `Panier` → `TicketCalcule` → (dans `tilo-fiscal`) `TicketBrouillon<N>` → `TicketScelle<N, M>` (IN § 10.3) |
 
 ---
 
@@ -52,7 +71,7 @@
 |---|---|---|---|---|
 | **Enregistrement fiscal** (catégorie A) | `fiscal.enregistrement` (canon) + projections (`fiscal.ticket`…) ; SQLite du poste | **immuable** (ajout seul, chaîné, doublement signé ML-DSA-87 + ECDSA P-384, ADR 0001) | oui : le **canon** fait foi, les projections en dérivent (MS § 3.1) | ticket, provisoire, facture, règlement, session, JET, clôture |
 | **Référentiel** (catégorie B) | `referentiel.*_version` ; poste : `ref_version` / `ref_jeu` | **versionné** : nouvelle version, jamais d'`UPDATE` ; chaque version tracée au JET | indirecte : la version utilisée est **citée** et ses valeurs utiles **recopiées** dans le canon | article, taux de TVA, liste de prix, moyen de paiement, utilisateur, rôle, poste |
-| **Données de gestion et techniques** (catégorie C) | `metier.*` (nouveau schéma, **D-MET-01**) ; `technique.*` ; poste : `technique.db` | **mutable** (avec journaux de mouvements en ajout seul pour les soldes) | aucune ; jamais lue par le moteur de totaux, l'ingestion, `caisse-verify` ni le rendu d'un justificatif (IN § 2.4) | panier, commande ouverte, client, stock, devis, commande web, solde de carte cadeau |
+| **Données de gestion et techniques** (catégorie C) | `metier.*` (nouveau schéma, **D-MET-01**) ; `technique.*` ; poste : `technique.db` | **mutable** (avec journaux de mouvements en ajout seul pour les soldes) | aucune ; jamais lue par le moteur de totaux, l'ingestion, `tilo-verify` ni le rendu d'un justificatif (IN § 2.4) | panier, commande ouverte, client, stock, devis, commande web, solde de carte cadeau |
 
 Règle de rattachement : **une donnée de catégorie C ne fait jamais naître seule un effet fiscal**. Tout effet sur le chiffre d'affaires, la TVA, les encaissements ou les espèces passe par un enregistrement de catégorie A, que la donnée C **référence** (`source_id`, `seq`, `hash`). Exemples : le mouvement de solde d'une carte cadeau cite le ticket qui l'a débitée ; un mouvement de stock « vente » cite la ligne de ticket ; une commande web payée cite le ticket du poste virtuel.
 
@@ -158,7 +177,7 @@ Tables **proposées** par ce document (même gabarit, mêmes triggers, JET `PARA
 
 #### 2.0.4 Schéma `metier` (catégorie C, **D-MET-01**)
 
-Le schéma `metier` rassemble les données de gestion qui ne sont ni fiscales ni du référentiel : clients, comptes et cartes (soldes), fidélité, stocks, fournisseurs, documents commerciaux, commandes web, commandes ouvertes partagées. Il suit les règles de la catégorie C (IN § 2.4) : **jamais** lu par `caisse_fiscal::totaux`, l'ingestion, `caisse-verify` ou le rendu d'un justificatif ; sa perte ne fait perdre **aucune** donnée fiscale. Les journaux de mouvements y sont en ajout seul (trigger), sans valeur probante : la preuve de chaque mouvement financier est l'enregistrement fiscal qu'il cite. Rôle d'accès `caisse_metier` distinct de `caisse_app` (aucun droit sur `fiscal` autre que la lecture) [à vérifier : intégration dans la matrice des rôles d'IN § 3.2].
+Le schéma `metier` rassemble les données de gestion qui ne sont ni fiscales ni du référentiel : clients, comptes et cartes (soldes), fidélité, stocks, fournisseurs, documents commerciaux, commandes web, commandes ouvertes partagées. Il suit les règles de la catégorie C (IN § 2.4) : **jamais** lu par `tilo_fiscal::totaux`, l'ingestion, `tilo-verify` ou le rendu d'un justificatif ; sa perte ne fait perdre **aucune** donnée fiscale. Les journaux de mouvements y sont en ajout seul (trigger), sans valeur probante : la preuve de chaque mouvement financier est l'enregistrement fiscal qu'il cite. Rôle d'accès `caisse_metier` distinct de `caisse_app` (aucun droit sur `fiscal` autre que la lecture) [à vérifier : intégration dans la matrice des rôles d'IN § 3.2].
 
 ---
 
@@ -388,7 +407,7 @@ Principe : l'**article** (`article_version`, existante, référencée par `ticke
 | `CONSIGNE` | consigne remboursable | `CONSIGNE` | **non** [défaut D-CLO-04] |
 | `DEBOURS` | débours refacturés à l'euro près | `DEBOURS` | **non** [défaut D-CLO-04] |
 
-Règle : tant que D-CLO-04 n'est pas tranchée, le référentiel **refuse** l'activation d'un article de nature hors CA (contrôle à l'insertion de version) et `caisse-domain` refuse toute ligne `regime ≠ CA` (défense en profondeur, cohérente avec le `CHECK (regime = 'CA')` de `fiscal.ticket_ligne`).
+Règle : tant que D-CLO-04 n'est pas tranchée, le référentiel **refuse** l'activation d'un article de nature hors CA (contrôle à l'insertion de version) et `tilo-domain` refuse toute ligne `regime ≠ CA` (défense en profondeur, cohérente avec le `CHECK (regime = 'CA')` de `fiscal.ticket_ligne`).
 
 - **Cycle de vie** : brouillon (non publié au référentiel, table `metier.article_brouillon` facultative) → version `actif = true` → nouvelles versions → `actif = false` (archivé). Jamais supprimé.
 - **Intégrité** : libellé non vide ; `prix_ttc ≥ prix_min` ; taux cohérent avec la classe fiscale ; pour `PESEE`, unité `KG` et balance requise sur le poste.
@@ -488,7 +507,7 @@ Bons polyvalents, recharges, consignes et débours sont modélisés (natures ci-
 | `entrees[]` | `Vec<(ClasseFiscaleId, RegimeConsommation, CodeTaux)>` | **totale** : chaque classe active × régime a une entrée (contrôlé à l'insertion) |
 | `portee` | | `TERRITOIRE(t)` ou `SPECIALE(code)` |
 
-**Résolution du taux d'une ligne** (fonction pure `caisse_domain::tva::resoudre`) : (classe de l'article ou du composant, régime de la ligne ou du panier, territoire de l'établissement, règle spéciale éventuelle du client B2B, date métier) → `CodeTaux` → `TauxTva` (version en vigueur). Le résultat est **figé dans la ligne du panier** à l'ajout et recalculé seulement si le régime change avant validation (avec trace dans le panier, non fiscal). Après validation : taux recopié, jamais recalculé, et pour une correction recopié **du canon de l'original** (IN § 4.3 règle 3).
+**Résolution du taux d'une ligne** (fonction pure `tilo_domain::tva::resoudre`) : (classe de l'article ou du composant, régime de la ligne ou du panier, territoire de l'établissement, règle spéciale éventuelle du client B2B, date métier) → `CodeTaux` → `TauxTva` (version en vigueur). Le résultat est **figé dans la ligne du panier** à l'ajout et recalculé seulement si le régime change avant validation (avec trace dans le panier, non fiscal). Après validation : taux recopié, jamais recalculé, et pour une correction recopié **du canon de l'original** (IN § 4.3 règle 3).
 
 #### 2.4.5 Position fiscale du client
 
@@ -571,7 +590,7 @@ Un client professionnel peut relever d'une règle spéciale (exonération, autol
 - **Rôle** : justificatif de vente immuable, de nature `VENTE` ou corrective (§ 2.8). **Catégorie** : A — enregistrement `TICKET` (canon MS § 3.4.1 + compléments IN § 4.8) et projections `fiscal.ticket`, `ticket_ligne`, `ticket_tva`, `ticket_remise`, `reglement`. **Fiscal** : oui. **Mutabilité** : immuable.
 - **Le présent document n'ajoute aucune colonne obligatoire** au canon `TICKET` ; les champs supplémentaires proposés sont listés au § 5.3 et soumis à **D-MET-03**, **D-MET-05**, **D-MET-09** (le canon `canon_v = 1` n'est pas figé, DO § 1.1).
 - **Cycle de vie** : `SCELLE` (unique état) ; ses « suites » sont d'autres enregistrements : `IMPRESSION` (original, duplicata), `FACTURE` qui le référence, corrections qui le référencent, inclusion dans un Z (couverture par intervalle de `seq`), archive.
-- **Intégrité** (contrôlée par `caisse-domain` avant scellement, recontrôlée à l'ingestion et par `caisse-verify`) : invariants I-VEN-01 à I-VEN-12 du § 4.10.
+- **Intégrité** (contrôlée par `tilo-domain` avant scellement, recontrôlée à l'ingestion et par `tilo-verify`) : invariants I-VEN-01 à I-VEN-12 du § 4.10.
 
 #### 2.6.3 Lignes parent / enfant
 
@@ -636,7 +655,7 @@ Règles : les remises de ligne sont **conservées** quand une remise de ticket s
 - **Catégorie** : A — élément `reglements[]` du canon `TICKET` et projection `fiscal.reglement`. **Fiscal** : oui.
 - **Attributs** (MS) : `num`, `moyen`, `montant` (signé : négatif pour un remboursement ou `AVOIR_EMIS`), `rendu` (≥ 0, seulement si `rendu_autorise`), `ref_externe`, `tentative_ref`. Compléments proposés (**D-MET-05**) : `instrument_id` (identifiant de la carte cadeau, du compte ou du bon débité, pseudonyme).
 - **Multi-paiement** : n règlements par ticket, de moyens identiques ou différents ; chaque règlement est saisi pendant `EN_PAIEMENT` et figé à la validation.
-- **Rendu** : calculé par `caisse_domain::rendu` (§ 4.6) ; le rendu est **toujours en espèces** et ne peut pas dépasser la somme des montants des règlements `rendu_autorise` (leçon [AUT] 5.4 openpos) ; un surplus apporté par un moyen sans rendu (titre-restaurant, chèque, carte cadeau) est **refusé** par défaut [**D-MET-10**].
+- **Rendu** : calculé par `tilo_domain::rendu` (§ 4.6) ; le rendu est **toujours en espèces** et ne peut pas dépasser la somme des montants des règlements `rendu_autorise` (leçon [AUT] 5.4 openpos) ; un surplus apporté par un moyen sans rendu (titre-restaurant, chèque, carte cadeau) est **refusé** par défaut [**D-MET-10**].
 - **Intégrité** : `Σ (montant − rendu) = total_ttc` (MS § 3.4.1) ; aucun moyen inconnu (CL § 3.4) ; signes cohérents avec la nature du ticket.
 
 #### 2.7.3 Tentative de paiement électronique
@@ -707,14 +726,14 @@ Aucune entité nouvelle : les corrections sont des `TICKET` de nature `ANNULATIO
 | **Correction de moyen de paiement** | `ANNULATION` / `CORRECTION_REGLEMENT` puis `VENTE` / `REEMISSION` **[défaut D-CLO-05 : pas de nature dédiée]** | responsable ; aucune modification de stock (les deux mouvements se compensent : on n'en émet aucun) [proposition] |
 | **Facture d'avoir** | `FACTURE` négative | back-office (§ 2.14) |
 
-Service métier : `caisse_domain::correction` prépare les lignes (recopie, prorata de remise, contrôle de cumul), `caisse-fiscal` produit le `TicketBrouillon<Annulation|Retour>` (IN § 10.3). Les effets `metier` (stock, fidélité, cartes) sont appliqués **après** le commit fiscal, de façon idempotente à partir du canon (§ 5.4).
+Service métier : `tilo_domain::correction` prépare les lignes (recopie, prorata de remise, contrôle de cumul), `tilo-fiscal` produit le `TicketBrouillon<Annulation|Retour>` (IN § 10.3). Les effets `metier` (stock, fidélité, cartes) sont appliqués **après** le commit fiscal, de façon idempotente à partir du canon (§ 5.4).
 
 ---
 ### 2.9 Sessions de caisse
 
 Les sessions sont des enregistrements fiscaux définis par **MS § 3.4.7** (`SESSION_OUVERTURE`, `MOUVEMENT_ESPECES`, `COMPTAGE`, `SESSION_FERMETURE`, projection `fiscal.session_caisse`, miroirs JET). Ce document précise seulement les structures métier de leur contenu.
 
-| Structure (`caisse-domain`) | Contenu | Où dans le canon |
+| Structure (`tilo-domain`) | Contenu | Où dans le canon |
 |---|---|---|
 | `Denomination` | coupures et pièces EUR (500 € … 0,01 €), **constante du domaine** versionnée avec le moteur (pas de référentiel) | — |
 | `ComptageCoupures` | `BTreeMap<Denomination, u32>` → total calculé ; plus les montants comptés par moyen non espèces (chèques, titres) | `detail` de `SESSION_OUVERTURE` (fond), `COMPTAGE`, `SESSION_FERMETURE` |
@@ -1439,7 +1458,7 @@ erDiagram
 ---
 ## 4. Calculs normatifs
 
-Tous les calculs sont des **fonctions pures** de `caisse-domain` (aucune horloge, aucune I/O, identifiants et heure injectés), utilisées à l'identique par le poste, le serveur (revalidation à l'ingestion, leçon [AUT] 7.1-1 et [PAS] 6.2-2) et `caisse-verify` (recalcul indépendant). Elles sont versionnées par **`moteur_v`** (CL § 8.2) : une évolution d'un calcul = nouvelle version du moteur, l'ancienne reste disponible pour vérifier les documents émis sous elle. Le pseudo-code ci-dessous est une esquisse originale ; les signatures exactes seront fixées à l'implémentation.
+Tous les calculs sont des **fonctions pures** de `tilo-domain` (aucune horloge, aucune I/O, identifiants et heure injectés), utilisées à l'identique par le poste, le serveur (revalidation à l'ingestion, leçon [AUT] 7.1-1 et [PAS] 6.2-2) et `tilo-verify` (recalcul indépendant). Elles sont versionnées par **`moteur_v`** (CL § 8.2) : une évolution d'un calcul = nouvelle version du moteur, l'ancienne reste disponible pour vérifier les documents émis sous elle. Le pseudo-code ci-dessous est une esquisse originale ; les signatures exactes seront fixées à l'implémentation.
 
 ### 4.1 Représentation et arrondi unique
 
@@ -1464,7 +1483,7 @@ pub fn arrondir(x_centimes: Decimal) -> Result<Centimes, CalculError> {
 }
 ```
 
-Règles : aucun `f32` / `f64` (lint `clippy::float_arithmetic` interdit dans `caisse-domain`) ; `Decimal` n'existe que **dans** une fonction de calcul, jamais dans une structure persistée ; les entrées de l'IHM (montant tendu, prix saisi) sont analysées depuis une **chaîne** décimale, jamais depuis un flottant (leçon [TIB] 5.4) ; borne canonique 2^53 − 1 (cohérente avec les newtypes de numérotation, MS § 12.2).
+Règles : aucun `f32` / `f64` (lint `clippy::float_arithmetic` interdit dans `tilo-domain`) ; `Decimal` n'existe que **dans** une fonction de calcul, jamais dans une structure persistée ; les entrées de l'IHM (montant tendu, prix saisi) sont analysées depuis une **chaîne** décimale, jamais depuis un flottant (leçon [TIB] 5.4) ; borne canonique 2^53 − 1 (cohérente avec les newtypes de numérotation, MS § 12.2).
 
 ### 4.2 Montant brut d'une ligne
 
@@ -1507,7 +1526,7 @@ pub fn ligne_ht(net_ht: Centimes, t: TauxTva) -> Result<MontantsLigne, CalculErr
 ```
 
 - La TVA est calculée **par ligne**, sur le montant **net** de la ligne (après remise de ligne **et** part de remise de ticket, § 4.4). La ventilation par taux est la **somme** des lignes (MS § 3.2 « à la ligne puis ventilation » ; CL § 3.3 : le Z additionne les `tva[]` stockés, aucun écart possible).
-- `pu_ht` (base TTC) et `pu_ttc` (base HT) sont **informatifs** (arrondis du PU) et ne servent à aucun total ; la base utilisée doit figurer dans le canon pour que `caisse-verify` sache quelle formule appliquer (**D-MET-05**, champ `base_calcul`).
+- `pu_ht` (base TTC) et `pu_ttc` (base HT) sont **informatifs** (arrondis du PU) et ne servent à aucun total ; la base utilisée doit figurer dans le canon pour que `tilo-verify` sache quelle formule appliquer (**D-MET-05**, champ `base_calcul`).
 - Un même ticket ne mélange pas les deux bases (contrôle à la validation) [proposition].
 - Franchise en base : taux 0, `ht = ttc`, `tva = 0`, mention imprimée.
 
@@ -1645,7 +1664,7 @@ Aucun arrondi à ce niveau : uniquement des sommes d'entiers.
 | Rendu | soustraction | 0 |
 | Arrondi de caisse | aucun [défaut D-CLO-06] | 0 |
 
-### 4.10 Invariants (vérifiés avant scellement, à l'ingestion et par `caisse-verify`)
+### 4.10 Invariants (vérifiés avant scellement, à l'ingestion et par `tilo-verify`)
 
 | ID | Invariant |
 |---|---|
@@ -1745,12 +1764,12 @@ Exception : le **contrôle préalable** d'un solde (carte cadeau, bon, compte) s
 
 ## 6. Organisation en crates
 
-### 6.1 Place de `caisse-domain` dans le workspace (MS § 12.1)
+### 6.1 Place de `tilo-domain` dans le workspace (MS § 12.1)
 
-`caisse-domain` : types et règles métier **sans I/O** (pas de base, réseau, horloge, IHM, ni bibliothèque cryptographique). `caisse-fiscal` en dépend (canon, chaînage, typestate scellé, moteur de totaux). Les services métier avec I/O (stock, clients, commandes web) vivent dans des crates **hors périmètre fiscal** proposées : `caisse-metier` (services et dépôts `metier`, sans dépendance vers `caisse-store-*` en écriture fiscale) et `caisse-referentiel` (validation et publication des versions, jeux de référentiel) [proposition ; `caisse-referentiel` touche le JET et pourrait relever du périmètre fiscal — **D-MET-02**].
+`tilo-domain` : types et règles métier **sans I/O** (pas de base, réseau, horloge, IHM, ni bibliothèque cryptographique). `tilo-fiscal` en dépend (canon, chaînage, typestate scellé, moteur de totaux). Les services métier avec I/O (stock, clients, commandes web) vivent dans des crates **hors périmètre fiscal** proposées : `caisse-metier` (services et dépôts `metier`, sans dépendance vers `caisse-store-*` en écriture fiscale) et `tilo-referentiel` (validation et publication des versions, jeux de référentiel) [proposition ; `tilo-referentiel` touche le JET et pourrait relever du périmètre fiscal — **D-MET-02**].
 
 ```text
-crates/caisse-domain/src/
+crates/tilo-domain/src/
 ├── lib.rs
 ├── montant.rs        Centimes, Quantite, QuantiteEntiere, TauxTva, PrixUnitaire, BasePrix, Devise
 ├── arrondi.rs        arrondir(), plus_fort_reste()                       (§ 4.1, § 4.4)
@@ -1818,7 +1837,7 @@ impl Panier<Paiement> {
     pub fn valider(self, ctx: &ContexteVente) -> Result<TicketCalcule, ValidationError>;
 }
 
-/// Résultat pur et immuable du calcul. caisse-fiscal le transforme en TicketBrouillon<Vente>
+/// Résultat pur et immuable du calcul. tilo-fiscal le transforme en TicketBrouillon<Vente>
 /// (canon + JET liés), puis FiscalTx::append le scelle en TicketScelle<Vente, M> (IN § 10.2-10.3).
 pub struct TicketCalcule {
     lignes: Vec<LigneCalculee>,
@@ -1834,16 +1853,16 @@ Chaîne complète des états d'une vente (correspondance avec IN § 10.3, qui fa
 
 | Étape | Type | Crate | Mutabilité |
 |---|---|---|---|
-| saisie | `Panier<Saisie>` / `Panier<ProvisoireEmis>` / `Panier<Paiement>` | `caisse-domain` | `&mut` |
-| calcul validé | `TicketCalcule` (« ticket validé » non encore scellé) | `caisse-domain` | immuable |
-| canon prêt | `TicketBrouillon<Vente>` | `caisse-fiscal` | immuable |
-| scellé | `TicketScelle<Vente, M>` | `caisse-fiscal` | immuable ; corrections seulement depuis `TicketScelle<Vente, Reel>` |
+| saisie | `Panier<Saisie>` / `Panier<ProvisoireEmis>` / `Panier<Paiement>` | `tilo-domain` | `&mut` |
+| calcul validé | `TicketCalcule` (« ticket validé » non encore scellé) | `tilo-domain` | immuable |
+| canon prêt | `TicketBrouillon<Vente>` | `tilo-fiscal` | immuable |
+| scellé | `TicketScelle<Vente, M>` | `tilo-fiscal` | immuable ; corrections seulement depuis `TicketScelle<Vente, Reel>` |
 
-IN § 10.3 esquisse `Panier::valider → TicketBrouillon<Vente>` ; on précise ici la répartition entre crates (calcul pur dans `caisse-domain`, canon dans `caisse-fiscal`), sans changer la sémantique [à harmoniser lors de l'implémentation].
+IN § 10.3 esquisse `Panier::valider → TicketBrouillon<Vente>` ; on précise ici la répartition entre crates (calcul pur dans `tilo-domain`, canon dans `tilo-fiscal`), sans changer la sémantique [à harmoniser lors de l'implémentation].
 
 ### 6.3 Règles de code
 
-- `#![forbid(unsafe_code)]`, `#![deny(clippy::float_arithmetic, clippy::unwrap_used, clippy::expect_used, clippy::arithmetic_side_effects)]` dans `caisse-domain` ; arithmétique uniquement par méthodes vérifiées.
+- `#![forbid(unsafe_code)]`, `#![deny(clippy::float_arithmetic, clippy::unwrap_used, clippy::expect_used, clippy::arithmetic_side_effects)]` dans `tilo-domain` ; arithmétique uniquement par méthodes vérifiées.
 - Les newtypes n'exposent ni `Deref` ni conversion implicite ; `Centimes` se sérialise en entier (jamais en chaîne décimale), conformément à la canonicalisation de MS § 4.1.
 - Heure et identifiants **injectés** (trait `Horloge` et `GenerateurId` fournis par l'application) pour le déterminisme et les tests (leçon [AUT] 6).
 - Libellés : `Libelle` normalisé NFC, longueur bornée, caractères de contrôle refusés.
@@ -1870,7 +1889,7 @@ IN § 10.3 esquisse `Panier::valider → TicketBrouillon<Vente>` ; on précise i
 | 14 | Taxe sans date de validité ni code ; prix catalogue HT en B2C | [PAS] 2.5, 5.2 | taux versionnés datés par territoire ; base de prix TTC par défaut, HT explicite (§ 2.4.1, § 2.5.1) |
 | 15 | Codes-barres : un seul par article, sans unicité ; aucun | [PAS] 2.5, [TIB] 2.5 | codes multiples typés, unicité (type, valeur), codes balance (§ 2.3.4) |
 | 16 | Variantes absentes (un produit par déclinaison) | [PAS] 2.5 | produit / article / attributs (§ 2.3.2-2.3.3) |
-| 17 | Permissions vérifiées seulement par l'interface ; PIN SHA-1 ou sans sel | [PAS] 6.2-9, [ODO] 6.2-14, [AUT] 7.2 | droits fins vérifiés par `caisse-domain` et le serveur ; Argon2id [défaut D-INA-08] ; secrets hors référentiel (§ 2.2) |
+| 17 | Permissions vérifiées seulement par l'interface ; PIN SHA-1 ou sans sel | [PAS] 6.2-9, [ODO] 6.2-14, [AUT] 7.2 | droits fins vérifiés par `tilo-domain` et le serveur ; Argon2id [défaut D-INA-08] ; secrets hors référentiel (§ 2.2) |
 | 18 | Scripts téléchargés exécutés pour l'impression | [PAS] 6.2-11 | gabarits déclaratifs, mentions générées par le code (§ 2.17) |
 | 19 | Compteur d'impressions muté, duplicata sans mention | [DOL] 6.2-8, [ODO] annexe | `IMPRESSION` par ajout, « DUPLICATA n° k » (§ 2.17, IN § 8) |
 | 20 | Moyens de paiement limités à trois ; moyen « inconnu » hors totaux | [DOL] 6.2-11, [TIB] | liste ouverte versionnée, aucun moyen inconnu (§ 2.7.1) |
@@ -1886,12 +1905,12 @@ IN § 10.3 esquisse `Panier::valider → TicketBrouillon<Vente>` ; on précise i
 
 ### 8.1 Nouvelles décisions proposées (identifiants **D-MET-xx**, à reporter dans le registre par le responsable du registre)
 
-Colonne « Lot » selon DO § 4 : 1 = bloquant pour `caisse-domain` / gel de `canon_v = 1` ; 2 = avant le premier poste fonctionnel ; 3 = avant production.
+Colonne « Lot » selon DO § 4 : 1 = bloquant pour `tilo-domain` / gel de `canon_v = 1` ; 2 = avant le premier poste fonctionnel ; 3 = avant production.
 
 | ID proposé | Intitulé | Options | Défaut proposé | Impact | Lot | Dépendances |
 |---|---|---|---|---|---|---|
 | **D-MET-01** | Schéma `metier` pour les données de gestion | a) nouveau schéma `metier` (catégorie C, journaux de mouvements en ajout seul par trigger, rôle `caisse_metier`) ; b) tout dans `technique` ; c) base séparée | **a)** | S, exploitation | 2 | IN § 2.1 (pas de nouvelle catégorie) ; ADR si a) |
-| **D-MET-02** | Extension des tables du référentiel (§ 2.0.3) et crate `caisse-referentiel` | a) liste du § 2.0.3, `caisse-referentiel` dans le périmètre fiscal (il émet des JET) ; b) idem hors périmètre | **a)** | C (TECH-VERS-01) | 1 | MS § 3.5, MS § 12.1 |
+| **D-MET-02** | Extension des tables du référentiel (§ 2.0.3) et crate `tilo-referentiel` | a) liste du § 2.0.3, `tilo-referentiel` dans le périmètre fiscal (il émet des JET) ; b) idem hors périmètre | **a)** | C (TECH-VERS-01) | 1 | MS § 3.5, MS § 12.1 |
 | **D-MET-03** | Représentation des lignes parent / enfant dans le canon | a) `role`, `parent_num`, `pu_ttc_affiche`, en-tête `COMPOSITION` à montants nuls hors `tva[]` ; b) composants seuls avec `groupe_libelle` | **a)** | C (canon) | 1 | D-CERT-02 |
 | **D-MET-04** | Options gratuites (précisions) dans le canon | a) non (seulement en préparation) ; b) `lignes[].precisions[]` | **a)** | volume, lisibilité | 1 | D-MET-03 |
 | **D-MET-05** | Champs de traçabilité additionnels du canon (§ 5.3) : code article, classe fiscale, régime de consommation, liste et règle de prix, `base_calcul`, `instrument_id`, table et couverts | a) tous ; b) seulement `base_calcul` et `instrument_id` (nécessaires au recalcul et au rapprochement) ; c) aucun | **b)**, le reste en `details` de JET si besoin | C (canon), volume | 1 | D-CERT-02 |
@@ -1939,7 +1958,7 @@ Colonne « Lot » selon DO § 4 : 1 = bloquant pour `caisse-domain` / gel de `ca
 |---|---|---|
 | MS § 3.2 / CL § 3.3 | « demi supérieur » sans précision du sens pour les montants négatifs | D-MET-21 |
 | MS § 3.4.1 | les lignes n'ont pas de lien parent / enfant ; `remise_ttc` seule (pas de remise HT pour la base HT) ; pas d'indication de la base de calcul | D-MET-03, D-MET-05 |
-| IN § 10.3 | `Panier::valider` renvoie directement un `TicketBrouillon` | répartition `caisse-domain` (`TicketCalcule`) / `caisse-fiscal` (§ 6.2), sémantique inchangée |
+| IN § 10.3 | `Panier::valider` renvoie directement un `TicketBrouillon` | répartition `tilo-domain` (`TicketCalcule`) / `tilo-fiscal` (§ 6.2), sémantique inchangée |
 | MS § 3.5 règle 8 | liste des tables de versions limitée au catalogue de base | D-MET-02 |
 | IN § 2.4 | les données de gestion (clients, stocks, documents commerciaux) n'ont pas d'emplacement désigné | D-MET-01 |
 
@@ -1958,4 +1977,5 @@ Colonne « Lot » selon DO § 4 : 1 = bloquant pour `caisse-domain` / gel de `ca
 
 | Révision | Date | Contenu |
 |---|---|---|
-| r1 | 2026-12-18 | Première version : principes, 18 domaines, diagrammes, calculs normatifs, correspondance avec le stockage fiscal, organisation de `caisse-domain`, 26 erreurs évitées, 23 décisions proposées (D-MET-01 à D-MET-23), 14 points à vérifier |
+| r1 | 2026-12-18 | Première version : principes, 18 domaines, diagrammes, calculs normatifs, correspondance avec le stockage fiscal, organisation de `tilo-domain`, 26 erreurs évitées, 23 décisions proposées (D-MET-01 à D-MET-23), 14 points à vérifier |
+| r1.1 | 2026-12-19 | Encadré de mise en cohérence en tête (écarts E-01 à E-10 de [schema-catalogue-prix.md](schema-catalogue-prix.md), décisions du lot 1 tranchées) ; renommage `caisse-*` → `tilo-*` |

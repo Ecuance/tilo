@@ -390,7 +390,7 @@ Excédent = total payé − total dû. Le mode de retour est déterminé par les
 ### 6.2 À éviter
 
 1. Les flottants, l'arrondi à chaque opération et les taux flottants : nous utiliserons `rust_decimal`, des taux exacts et une règle d'arrondi unique et figée (`TECH-CALC-*`).
-2. **Le serveur qui fait confiance aux totaux du poste** : le serveur et le poste partagent `caisse-domain` et **recalculent** ; toute divergence est rejetée et journalisée.
+2. **Le serveur qui fait confiance aux totaux du poste** : le serveur et le poste partagent `tilo-domain` et **recalculent** ; toute divergence est rejetée et journalisée.
 3. **Deux transactions** pour l'écriture métier et l'écriture fiscale : une seule écriture atomique (l'enregistrement fiscal **est** la donnée, la vue métier en dérive).
 4. Une numérotation de poste non contrôlée : séquence par poste sans trou, vérifiée par le serveur (`LEG-INALT-*`).
 5. Le type de clôture non persisté et l'absence de clôture mensuelle ou annuelle autonome : nous produisons des **enregistrements de clôture J, M et exercice distincts**, signés, avec grands totaux **TTC et HT par taux**, et un total perpétuel (voir [../../conception/clotures-grands-totaux.md](../../conception/clotures-grands-totaux.md)).
@@ -405,7 +405,7 @@ Excédent = total payé − total dû. Le mode de retour est déterminé par les
 
 ### 6.3 Idées
 
-- Pour l'interface « fiscal » en lecture seule séparée du back-office (consultation des chaînes, état « empreinte vérifiée », export par période), il faut prévoir l'équivalent pour le contrôleur dans `caisse-verify`.
+- Pour l'interface « fiscal » en lecture seule séparée du back-office (consultation des chaînes, état « empreinte vérifiée », export par période), il faut prévoir l'équivalent pour le contrôleur dans `tilo-verify`.
 - Les 3 imprimantes à filtres (tickets, commandes, Z) offrent un routage simple de l'envoi en cuisine ; à enrichir avec le suivi des lignes envoyées et un JET « réimpression commande ».
 - La vente au temps (type d'échelle « temps ») convient aux locations et aux salles.
 - Le rappel du dernier comptage de pièces à l'ouverture suivante est un confort utile (à journaliser).

@@ -349,7 +349,7 @@ Idées **conceptuelles**, à réimplémenter par nous :
 | P9 | Reliquat d'arrondi **toujours** sur le dernier composant, base = prix du groupe | Odoo | plus fort reste, base = prix à la carte du composant ou poids fixés (D-MET-06) |
 | P10 | **Un seul** code-barres, sans unicité | Dolibarr, Pastèque | codes multiples typés, unicité (type, valeur) parmi les versions actives |
 | P11 | Détection « vendu au poids » par un **identifiant d'unité codé en dur** ; prix du niveau 1 en dur | TakePOS | `mode_quantite = PESEE`, prix résolu par le moteur unique |
-| P12 | Options de tarification **globales et exclusives**, logique dispersée dans l'IHM | Dolibarr | fonction pure unique `resoudre_prix` dans `caisse-domain`, partagée poste / serveur / vérificateur |
+| P12 | Options de tarification **globales et exclusives**, logique dispersée dans l'IHM | Dolibarr | fonction pure unique `resoudre_prix` dans `tilo-domain`, partagée poste / serveur / vérificateur |
 | P13 | Changement de zone en cours de ticket qui **reprix** silencieusement les lignes | Pastèque | changement de contexte tracé dans le panier, prix figé à l'ajout, recalcul explicite avant validation |
 | P14 | Règles de prix **déclarées mais jamais appliquées** | PosKernel | une règle n'existe dans le schéma que si le moteur l'évalue et que des tests la couvrent |
 | P15 | Article **supprimé physiquement** ; pierre tombale perdue lors de la synchronisation | rustpos, openpos (bogue corrigé) | aucune suppression ; jeu de référentiel complet et haché, pas de deltas sans contrôle d'intégrité |
@@ -372,7 +372,7 @@ Le modèle MET § 2.3 à 2.5 couvre déjà l'essentiel. Les recommandations ci-d
    Aucun projet ne sépare ces trois axes ; les mélanges (zone = prix + taxe chez Pastèque, position fiscale chez Odoo, taux sur la catégorie chez TiBillet) sont la source principale de leurs erreurs.
 2. **Tout ce qui alimente un ticket est versionné** (catégorie B, IN § 2.3) : article, catégorie, classe fiscale, règle de TVA, taux, liste de prix, règle de prix, composition, groupe d'options, code-barres, règle de décodage de balance. Chaque version insérée émet `PARAM_MODIFIE`, ou `PARAM_FISCAL_MODIFIE` pour les taux, classes et règles de TVA (TECH-VERS-02, TECH-JET-01).
 3. **Le ticket est autoportant** : il recopie libellé, prix unitaire, base de calcul, taux, unité, code de catégorie et, selon D-MET-05, le régime et la règle appliquée ; il cite `(article_id, version)` à titre de traçabilité seulement.
-4. **Moteur unique** `caisse-domain::tarif::resoudre` (prix) et `caisse-domain::tva::resoudre` (taux), fonctions pures sans I/O, appelées par le poste, le serveur (ingestion, vente web) et `caisse-verify`.
+4. **Moteur unique** `tilo-domain::tarif::resoudre` (prix) et `tilo-domain::tva::resoudre` (taux), fonctions pures sans I/O, appelées par le poste, le serveur (ingestion, vente web) et `tilo-verify`.
 
 ### 10.2 Entités recommandées (complément de MET § 3.3)
 
@@ -439,7 +439,7 @@ Identifiants provisoires **CP-xx** (catalogue-prix), à reporter dans [docs/deci
 | **CP-04** | Préréglage de vente (sur place, à emporter, livraison) comme entité versionnée | a) entité `preset_vente_version` (régime + liste + règles d'identification) ; b) simple énumération du régime, liste choisie à part | **a)** | F-TAR-01, ergonomie restauration |
 | **CP-05** | Base TTC / HT au niveau de l'article (prix de base) | a) TTC imposé pour le prix de base, HT seulement dans les listes professionnelles ; b) base libre par article | **a)** | B2C par défaut, cohérence avec D-MET-05 `base_calcul` |
 | **CP-06** | Règle de décodage des codes-barres de balance | a) entité versionnée propre ; b) paramètre générique | **a)** | contrôle d'unicité des préfixes, tests |
-| **CP-07** | Énumération fermée des unités | a) énumération dans `caisse-domain` ; b) dictionnaire versionné extensible | **a)** (b) si un besoin réel apparaît) | lisibilité, mentions de prix au kilo |
+| **CP-07** | Énumération fermée des unités | a) énumération dans `tilo-domain` ; b) dictionnaire versionné extensible | **a)** (b) si un besoin réel apparaît) | lisibilité, mentions de prix au kilo |
 
 Points [à vérifier] issus de l'analyse :
 - Mention du **prix à l'unité de mesure** (au kilo, au litre) pour les produits vendus au poids ou préemballés : obligation d'information du consommateur, hors fiscal ; sources DGCCRF à confirmer (rejoint MV-03).

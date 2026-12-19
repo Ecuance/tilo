@@ -1,7 +1,7 @@
 # Conception détaillée — Schéma des données de référence et de paramétrage
 
-> **Statut** : proposition de conception (révision 1, 2026-12-18). Document de la mission D « données de référence ».
-> **Périmètre** : toutes les données de référence et de paramétrage nécessaires au fonctionnement de la caisse, **hors** produits, prix, taxes, promotions et menus, traités dans [schema-catalogue-prix.md](schema-catalogue-prix.md) (« CAT » ci-dessous). Ce document **ne redéfinit pas** ces objets : il les référence par leurs clés (`produit_id`, `categorie_id`, `liste_prix_id`, `taux_tva_id`, `position_fiscale_id`…). Les noms exacts de ces clés sont ceux de CAT ; en cas d'écart, CAT prévaut et ce document sera aligné.
+> **Statut** : proposition de conception (révision 2, 2026-12-19 ; voir l'historique). Document de la mission D « données de référence ».
+> **Périmètre** : toutes les données de référence et de paramétrage nécessaires au fonctionnement de la caisse, **hors** produits, prix, taxes, promotions et menus, traités dans [schema-catalogue-prix.md](schema-catalogue-prix.md) (« CAT » ci-dessous). Ce document **ne redéfinit pas** ces objets : il les référence par leurs clés (`produit_id`, `categorie_id`, `liste_prix_id`, `taux_tva_id`, `regle_tva_id`…). Les noms exacts de ces clés sont ceux de CAT ; en cas d'écart, CAT prévaut et ce document sera aligné.
 > **Documents liés** : [modele-stockage.md](modele-stockage.md) (MS), [inalterabilite-jet.md](inalterabilite-jet.md) (IN), [clotures-grands-totaux.md](clotures-grands-totaux.md) (CL), [archivage.md](archivage.md) (AR), [modele-donnees-metier.md](modele-donnees-metier.md) (MET), [fonctionnalites.md](../specifications/fonctionnalites.md) (FON), [obligations-caisse.md](../legal/obligations-caisse.md) (OC), [decisions-ouvertes.md](../decisions-ouvertes.md) (DO), [ADR 0001](../adr/0001-cryptographie-post-quantique.md).
 > **Démarche clean room** : les projets de `references/` ont été consultés pour vérifier qu'aucun domaine fonctionnel n'est oublié (fonds de caisse, valeurs rapides des moyens de paiement, plans de salle, imprimantes de préparation, profils de remise, en-têtes et pieds de ticket, affichage client, devises, ressources graphiques, archives). Aucun code, schéma SQL ni texte n'en a été repris : les structures ci-dessous sont originales et dérivées des documents du projet.
 
@@ -68,14 +68,14 @@ Chaque table `referentiel.<x>_version` comprend : la clé d'objet `<x>_id UUID` 
 | `valide_depuis` | `TIMESTAMPTZ` | instant d'enregistrement de la version (heure serveur) |
 | `effet_au` | `DATE NULL` | date **métier** à partir de laquelle la version s'applique ; `NULL` = effet immédiat (dès réception par le poste) ; **obligatoire** pour un domaine fiscal (jour métier suivant, IN § 2.3) |
 | `actif` | `BOOLEAN` | `false` = retrait logique (la « suppression ») |
-| `extensions` | `JSONB` | attributs secondaires non indexés, validés par un schéma Rust versionné (`caisse-referentiel`) ; jamais de clé inconnue |
+| `extensions` | `JSONB` | attributs secondaires non indexés, validés par un schéma Rust versionné (`tilo-referentiel`) ; jamais de clé inconnue |
 | `hash_contenu` | `BYTEA(64)` | SHA-512 de la sérialisation canonique (`canon_v = 1`, MS § 4.1) de l'objet métier (nom de table, identifiant d'objet, colonnes métier + `extensions` + `actif` + `effet_au`), hors colonnes de traçabilité |
 | `auteur` | `UUID` | utilisateur auteur |
 | `valideur` | `UUID NULL` | seconde personne (double validation, D-STO-10) ; obligatoire si la table ou la version est fiscale ; `≠ auteur` |
 | `proposition_id` | `UUID NULL` | proposition validée dont la version est issue |
 | `jet_source_id`, `jet_seq` | `TEXT`, `BIGINT` | JET `PARAM_*` scellé dans la même transaction (trigger différé `referentiel.exiger_jet()`, MS § 3.6) |
 
-Le `hash_contenu` est **calculé en Rust** (`caisse-referentiel`, sans I/O) ; la base ne le recalcule pas mais la tâche périodique de vérification (§ 11, I-REF-04) le recontrôle depuis les colonnes.
+Le `hash_contenu` est **calculé en Rust** (`tilo-referentiel`, sans I/O) ; la base ne le recalcule pas mais la tâche périodique de vérification (§ 11, I-REF-04) le recontrôle depuis les colonnes.
 
 ### 1.3 Identité des objets et codes figés
 
@@ -110,7 +110,7 @@ Le `hash_contenu` est **calculé en Rust** (`caisse-referentiel`, sans I/O) ; la
 - Texte : NFC imposé (`CHECK (x = normalize(x, NFC))`) pour tout texte recopié dans un canon.
 - Adresses : type composite JSON validé (`lignes[1..3]`, `code_postal`, `ville`, `pays` ISO 3166-1 alpha-2) ; une adresse recopiée dans un canon l'est sous sa forme canonique.
 - Domaines SQL communs : `referentiel.sha512`, `referentiel.code`, `referentiel.libelle`, `referentiel.texte_nfc` (§ 5.1).
-- Rust : newtypes dans `caisse-domain` (`EtablissementId`, `PosteId`, `CodeMoyen`, `Siren`, `Siret`…, MET § 6.2) ; schémas de validation et calcul de `hash_contenu` dans `caisse-referentiel` (D-MET-02).
+- Rust : newtypes dans `tilo-domain` (`EtablissementId`, `PosteId`, `CodeMoyen`, `Siren`, `Siret`…, MET § 6.2) ; schémas de validation et calcul de `hash_contenu` dans `tilo-referentiel` (D-MET-02).
 
 ---
 
@@ -272,7 +272,7 @@ erDiagram
 erDiagram
     GROUPE_CLIENT_V ||--o{ CLIENT : "groupe"
     GROUPE_CLIENT_V }o--o| CAT_LISTE_PRIX : "liste_prix_id"
-    GROUPE_CLIENT_V }o--o| CAT_POSITION_FISCALE : "position_fiscale_id"
+    GROUPE_CLIENT_V }o--o| CAT_REGLE_TVA : "regle_tva_id"
     CLIENT ||--o{ CLIENT_ADRESSE : "adresses"
     CLIENT ||--o{ CLIENT_CONSENTEMENT : "journal"
     CLIENT ||--o| COMPTE_FIDELITE : "fidelite"
@@ -444,7 +444,7 @@ Les colonnes communes du § 1.2 ne sont pas répétées. « Oblig. » : O = obli
 | `fuseau` | `TEXT` | O | identifiant IANA ; paramètre fiscal (CL § 5.1) | R (`tz_min`) |
 | `langue` | `TEXT` | O | langue de l'interface par défaut (`fr-FR`) ; justificatifs toujours en français (I-REF-18) | |
 | `liste_prix_defaut_id` | `UUID` | F | → CAT | |
-| `regime_conso_defaut` | `TEXT` | O | `SUR_PLACE`, `A_EMPORTER`, `LIVRAISON` (CAT) | |
+| `regime_conso_defaut` | `TEXT` | O | `SUR_PLACE`, `A_EMPORTER`, `LIVRAISON`, `SANS_OBJET` (commerce de détail) ; domaine `referentiel.regime_conso` de CAT § 5.1 | |
 | `entrepot_defaut_id` | `UUID` | F | → `metier.entrepot` | |
 | `ouvert_le`, `ferme_le` | `DATE` | O / F | `ferme_le` seulement après la dernière clôture J-etab et M | |
 
@@ -540,7 +540,7 @@ Les colonnes communes du § 1.2 ne sont pas répétées. « Oblig. » : O = obli
 
 **`fond_caisse_version`** — modèle de fond de caisse proposé à l'ouverture de session : `portee` (`ETABLISSEMENT`/`POSTE`), `portee_id`, `montant_total`, `detail` (`JSONB` : coupure → nombre), `tolerance_ecart`. Le fond **réellement compté** est dans l'enregistrement fiscal `SESSION_OUVERTURE` (MS § 3.4.7) ; le modèle n'est qu'une aide à la saisie (non recopié).
 
-**`denomination_constante`** — coupures et pièces : `devise`, `valeur_centimes`, `nature` (`BILLET`/`PIECE`), `active` (pièces de 1 et 2 centimes conservées, D-CLO-06), `ordre`. Constante du domaine (MET § 2.9), dupliquée en table pour les écrans de comptage et les exports ; la valeur de référence reste celle compilée dans `caisse-domain` (I-REF-15).
+**`denomination_constante`** — coupures et pièces : `devise`, `valeur_centimes`, `nature` (`BILLET`/`PIECE`), `active` (pièces de 1 et 2 centimes conservées, D-CLO-06), `ordre`. Constante du domaine (MET § 2.9), dupliquée en table pour les écrans de comptage et les exports ; la valeur de référence reste celle compilée dans `tilo-domain` (I-REF-15).
 
 **`devise_constante`** — ISO 4217 : `code`, `exposant` (2 pour l'euro), `libelle`, `symbole`. Seul `EUR` est utilisable (D-FON-11).
 
@@ -555,7 +555,7 @@ Les colonnes communes du § 1.2 ne sont pas répétées. « Oblig. » : O = obli
 
 ### 4.4 D4 — Clients, fidélité, RGPD
 
-**`groupe_client_version`** (B) — `code` (figé), `libelle`, `type_client` (`PARTICULIER`/`PROFESSIONNEL`/`MIXTE`), `liste_prix_id` (→ CAT), `position_fiscale_id` (→ CAT, ex. exportation, autoliquidation), `remise_defaut_bp` (F), `facture_obligatoire` (bool : B2B), `conditions_paiement` (F). Effet immédiat ; `PARAM_MODIFIE` (`PRIX`).
+**`groupe_client_version`** (B) — `code` (figé), `libelle`, `type_client` (`PARTICULIER`/`PROFESSIONNEL`/`MIXTE`), `liste_prix_id` (→ CAT), `regle_tva_id` (→ CAT `regle_tva_version`, règle de portée `SPECIALE` seulement : exportation, autoliquidation, exonération ; ex-`position_fiscale_id`, CAT § 11.1), `remise_defaut_bp` (F), `facture_obligatoire` (bool : B2B), `conditions_paiement` (F). Effet immédiat ; `PARAM_MODIFIE` (`PRIX`).
 
 **`programme_fidelite_version`** (B) — `code`, `libelle`, `acquisition` (points par tranche de `N` centimes TTC **payés**, moyens exclus : bons, cartes cadeaux, comptes), `paliers` (JSONB), `conversion` (N points → remise de X centimes ; la remise est une **remise de ticket**, jamais un moyen de paiement, MET § 2.11.3), `validite_points_mois` (aucune expiration au MVP, D-MET-13), `etablissements` (`UUID[]`). `PARAM_MODIFIE` (`PRIX`).
 
@@ -601,7 +601,7 @@ Familles de motifs (MET § 2.6.6, complétées) : `CORRECTION` (annulation, reto
 | imprimante ticket / préparation | `largeur_mm` (58/80), `colonnes` (32/42/48), `page_code`, `coupe` (`TOTALE`/`PARTIELLE`/`AUCUNE`), `densite`, `logo` (bool), `qr` (bool), `bip` (préparation) |
 | tiroir | `broche` (2/5), `impulsion_ms` (on/off), `capteur_ouverture` (bool) |
 | afficheur client | `lignes` × `colonnes`, `page_code`, `message_accueil`, `message_fin` |
-| balance | `protocole`, `numero_approbation` (métrologie légale), `classe`, `portee_max_g`, `portee_min_g`, `echelon_g`, `tare_autorisee` ; une pesée en vente directe exige un instrument approuvé [à vérifier MV-03, D-FON-02] |
+| balance | `protocole`, `numero_approbation` (métrologie légale), `classe`, `portee_max_g`, `portee_min_g`, `echelon_g`, `tare_autorisee` ; une pesée en vente directe exige un instrument approuvé [à vérifier MV-03, D-FON-02] ; le décodage des codes à prix ou poids intégré relève de l'entité `regle_balance_version` de CAT § 5.4 (D-CAT-13), pas d'un paramètre |
 | lecteur | `prefixe`, `suffixe`, `mode` (clavier/série), `symbologies` |
 
 **`terminal_paiement_version`** — `etablissement_id`, `code`, `libelle`, `mode` (`AUTONOME` défaut D-TPE-01, `INTEGRE` phase 2 D-TPE-02), `protocole` (`AUCUN`, `CAISSE_AP`, `NEXO` à l'étude), `protocole_version`, `connexion` (TCP ou série), `numero_caisse` (identifiant de la caisse auprès du TPE), `delai_reponse_s`, `moyens` (codes des moyens couverts : `CB`, `TITRE_RESTAURANT_DEMAT`…), `impression_ticket_cb` (`TPE`/`CAISSE`/`AUCUNE`), `numero_serie`, `contrat_commercant` (numéro de contrat, donnée non secrète ; aucune clé ni donnée de carte), `mode_test` (utilisé en formation, CL § 12.3). Cité (`terminal_ref`) par `PAIEMENT_TENTATIVE`.
@@ -704,7 +704,7 @@ END $$;
 
 -- ============ Registre des objets (I-REF-01) ============
 CREATE TABLE referentiel.objet (
-  objet_id   UUID PRIMARY KEY,                          -- UUIDv7 généré par caisse-referentiel
+  objet_id   UUID PRIMARY KEY,                          -- UUIDv7 généré par tilo-referentiel
   domaine    TEXT NOT NULL,                             -- 'ETABLISSEMENT', 'POSTE', 'MOYEN_PAIEMENT'…
   table_version TEXT NOT NULL,                          -- 'poste_version'…
   cree_le    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -1019,7 +1019,7 @@ CREATE TABLE referentiel.etablissement_version (
   fuseau          TEXT NOT NULL,                                   -- IANA, validé en Rust (tzdb figée)
   langue          TEXT NOT NULL DEFAULT 'fr-FR' REFERENCES referentiel.langue_constante,
   liste_prix_defaut_id UUID REFERENCES referentiel.objet,          -- → CAT
-  regime_conso_defaut TEXT NOT NULL CHECK (regime_conso_defaut IN ('SUR_PLACE','A_EMPORTER','LIVRAISON')),
+  regime_conso_defaut TEXT NOT NULL CHECK (regime_conso_defaut IN ('SUR_PLACE','A_EMPORTER','LIVRAISON','SANS_OBJET')),  -- = referentiel.regime_conso (CAT § 5.1)
   entrepot_defaut_id UUID,                                         -- → metier.entrepot (catégorie C : pas de FK)
   ouvert_le       DATE NOT NULL,
   ferme_le        DATE CHECK (ferme_le IS NULL OR ferme_le >= ouvert_le),
@@ -1046,7 +1046,7 @@ CREATE TABLE referentiel.poste_version (
   profil          TEXT NOT NULL CHECK (profil IN ('COMPTOIR','RESTAURATION','BORNE','MOBILE')),
   mode_session    TEXT NOT NULL DEFAULT 'PAR_POSTE' CHECK (mode_session IN ('PAR_POSTE','PAR_OPERATEUR')),
   liste_prix_id   UUID REFERENCES referentiel.objet,
-  regime_conso_defaut TEXT CHECK (regime_conso_defaut IN ('SUR_PLACE','A_EMPORTER','LIVRAISON')),
+  regime_conso_defaut TEXT CHECK (regime_conso_defaut IN ('SUR_PLACE','A_EMPORTER','LIVRAISON','SANS_OBJET')),
   moyens_acceptes UUID[] NOT NULL CHECK (cardinality(moyens_acceptes) >= 1),
   appareil        JSONB NOT NULL DEFAULT '{}'::jsonb,
   LIKE referentiel._version_commune INCLUDING DEFAULTS INCLUDING CONSTRAINTS,
@@ -1338,20 +1338,20 @@ CREATE TRIGGER t_ajout_seul BEFORE UPDATE OR DELETE ON metier.mouvement_carte
 
 ```sql
 CREATE TABLE referentiel.groupe_client_version (
-  groupe_id       UUID NOT NULL REFERENCES referentiel.objet,
+  groupe_client_id UUID NOT NULL REFERENCES referentiel.objet,  -- nom harmonisé avec metier.client.groupe_client_id (CAT § 11.2)
   code            referentiel.code NOT NULL,
   libelle         referentiel.libelle NOT NULL,
   type_client     TEXT NOT NULL CHECK (type_client IN ('PARTICULIER','PROFESSIONNEL','MIXTE')),
   liste_prix_id   UUID REFERENCES referentiel.objet,          -- → CAT
-  position_fiscale_id UUID REFERENCES referentiel.objet,      -- → CAT
+  regle_tva_id    UUID REFERENCES referentiel.objet,          -- → CAT regle_tva_version (portee = 'SPECIALE', contrôle Rust)
   remise_defaut_bp referentiel.bp,
   facture_obligatoire BOOLEAN NOT NULL DEFAULT false,
   conditions_paiement JSONB NOT NULL DEFAULT '{}'::jsonb,
   LIKE referentiel._version_commune INCLUDING DEFAULTS INCLUDING CONSTRAINTS,
-  PRIMARY KEY (groupe_id, version)
+  PRIMARY KEY (groupe_client_id, version)
 );
 CREATE UNIQUE INDEX groupe_code_unique ON referentiel.groupe_client_version (code) WHERE version = 1;
-SELECT referentiel.installer_version('groupe_client_version', 'groupe_id', 'GROUPE_CLIENT', ARRAY['code'], 'non');
+SELECT referentiel.installer_version('groupe_client_version', 'groupe_client_id', 'GROUPE_CLIENT', ARRAY['code'], 'non');
 
 CREATE TABLE referentiel.programme_fidelite_version (
   programme_id    UUID NOT NULL REFERENCES referentiel.objet,
@@ -1698,7 +1698,7 @@ CREATE TABLE referentiel.gabarit_version (
 CREATE UNIQUE INDEX gabarit_code ON referentiel.gabarit_version (code) WHERE version = 1;
 SELECT referentiel.installer_version('gabarit_version', 'gabarit_id', 'GABARIT', ARRAY['code','document','support'], 'si_colonne_fiscal');
 -- I-REF-17 : la validation Rust refuse un gabarit fiscal dont les blocs obligatoires du document sont absents
--- (la liste des blocs obligatoires par document est compilée dans caisse-fiscal, pas dans la base).
+-- (la liste des blocs obligatoires par document est compilée dans tilo-fiscal, pas dans la base).
 
 CREATE TABLE referentiel.mention_version (
   mention_id      UUID NOT NULL REFERENCES referentiel.objet,
@@ -1782,7 +1782,7 @@ RETURNS JSONB LANGUAGE sql STABLE AS $$
                   (SELECT defaut FROM referentiel.parametre_definition_constante WHERE cle = p_cle))
 $$;
 -- Remarque : la conversion en date métier utilise en production le fuseau et l'heure de coupure de l'établissement
--- (fonction Rust de caisse-fiscal) ; cette fonction SQL sert à la consultation et aux contrôles.
+-- (fonction Rust de tilo-fiscal) ; cette fonction SQL sert à la consultation et aux contrôles.
 ```
 
 ### 5.14 D10 — Comptabilité
@@ -2050,10 +2050,10 @@ CREATE TABLE r_fond_caisse (fond_id BLOB NOT NULL, version INTEGER NOT NULL, eff
   detail TEXT NOT NULL, tolerance_ecart INTEGER NOT NULL, PRIMARY KEY (fond_id, version)) STRICT;
 
 -- ===== D4 Clients (référentiel seulement) =====
-CREATE TABLE r_groupe_client (groupe_id BLOB NOT NULL, version INTEGER NOT NULL, effet_au TEXT,
+CREATE TABLE r_groupe_client (groupe_client_id BLOB NOT NULL, version INTEGER NOT NULL, effet_au TEXT,
   valide_depuis_ms INTEGER NOT NULL, actif INTEGER NOT NULL, hash_contenu BLOB NOT NULL,
-  code TEXT NOT NULL, libelle TEXT NOT NULL, type_client TEXT NOT NULL, liste_prix_id BLOB, position_fiscale_id BLOB,
-  remise_defaut_bp INTEGER, facture_obligatoire INTEGER NOT NULL, PRIMARY KEY (groupe_id, version)) STRICT;
+  code TEXT NOT NULL, libelle TEXT NOT NULL, type_client TEXT NOT NULL, liste_prix_id BLOB, regle_tva_id BLOB,
+  remise_defaut_bp INTEGER, facture_obligatoire INTEGER NOT NULL, PRIMARY KEY (groupe_client_id, version)) STRICT;
 CREATE TABLE r_programme_fidelite (programme_id BLOB NOT NULL, version INTEGER NOT NULL, effet_au TEXT,
   valide_depuis_ms INTEGER NOT NULL, actif INTEGER NOT NULL, hash_contenu BLOB NOT NULL,
   code TEXT NOT NULL, libelle TEXT NOT NULL, points_par_tranche INTEGER NOT NULL, tranche_centimes INTEGER NOT NULL,
@@ -2281,7 +2281,6 @@ Liste **fermée** livrée dans `parametre_definition_constante` (`depuis_logicie
 | `impression.gabarit.ticket` … `impression.gabarit.z` | UUID | | E, P | gabarit `par_defaut` | une clé par document (`ticket`, `note`, `provisoire`, `facture`, `facture_avoir`, `duplicata`, `z`, `x`, `bon_avoir`, `carte_cadeau`, `bon_preparation`, `rapport_session`) ; gabarit fiscal ⇒ changement fiscal |
 | `impression.copies_facture` | ENTIER | | E | 1 | |
 | `afficheur.message_accueil` | TEXTE | | E, P | enseigne | ≤ 40 car. |
-| `balance.prefixes_prix_integre` | JSON | | E | `["2"]` | codes à prix intégré (D-MET-08, CAT) |
 | `securite.verrouillage_inactivite_s` | DUREE_S | | E, P | 120 | F-SEC-03 |
 | `securite.pin_longueur_min` | ENTIER | | A | 4 | 4..8 |
 | `securite.pin_longueur_min_fiscal` | ENTIER | | A | 6 | ≥ `securite.pin_longueur_min` |
@@ -2302,7 +2301,9 @@ Liste **fermée** livrée dans `parametre_definition_constante` (`depuis_logicie
 | `comptabilite.compte_attente_id` | UUID | | A | — | I-REF-21 |
 | `locale.langues_actives` | JSON | | E | `["fr-FR"]` | traductions distribuées au poste |
 
-**Non paramétrables** (compilés dans `caisse-domain` / `caisse-fiscal`, I-REF-19) : règles d'arrondi de la TVA et des remises (MET § 4, D-MET-21), format et compteurs de numérotation (D-INA-10), liste des événements JET, algorithmes cryptographiques (gouvernés par `fiscal.politique`), durée de conservation fiscale, mentions obligatoires des justificatifs, absence d'arrondi de caisse (D-CLO-06).
+*Révision 2 :* l'ancien paramètre `balance.prefixes_prix_integre` est **retiré** ; le décodage des codes de balance (préfixe, positions, nature, décimales) est porté par l'entité versionnée `regle_balance_version` de [schema-catalogue-prix.md](schema-catalogue-prix.md) § 5.4 (écart E-10, D-CAT-13).
+
+**Non paramétrables** (compilés dans `tilo-domain` / `tilo-fiscal`, I-REF-19) : règles d'arrondi de la TVA et des remises (MET § 4, D-MET-21), format et compteurs de numérotation (D-INA-10), liste des événements JET, algorithmes cryptographiques (gouvernés par `fiscal.politique`), durée de conservation fiscale, mentions obligatoires des justificatifs, absence d'arrondi de caisse (D-CLO-06).
 
 ---
 
@@ -2471,7 +2472,7 @@ Règles transverses :
 
 ## 11. Invariants I-REF
 
-Vérifiés **à l'écriture** (trigger ou contrôle Rust de `caisse-referentiel`), **à l'application** sur le poste, et par la **tâche périodique** du serveur (quotidienne et avant chaque clôture d'exercice et archive) ; tout écart non bloqué à l'écriture produit `ANOMALIE_INTEGRITE {nature: INVARIANT, invariant_id}` (catalogue IN § 6.4.9).
+Vérifiés **à l'écriture** (trigger ou contrôle Rust de `tilo-referentiel`), **à l'application** sur le poste, et par la **tâche périodique** du serveur (quotidienne et avant chaque clôture d'exercice et archive) ; tout écart non bloqué à l'écriture produit `ANOMALIE_INTEGRITE {nature: INVARIANT, invariant_id}` (catalogue IN § 6.4.9).
 
 | ID | Invariant | Où |
 |---|---|---|
@@ -2489,7 +2490,7 @@ Vérifiés **à l'écriture** (trigger ou contrôle Rust de `caisse-referentiel`
 | I-REF-12 | Seuls les moyens de famille `ESPECES` autorisent le rendu ; `ESPECES`, `AVOIR_EMIS` et `AVOIR_UTILISE` existent et ne sont jamais retirés tant qu'une source est active | CHECK, Rust |
 | I-REF-13 | Un code de motif n'est jamais supprimé ; un motif réservé n'est jamais inactif ; un motif cité par un canon non archivé reste lisible | CHECK, tâche |
 | I-REF-14 | Pour un poste et un usage `TICKET` ou `TIROIR`, au plus une affectation active `PRINCIPAL` ; poste et matériel appartiennent au même établissement | trigger différé, tâche |
-| I-REF-15 | Le contenu de `denomination_constante` est identique à la table compilée dans `caisse-domain` | démarrage (empreinte) |
+| I-REF-15 | Le contenu de `denomination_constante` est identique à la table compilée dans `tilo-domain` | démarrage (empreinte) |
 | I-REF-16 | Au démarrage d'une version logicielle, une `justification_version` active couvre sa version majeure ; sinon `VERSION_LOGICIEL` est émis en ALERTE et la mention de certification n'est pas imprimée | démarrage |
 | I-REF-17 | Un gabarit fiscal contient tous les blocs obligatoires de son document ; les mentions obligatoires sont générées par le code depuis le canon, jamais depuis un texte libre | Rust (validation du gabarit), test |
 | I-REF-18 | Tout justificatif fiscal est en français ; le libellé recopié dans un canon est le libellé français de la version de l'objet, jamais une traduction | CHECK gabarit, Rust |
@@ -2614,7 +2615,7 @@ La fonction `referentiel.pret_a_vendre(poste_id, date_metier)` renvoie la liste 
 | IN § 3.2 | Rôles PostgreSQL `caisse_metier` (MV-11) et `caisse_rgpd` (§ 5.18) |
 | IN § 6.4 (`code_v = 2`) | `DONNEES_PERSONNELLES_EFFACEES` (généralise `DONNEES_CLIENT_EFFACEES`, D-MET-19) ; `SOLDE_AJUSTE` inchangé |
 | MET § 2.1, § 2.2.1, § 2.0.3 | Identité civile des utilisateurs déplacée (D-REF-01) ; tables proposées complétées (`justification_version`, `emetteur_titre_version`, `type_carte_version`, `fond_caisse_version`, `groupe_client_version`, `politique_retention_version`, `routage_preparation_version`, `course_version`, `affectation_materiel_version`, `mention_version`, `ressource_version`, `journal_comptable_version`, `regle_ventilation_version`, `emplacement_cle_version`, `tsa_version`, `destination_archive_version`, `traduction_version`) |
-| CAT (schema-catalogue-prix.md) | Alignement des clés référencées (`produit_id`, `categorie_id`, `liste_prix_id`, `position_fiscale_id`, `taux_tva_id`) ; propriétaire des unités (D-REF-15) ; même calcul de `hash_contenu` et même gabarit de colonnes communes (D-REF-05) |
+| CAT (schema-catalogue-prix.md) | Alignement des clés référencées (`produit_id`, `categorie_id`, `liste_prix_id`, `regle_tva_id` (ex-`position_fiscale_id`), `taux_tva_id`) ; propriétaire des unités (D-REF-15) ; même calcul de `hash_contenu` et même gabarit de colonnes communes (D-REF-05) |
 | MS § 3.4.1 / § 3.4.5 | Champs de canon proposés : `etablissement.raison_sociale`, `tva_intracom`, libellé de moyen (D-REF-08) ; `IMPRESSION.gabarit` (D-MET-14, inchangé) |
 | DO | Inscription de D-REF-01 à D-REF-17 et des points RV-01 à RV-09 |
 | OC | Aucune nouvelle règle fiscale ; les durées RGPD (§ 7.6) ne sont pas des règles fiscales et restent hors OC |
@@ -2628,3 +2629,4 @@ La fonction `referentiel.pret_a_vendre(poste_id, date_metier)` renvoie la liste 
 | Révision | Date | Auteur | Objet |
 |---|---|---|---|
 | 1 | 2026-12-18 | mission D (agent de conception) | Création : référentiel et paramétrage hors catalogue (13 domaines), DDL PostgreSQL et SQLite, matrice des permissions, invariants I-REF-01 à 27, décisions D-REF-01 à 17, liste de contrôle de démarrage |
+| 2 | 2026-12-19 | mise en cohérence documentaire | Retouches demandées par [schema-catalogue-prix.md](schema-catalogue-prix.md) § 11.1 : `position_fiscale_id` → `regle_tva_id` (règle de TVA de portée `SPECIALE`) ; valeur `SANS_OBJET` ajoutée au régime de consommation (établissement, poste) ; paramètre `balance.prefixes_prix_integre` retiré au profit de l'entité `regle_balance_version` (D-CAT-13) ; identifiant de `groupe_client_version` harmonisé en `groupe_client_id` (PostgreSQL et SQLite) |

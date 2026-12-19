@@ -1,0 +1,21 @@
+[package]
+name = "tilo-scellement"
+description = "Pont métier → fiscal Tilo sans I/O : canon TICKET depuis tilo-domain, scellement, moteur de clôtures J/M/exercice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13) : propriétaire, dépend de tilo-domain
+
+[dependencies]
+tilo-domain.workspace = true
+tilo-fiscal.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+insta.workspace = true
+
+[lints]
+workspace = true

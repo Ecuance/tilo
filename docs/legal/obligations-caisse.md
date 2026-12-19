@@ -352,6 +352,32 @@ Convention : **LEG-<AXE>-<n°>**. Chaque exigence cite sa source. « Doit » sig
 | LEG-EINV-02 | E-reporting des données de transaction B2C (agrégats journaliers par taux de TVA) et des données de paiement via une plateforme agréée (PA) : depuis le 01/09/2026 pour les GE et ETI, **01/09/2027** pour les PME, TPE et micro-entreprises. | Sources secondaires concordantes **[à vérifier : guide DGFiP, CGI 290 / CIBS L. 216-47 et L. 216-48]** |
 | LEG-EINV-03 | À partir de 2027, la caisse couvre les opérations non soumises à facturation (CIBS L. 216-40, renvoi à L. 216-30). Les factures B2B émises depuis la caisse relèvent de la facturation électronique. | CIBS L. 216-40 (ord. n° 2026-671) |
 
+### 5.11 Catalogue et prix (LEG-CAT) — exigences candidates
+
+*Ajouté le 2026-12-19* depuis l'étude [contraintes-catalogue-prix.md](../etudes/contraintes-catalogue-prix.md) § 10.1 (sources détaillées : § 12 de l'étude). Ces exigences sont **candidates** : elles n'ont pas encore été relues sur source primaire (la plupart des textes sont « identifiés » [O-id] et non lus directement, Légifrance bloquant la consultation automatisée). Celles que l'étude marque † (point **[à vérifier]** de son § 11.2, VC-01 à VC-14) sont marquées **candidate (à vérifier)**. Elles relèvent de l'information du consommateur, de la TVA et de la métrologie, pas des 4 conditions de l'art. 286 I 3° bis, sauf LEG-CAT-01 à 07 (taux recopiés dans les données de règlement) et LEG-CAT-19.
+
+| ID | Exigence | Source | Statut |
+|---|---|---|---|
+| LEG-CAT-01 | Le taux de TVA d'une opération est celui en vigueur à la date du fait générateur, selon la nature du produit, le mode de consommation et le territoire. | CGI art. 269, 278 à 281 nonies (CIBS au 01/01/2027) | candidate |
+| LEG-CAT-02 | Taux métropole : 20 %, 10 %, 5,5 %, 2,1 %. | CGI art. 278, 279, 278-0 bis, 281 quater et s. | candidate |
+| LEG-CAT-03 | Taux de Corse : 0,9 %, 2,1 %, 10 % (dont ventes à consommer sur place et alcool sur place), 13 %. | CGI art. 297 ; BOI-TVA-GEO-10-10 | candidate |
+| LEG-CAT-04 | Guadeloupe, Martinique, La Réunion : 8,5 % et 2,1 % (1,05 % †) ; Guyane et Mayotte : TVA non applicable. | CGI art. 294, 296, 296 bis | **candidate (à vérifier)** |
+| LEG-CAT-05 | Boissons alcooliques au taux normal en toutes circonstances (métropole, DOM) ; restauration sur place et consommation immédiate à 10 % ; consommation différée à 5,5 %. | CGI art. 278-0 bis, 279 ; BOI-TVA-LIQ-30-10-10 ; BOI-ANNX-000495 | candidate |
+| LEG-CAT-06 | Un menu à taux multiples est ventilé selon une méthode rationnelle appliquée menu par menu ; à défaut, tout le menu est au taux normal. | BOI-TVA-LIQ-30-20-10-20 § 80 | candidate |
+| LEG-CAT-07 | Franchise en base : aucune TVA facturée et mention légale obligatoire (référence CGI puis CIBS au 01/01/2027 †). | CGI art. 293 B ; ord. n° 2026-671 | **candidate (à vérifier)** |
+| LEG-CAT-08 | Les prix annoncés au consommateur sont exprimés TTC, en euros, frais de livraison précisés ; tout produit exposé est marqué sans incertitude ; les lots indiquent le prix de chaque produit. | C. conso. L. 112-1 ; arrêté du 03/12/1987 | candidate |
+| LEG-CAT-09 | Le prix à l'unité de mesure est indiqué pour les préemballés visés et seul pour le vrac ; les quantités vendues au poids sont mesurées par un instrument légal. | Directive 98/6/CE ; arrêté du 16/11/1999 ; C. conso. L. 120-1 | candidate |
+| LEG-CAT-10 | Réduction de quantité d'un produit de grande consommation (surface ≥ 400 m²) : mention imposée pendant 2 mois. | Arrêté du 16/04/2024 | candidate |
+| LEG-CAT-11 | Toute annonce de réduction de prix indique le prix antérieur, égal au prix le plus bas pratiqué envers tous les consommateurs dans les 30 jours précédant la (première) réduction, sauf produits à altération rapide. | C. conso. L. 112-1-1 | candidate |
+| LEG-CAT-12 | Note de prestation de services ≥ 25 € TTC (et sur demande) avec dénomination, prix unitaire, unité et quantité de chaque prestation ou produit, totaux HT et TTC ; double conservé 2 ans. | Arrêté n° 83-50/A du 03/10/1983 | candidate |
+| LEG-CAT-13 | Désignations, factures et justificatifs remis au consommateur sont rédigés en français. | Loi n° 94-665, art. 2 | candidate |
+| LEG-CAT-14 | Balance de vente directe : IPFNA conforme et vérifiée périodiquement ; facturation au poids net. | Directive 2014/31/UE ; décret n° 2001-387 ; arrêté du 26/05/2004 | candidate |
+| LEG-CAT-15 | Éco-contribution DEEE (et ameublement †) répercutée à l'identique, en sus du prix unitaire, visible et séparée sur étiquette et facture. | C. env. L. 541-10-20, L. 541-10-21 | **candidate (à vérifier)** |
+| LEG-CAT-16 | Vente d'alcool : interdite aux mineurs avec exigence de preuve de majorité ; pas d'offre à volonté ni de vente au forfait ; happy hour accompagnée de réductions sur les boissons sans alcool † ; restrictions horaires applicables. | C. santé publ. L. 3342-1, L. 3322-9, L. 3323-1 †, L. 3331-4 | **candidate (à vérifier)** |
+| LEG-CAT-17 | Les 14 allergènes de l'annexe II INCO sont communiqués pour toutes les denrées, y compris non préemballées, en restauration et avant la conclusion d'une vente à distance. | Règl. (UE) 1169/2011 ; décret n° 2015-447 | candidate |
+| LEG-CAT-18 | En restauration, l'origine ou la provenance des viandes bovines, porcines, ovines et de volailles est indiquée avant la commande, y compris à emporter et en livraison. | Décrets n° 2002-1465 mod., 2022-65, 2024-171, 2024-760, 2025-141 | candidate |
+| LEG-CAT-19 | E-reporting B2C : agrégats journaliers par catégorie de transaction (TLB1, TPS1, TNT1, TMA1) et par taux ; factures électroniques avec unité Rec. 20, catégorie UNTDID 5305 et motif VATEX. | CGI art. 290, 290 A ; spécifications externes DGFiP v3.2 ; EN 16931 | candidate |
+
 ---
 
 ## 6. Référentiels de certification (LNE et NF525)
@@ -428,6 +454,35 @@ Cette section est une **interprétation d'ingénierie** des exigences LEG-*. Les
 | TECH-JET-02 | **L'échec d'écriture du JET bloque l'opération** sensible (vente, correction, tiroir, duplicata, clôture, paramètre, archivage, purge) ; pas de mode dégradé d'encaissement ; fichier d'incidents chaîné recopié au JET au retour à la normale. Ajoutée le 2026-12-18. | LEG-SECU-01, LEG-ARCH-05 ; LNE exig. 15 | [inalterabilite-jet.md](../conception/inalterabilite-jet.md) § 7 ; [modele-stockage.md](../conception/modele-stockage.md) § 6.3 |
 
 **Renvois (révision du 2026-12-18).** La colonne « Conception » renvoie aux documents de conception qui détaillent chaque exigence technique. Les choix cryptographiques (SHA-512, double signature parallèle ML-DSA-87 + ECDSA P-384, ML-KEM-1024, AES-256-GCM, crypto-agilité) relèvent de l'[ADR 0001](../adr/0001-cryptographie-post-quantique.md), qui prévaut sur toute mention antérieure de SHA-256 ou d'ECDSA P-256. Ces renvois ne modifient ni les exigences `LEG-*` ni leurs sources. Les choix encore soumis à décision (D-CLO-*, D-A*, D-INA-*) restent ouverts dans les documents cités.
+
+### 7.1 Catalogue et prix (TECH-CAT) — exigences techniques candidates
+
+*Ajouté le 2026-12-19* depuis [contraintes-catalogue-prix.md](../etudes/contraintes-catalogue-prix.md) § 10.2. Conception : [schema-catalogue-prix.md](../conception/schema-catalogue-prix.md) (couverture des exigences au § 13.2 ; décisions D-CAT au [registre](../decisions-ouvertes.md) § 2.4). Statut identique à celui des LEG-CAT qu'elles couvrent ; † de l'étude → **candidate (à vérifier)**.
+
+| ID | Exigence technique | Couvre | Statut |
+|---|---|---|---|
+| TECH-CAT-01 | Aucun article ne porte de taux en dur : taux = résolution pure (classe fiscale, régime de consommation, territoire, règle spéciale, date métier) dans `tilo-domain`. | LEG-CAT-01 à 05 | candidate ; « date métier » à lire selon D-CAT-17 (période fiscale à la date civile locale) |
+| TECH-CAT-02 | La matrice de règle de TVA est **totale** (chaque classe active × régime × territoire) ; insertion de version refusée sinon. | LEG-CAT-01, 05 | candidate |
+| TECH-CAT-03 | Taux, classes, règles et mentions sont versionnés par date d'effet sans chevauchement ; les versions futures sont diffusées au poste avant leur effet et appliquées hors ligne à minuit (heure légale de l'établissement). | LEG-CAT-01, 07 | candidate |
+| TECH-CAT-04 | Toute nouvelle version de taux, de classe fiscale, de règle de TVA ou de prix est un changement de paramètre inscrit au JET (`PARAM_FISCAL_MODIFIE` pour la fiscalité), avec double validation pour la fiscalité. | LEG-CAT-01 ; TECH-JET | candidate |
+| TECH-CAT-05 | La classe `BOISSON_ALCOOLIQUE` est cohérente avec l'attribut `alcool` et le titre alcoométrique (contrôle à l'insertion). | LEG-CAT-05, 16 | candidate |
+| TECH-CAT-06 | Toute composition ventile son prix par composant selon une méthode versionnée et citée ; une composition sans classe fiscale sur un composant est refusée. | LEG-CAT-06 | candidate |
+| TECH-CAT-07 | La ligne de ticket scellée recopie : libellé, quantité, unité, prix unitaire, taux, nature de l'opération (bien/service), éco-contribution, prix de référence barré, données de pesée. | LEG-CAT-05, 12, 14, 15, 19 ; LNE exig. 3 | candidate |
+| TECH-CAT-08 | Le prix catalogue B2C est stocké TTC en centimes (`i64`) ; le prix à l'unité de mesure est calculé (`rust_decimal`, arrondi centralisé), jamais saisi. | LEG-CAT-08, 09 | candidate |
+| TECH-CAT-09 | Les étiquettes et prix affichés citent la version de prix ; un rapport liste les étiquettes à réimprimer à chaque nouvelle version. | LEG-CAT-08 | candidate |
+| TECH-CAT-10 | Détection d'une baisse de quantité nette à GTIN constant et génération de la mention « shrinkflation » pendant 2 mois si l'établissement y est soumis. | LEG-CAT-10 | candidate |
+| TECH-CAT-11 | Historique des prix effectifs interrogeable ; calcul du prix de référence 30 jours (hors listes nominatives et promotions réservées) et figement dans la règle de prix au premier démarrage d'une chaîne de réductions. | LEG-CAT-11 | candidate |
+| TECH-CAT-12 | La nature `SERVICE` et le total ≥ 25 € TTC déclenchent la proposition d'une note ; la note contient les mentions LEG-CAT-12. | LEG-CAT-12 | candidate |
+| TECH-CAT-13 | Libellé français obligatoire ; les traductions sont des compléments. | LEG-CAT-13 | candidate |
+| TECH-CAT-14 | Ligne de pesée acceptée seulement avec pesée stable et poids net > 0 ; poids net, tare, prix au kilo, identifiant de balance et référence alibi recopiés ; alerte d'échéance de vérification périodique. | LEG-CAT-14 | candidate |
+| TECH-CAT-15 | Codes-barres typés : GTIN normalisé sur 14 chiffres avec clé vérifiée ; RCN 02/20-29 jamais traités comme GTIN et décodés par une règle versionnée par établissement ; lecture des identifiants d'application GS1 (DataBar, DataMatrix, Digital Link). | LEG-CAT-09, 14 ; GS1 | candidate |
+| TECH-CAT-16 | Éco-contribution versionnée par article, incluse dans le TTC, imprimée « dont éco-participation » et recopiée. | LEG-CAT-15 | candidate |
+| TECH-CAT-17 | Rappel de contrôle de majorité à l'ajout d'un article `controle_age` ; refus de vente d'alcool à emporter dans les plages interdites de l'établissement ; refus d'activation d'une happy hour alcool sans règle simultanée sur les boissons sans alcool †. | LEG-CAT-16 | **candidate (à vérifier)** |
+| TECH-CAT-18 | Allergènes en énumération fermée (14 codes), agrégés automatiquement dans les compositions et options, versionnés et publiés sur la carte, la borne et le site avant validation. | LEG-CAT-17 | candidate |
+| TECH-CAT-19 | Origine des viandes structurée (espèce, pays de naissance, d'élevage, d'abattage) et mention générée selon la règle réglementaire. | LEG-CAT-18 | candidate |
+| TECH-CAT-20 | Classe fiscale porteuse de la catégorie UNTDID 5305, du code VATEX et de la nature d'opération ; correspondance unité interne → Rec. 20 centralisée ; GTIN exporté en BT-157 (schéma 0160). | LEG-CAT-19 | candidate ; porteur de la catégorie UNTDID / VATEX à lire selon D-CAT-26 (période de taux, écart E-07) |
+| TECH-CAT-21 | Les agrégats d'e-reporting sont calculés exclusivement à partir des tickets scellés (taux, base, TVA, nature recopiés), jamais du catalogue courant. | LEG-CAT-19 ; LEG-INALT | candidate |
+| TECH-CAT-22 | Les listes de prix sont non nominatives ; l'affectation à un client est une donnée personnelle séparée, effaçable (pseudonymisation) sans altérer les tickets ni l'historique des prix. | RGPD ; D-MET-15 | candidate |
 
 ---
 
@@ -554,6 +609,7 @@ Pour un **logiciel édité par le projet et vendu à des tiers**, l'attestation 
 |---|---|---|
 | 18/12/2026 | 1.0 | Version initiale (état du droit au 18/12/2026) |
 | 18/12/2026 | 1.1 | § 7 : renvois vers les documents de conception et l'ADR 0001 ; nouvelles exigences techniques (détail ci-dessous). Aucune citation légale ni source modifiée |
+| 19/12/2026 | 1.2 | § 5.11 : exigences candidates LEG-CAT-01 à 19 ; § 7.1 : exigences techniques candidates TECH-CAT-01 à 22 (reprises de l'étude contraintes-catalogue-prix § 10, sources de son § 12 ; marquées « candidate (à vérifier) » quand l'étude les marque †). Aucune exigence existante modifiée |
 
 ### Révision 1.1 du 2026-12-18 — reports intégrés
 

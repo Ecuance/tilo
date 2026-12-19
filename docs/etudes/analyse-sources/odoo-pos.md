@@ -412,7 +412,7 @@ Rapport PDF « intégrité des données » (`report/pos_hash_integrity.py`) : re
 ### 6.2 À éviter
 
 1. Chaîner **côté serveur à la réception** : chez nous, chaque poste chaîne et signe **au moment de la vente**, y compris hors ligne (SHA-512, ML-DSA-87 + ECDSA P-384), et le ticket imprimé porte déjà sa preuve.
-2. Hacher des **identifiants techniques** et des représentations textuelles de flottants : hacher une **sérialisation canonique** de valeurs métier (montants décimaux, codes, libellés figés), reproductible par `caisse-verify`.
+2. Hacher des **identifiants techniques** et des représentations textuelles de flottants : hacher une **sérialisation canonique** de valeurs métier (montants décimaux, codes, libellés figés), reproductible par `tilo-verify`.
 3. Laisser des données fiscales **hors empreinte** : paiements (montant, moyen), totaux HT/TVA/TTC, remises, référence de l'original pour les retours doivent être couverts.
 4. Hacher des champs **calculés à partir du paramétrage courant** : figer dans l'enregistrement les valeurs utilisées (taux, code TVA).
 5. **Supprimer des brouillons, des paiements ou des mouvements d'espèces** : chez nous, une commande en cours abandonnée devient un événement JET, et les mouvements d'espèces sont en ajout seul avec contre-passation.
@@ -434,7 +434,7 @@ Rapport PDF « intégrité des données » (`report/pos_hash_integrity.py`) : re
 - **Export de secours** des données locales non synchronisées (fichier signé, rechargeable par le serveur avec contrôle de chaîne).
 - **Code ticket court** imprimé, permettant au client de demander une facture en ligne (utile pour la facturation électronique 2026-2027).
 - **Caisses de confiance** : partage contrôlé des commandes ouvertes entre postes d'un même établissement (restaurant), à condition que le transfert d'une commande d'un poste à l'autre soit lui-même un événement tracé.
-- **Rapport d'intégrité** à l'écran et en PDF, mais aussi en ligne de commande (`caisse-verify`) et automatique à chaque démarrage et à chaque synchronisation, avec inscription au JET.
+- **Rapport d'intégrité** à l'écran et en PDF, mais aussi en ligne de commande (`tilo-verify`) et automatique à chaque démarrage et à chaque synchronisation, avec inscription au JET.
 - Plages horaires de disponibilité par catégorie (bornes, vente en ligne).
 
 ---

@@ -1,0 +1,25 @@
+[package]
+name = "tilo-verify"
+description = "Outil autonome de vérification d'intégrité des chaînes fiscales Tilo, remis à l'administration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Pas encore publié (ADR 0003, D-STO-13 : publication à décider avec D-A09).
+publish = false
+license = "Apache-2.0 OR MIT" # ADR 0003 (D-STO-13) : ne dépend d'aucune crate propriétaire
+
+[dependencies]
+# Seule crate interne autorisée : tilo-fiscal (Apache-2.0 OR MIT).
+tilo-fiscal.workspace = true
+clap = { workspace = true, features = ["derive"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+base64.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

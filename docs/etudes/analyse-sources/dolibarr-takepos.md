@@ -515,14 +515,14 @@ Copie de chaque ligne avec prix unitaire et totaux **négatés** (pas de recalcu
 4. Ticket = facture ERP, brouillons fiscaux mutables, table encodée dans une référence → entités distinctes : **commande/panier** (mutable, hors périmètre fiscal, mais lignes annulées journalisées au JET) et **ticket** (immuable dès validation).
 5. Numérotation par maximum + 1 → séquence atomique **par poste** sans trou.
 6. Journal **unique par entité** avec verrou global → une chaîne par poste, fusion par ajout au serveur.
-7. Clôture recalculée **côté client**, rouvrable et supprimable → clôture calculée par `caisse-fiscal`, signée, chaînée à la précédente, **jamais rouvrable** (correction = clôture rectificative).
+7. Clôture recalculée **côté client**, rouvrable et supprimable → clôture calculée par `tilo-fiscal`, signée, chaînée à la précédente, **jamais rouvrable** (correction = clôture rectificative).
 8. Compteur d'impressions **muté** → chaque impression ou duplicata est un **événement JET** ajouté, le numéro d'exemplaire en découle.
 9. Mutation de la ligne de journal juste insérée → calculer l'anomalie avant d'insérer.
 10. Dépendance à un service distant pour signer → signature locale, hors ligne.
 11. Périmètre réduit à trois modes de paiement → modes de paiement extensibles, chacun ventilé dans les clôtures.
 12. Remise globale en montant à taux unique et remise % qui écrase → remise de ticket **répartie au prorata par taux**, remises de ligne conservées et tracées.
 13. Avoir rattaché « au dernier ticket du client » → l'avoir référence **explicitement** le ticket et les lignes d'origine ; avoir partiel par ligne.
-14. Rendu monnaie calculé dans l'IHM seule → calcul dans `caisse-domain`, invariant « reçu = imputé + rendu » vérifié et signé.
+14. Rendu monnaie calculé dans l'IHM seule → calcul dans `tilo-domain`, invariant « reçu = imputé + rendu » vérifié et signé.
 15. Garde-fous seulement applicatifs → en plus : triggers SQLite/PostgreSQL bloquants, rôles séparés, `REVOKE`.
 
 ### 6.3 Idées
@@ -532,7 +532,7 @@ Copie de chaque ligne avec prix unitaire et totaux **négatés** (pas de recalcu
 - **Événement de suppression de paiement** avec montant négatif (contre-passation) : bon modèle pour nos annulations de règlement.
 - **Code-barres composé** (poids ou prix) et routage cuisine par catégorie : fonctions simples à forte valeur.
 - **Suppléments** comme lignes enfants : base possible de nos modificateurs, à enrichir (groupes d'options, min/max, prix).
-- Statut de vérification **par ligne** dans l'archive, utile pour l'outil `caisse-verify`.
+- Statut de vérification **par ligne** dans l'archive, utile pour l'outil `tilo-verify`.
 
 ### 6.4 Corrections apportées à l'étude documentaire
 

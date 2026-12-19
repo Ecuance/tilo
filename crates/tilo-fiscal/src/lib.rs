@@ -15,18 +15,30 @@
 //! - [`politique`] et [`trousseau`] : politiques de vérification versionnées, clés publiques ;
 //! - [`chaine`] : genèse, chaînage par source, scellement et vérification d'une chaîne
 //!   (rapport d'anomalies typé, base du futur `tilo-verify`) ;
-//! - [`jet`] : journal des événements techniques (catalogue normatif `code_v = 1`).
+//! - [`jet`] : journal des événements techniques (catalogue normatif `code_v = 1`) ;
+//! - [`merkle`] : arbres de Merkle SHA-512 à séparation de domaine (MS § 4.4) ;
+//! - [`schema`] : lecture stricte des canons métier (schéma fermé), sommes bornées ;
+//! - [`ticket`] : canon `TICKET` (lignes, TVA, règlements, corrections) en types simples ;
+//! - [`cloture`] : canon `CLOTURE` (J, M, exercice), moteur unique de totaux, grand total
+//!   perpétuel et recalcul normatif d'une clôture (base de `tilo-verify`).
+//!
+//! Licence Apache-2.0 OR MIT (ADR 0003) : aucune dépendance vers une crate propriétaire
+//! (`tilo-domain` notamment) ; la conversion du modèle métier vit dans `tilo-scellement`.
 //!
 //! Exigences : LEG-INALT-*, LEG-SECU-*, TECH-JET-*, CLAUDE.md règles 1, 2, 3, 8, 10.
 
 pub mod canon;
 pub mod chaine;
+pub mod cloture;
 pub mod domaine;
 pub mod hachage;
 mod hex;
 pub mod jet;
+pub mod merkle;
 pub mod numerotation;
 pub mod politique;
+pub mod schema;
 pub mod signature;
 pub mod temps;
+pub mod ticket;
 pub mod trousseau;

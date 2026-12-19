@@ -45,7 +45,7 @@ Le catalogue est une donnée de **référence** (catégorie B, IN § 2.3) : muta
 | 5 | **Unicité par la version 1** : clés naturelles **figées** (`referentiel.colonnes_figees`) et index unique partiel `WHERE version = 1` (convention REF § 1.3) | un code article, un code-barres, une série de prix (liste × article) ou de taux (code × territoire) existe une seule fois et n'est jamais réattribué |
 | 6 | **Prix versionnés par ligne** (liste × article), en-tête de liste séparé (CP-01) ; prix d'établissement, canal, zone, préréglage, groupe de clients par **listes à portée** (CP-03) ; liste `BASE` unique et TTC (CP-05) | un seul mécanisme de résolution ; une liste de 2 000 articles ne produit pas 2 000 versions pour un prix modifié |
 | 7 | **Matrice de TVA totale** classe × régime de consommation, par territoire et par période, contrôlée à la validation de la transaction | aucun article ne tombe silencieusement à un taux par défaut (TECH-CAT-02) ; résolution « fail closed » |
-| 8 | **Moteur unique** `caisse-domain::tarif::resoudre` et `caisse-domain::tva::resoudre`, fonctions pures appelées par le poste, le serveur (postes virtuels web) et `caisse-verify` | même résultat partout ; tests de propriétés |
+| 8 | **Moteur unique** `tilo-domain::tarif::resoudre` et `tilo-domain::tva::resoudre`, fonctions pures appelées par le poste, le serveur (postes virtuels web) et `tilo-verify` | même résultat partout ; tests de propriétés |
 | 9 | **Jeu de référentiel** par établissement (REF § 4.13, `referentiel.jeu`), versions futures comprises, **authentifié par un JET serveur signé** `REFERENTIEL_PUBLIE` (proposé), transport différentiel, application atomique ; sur le poste, tables typées `r_*` du cache `referentiel.db` (D-REF-02) | le poste hors ligne bascule seul aux dates d'effet ; un delta perdu ou altéré est détecté |
 
 ---
@@ -83,7 +83,7 @@ Points **alignés sans écart** : natures d'article et blocage des natures hors 
 
 ### 2.2 Gabarit des versions et tables filles
 
-Les tables du catalogue suivent **exactement** REF § 1.2 : clé d'objet `<x>_id UUID REFERENCES referentiel.objet`, colonnes métier typées, puis `LIKE referentiel._version_commune INCLUDING DEFAULTS INCLUDING CONSTRAINTS`, triggers posés par `referentiel.installer_version(table, colonne_id, domaine, colonnes_figées, fiscal)` (contiguïté, registre, colonnes figées, JET, double validation, vues `<x>` et `<x>_historique`). Le `hash_contenu` est calculé en Rust par `caisse-referentiel` selon REF § 1.2 ; pour le catalogue, les **lignes des tables filles** font partie des « colonnes métier » (triées par leur clé) : une version et ses lignes filles forment un tout indivisible.
+Les tables du catalogue suivent **exactement** REF § 1.2 : clé d'objet `<x>_id UUID REFERENCES referentiel.objet`, colonnes métier typées, puis `LIKE referentiel._version_commune INCLUDING DEFAULTS INCLUDING CONSTRAINTS`, triggers posés par `referentiel.installer_version(table, colonne_id, domaine, colonnes_figées, fiscal)` (contiguïté, registre, colonnes figées, JET, double validation, vues `<x>` et `<x>_historique`). Le `hash_contenu` est calculé en Rust par `tilo-referentiel` selon REF § 1.2 ; pour le catalogue, les **lignes des tables filles** font partie des « colonnes métier » (triées par leur clé) : une version et ses lignes filles forment un tout indivisible.
 
 Compléments propres au catalogue :
 - colonne `tx_id xid8 DEFAULT pg_current_xact_id()` sur chaque table de versions qui a des tables filles ;
@@ -108,7 +108,7 @@ Deux temps distincts :
 
 **Règle de publication (non-rétroactivité, I-CAT-06)** : toute période d'une nouvelle version commence au plus tôt à l'effet de cette version — `valide_depuis` pour une période `TSTZRANGE`, `effet_au` (ou date de `valide_depuis`) pour une période `DATERANGE`. Une version **restate** donc la chronologie à partir de son effet, sans pouvoir toucher le passé.
 
-**Règle de lecture (normative, `caisse-domain::referentiel::en_vigueur`)** : pour une série et un instant *t* d'ajout de ligne (date métier *D*, date civile locale *d*) :
+**Règle de lecture (normative, `tilo-domain::referentiel::en_vigueur`)** : pour une série et un instant *t* d'ajout de ligne (date métier *D*, date civile locale *d*) :
 1. version applicable = la plus grande `version` telle que `valide_depuis ≤ t` **et** `coalesce(effet_au, date_metier(valide_depuis)) ≤ D` (règle REF § 1.4, complétée par l'instant de publication : un prix modifié à 14:00 ne s'applique pas à une ligne de 10:00 du même jour) ; sur le poste, seules les versions du jeu appliqué sont candidates ;
 2. valeur = période de cette version contenant *t* (`TSTZRANGE`) ou *d* (`DATERANGE`) ; aucune période → la série est muette à cet instant.
 
@@ -311,7 +311,7 @@ erDiagram
 | `metier.prix_public_jour` | C (dérivée) | plus bas prix public par jour, établissement, canal, article | — | — | | D-CAT-07 |
 | `metier.indisponibilite` | C | rupture temporaire par établissement | — | — | | D-CAT-28 |
 
-### 4.2 Énumérations fermées (dans `caisse-domain`, recopiées par des CHECK)
+### 4.2 Énumérations fermées (dans `tilo-domain`, recopiées par des CHECK)
 
 | Énumération | Valeurs | Remarques |
 |---|---|---|
@@ -1395,7 +1395,7 @@ Le poste reçoit **toutes les versions utiles** de chaque série (la dernière e
 
 ### 6.2 DDL SQLite du catalogue (`referentiel.db`)
 
-Conventions REF § 6.2 : `STRICT`, UUID en `BLOB(16)`, dates métier et civiles `TEXT` `YYYY-MM-DD`, instants `INTEGER` (ms UTC), booléens 0/1, montants `INTEGER` (centimes), listes `TEXT` JSON canonique. Une période `[début, fin)` est stockée en deux colonnes (`debut_ms` / `fin_ms` NULL = +∞, ou `du` / `au` en dates). Les contraintes d'exclusion n'existent pas en SQLite : elles ont été garanties par le serveur et sont **revérifiées** par `caisse-referentiel` lors de la reconstruction du cache (refus du jeu sinon, I-CAT-25).
+Conventions REF § 6.2 : `STRICT`, UUID en `BLOB(16)`, dates métier et civiles `TEXT` `YYYY-MM-DD`, instants `INTEGER` (ms UTC), booléens 0/1, montants `INTEGER` (centimes), listes `TEXT` JSON canonique. Une période `[début, fin)` est stockée en deux colonnes (`debut_ms` / `fin_ms` NULL = +∞, ou `du` / `au` en dates). Les contraintes d'exclusion n'existent pas en SQLite : elles ont été garanties par le serveur et sont **revérifiées** par `tilo-referentiel` lors de la reconstruction du cache (refus du jeu sinon, I-CAT-25).
 
 ```sql
 -- Colonnes communes de chaque table r_* versionnée (REF § 6.3) :
@@ -1563,7 +1563,7 @@ CREATE TABLE r_remise_predefinie (remise_id BLOB NOT NULL, version INTEGER NOT N
 -- FTS5 fait partie de SQLite (domaine public).
 ```
 
-Les vues `v_<x>_applicable` de REF (paramétrées par `r_meta.date_metier_courante`) suffisent pour les objets non programmables. Pour les séries datées, la lecture § 2.3 est faite par `caisse-domain::referentiel::en_vigueur` sur les lignes chargées en mémoire (le catalogue d'un établissement tient en quelques dizaines de Mo), jamais par une requête SQL ad hoc : un seul code de résolution, partagé avec le serveur et `caisse-verify`.
+Les vues `v_<x>_applicable` de REF (paramétrées par `r_meta.date_metier_courante`) suffisent pour les objets non programmables. Pour les séries datées, la lecture § 2.3 est faite par `tilo-domain::referentiel::en_vigueur` sur les lignes chargées en mémoire (le catalogue d'un établissement tient en quelques dizaines de Mo), jamais par une requête SQL ad hoc : un seul code de résolution, partagé avec le serveur et `tilo-verify`.
 
 ### 6.3 Contenu d'un jeu de catalogue
 
@@ -1630,7 +1630,7 @@ Racine du jeu : Merkle SHA-512 des `hash_contenu` triés par `(domaine, objet_id
    referentiel.jeu_livraison (applique_seq) — ajout seul.
 ```
 
-Extension proposée de MS § 3.7 : colonne `publication BLOB NOT NULL` dans `ref_jeu` (canon et signatures du JET `REFERENTIEL_PUBLIE`), pour que la preuve « ce jeu venait bien du serveur » reste locale et vérifiable par `caisse-verify` sur une copie du poste (D-CAT-20).
+Extension proposée de MS § 3.7 : colonne `publication BLOB NOT NULL` dans `ref_jeu` (canon et signatures du JET `REFERENTIEL_PUBLIE`), pour que la preuve « ce jeu venait bien du serveur » reste locale et vérifiable par `tilo-verify` sur une copie du poste (D-CAT-20).
 
 ### 6.5 Postes virtuels web et mode formation
 
@@ -1652,7 +1652,7 @@ Extension proposée de MS § 3.7 : colonne `publication BLOB NOT NULL` dans `ref
 
 ## 7. Algorithme normatif de résolution du prix et du taux
 
-Fonctions pures de `caisse-domain` (aucune I/O, aucune horloge implicite : l'instant est un paramètre), identiques sur le poste, le serveur et dans `caisse-verify`. Montants en centimes `i64`, quantités en millièmes, taux en points de base ; calculs intermédiaires en `rust_decimal` ; arrondi unique de MET § 4.1 (demi s'éloignant de zéro, D-MET-21).
+Fonctions pures de `tilo-domain` (aucune I/O, aucune horloge implicite : l'instant est un paramètre), identiques sur le poste, le serveur et dans `tilo-verify`. Montants en centimes `i64`, quantités en millièmes, taux en points de base ; calculs intermédiaires en `rust_decimal` ; arrondi unique de MET § 4.1 (demi s'éloignant de zéro, D-MET-21).
 
 ### 7.1 Entrées
 
@@ -1957,7 +1957,7 @@ Ces trois nouveaux codes relèvent du catalogue JET `code_v = 1` s'ils sont vali
 
 ## 9. Invariants I-CAT
 
-Vérifiés **à l'écriture** (base ou `caisse-referentiel`), **à la réception** par le poste, **à l'ingestion** et par la **tâche périodique** du serveur ; les invariants marqués † sont aussi vérifiés par `caisse-verify` sur une archive.
+Vérifiés **à l'écriture** (base ou `tilo-referentiel`), **à la réception** par le poste, **à l'ingestion** et par la **tâche périodique** du serveur ; les invariants marqués † sont aussi vérifiés par `tilo-verify` sur une archive.
 
 | ID | Invariant | Où |
 |---|---|---|
@@ -1993,7 +1993,7 @@ Vérifiés **à l'écriture** (base ou `caisse-referentiel`), **à la réception
 
 ## 10. Cas de test et scénarios
 
-### 10.1 Tests de propriétés (`proptest`, `caisse-domain` et `caisse-referentiel`)
+### 10.1 Tests de propriétés (`proptest`, `tilo-domain` et `tilo-referentiel`)
 
 | # | Propriété |
 |---|---|

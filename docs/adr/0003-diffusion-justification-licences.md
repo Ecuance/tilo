@@ -15,9 +15,9 @@
 1. **Diffusion (D-CERT-04 a)** : logiciel édité et vendu (licence ou SaaS multi-client). Conséquences : PKI opérée par l'éditeur en SaaS (D-STO-02 a, à trancher au lot 2), isolation par assujetti (D-STO-01).
 2. **Justification (D-CERT-01 a)** : **certification par un organisme accrédité**. L'attestation éditeur reste un repli légal transitoire, mais pas la cible. Raisons : instabilité du texte (supprimée en 2025, rétablie en 2026) ; L. 80 O et 1770 duodecies ne visent que le certificat ; argument commercial auprès des clients assujettis.
 3. **Organisme (D-CERT-02 a)** : **LNE (BYCYB)** par défaut, à confirmer sur devis. Son référentiel est public et ses exigences sont déjà mappées. NF525 seulement si un client l'exige.
-4. **Calendrier (D-CERT-03 a)** : prise de contact et inscription **immédiates**, pour obtenir le référentiel et un pré-audit **avant** de figer `canon_v = 1`, `code_v = 1` et `FR-CAISSE-ARCHIVE/1`.
+4. **Calendrier (D-CERT-03 a)** : prise de contact et inscription **immédiates**, pour obtenir le référentiel et un pré-audit **avant** de figer `canon_v = 1`, `code_v = 1` et `FR-TILO-ARCHIVE/1`.
 5. **Licences (D-STO-13)** :
-   - `tilo-verify` (`caisse-verify` dans les documents de conception) : **Apache-2.0 OR MIT** ;
+   - `tilo-verify` (`caisse-verify` dans les premières versions des documents de conception) : **Apache-2.0 OR MIT** ;
    - reste du projet : **propriétaire** (option c) ;
    - conséquence directe : les crates dont `tilo-verify` dépend pour vérifier (aujourd'hui `tilo-fiscal` : canon, chaînage, signatures, politiques, JET) sont aussi sous **Apache-2.0 OR MIT**. Sinon, l'outil remis au contrôleur ne pourrait pas être librement compilé ni audité. Le code métier, les IHM, le serveur et le back-office restent propriétaires ;
    - la politique `cargo-deny` reste inchangée : uniquement des dépendances permissives, toute dépendance copyleft étant signalée.

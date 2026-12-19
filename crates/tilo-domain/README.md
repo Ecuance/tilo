@@ -2,7 +2,7 @@
 
 Modèle métier de Tilo et calculs normatifs (jalon J1). Crate **sans I/O** : ni réseau, ni base de
 données, ni IHM, ni fichier, ni horloge (l'instant est passé en paramètre). Partagée par le poste,
-le serveur (revalidation à l'ingestion) et `caisse-verify`. Références : `docs/conception/modele-donnees-metier.md`
+le serveur (revalidation à l'ingestion) et `tilo-verify`. Références : `docs/conception/modele-donnees-metier.md`
 (MET § 4), `docs/conception/schema-catalogue-prix.md` (§ 7, I-CAT), `docs/decisions-ouvertes.md`.
 
 ## Périmètre

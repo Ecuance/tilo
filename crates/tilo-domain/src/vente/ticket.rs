@@ -382,7 +382,7 @@ impl TicketValide {
     }
 
     /// Vérifie les invariants I-VEN-01 à I-VEN-12 (hors I-VEN-10 et I-VEN-14, voir README),
-    /// sans relire le catalogue. Utilisable à l'ingestion et par `caisse-verify`.
+    /// sans relire le catalogue. Utilisable à l'ingestion et par `tilo-verify`.
     pub fn verifier_invariants(&self) -> Result<(), ErreurInvariant> {
         let base = self.base_calcul;
         let vente = self.nature == NatureTicket::Vente;

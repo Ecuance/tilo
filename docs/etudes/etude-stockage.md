@@ -245,7 +245,7 @@ Crates S3 : `aws-sdk-s3` 1.166.0 (support complet d'Object Lock : `ObjectLockMod
  │    côté serveur       │                                   │   → S3 Object Lock COMPLIANCE    │
  │  - back-office lecture│                                   │     Scaleway (FR) + OVH (FR)     │
  └───────────────────────┘                                   └──────────────────────────────────┘
-                                                                 ▲ caisse-verify (CLI open-source)
+                                                                 ▲ tilo-verify (CLI open-source)
                                                                  │ fourni à l'administration
 ```
 
@@ -366,7 +366,7 @@ CREATE TRIGGER no_trunc BEFORE TRUNCATE ON fiscal.tickets
 **Calcul** :
 
 ```
-domain   = "FR-CAISSE/v1/" || chain            // séparation de domaine (TICKET/JET/CLOTURE/ARCHIVE)
+domain   = "FR-TILO/v1/" || chain            // séparation de domaine (TICKET/JET/CLOTURE/ARCHIVE)
 genesis  = SHA-256(domain || "GENESIS" || source_id)
 hash_n   = SHA-256( domain
                   || u8(canon_v)
@@ -376,7 +376,7 @@ hash_n   = SHA-256( domain
 sig_n    = ECDSA-P256-SHA256(sk_source, hash_n) // signature du hash ; key_id stocké
 ```
 
-**Vérification** (serveur à l'ingestion, job périodique, CLI `caisse-verify`) :
+**Vérification** (serveur à l'ingestion, job périodique, CLI `tilo-verify`) :
 - seq contigus depuis 1 ;
 - recalcul de chaque hash et égalité de `prev_hash` ;
 - signature valide avec une clé valide à la date ;
@@ -425,12 +425,12 @@ Règles :
    - `manifest.sig` : ECDSA, clé serveur ;
    - `manifest.tsr` : jeton RFC 3161 qualifié sur le SHA-256 du manifeste ;
    - `NOTICE_FR.md` et sa version PDF (§230) ;
-   - `caisse-verify` : binaires Windows et Linux, avec leur code source ou un lien vers le dépôt public.
+   - `tilo-verify` : binaires Windows et Linux, avec leur code source ou un lien vers le dépôt public.
 2. **Dépôt** sur S3 Object Lock en mode **COMPLIANCE** :
    - Scaleway fr-par (primaire) et OVHcloud (secondaire) ;
    - `retain_until` = fin de l'exercice + 6 ans + 1 an de marge (à confirmer avec l'expert-comptable, en tenant compte des délais de reprise) ;
    - événement JET `ARCHIVE` et ligne dans `archives`.
-3. **Vérification post-dépôt** : relecture depuis S3, `caisse-verify`, puis événement JET `ARCHIVE_VERIFIEE`.
+3. **Vérification post-dépôt** : relecture depuis S3, `tilo-verify`, puis événement JET `ARCHIVE_VERIFIEE`.
 4. **Purge** (facultative) : uniquement après vérification réussie sur les **deux** copies, par `DETACH PARTITION` et un événement JET `PURGE`. `clotures`, `grand_totaux`, `sources` et `cles_publiques` restent en ligne (§250-260).
 5. **Sauvegardes techniques** (pgBackRest et WAL vers un bucket séparé) : indispensables mais **distinctes** des archives fiscales (§220).
 
@@ -453,7 +453,7 @@ caisse/
 │   ├── caisse-server/          # axum : ingestion sync, API fiscale web, clôtures, jobs archive/vérif
 │   ├── caisse-pos/             # poste : logique + SQLite + sync (UI séparée : Slint/egui/Tauri, à décider)
 │   ├── caisse-web/             # back-office et intégration e-commerce (leptos ou askama + axum)
-│   └── caisse-verify/          # CLI autonome, sans dépendance réseau ni base, fournie à l'administration
+│   └── tilo-verify/          # CLI autonome, sans dépendance réseau ni base, fournie à l'administration
 └── xtask/                      # tâches : génération notice, cérémonie de clés de dev, fixtures
 ```
 

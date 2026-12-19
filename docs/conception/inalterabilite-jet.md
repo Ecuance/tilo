@@ -70,14 +70,14 @@
 | LEG-INALT-03 (haut niveau : aucune fonction de modification, détection prouvable ; BOI § 100) | Aucune fonction d'édition/suppression dans l'interface ni l'API ; tout contournement détecté par la chaîne et les invariants `INV-INALT-*` ; JET `ANOMALIE_INTEGRITE`, `ACCES_BASE_ANORMAL` | 3, 9 |
 | LEG-INALT-04, LEG-SECU-03, TECH-STO-03 (bas niveau : chaînage, signature ; BOI § 100, § 140) | Chaîne SHA-512 par source + double signature (MS § 4.3), compteurs couverts par le hash (`seq`, `num_doc` dans le cadre) | 5, 6.6 |
 | LEG-INALT-05 (accès aux originaux et au détail daté des corrections) | Correction = enregistrement distinct, daté, référencé ; original intact ; vue `fiscal.v_corrections` ; JET `CONTRE_PASSATION` | 4, 6 |
-| LEG-INALT-06 (intégrité démontrable dans le temps ; BOI § 120) | Invariants vérifiés par `caisse-verify` sur base et archive ; empreinte de schéma ; JET jamais purgé | 6.7, 9 |
+| LEG-INALT-06 (intégrité démontrable dans le temps ; BOI § 120) | Invariants vérifiés par `tilo-verify` sur base et archive ; empreinte de schéma ; JET jamais purgé | 6.7, 9 |
 | LEG-SECU-01 (aucune trace effacée, administrateur compris ; BOI § 130) | Rôle propriétaire `NOLOGIN`, application non propriétaire, `pgaudit` déporté, empreinte du catalogue, preuve cryptographique ; détection de retour arrière (§ 5.9) | 3, 5.9 |
 | LEG-SECU-02 (données servant aux justificatifs) | Justificatifs et duplicatas rendus depuis le canon scellé, jamais depuis une projection ou le référentiel courant | 8 |
 | LEG-SECU-04, TECH-ECOLE-01 (mode école ; BOI § 150) | Numérotation `F-`, base et chaîne séparées, JET réel `ENTREE_ECOLE`/`SORTIE_ECOLE` | 5.11, 6.4 |
 | LEG-DATA-01 (données de transaction ; BOI § 50) | Inchangé (MS § 3.4.1) ; ajout des références de ligne pour les retours | 4.8 |
 | LEG-DATA-02 (traçabilité, intégrité, mode école) | JET autosuffisant, catalogue normatif | 6 |
 | LEG-DATA-03 (dès qu'un justificatif peut être émis) | Périmètre fiscal du panier et des commandes ouvertes tranché ; `JUSTIFICATIF_PROVISOIRE` ; JET `LIGNE_SUPPRIMEE`, `VENTE_ABANDONNEE` | 4.1 |
-| LEG-DATA-04, TECH-ACCES-01 (accès de l'administration) | Rôle `caisse_lecture`, vues de consultation du JET, export JET, `caisse-verify` | 6.8, 6.9 |
+| LEG-DATA-04, TECH-ACCES-01 (accès de l'administration) | Rôle `caisse_lecture`, vues de consultation du JET, export JET, `tilo-verify` | 6.8, 6.9 |
 | LEG-TICKET-04, TECH-TICKET-01 (duplicata ; LNE exig. 9) | Règles du duplicata, rang, mentions, JET `DUPLICATA` | 8 |
 | LEG-CLOT-05 (aucune transaction ni correction dans une période close) | INV-06 / INV-CLO-12 réutilisés ; correction d'une période close = écriture dans la période ouverte | 4.5 |
 | LEG-ARCH-05, LNE exig. 15 (traçabilité archivage, purge, restauration) | Codes `ARCHIVE*`, `PURGE*`, `RESTAURATION` ; JET jamais purgé | 6.4 |
@@ -105,7 +105,7 @@ Trois catégories, et seulement trois :
 |---|---|---|
 | **A. Données fiscales** (enregistrements scellés et leurs projections) | Ajout seul, jamais d'`UPDATE`, `DELETE`, `TRUNCATE` ni réécriture de fichier ; purge **uniquement** par la procédure d'archive vérifiée (MS § 10.4, AR § 15), qui détache des partitions entières sous `caisse_migration` | `fiscal.enregistrement`, `fiscal.ticket`, `fiscal.jet` |
 | **B. Données de référence** | Ajout seul de **versions** ; la « version courante » est une vue ; chaque version produit un JET dans la même transaction ; les tickets **recopient** les valeurs utilisées | `referentiel.article_version` |
-| **C. Données techniques** | Mutables, **hors périmètre de preuve**, reconstructibles depuis A et B ou sans valeur probante ; jamais lues par le moteur de totaux ni par `caisse-verify` comme source de vérité | `technique.archive_tache`, `sync_etat` (poste) |
+| **C. Données techniques** | Mutables, **hors périmètre de preuve**, reconstructibles depuis A et B ou sans valeur probante ; jamais lues par le moteur de totaux ni par `tilo-verify` comme source de vérité | `technique.archive_tache`, `sync_etat` (poste) |
 
 Une table ne peut pas changer de catégorie sans ADR. Le **registre monotone** (`fiscal.tete_chaine`, `fiscal.tete_compteur`) est rangé en A pour sa protection (schéma `fiscal`, mêmes privilèges restreints) mais obéit à une règle propre (§ 2.5).
 
@@ -180,7 +180,7 @@ Règles communes (reprennent MS § 3.5 et les précisent) :
 | SQLite `technique.db` | `file_impression` (**ajout**) | travaux d'impression en attente | file | chaque impression est tracée par `IMPRESSION` |
 | Fichier (hors SQLite) | `incidents.ring` (MS § 6.3) | anneau de 4 Mo d'incidents chaînés SHA-512 | doit rester écrivable quand la base ne l'est plus | recopié au JET au retour à la normale (§ 7.3) |
 
-Règle : **rien** dans la catégorie C n'est lu par `caisse_fiscal::totaux`, par la vérification d'ingestion, par `caisse-verify` ni par le rendu d'un justificatif. La perte totale de `technique.db` ou du schéma `technique` ne perd aucune donnée fiscale (test de chaos § 9.6).
+Règle : **rien** dans la catégorie C n'est lu par `tilo_fiscal::totaux`, par la vérification d'ingestion, par `tilo-verify` ni par le rendu d'un justificatif. La perte totale de `technique.db` ou du schéma `technique` ne perd aucune donnée fiscale (test de chaos § 9.6).
 
 ### 2.5 Registre monotone (`fiscal.tete_chaine`, `fiscal.tete_compteur`)
 
@@ -661,7 +661,7 @@ Tous sont des enregistrements `TICKET` (sauf mention), numérotés dans le **mê
 
 1. **Référence obligatoire** à l'original : `ref = {source_id, seq, numero, hash}` ; l'original doit exister, être un `TICKET` de nature `VENTE` (ou `REEMISSION`), du **même assujetti**, en mode `REEL`. Pour un retour : chaque ligne porte `ref_num` (numéro de ligne de l'original).
 2. **Signes** : `ANNULATION` et `RETOUR` ont `total_ttc ≤ 0`, quantités ≤ 0 ; `VENTE` ≥ 0 (CL § 3.2) ; une ligne de retour a un **PU positif** et une **quantité négative** (les totaux de ligne sont négatifs).
-3. **Recopie depuis l'original** : libellé, PU, taux de TVA, remise par unité, article et version sont recopiés **du canon scellé de l'original**, jamais du référentiel courant (un changement de prix ou de taux après la vente est sans effet sur le retour) ; la TVA du retour est calculée par la règle d'arrondi unique de `caisse-domain` sur les valeurs recopiées ; pour une annulation totale, la TVA par taux est l'opposé exact de celle de l'original.
+3. **Recopie depuis l'original** : libellé, PU, taux de TVA, remise par unité, article et version sont recopiés **du canon scellé de l'original**, jamais du référentiel courant (un changement de prix ou de taux après la vente est sans effet sur le retour) ; la TVA du retour est calculée par la règle d'arrondi unique de `tilo-domain` sur les valeurs recopiées ; pour une annulation totale, la TVA par taux est l'opposé exact de celle de l'original.
 4. **Cumul** : pour chaque ligne d'origine, `Σ quantités corrigées ≥ −quantité vendue` ; pour le ticket, `Σ total_ttc des corrections ≥ −total_ttc(original)` ; **au plus une** `ANNULATION` par ticket, et aucune correction après une annulation totale.
 5. **Interdiction de corriger une correction** : pas d'annulation d'une `ANNULATION` ni d'un `RETOUR` (le type Rust ne l'expose pas, § 10.3) ; une annulation erronée se corrige par une `REEMISSION`.
 6. **Motif obligatoire** : `motif_code` dans une liste fermée versionnée (`ERREUR_SAISIE`, `ERREUR_MOYEN_PAIEMENT`, `RETOUR_CLIENT`, `PRODUIT_DEFECTUEUX`, `GESTE_COMMERCIAL`, `ANNULATION_CLIENT`, `AUTRE`) + texte libre (obligatoire si `AUTRE`, 200 caractères, NFC).
@@ -835,7 +835,7 @@ Notation : pour une source, `C` = ensemble des enregistrements **validés** (com
    - **Coupure pendant l'écriture du support** (écriture déchirée) : WAL avec sommes de contrôle (SQLite) ; `full_page_writes = on` (PostgreSQL). Une corruption non récupérable est **détectée** (`quick_check`, vérification de chaîne) et traitée par la procédure `PERTE_DONNEES` (nouvelle source), jamais par une renumérotation.
 4. **Concurrence** : deux écritures concurrentes sur la même source sont sérialisées par le verrou ; la seconde lit la tête mise à jour par la première. Le `lock_timeout` fait échouer (et donc annuler) la seconde au lieu d'attendre indéfiniment : aucun trou.
 5. **Hors ligne** : le poste est le seul écrivain de sa chaîne ; le serveur n'alloue jamais de numéro pour une source de poste, il **vérifie** `de_seq = dernier_seq + 1` et refuse tout trou (409) ou toute divergence (fork).
-6. **Vérification indépendante** : même si un attaquant contournait les triggers, un trou ou un doublon serait détecté par `caisse-verify` (contiguïté + `prev_hash` qui lie chaque enregistrement à son prédécesseur immédiat). Un trou ne peut pas être « recousu » : il faudrait re-signer tous les enregistrements suivants avec les clés de la source, et ceux déjà contre-signés ou ancrés trahiraient la réécriture.
+6. **Vérification indépendante** : même si un attaquant contournait les triggers, un trou ou un doublon serait détecté par `tilo-verify` (contiguïté + `prev_hash` qui lie chaque enregistrement à son prédécesseur immédiat). Un trou ne peut pas être « recousu » : il faudrait re-signer tous les enregistrements suivants avec les clés de la source, et ceux déjà contre-signés ou ancrés trahiraient la réécriture.
 
 Ce qui **n'est pas** un trou : une signature orpheline (§ 5.12), un `seq` alloué puis annulé par `ROLLBACK` (il n'a jamais existé), un panier abandonné (il n'a jamais été numéroté : le numéro n'est alloué qu'au scellement).
 
@@ -885,7 +885,7 @@ Cas : `caisse-signer` a signé `(seq = n, hash = h)`, puis la validation a écho
 1. `caisse-signer` conserve dans son état protégé (fichier scellé + compteur TPM NV) le **dernier `(seq, prev_hash, hash)` signé**.
 2. Une demande pour `seq = n` avec **le même `hash`** est idempotente (nouvelle signature du même message).
 3. Une demande pour `seq = n` avec un **autre hash** n'est acceptée que si (a) `prev_hash` est le même (même position de chaîne), (b) la demande joint le **canon** de l'enregistrement, (c) ce canon est un JET `SIGNATURE_ORPHELINE {seq: n, hash_orphelin: h, cause}` — le signataire, qui fait partie du périmètre fiscal, vérifie lui-même ce contenu. Ce JET est scellé à la position `n` au redémarrage, avant toute autre opération.
-4. Conséquences : aucun trou (la position `n` est occupée par la divulgation) ; aucune fourche cachée (le hash orphelin est publié dans la chaîne ; `caisse-verify` et le serveur refusent tout enregistrement portant ce hash : INV-INALT-13) ; un attaquant root ne peut obtenir, pour une position donnée, qu'**un** contenu arbitraire signé non publié, aussitôt divulgué.
+4. Conséquences : aucun trou (la position `n` est occupée par la divulgation) ; aucune fourche cachée (le hash orphelin est publié dans la chaîne ; `tilo-verify` et le serveur refusent tout enregistrement portant ce hash : INV-INALT-13) ; un attaquant root ne peut obtenir, pour une position donnée, qu'**un** contenu arbitraire signé non publié, aussitôt divulgué.
 5. Côté serveur (HSM), une signature orpheline est sans effet visible (le serveur ne publie que des enregistrements validés) ; le service de signature tient un journal technique des signatures émises (`tracing`, hors JET) pour l'expertise.
 
 ---
@@ -903,7 +903,7 @@ Le JET est l'ensemble des enregistrements de type `JET` de toutes les sources d'
 | utilisateur | `operateur {id, nom_affiche}` (absent si action système) + `responsable` éventuel | minimisation RGPD [D-09] |
 | détail | `details` : objet canonique **typé par code** (schéma fermé, `deny_unknown_fields`) | jamais de texte libre non borné |
 
-**JET ≠ journalisation technique.** La journalisation `tracing` (diagnostic, performances, traces de requêtes, journaux pgaudit) n'est ni chaînée ni signée ni conservée 10 ans, peut contenir des détails techniques, et n'a **aucune** valeur probante. Règles : (1) aucun code n'écrit au JET « par commodité » ce qui relève du diagnostic, ni n'utilise `tracing` pour un événement du catalogue ; (2) un événement du catalogue passe **toujours** par `Journal::record` (§ 10.5), jamais par une macro de `tracing` ; (3) une lint de revue (et un test de l'arbre de dépendances) vérifie que `caisse-fiscal` n'utilise `tracing` qu'au niveau `debug` pour ses propres diagnostics.
+**JET ≠ journalisation technique.** La journalisation `tracing` (diagnostic, performances, traces de requêtes, journaux pgaudit) n'est ni chaînée ni signée ni conservée 10 ans, peut contenir des détails techniques, et n'a **aucune** valeur probante. Règles : (1) aucun code n'écrit au JET « par commodité » ce qui relève du diagnostic, ni n'utilise `tracing` pour un événement du catalogue ; (2) un événement du catalogue passe **toujours** par `Journal::record` (§ 10.5), jamais par une macro de `tracing` ; (3) une lint de revue (et un test de l'arbre de dépendances) vérifie que `tilo-fiscal` n'utilise `tracing` qu'au niveau `debug` pour ses propres diagnostics.
 
 ### 6.2 Structure d'un enregistrement JET
 
@@ -1130,14 +1130,14 @@ Classe `TRACE` : **jamais purgé** (en ligne pour toute la vie de la base, miroi
 
 - **Back-office** : écran « Journal des événements » (rôle `caisse_lecture`, vue `fiscal.v_jet`) : filtres par source, période, code, gravité, opérateur ; pour chaque événement, lien vers les enregistrements `refs` et bouton « vérifier » (recalcul du hash et des signatures côté serveur avec l'implémentation indépendante). **Aucune action** d'édition, de masquage ou d'acquittement sur le JET : l'acquittement d'une alerte est un état technique (`technique.alerte`), et la décision prise est, le cas échéant, un nouvel événement.
 - **Poste** : consultation des 30 derniers jours du JET local (responsable), en lecture seule.
-- **Administration fiscale** (TECH-ACCES-01, LNE exig. 19) : rôle `caisse_lecture`, vue `fiscal.v_jet`, export (§ 6.9), `caisse-verify jet` (vérification de la chaîne et du catalogue), notice en français décrivant chaque code.
+- **Administration fiscale** (TECH-ACCES-01, LNE exig. 19) : rôle `caisse_lecture`, vue `fiscal.v_jet`, export (§ 6.9), `tilo-verify jet` (vérification de la chaîne et du catalogue), notice en français décrivant chaque code.
 - Les alertes `ALERTE` et `CRITIQUE` sont poussées au tableau de bord et par notification (courriel / webhook interne) ; une `CRITIQUE` non suivie d'une résolution sous 24 h est relancée.
 
 ### 6.9 Export
 
 - Le JET d'une période fait partie de **chaque** archive (`donnees/enregistrements.jsonl` + `csv/jet.csv`, AR § 6.3) avec `code_v` et le **dictionnaire des codes** (`schemas/jet-codes-v1.json` + description en français dans la notice) ; colonnes et fichiers intégrés dans AR § 6.2-6.4 le 2026-12-18 (I-INA-27).
 - Export de contrôle à la demande : format `JET-CONTROLE/1` (CSV RFC 4180 : `source_id ; seq ; numero_jet ; horodatage ; date_metier ; code ; libelle_code ; gravite ; operateur ; responsable ; refs ; details_json ; hash`) + JSONL canonique, enveloppe de scellement d'AR § 9 ; tracé par un enregistrement `EXPORT` et son miroir.
-- `caisse-verify jet <archive|base>` : contiguïté, signatures, schéma de `details` par code et `code_v`, gravités, miroirs présents (INV-INALT-04), chronologie (INV-INALT-09).
+- `tilo-verify jet <archive|base>` : contiguïté, signatures, schéma de `details` par code et `code_v`, gravités, miroirs présents (INV-INALT-04), chronologie (INV-INALT-09).
 
 ---
 
@@ -1207,7 +1207,7 @@ Entrée : échec de scellement, échec de l'empreinte de schéma, anomalie d'int
    - « Original n° `<numero>` émis le `<date heure d'origine>` » ;
    - identifiant de l'impression : `<etab>-<poste>-I<num_doc>` ;
    - sur une imprimante thermique, la mention est répétée entre les blocs (pas de filigrane réel, comme pour « SIMULATION », CL § 12.2) ; sur PDF et courriel, filigrane « DUPLICATA » en plus.
-3. **Rang** `k` : compteur par **(document, source émettrice)**, contigu (1, 2, 3…), calculé sous le verrou de la source émettrice : `k = 1 + nombre de duplicatas de ce document déjà scellés par cette source`. Un duplicata peut être émis par la source d'origine ou, en ligne, par le back-office (`WEB-*` / `SRV-<etab>`) ; chaque émetteur tient son propre rang, et l'identifiant d'impression assure l'unicité globale. `caisse-verify` et le back-office affichent le **total** des duplicatas d'un document toutes sources confondues **[D-INA-07]**.
+3. **Rang** `k` : compteur par **(document, source émettrice)**, contigu (1, 2, 3…), calculé sous le verrou de la source émettrice : `k = 1 + nombre de duplicatas de ce document déjà scellés par cette source`. Un duplicata peut être émis par la source d'origine ou, en ligne, par le back-office (`WEB-*` / `SRV-<etab>`) ; chaque émetteur tient son propre rang, et l'identifiant d'impression assure l'unicité globale. `tilo-verify` et le back-office affichent le **total** des duplicatas d'un document toutes sources confondues **[D-INA-07]**.
 4. **Motif obligatoire** (liste fermée : `DEMANDE_CLIENT`, `PERTE`, `GARANTIE`, `COMPTABILITE`, `CONTROLE`, `AUTRE` + texte) ; droit `DUPLICATA` ; responsable requis à partir du 2ᵉ duplicata d'un même document par une même source **[D-INA-06]**.
 5. **Transaction** : `BEGIN` → `IMPRESSION {nature: DUPLICATA, document_ref (avec hash), rang_duplicata, canal, motif}` → JET `DUPLICATA` (miroir) → `COMMIT` → **seulement ensuite** rendu et impression. Échec de l'impression physique après commit : `IMPRESSION {ECHEC_IMPRESSION}` + miroir ; le duplicata reste compté (il a été demandé et tracé) ; une nouvelle tentative est un nouveau duplicata (rang suivant) **[D-INA-07]**.
 6. **Document d'une période close ou purgée** : autorisé (le duplicata n'est pas une transaction ; exempté d'INV-06, MS § 6.1) ; si le canon n'est plus en ligne, il est relu depuis l'archive WORM et vérifié avant rendu.
@@ -1235,7 +1235,7 @@ Chaque duplicata laisse : un enregistrement `IMPRESSION` (classe `TRANSACTION`, 
 | Z | (CL § 6.3) [`SESSION_FERMETURE` → `JET SESSION_FERMEE`] → `CLOTURE` Z [→ M → A] → `JET CLOTURE_EFFECTUEE` | impression |
 | Changement de paramètre (serveur) | version de référentiel + `JET PARAM_*` (`SRV-<etab>`) | diffusion du jeu aux postes |
 
-### 9.2 Invariants `INV-INALT-*` (vérifiés à l'écriture quand c'est possible, à l'ingestion, par la tâche périodique du serveur et par `caisse-verify`)
+### 9.2 Invariants `INV-INALT-*` (vérifiés à l'écriture quand c'est possible, à l'ingestion, par la tâche périodique du serveur et par `tilo-verify`)
 
 | ID | Invariant | Où |
 |---|---|---|
@@ -1258,7 +1258,7 @@ Chaque duplicata laisse : un enregistrement `IMPRESSION` (classe `TRANSACTION`, 
 
 Toute violation → `ANOMALIE_INTEGRITE {invariant_id}` (serveur), **aucune correction automatique** ; INV-INALT-05 inter-sources → `RETOUR_EXCEDENTAIRE`.
 
-### 9.3 Tests de propriétés (`proptest`, `caisse-fiscal` et `caisse-store-*`)
+### 9.3 Tests de propriétés (`proptest`, `tilo-fiscal` et `caisse-store-*`)
 
 - Pour toute suite aléatoire d'opérations (ventes, corrections, duplicatas, sessions, Z) entrecoupée d'erreurs injectées (échec de signature, `ROLLBACK`, `SQLITE_BUSY`, disque plein) : `seq` et `num_doc` restent contigus ; tous les invariants INV-INALT tiennent ; aucun enregistrement sans miroir.
 - Pour tout ticket et tout ensemble de retours générés : le cumul ne dépasse jamais la vente ; l'annulation totale est l'inverse exact ; aucune combinaison ne produit un ticket mixte.
@@ -1308,7 +1308,7 @@ Annulation dans la journée ; annulation d'un ticket de la veille (période clos
 
 ## 10. API Rust
 
-Esquisses originales ; crates : `caisse-domain` (types métier), `caisse-fiscal` (canon, chaînage, JET, invariants, sans I/O), `caisse-store-local` / `caisse-store-pg` (implémentations), `caisse-signer` (signataire). Erreurs typées (`thiserror`), pas de `unwrap()` (CLAUDE.md).
+Esquisses originales ; crates : `tilo-domain` (types métier), `tilo-fiscal` (canon, chaînage, JET, invariants, sans I/O), `caisse-store-local` / `caisse-store-pg` (implémentations), `caisse-signer` (signataire). Erreurs typées (`thiserror`), pas de `unwrap()` (CLAUDE.md).
 
 ### 10.1 Newtypes de numérotation
 
@@ -1632,7 +1632,7 @@ pub trait RenduJustificatif {
 |---|---|---|---|
 | I-INA-27 | § 6.2, § 6.3 | `schemas/jet-codes-v1.json` (dictionnaire des codes, schémas de `details`, gravités) et description des codes dans la notice ; colonnes `code_v`, `responsable`, `refs` dans `jet.csv` ; colonnes `type_correction`, `ref_hash`, `motif_code`, `responsable` dans `tickets.csv` ; `ref_num`, `prix_reference` dans `ticket_lignes.csv` | ajout |
 | I-INA-28 | § 11.3 | `EXPORT` et `ARCHIVE` confirmés comme **miroirs** de leurs enregistrements ; `ANCRAGE_ECHEC` ajouté | précision |
-| I-INA-29 | § 14 | commande `caisse-verify jet` et contrôles INV-INALT-01 à 16 (dont miroirs, orphelins, catalogue) | ajout |
+| I-INA-29 | § 14 | commande `tilo-verify jet` et contrôles INV-INALT-01 à 16 (dont miroirs, orphelins, catalogue) | ajout |
 | I-INA-30 | § 15 | la purge des enregistrements `TRANSACTION` laisse les miroirs JET (classe `TRACE`) : un ticket d'annulation purgé reste référencé (source, seq, hash) dans le JET en ligne | précision |
 | I-INA-31 | § 22 (DDL) | `fiscal.tete_chaine` / `tete_compteur` dans la liste « jamais purgées » | ajout |
 

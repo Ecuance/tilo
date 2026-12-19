@@ -181,6 +181,75 @@ impl DateMetier {
         Ok(DateMetier { annee, mois, jour })
     }
 
+    /// Année.
+    #[must_use]
+    pub const fn annee(self) -> u16 {
+        self.annee
+    }
+
+    /// Mois (1 à 12).
+    #[must_use]
+    pub const fn mois(self) -> u8 {
+        self.mois
+    }
+
+    /// Jour du mois.
+    #[must_use]
+    pub const fn jour(self) -> u8 {
+        self.jour
+    }
+
+    /// Premier jour du mois de cette date.
+    #[must_use]
+    pub const fn premier_du_mois(self) -> Self {
+        DateMetier {
+            annee: self.annee,
+            mois: self.mois,
+            jour: 1,
+        }
+    }
+
+    /// Dernier jour du mois de cette date.
+    #[must_use]
+    pub fn dernier_du_mois(self) -> Self {
+        DateMetier {
+            annee: self.annee,
+            mois: self.mois,
+            jour: jours_dans_mois(self.annee, self.mois),
+        }
+    }
+
+    /// Même mois civil que `autre`.
+    #[must_use]
+    pub const fn meme_mois(self, autre: Self) -> bool {
+        self.annee == autre.annee && self.mois == autre.mois
+    }
+
+    /// Lendemain (erreur au-delà du 9999-12-31).
+    pub fn lendemain(self) -> Result<Self, ErreurTemps> {
+        let jours = jours_depuis_civil(
+            i64::from(self.annee),
+            i64::from(self.mois),
+            i64::from(self.jour),
+        );
+        let (a, m, j) = civil_depuis_jours(jours.saturating_add(1));
+        let hors = || ErreurTemps::DateInexistante {
+            annee: self.annee,
+            mois: self.mois,
+            jour: self.jour,
+        };
+        Self::nouvelle(
+            u16::try_from(a).map_err(|_| hors())?,
+            u8::try_from(m).map_err(|_| hors())?,
+            u8::try_from(j).map_err(|_| hors())?,
+        )
+    }
+
+    /// Premier jour du mois suivant.
+    pub fn mois_suivant(self) -> Result<Self, ErreurTemps> {
+        self.dernier_du_mois().lendemain()
+    }
+
     /// Forme canonique `YYYY-MM-DD`.
     #[must_use]
     pub fn en_texte(self) -> String {

@@ -167,7 +167,7 @@ pub struct SignatureEnregistrement {
 }
 
 /// Construit le message signé (TBS, MS § 4.3) :
-/// `"FR-CAISSE/SIG/1\0" ‖ be16(alg_id) ‖ lv16(key_id) ‖ lv16(role) ‖ be16(hash_alg) ‖ lv16(hash)
+/// `"FR-TILO/SIG/1\0" ‖ be16(alg_id) ‖ lv16(key_id) ‖ lv16(role) ‖ be16(hash_alg) ‖ lv16(hash)
 /// ‖ lv16(politique_id)`. Le TBS inclut `alg_id`, `key_id` et `role` : une signature ne peut être
 /// réattribuée à une autre clé, un autre algorithme ou un autre rôle.
 pub fn message_a_signer(

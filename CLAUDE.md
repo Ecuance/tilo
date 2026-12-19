@@ -13,12 +13,18 @@ Langue du projet : **français** (docs, commentaires métier, messages de commit
 |---|---|
 | [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) | **Formalisation sourcée des lois et de la doctrine** (CGI art. 286 I 3° bis, CIBS L. 216-40, BOI-TVA-DECLA-30-10-30, LPF L. 102 B / L. 80 O, sanctions, référentiels LNE/NF525). Exigences numérotées `LEG-*` et leur traduction technique `TECH-*` |
 | [docs/etudes/etude-stockage.md](docs/etudes/etude-stockage.md) | Étude des solutions de stockage, architecture recommandée, schéma de données, chaînage, signature, synchronisation, archivage |
-| [docs/etudes/etude-stack-ihm.md](docs/etudes/etude-stack-ihm.md) | Étude des stacks IHM Rust (poste de caisse, back-office, sites web, périphériques) |
-| [docs/adr/](docs/adr/) | Décisions d'architecture (ADR 0001 : cryptographie au plus haut niveau, post-quantique) |
+| [docs/etudes/etude-stack-ihm.md](docs/etudes/etude-stack-ihm.md) | Étude des stacks IHM Rust (poste de caisse, back-office, sites web, périphériques) ; couches de présentation révisées par l'ADR 0004 |
+| [docs/etudes/contraintes-catalogue-prix.md](docs/etudes/contraintes-catalogue-prix.md) | Contraintes réglementaires sur les produits et les prix (TVA par territoire, information sur les prix, métrologie, éco-contributions, alcool, allergènes, e-reporting) ; exigences candidates `LEG-CAT-*` / `TECH-CAT-*` |
+| [docs/adr/0001-cryptographie-post-quantique.md](docs/adr/0001-cryptographie-post-quantique.md) | ADR 0001 (accepté) : cryptographie au plus haut niveau, post-quantique |
+| [docs/adr/0002-allocation-sequences-et-verrous.md](docs/adr/0002-allocation-sequences-et-verrous.md) | ADR 0002 (accepté) : numérotation sans trou, registre monotone et verrous de tête de chaîne |
+| [docs/adr/0003-diffusion-justification-licences.md](docs/adr/0003-diffusion-justification-licences.md) | ADR 0003 (accepté) : logiciel édité et vendu, certification LNE visée, licences (`tilo-fiscal` et `tilo-verify` sous Apache-2.0 OR MIT, reste propriétaire) |
+| [docs/adr/0004-stack-ihm-et-acces-donnees.md](docs/adr/0004-stack-ihm-et-acces-donnees.md) | ADR 0004 (proposé) : IHM (Laravel Rust + React + Astryx, poste Tauri 2 + React), accès aux données (SQL explicite pour le fiscal), PostgreSQL 18, Valkey |
 | [docs/conception/modele-stockage.md](docs/conception/modele-stockage.md) | Conception détaillée du stockage (schémas, chaînage, clés, synchronisation) |
 | [docs/conception/clotures-grands-totaux.md](docs/conception/clotures-grands-totaux.md) | Conception des clôtures Z (J/M/exercice), grands totaux, mode formation |
 | [docs/conception/inalterabilite-jet.md](docs/conception/inalterabilite-jet.md) | Conception de l'inaltérabilité (ajout seul, contre-passations, compteurs sans trou) et catalogue normatif du JET |
-| [docs/conception/archivage.md](docs/conception/archivage.md) | Conception de l'archivage scellé, des exports de contrôle et de caisse-verify |
+| [docs/conception/archivage.md](docs/conception/archivage.md) | Conception de l'archivage scellé, des exports de contrôle et de `tilo-verify` |
+| [docs/conception/schema-referentiel.md](docs/conception/schema-referentiel.md) | Schéma des données de référence et de paramétrage (organisation, utilisateurs et droits, paiements, clients, périphériques, paramètres), DDL PostgreSQL et SQLite, décisions D-REF |
+| [docs/conception/schema-catalogue-prix.md](docs/conception/schema-catalogue-prix.md) | Schéma du catalogue, des prix et des taxes (séries datées, résolution normative du prix et du taux, synchronisation descendante), écarts E-01 à E-10, décisions D-CAT |
 | [docs/conception/modele-donnees-metier.md](docs/conception/modele-donnees-metier.md) | Modèle de données métier (catalogue, vente, paiements, sessions, restauration, stocks, e-commerce…) et calculs normatifs (TVA, remises, rendu) |
 | [docs/specifications/fonctionnalites.md](docs/specifications/fonctionnalites.md) | Catalogue des fonctionnalités F-<DOM>-nn priorisées MVP / V1 / V2, exigences non fonctionnelles |
 | [docs/decisions-ouvertes.md](docs/decisions-ouvertes.md) | Registre unique des décisions ouvertes (lots 1 à 3) et points à vérifier |
@@ -37,7 +43,7 @@ Résumé seulement : la référence est `docs/legal/obligations-caisse.md`.
 4. **Mode école / formation** strictement isolé : stockage séparé, marquage « FORMATION » à l'écran et sur les tickets, aucun effet sur les totaux réels.
 5. **Clôtures** journalières, mensuelles et annuelles (exercice) signées, avec **grand total perpétuel** cumulé. Les totaux restent consultables en ligne après une purge partielle.
 6. **Conservation de 10 ans minimum** : la loi n° 2026-534 porte la durée de 6 à 10 ans pour les délais qui expirent après le 01/01/2027. Aucune purge sans archive vérifiée au préalable.
-7. **Archivage** au moins annuel : archive figée, doublement signée, horodatée (RFC 3161, puis ré-horodatage périodique selon RFC 4998), en format ouvert avec une notice en français, **vérifiable dans le temps** par un outil open source fourni (`caisse-verify` / `jet-verify`).
+7. **Archivage** au moins annuel : archive figée, doublement signée, horodatée (RFC 3161, puis ré-horodatage périodique selon RFC 4998), en format ouvert avec une notice en français, **vérifiable dans le temps** par un outil open source fourni (`tilo-verify`).
 8. **Numérotation sans trou** par poste (`<etablissement>-<poste>-<sequence>`). Hors ligne, chaque poste tient sa propre chaîne. La synchronisation **ajoute** les enregistrements et ne les réécrit jamais. Le serveur rejette tout trou ou toute divergence et l'inscrit au JET.
 9. **Montants** en `rust_decimal`, **jamais de flottants**. Les règles d'arrondi de la TVA sont centralisées et figées.
 10. **La version logicielle** (semver + hash de build) est inscrite dans chaque événement du JET et dans chaque clôture et archive. Une modification touchant les 4 critères (inaltérabilité, sécurisation, conservation, archivage) peut exiger une **nouvelle justification** (certificat ou attestation) : la signaler explicitement dans la PR.
@@ -61,13 +67,16 @@ Référence : [docs/adr/0001-cryptographie-post-quantique.md](docs/adr/0001-cryp
 - **Démarche « clean room »** vis-à-vis des solutions existantes (souvent GPL ou AGPL) : on étudie les fonctionnalités et la documentation, **on ne recopie jamais de code**.
 - Le dossier `references/` contient les sources de projets tiers (Dolibarr, Pastèque, TiBillet, Odoo…) en **lecture seule** : on peut les consulter pour comprendre une fonctionnalité, mais **ne jamais copier** de code, de schéma SQL ou de texte dans le projet. Rien n'y est exécuté ni compilé, et le dossier n'est jamais versionné ni inclus dans le workspace Cargo.
 - Les périphériques (imprimante ESC/POS, tiroir, afficheur, balance, scanner) et le TPE sont **implémentés en interne** sur des protocoles documentés.
+- **Licences du projet** ([LICENSING.md](LICENSING.md), ADR 0003) : `tilo-fiscal` et `tools/tilo-verify` sous Apache-2.0 OR MIT ; tout le reste est propriétaire. Une crate open source ne dépend **jamais** d'une crate propriétaire. Les dépendances npm suivent la même politique que `cargo-deny` (ADR 0004).
 
-## Architecture cible (issue des études ; à confirmer par des ADR)
+## Architecture cible (études et ADR ; l'IHM reste à confirmer)
 
 - **Serveur** : axum + PostgreSQL en ajout seul (`sqlx`). Rôles séparés, `REVOKE UPDATE/DELETE/TRUNCATE`, triggers de blocage, partitions par exercice.
-- **Poste de caisse** : SQLite local (`rusqlite`, WAL, triggers qui interdisent `UPDATE`/`DELETE` sur les tables fiscales) qui sert aussi de file d'envoi (outbox) pour la synchronisation. Choix de l'IHM : voir `docs/etudes/etude-stack-ihm.md` (**pas encore tranché**).
-- **Web** : back-office et sites en Rust. Les ventes en ligne sont dans le périmètre fiscal : chaque site est traité comme un « poste virtuel » signé par le serveur.
-- **Crates communes sans I/O** : `caisse-domain` (modèles, montants, TVA) et `caisse-fiscal` (JET, chaînage, signature, totaux, clôtures). Elles **ne dépendent d'aucune crate d'IHM, de réseau ou de base de données**. Tout le code fiscal y vit, partagé par le poste et le serveur.
+- **Poste de caisse** : SQLite local (`rusqlite`, WAL, triggers qui interdisent `UPDATE`/`DELETE` sur les tables fiscales) qui sert aussi de file d'envoi (outbox) pour la synchronisation. IHM recommandée par l'[ADR 0004](docs/adr/0004-stack-ihm-et-acces-donnees.md) (**proposé**, à confirmer par PoC) : Tauri 2 + React 19 + Astryx, backend Rust local.
+- **Web** : back-office et sites en **Laravel Rust** (axum / Tokio) + Inertia + React 19 + Astryx (ADR 0004, proposé). Les ventes en ligne sont dans le périmètre fiscal : chaque site est traité comme un « poste virtuel » signé par le serveur.
+- **Règle IHM** : tout calcul fiscal (prix, TVA, remises, totaux, numérotation, signatures) reste en Rust ; React n'affiche que. Persistance fiscale en SQL explicite (`sqlx`, `rusqlite`), jamais par un ORM ; référentiel et gestion par l'ORM de Laravel Rust ou `sqlx`. PostgreSQL 18 (+ JSONB pour les données souples, `btree_gist`) ; Valkey pour cache, sessions et files, sans donnée fiscale.
+- **Crates communes sans I/O** : `tilo-domain` (modèles, montants, TVA) et `tilo-fiscal` (JET, chaînage, signature, totaux, clôtures). Elles **ne dépendent d'aucune crate d'IHM, de réseau ou de base de données**. Tout le code fiscal y vit, partagé par le poste et le serveur.
+- **Crates et binaires existants** : `crates/tilo-domain`, `crates/tilo-fiscal`, `crates/tilo-scellement` (en cours), `crates/tilo-store-pg` (persistance PostgreSQL en ajout seul, `sqlx`, migrations), `crates/tilo-api-types` (types d'échange), `apps/tilo-serveur` (axum), `tools/tilo-verify` (vérificateur d'intégrité, en cours).
 - **Archives** : ZIP (CSV/JSONL) + manifeste doublement signé + jeton d'horodatage, déposés sur stockage objet WORM (S3 Object Lock en mode compliance, hébergeur français), rétention ≥ 10 ans.
 - Conception détaillée du modèle de stockage : [docs/conception/modele-stockage.md](docs/conception/modele-stockage.md) (remplace l'étude stockage sur les points en conflit).
 
@@ -87,3 +96,10 @@ Avant tout audit ou évolution fiscale, vérifier la version en vigueur sur bofi
 - normes de restitution des archives fixées par l'administration ;
 - sort de l'attestation éditeur après 2027 ;
 - calendrier de l'e-reporting B2C (01/09/2027 pour les PME).
+
+## Git et sauvegarde
+
+- Dépôt : github.com/Ecuance/tilo (public), branche `main`. Les agents sont autorisés à créer des dépôts sous l'organisation **Ecuance** pour les projets distincts, et à commiter et pousser pour la sauvegarde et la traçabilité.
+- On ne commite qu'un état vérifié (`cargo fmt --check`, `clippy -D warnings`, `cargo test`). Messages en français, avec les identifiants d'exigence.
+- Avant tout push : aucun secret, aucune donnée personnelle, jamais `references/` ni les outils locaux (`.claude/`, `.mcp.json`, `.ignore`).
+- Quand plusieurs agents travaillent en parallèle dans le dépôt, un seul (l'agent principal) commite, après vérification de l'ensemble.

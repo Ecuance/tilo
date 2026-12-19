@@ -5,7 +5,7 @@
 //! `(source, type_enr)` et `prev_type_hash` forme une chaîne secondaire par type.
 //!
 //! ```text
-//! cadre(H, C) = "FR-CAISSE/ENR/1\0" ‖ be16(hash_alg) ‖ be16(canon_v) ‖ lv16(source_id) ‖ be64(seq)
+//! cadre(H, C) = "FR-TILO/ENR/1\0" ‖ be16(hash_alg) ‖ be16(canon_v) ‖ lv16(source_id) ‖ be64(seq)
 //!             ‖ lv16(type_enr) ‖ be64(num_doc) ‖ lv16(politique_id) ‖ lv16(prev_hash)
 //!             ‖ lv16(prev_type_hash | vide) ‖ lv32(C)
 //! hash(H, C)  = SHA-512(cadre(H, C))
@@ -182,9 +182,9 @@ pub struct ParametresGenese {
 }
 
 /// Hash de genèse :
-/// `SHA-512("FR-CAISSE/GENESE/1\0" ‖ lv16(siren) ‖ lv16(source_id) ‖ lv16(nature)
+/// `SHA-512("FR-TILO/GENESE/1\0" ‖ lv16(siren) ‖ lv16(source_id) ‖ lv16(nature)
 /// ‖ lv16(key_id_pq) ‖ lv16(key_id_cl) ‖ lv16(tete_precedente | vide))`.
-/// Le préfixe de domaine dépend du mode de la source (`FR-CAISSE-ECOLE` pour `F-*`).
+/// Le préfixe de domaine dépend du mode de la source (`FR-TILO-ECOLE` pour `F-*`).
 pub fn genese(parametres: &ParametresGenese) -> Result<Empreinte512, ErreurCadre> {
     let mode = parametres.source_id.mode();
     let mut cadre = Cadre::nouveau(Domaine::Genese, mode);

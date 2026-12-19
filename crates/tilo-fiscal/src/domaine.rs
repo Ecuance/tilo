@@ -2,11 +2,13 @@
 //!
 //! Toute entrée de hash ou de signature commence par une **étiquette de domaine** ASCII terminée
 //! par `0x00`, puis des champs TLV à longueurs explicites, gros-boutistes : aucune ambiguïté de
-//! concaténation. Le mode formation utilise un préfixe distinct (`FR-CAISSE-ECOLE/…`, MS § 9) :
+//! concaténation. Le mode formation utilise un préfixe distinct (`FR-TILO-ECOLE/…`, MS § 9) :
 //! un enregistrement de formation ne peut jamais être pris pour un enregistrement réel.
 //!
-//! Les étiquettes reprennent la conception (préfixe historique `FR-CAISSE`) : ce sont des
-//! constantes de protocole, indépendantes du nom commercial « Tilo ».
+//! Préfixe `FR-TILO` : la conception (MS § 4.2) écrit encore `FR-TILO`, nom de travail du
+//! projet avant « Tilo ». Ce sont des constantes de protocole ; tant que `canon_v = 1` n'est pas
+//! figé (`CANON_V_FIGE = false`), le renommage ne casse aucune donnée probante. Le suffixe
+//! historique `ECOLE` du mode formation est conservé (CL § 16, I-01).
 
 /// Mode d'exploitation d'une source (CLAUDE.md règle 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -41,12 +43,18 @@ impl Mode {
 /// Domaine d'utilisation d'un condensat ou d'une signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Domaine {
-    /// Hash d'un enregistrement (`FR-CAISSE/ENR/1\0`).
+    /// Hash d'un enregistrement (`FR-TILO/ENR/1\0`).
     Enregistrement,
-    /// Hash de genèse d'une source (`FR-CAISSE/GENESE/1\0`).
+    /// Hash de genèse d'une source (`FR-TILO/GENESE/1\0`).
     Genese,
-    /// Message signé, TBS (`FR-CAISSE/SIG/1\0`).
+    /// Message signé, TBS (`FR-TILO/SIG/1\0`).
     Signature,
+    /// Feuille d'arbre de Merkle (`FR-TILO/MERKLE-FEUILLE/1\0`, MS § 4.4).
+    MerkleFeuille,
+    /// Nœud d'arbre de Merkle (`FR-TILO/MERKLE-NOEUD/1\0`).
+    MerkleNoeud,
+    /// Racine d'un arbre vide (`FR-TILO/MERKLE-VIDE/1\0`).
+    MerkleVide,
 }
 
 impl Domaine {
@@ -54,12 +62,18 @@ impl Domaine {
     #[must_use]
     pub const fn etiquette(self, mode: Mode) -> &'static [u8] {
         match (self, mode) {
-            (Domaine::Enregistrement, Mode::Reel) => b"FR-CAISSE/ENR/1\0",
-            (Domaine::Enregistrement, Mode::Formation) => b"FR-CAISSE-ECOLE/ENR/1\0",
-            (Domaine::Genese, Mode::Reel) => b"FR-CAISSE/GENESE/1\0",
-            (Domaine::Genese, Mode::Formation) => b"FR-CAISSE-ECOLE/GENESE/1\0",
-            (Domaine::Signature, Mode::Reel) => b"FR-CAISSE/SIG/1\0",
-            (Domaine::Signature, Mode::Formation) => b"FR-CAISSE-ECOLE/SIG/1\0",
+            (Domaine::Enregistrement, Mode::Reel) => b"FR-TILO/ENR/1\0",
+            (Domaine::Enregistrement, Mode::Formation) => b"FR-TILO-ECOLE/ENR/1\0",
+            (Domaine::Genese, Mode::Reel) => b"FR-TILO/GENESE/1\0",
+            (Domaine::Genese, Mode::Formation) => b"FR-TILO-ECOLE/GENESE/1\0",
+            (Domaine::Signature, Mode::Reel) => b"FR-TILO/SIG/1\0",
+            (Domaine::Signature, Mode::Formation) => b"FR-TILO-ECOLE/SIG/1\0",
+            (Domaine::MerkleFeuille, Mode::Reel) => b"FR-TILO/MERKLE-FEUILLE/1\0",
+            (Domaine::MerkleFeuille, Mode::Formation) => b"FR-TILO-ECOLE/MERKLE-FEUILLE/1\0",
+            (Domaine::MerkleNoeud, Mode::Reel) => b"FR-TILO/MERKLE-NOEUD/1\0",
+            (Domaine::MerkleNoeud, Mode::Formation) => b"FR-TILO-ECOLE/MERKLE-NOEUD/1\0",
+            (Domaine::MerkleVide, Mode::Reel) => b"FR-TILO/MERKLE-VIDE/1\0",
+            (Domaine::MerkleVide, Mode::Formation) => b"FR-TILO-ECOLE/MERKLE-VIDE/1\0",
         }
     }
 }
@@ -136,7 +150,7 @@ mod tests {
         let mut c = Cadre::nouveau(Domaine::Signature, Mode::Reel);
         c.be16(0x0101).be64(7).lv16(b"ab")?.lv32(b"c")?;
         let octets = c.fin();
-        let mut attendu = b"FR-CAISSE/SIG/1\0".to_vec();
+        let mut attendu = b"FR-TILO/SIG/1\0".to_vec();
         attendu.extend_from_slice(&[
             0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 7, 0, 2, b'a', b'b', 0, 0, 0, 1, b'c',
         ]);
@@ -159,7 +173,14 @@ mod tests {
 
     #[test]
     fn etiquettes_distinctes_en_formation() {
-        for d in [Domaine::Enregistrement, Domaine::Genese, Domaine::Signature] {
+        for d in [
+            Domaine::Enregistrement,
+            Domaine::Genese,
+            Domaine::Signature,
+            Domaine::MerkleFeuille,
+            Domaine::MerkleNoeud,
+            Domaine::MerkleVide,
+        ] {
             assert_ne!(d.etiquette(Mode::Reel), d.etiquette(Mode::Formation));
             assert_eq!(d.etiquette(Mode::Reel).last(), Some(&0u8));
         }

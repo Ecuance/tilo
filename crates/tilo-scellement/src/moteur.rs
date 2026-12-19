@@ -1,0 +1,546 @@
+//! Moteur de clôture d'une source (CL § 4.2, § 4.4 ; MS § 8.3) : Z journalier, M mensuelle,
+//! A d'exercice, grand total perpétuel jamais remis à zéro (LEG-CLOT-03).
+//!
+//! Le moteur **observe** chaque enregistrement scellé et validé durablement de la chaîne de sa
+//! source ([`MoteurCloture::observer`]) ; il prépare les clôtures par le moteur unique de
+//! `tilo-fiscal` (`agreger`, `Agregats::fusionner`, `Perpetuel::avancer`) et les
+//! **auto-vérifie** avec le code de `tilo-verify` avant de les rendre (CL § 15).
+//!
+//! Règles appliquées :
+//! - LEG-CLOT-05, INV-CLO-12 : aucune vente datée d'une journée ou d'un mois clos ;
+//! - LEG-CLOT-01 : clôtures cumulatives et impératives (Z avant la journée suivante, M de chaque
+//!   mois civil depuis la mise en service, M « vides » comprises, A après la M du dernier mois) ;
+//! - INV-CLO-02 : un Z couvre les enregistrements depuis la dernière clôture ; hypothèse : la
+//!   cascade M / A suit **immédiatement** le Z (aucun enregistrement intercalé) ;
+//! - CLAUDE.md règle 4, INV-CLO-13 : le mode est un paramètre de type ; un moteur réel refuse une
+//!   source `F-*` et réciproquement.
+
+use std::marker::PhantomData;
+
+use tilo_domain::vente::TicketValide;
+use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
+use tilo_fiscal::cloture::{
+    Agregats, Cible, ClotureCanonV1, ClotureScellee, Couverture, CumulsADate, Declenchement,
+    Exercice, MOTEUR_V, Niveau, ParametresCloture, Perimetre, Perpetuel, agreger, sceller_cloture,
+    verifier_cloture_superieure, verifier_z,
+};
+use tilo_fiscal::domaine::Mode;
+use tilo_fiscal::hachage::Empreinte512;
+use tilo_fiscal::jet::{RefOperateur, VersionLogicielle};
+use tilo_fiscal::merkle;
+use tilo_fiscal::numerotation::{Seq, SourceId, TypeEnr};
+use tilo_fiscal::politique::PolitiqueVerification;
+use tilo_fiscal::signature::Signataire;
+use tilo_fiscal::temps::{DateMetier, Horodatage};
+use tilo_fiscal::ticket::{Etablissement, TicketCanonV1, sceller_ticket};
+
+use crate::Erreur;
+use crate::conversion::{ContexteTicket, ticket_canon};
+use crate::erreurs::periode_close;
+
+mod scelle {
+    pub trait Scelle {}
+}
+
+/// Mode d'exploitation porté par le type du moteur (CL § 15 : impossible d'additionner un total
+/// de formation à un total réel).
+pub trait ModeCloture: scelle::Scelle + 'static {
+    /// Mode correspondant.
+    const MODE: Mode;
+}
+
+/// Exploitation réelle.
+#[derive(Debug)]
+pub enum Reel {}
+
+/// Mode formation, strictement isolé (sources `F-*`, étiquettes `FR-TILO-ECOLE/…`).
+#[derive(Debug)]
+pub enum Formation {}
+
+impl scelle::Scelle for Reel {}
+impl scelle::Scelle for Formation {}
+impl ModeCloture for Reel {
+    const MODE: Mode = Mode::Reel;
+}
+impl ModeCloture for Formation {
+    const MODE: Mode = Mode::Formation;
+}
+
+/// Paramètres fiscaux du moteur (versionnés par l'appelant, JET `PARAM_FISCAL_MODIFIE`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParametresMoteur {
+    /// Établissement recopié dans chaque clôture.
+    pub etablissement: Etablissement,
+    /// Exercice en cours.
+    pub exercice: Exercice,
+    /// Mise en service de la source (genèse).
+    pub mise_en_service: DateMetier,
+    /// Paramètres recopiés dans les Z.
+    pub parametres: ParametresCloture,
+}
+
+/// Contexte d'émission d'une clôture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContexteCloture {
+    /// Déclenchement.
+    pub declenchement: Declenchement,
+    /// Opérateur (déclenchement manuel ou secours confirmé).
+    pub operateur: Option<RefOperateur>,
+    /// Instant d'émission.
+    pub horodatage: Horodatage,
+    /// Décalage local en minutes.
+    pub tz_min: i16,
+    /// Version logicielle.
+    pub version_logicielle: VersionLogicielle,
+    /// Jeu de référentiel en vigueur (Z journalier).
+    pub referentiel_hash: Option<Empreinte512>,
+}
+
+/// Moteur de clôture d'une source, pour le mode `M`.
+#[derive(Debug)]
+pub struct MoteurCloture<M: ModeCloture> {
+    source_id: SourceId,
+    params: ParametresMoteur,
+    dernier_seq: Option<Seq>,
+    en_cours: Vec<EnregistrementScelle>,
+    dernier_z: Option<ClotureScellee>,
+    derniere_m: Option<ClotureScellee>,
+    derniere_a: Option<ClotureScellee>,
+    z_non_inclus: Vec<ClotureScellee>,
+    m_non_incluses: Vec<ClotureScellee>,
+    date_close: Option<DateMetier>,
+    _mode: PhantomData<M>,
+}
+
+impl<M: ModeCloture> MoteurCloture<M> {
+    /// Moteur d'une source mise en service (aucune clôture antérieure).
+    pub fn nouveau(source_id: SourceId, params: ParametresMoteur) -> Result<Self, Erreur> {
+        if source_id.mode() != M::MODE {
+            return Err(Erreur::ModeIncompatible(source_id.as_str().to_owned()));
+        }
+        let ex = &params.exercice;
+        if ex.debut > ex.fin
+            || ex.fin != ex.fin.dernier_du_mois()
+            || params.mise_en_service > ex.fin
+            || params.mise_en_service < ex.debut
+        {
+            return Err(Erreur::Conversion {
+                invariant: "D-CLO-08",
+                detail: "exercice invalide (fin de mois exigée, mise en service incluse)"
+                    .to_owned(),
+            });
+        }
+        Ok(MoteurCloture {
+            source_id,
+            params,
+            dernier_seq: None,
+            en_cours: Vec::new(),
+            dernier_z: None,
+            derniere_m: None,
+            derniere_a: None,
+            z_non_inclus: Vec::new(),
+            m_non_incluses: Vec::new(),
+            date_close: None,
+            _mode: PhantomData,
+        })
+    }
+
+    /// Source du moteur.
+    #[must_use]
+    pub fn source_id(&self) -> &SourceId {
+        &self.source_id
+    }
+
+    /// Exercice en cours.
+    #[must_use]
+    pub fn exercice(&self) -> &Exercice {
+        &self.params.exercice
+    }
+
+    /// Dernier jour clos (Z, M ou A), au-delà duquel seules des écritures postérieures sont admises.
+    #[must_use]
+    pub fn date_close(&self) -> Option<DateMetier> {
+        self.date_close
+    }
+
+    /// Dernière clôture de chaque niveau.
+    #[must_use]
+    pub fn derniere(&self, niveau: Niveau) -> Option<&ClotureScellee> {
+        match niveau {
+            Niveau::J => self.dernier_z.as_ref(),
+            Niveau::M => self.derniere_m.as_ref(),
+            Niveau::A => self.derniere_a.as_ref(),
+        }
+    }
+
+    /// Une écriture datée de `date` est-elle encore admise ? (LEG-CLOT-05, INV-CLO-12).
+    pub fn controler_date(&self, date: DateMetier) -> Result<(), Erreur> {
+        if let Some(close) = self.date_close.filter(|c| date <= *c) {
+            return Err(periode_close(date, close));
+        }
+        let ex = &self.params.exercice;
+        if date < self.params.mise_en_service || date > ex.fin {
+            return Err(Erreur::InferieureManquante(format!(
+                "journée {} hors de l'exercice {} (clôture d'exercice ou changement d'exercice requis)",
+                date.en_texte(),
+                ex.id
+            )));
+        }
+        // Une vente d'un nouveau mois exige la M des mois précédents (LEG-CLOT-01).
+        if date.premier_du_mois() > self.prochain_mois()? {
+            return Err(Erreur::InferieureManquante(format!(
+                "clôture mensuelle de {} à émettre avant le {}",
+                self.prochain_mois()?.en_texte(),
+                date.en_texte()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Premier jour du prochain mois à clôturer.
+    fn prochain_mois(&self) -> Result<DateMetier, Erreur> {
+        match &self.derniere_m {
+            Some(m) => Ok(m.cloture.date_fin.lendemain()?),
+            None => Ok(self.params.mise_en_service.premier_du_mois()),
+        }
+    }
+
+    /// Prend en compte un enregistrement de la source, **après** sa validation durable.
+    pub fn observer(&mut self, enr: &EnregistrementScelle) -> Result<(), Erreur> {
+        let h = &enr.en_tete;
+        if h.source_id != self.source_id
+            || self
+                .dernier_seq
+                .is_some_and(|s| s.succ().ok() != Some(h.seq))
+        {
+            return Err(Erreur::HorsSequence(format!(
+                "{} seq {}",
+                h.source_id, h.seq
+            )));
+        }
+        if h.type_enr == TypeEnr::CLOTURE {
+            let c = ClotureScellee::depuis_enregistrement(enr)?;
+            if c.cloture.mode != M::MODE {
+                return Err(Erreur::ModeIncompatible(self.source_id.as_str().to_owned()));
+            }
+            let fin = c.cloture.date_fin;
+            match c.cloture.niveau {
+                Niveau::J => {
+                    self.en_cours.clear();
+                    self.z_non_inclus.push(c.clone());
+                    self.dernier_z = Some(c);
+                }
+                Niveau::M => {
+                    if !self.en_cours.is_empty() {
+                        return Err(Erreur::CascadeNonImmediate);
+                    }
+                    self.z_non_inclus.retain(|z| z.cloture.date_fin > fin);
+                    self.m_non_incluses.push(c.clone());
+                    self.derniere_m = Some(c);
+                }
+                Niveau::A => {
+                    if !self.en_cours.is_empty() {
+                        return Err(Erreur::CascadeNonImmediate);
+                    }
+                    self.m_non_incluses.clear();
+                    self.derniere_a = Some(c);
+                }
+            }
+            self.date_close = Some(self.date_close.map_or(fin, |d| d.max(fin)));
+        } else {
+            if h.type_enr == TypeEnr::TICKET {
+                let t = TicketCanonV1::depuis_enregistrement(enr)?;
+                self.controler_date(t.date_metier)?;
+            }
+            self.en_cours.push(enr.clone());
+        }
+        self.dernier_seq = Some(h.seq);
+        Ok(())
+    }
+
+    fn verifier_tete(&self, etat: &EtatChaine) -> Result<(), Erreur> {
+        if etat.source_id() != &self.source_id || etat.tete().map(|(s, _)| s) != self.dernier_seq {
+            return Err(Erreur::ChaineDesynchronisee);
+        }
+        Ok(())
+    }
+
+    /// Convertit et scelle une vente (ou une correction) après contrôle de la période.
+    /// Ne modifie rien : valider durablement, puis `EtatChaine::avancer` et [`Self::observer`].
+    pub fn sceller_vente(
+        &self,
+        etat: &EtatChaine,
+        ticket: &TicketValide,
+        ctx: &ContexteTicket,
+        politique: &PolitiqueVerification,
+        signataires: &[&dyn Signataire],
+    ) -> Result<(TicketCanonV1, EnregistrementScelle), Erreur> {
+        self.verifier_tete(etat)?;
+        self.controler_date(ctx.date_metier)?;
+        let canon = ticket_canon(ticket, ctx)?;
+        let enr = sceller_ticket(etat, &canon, politique, signataires)?;
+        Ok((canon, enr))
+    }
+
+    fn cible(&self) -> Cible {
+        Cible {
+            siren: self.params.etablissement.siren.clone(),
+            siret: Some(self.params.etablissement.siret.clone()),
+            source_id: Some(self.source_id.clone()),
+        }
+    }
+
+    fn perpetuel(
+        &self,
+        precedente: Option<&ClotureScellee>,
+        agregats: &Agregats,
+    ) -> Result<Perpetuel, Erreur> {
+        let depart = precedente.map_or_else(
+            || Perpetuel::initial(self.params.mise_en_service),
+            |p| p.cloture.perpetuel.clone(),
+        );
+        Ok(depart.avancer(agregats)?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assembler(
+        &self,
+        niveau: Niveau,
+        dates: (DateMetier, DateMetier),
+        agregats: Agregats,
+        couverture: Option<Couverture>,
+        inclus: Option<&[ClotureScellee]>,
+        precedente: Option<&ClotureScellee>,
+        ctx: &ContexteCloture,
+    ) -> Result<ClotureCanonV1, Erreur> {
+        let perpetuel = self.perpetuel(precedente, &agregats)?;
+        let cumuls_a_date = CumulsADate::calculer(
+            niveau,
+            dates.1,
+            &self.params.exercice,
+            precedente.map(|p| &p.cloture),
+            &agregats.ca,
+        )?;
+        let inclusions = inclus.map(|l| {
+            let hashes: Vec<Empreinte512> = l.iter().map(|c| c.reference.hash).collect();
+            (
+                l.iter().map(ClotureScellee::inclusion).collect(),
+                merkle::racine(M::MODE, &hashes),
+            )
+        });
+        Ok(ClotureCanonV1 {
+            mode: M::MODE,
+            niveau,
+            perimetre: Perimetre::Source,
+            cible: self.cible(),
+            etablissement: self.params.etablissement.clone(),
+            numero_niveau: precedente
+                .map_or(Some(1), |p| p.cloture.numero_niveau.checked_add(1))
+                .unwrap_or(u64::MAX),
+            date_debut: dates.0,
+            date_fin: dates.1,
+            exercice: self.params.exercice.clone(),
+            parametres: (niveau == Niveau::J).then(|| self.params.parametres.clone()),
+            declenchement: ctx.declenchement,
+            operateur: ctx.operateur.clone(),
+            horodatage: ctx.horodatage,
+            tz_min: ctx.tz_min,
+            moteur_v: MOTEUR_V,
+            couverture,
+            inclusions,
+            gt_periode: agregats.ca,
+            agregats,
+            cumuls_a_date,
+            perpetuel,
+            precedente: precedente.map(ClotureScellee::comme_precedente),
+            referentiel_hash: if niveau == Niveau::J {
+                ctx.referentiel_hash
+            } else {
+                None
+            },
+            version_logicielle: ctx.version_logicielle.clone(),
+        })
+    }
+
+    /// Prépare le Z de la journée `date` : couvre tous les enregistrements depuis la dernière
+    /// clôture (INV-CLO-02), agrège leurs tickets (INV-CLO-01), avance le perpétuel (INV-CLO-04).
+    pub fn preparer_z(
+        &self,
+        etat: &EtatChaine,
+        date: DateMetier,
+        ctx: &ContexteCloture,
+    ) -> Result<ClotureCanonV1, Erreur> {
+        self.verifier_tete(etat)?;
+        self.controler_date(date)?;
+        if self.en_cours.is_empty() {
+            return Err(Erreur::AucuneActivite);
+        }
+        let mut tickets = Vec::new();
+        for e in self
+            .en_cours
+            .iter()
+            .filter(|e| e.en_tete.type_enr == TypeEnr::TICKET)
+        {
+            let t = TicketCanonV1::depuis_enregistrement(e)?;
+            if t.date_metier != date {
+                return Err(Erreur::JourneeEnRetard {
+                    ticket: t.date_metier.en_texte(),
+                    z: date.en_texte(),
+                });
+            }
+            tickets.push(t);
+        }
+        let agregats = agreger(MOTEUR_V, &tickets)?;
+        let couverture = Couverture::depuis_enregistrements(&self.en_cours)?;
+        self.assembler(
+            Niveau::J,
+            (date, date),
+            agregats,
+            Some(couverture),
+            None,
+            self.dernier_z.as_ref(),
+            ctx,
+        )
+    }
+
+    /// Prépare la M du prochain mois à clôturer (M « vide » admise), à partir des Z de ce mois.
+    pub fn preparer_m(
+        &self,
+        etat: &EtatChaine,
+        ctx: &ContexteCloture,
+    ) -> Result<ClotureCanonV1, Erreur> {
+        self.verifier_tete(etat)?;
+        if !self.en_cours.is_empty() {
+            return Err(Erreur::CascadeNonImmediate);
+        }
+        let debut = self.prochain_mois()?;
+        let fin = debut.dernier_du_mois();
+        if fin > self.params.exercice.fin {
+            return Err(Erreur::InferieureManquante(
+                "tous les mois de l'exercice sont clos : clôture d'exercice attendue".to_owned(),
+            ));
+        }
+        let inclus: Vec<ClotureScellee> = self
+            .z_non_inclus
+            .iter()
+            .filter(|z| z.cloture.date_fin <= fin)
+            .cloned()
+            .collect();
+        let mut agregats = Agregats::vide();
+        for z in &inclus {
+            agregats = agregats.fusionner(&z.cloture.agregats)?;
+        }
+        self.assembler(
+            Niveau::M,
+            (debut, fin),
+            agregats,
+            None,
+            Some(&inclus),
+            self.derniere_m.as_ref(),
+            ctx,
+        )
+    }
+
+    /// Prépare la clôture de l'exercice, à partir de toutes ses M (LEG-CLOT-01).
+    pub fn preparer_a(
+        &self,
+        etat: &EtatChaine,
+        ctx: &ContexteCloture,
+    ) -> Result<ClotureCanonV1, Erreur> {
+        self.verifier_tete(etat)?;
+        if !self.en_cours.is_empty() {
+            return Err(Erreur::CascadeNonImmediate);
+        }
+        let ex = &self.params.exercice;
+        if self.derniere_m.as_ref().map(|m| m.cloture.date_fin) != Some(ex.fin) {
+            return Err(Erreur::InferieureManquante(format!(
+                "clôture mensuelle de {} manquante",
+                ex.fin.premier_du_mois().en_texte()
+            )));
+        }
+        if self
+            .derniere_a
+            .as_ref()
+            .is_some_and(|a| a.cloture.exercice.id == ex.id)
+        {
+            return Err(periode_close(ex.fin, ex.fin));
+        }
+        let mut agregats = Agregats::vide();
+        for m in &self.m_non_incluses {
+            agregats = agregats.fusionner(&m.cloture.agregats)?;
+        }
+        self.assembler(
+            Niveau::A,
+            (ex.debut, ex.fin),
+            agregats,
+            None,
+            Some(&self.m_non_incluses),
+            self.derniere_a.as_ref(),
+            ctx,
+        )
+    }
+
+    /// Scelle une clôture préparée et l'auto-vérifie avec le code de `tilo-verify` ; ne rend
+    /// rien si un invariant est violé. Ne modifie rien (ADR 0002).
+    pub fn sceller(
+        &self,
+        etat: &EtatChaine,
+        cloture: &ClotureCanonV1,
+        politique: &PolitiqueVerification,
+        signataires: &[&dyn Signataire],
+    ) -> Result<EnregistrementScelle, Erreur> {
+        self.verifier_tete(etat)?;
+        let enr = sceller_cloture(etat, cloture, politique, signataires)?;
+        let scellee = ClotureScellee::depuis_enregistrement(&enr)?;
+        let incoherences = match cloture.niveau {
+            Niveau::J => verifier_z(&scellee, &self.en_cours, self.dernier_z.as_ref()),
+            Niveau::M => {
+                let fin = cloture.date_fin;
+                let inclus: Vec<ClotureScellee> = self
+                    .z_non_inclus
+                    .iter()
+                    .filter(|z| z.cloture.date_fin <= fin)
+                    .cloned()
+                    .collect();
+                verifier_cloture_superieure(&scellee, &inclus, self.derniere_m.as_ref())
+            }
+            Niveau::A => verifier_cloture_superieure(
+                &scellee,
+                &self.m_non_incluses,
+                self.derniere_a.as_ref(),
+            ),
+        };
+        if incoherences.is_empty() {
+            Ok(enr)
+        } else {
+            Err(Erreur::Invariant(incoherences))
+        }
+    }
+
+    /// Ouvre l'exercice suivant, après la clôture d'exercice (D-CLO-08 : fin de mois exigée).
+    pub fn ouvrir_exercice(&mut self, suivant: Exercice) -> Result<(), Erreur> {
+        let courant = &self.params.exercice;
+        let cloture_faite = self
+            .derniere_a
+            .as_ref()
+            .is_some_and(|a| a.cloture.exercice.id == courant.id);
+        if !cloture_faite {
+            return Err(Erreur::InferieureManquante(format!(
+                "clôture de l'exercice {}",
+                courant.id
+            )));
+        }
+        if suivant.debut != courant.fin.lendemain()?
+            || suivant.fin < suivant.debut
+            || suivant.fin != suivant.fin.dernier_du_mois()
+            || suivant.id == courant.id
+        {
+            return Err(Erreur::Conversion {
+                invariant: "D-CLO-08",
+                detail: "exercice suivant non contigu ou fin hors fin de mois".to_owned(),
+            });
+        }
+        self.params.exercice = suivant;
+        Ok(())
+    }
+}

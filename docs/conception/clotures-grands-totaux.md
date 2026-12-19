@@ -35,7 +35,7 @@
 | Expression de besoin | Décision du projet | Raison / source |
 |---|---|---|
 | « conserver les données 6 ans minimum » | **10 ans minimum**, rétention WORM = fin d'exercice + 10 ans + 1 an de marge ; clôtures et grands totaux **jamais purgés** (en ligne à vie de la base) | LPF L. 102 B modifié par la loi n° 2026-534 art. 36 (délais expirant après le 01/01/2027) ; LEG-CONS-01, TECH-CONS-01 ; CLAUDE.md règle 6. Les 6 ans de BOI § 155 / § 250 et LNE exig. 16-17 ne sont pas encore alignés **[à vérifier : mise à jour du BOFiP et du référentiel]** |
-| « hash SHA-256 du fichier d'archive » (besoin 4) | **SHA-512** + double signature **ML-DSA-87 + ECDSA P-384** du manifeste, jeton RFC 3161, Evidence Records RFC 4998. Fichiers compagnons **`.sha512`** (format `sha512sum`), **`.sig`** (sceau `FR-CAISSE-SCEAU/1` portant les 2 signatures détachées) et **`.tsr`** (jeton RFC 3161), selon archivage.md § 9.3. **Pas de `.sha256` par défaut** : SHA-256 est interdit hors paramètres internes LMS (ADR 0001). Un `.sha256` « informatif, non probant » ne serait produit qu'à la demande explicite d'un contrôleur, hors archive scellée, par l'outil de restitution, et après amendement de l'ADR 0001 (décision **D-CLO-12**, même objet que D-A05 d'archivage.md ; la formulation la plus stricte des deux, amendement préalable de l'ADR, est retenue dans les deux documents, § 18.3) | ADR 0001 ; modele-stockage § 10.1 ; archivage.md § 9.3, § 9.6 |
+| « hash SHA-256 du fichier d'archive » (besoin 4) | **SHA-512** + double signature **ML-DSA-87 + ECDSA P-384** du manifeste, jeton RFC 3161, Evidence Records RFC 4998. Fichiers compagnons **`.sha512`** (format `sha512sum`), **`.sig`** (sceau `FR-TILO-SCEAU/1` portant les 2 signatures détachées) et **`.tsr`** (jeton RFC 3161), selon archivage.md § 9.3. **Pas de `.sha256` par défaut** : SHA-256 est interdit hors paramètres internes LMS (ADR 0001). Un `.sha256` « informatif, non probant » ne serait produit qu'à la demande explicite d'un contrôleur, hors archive scellée, par l'outil de restitution, et après amendement de l'ADR 0001 (décision **D-CLO-12**, même objet que D-A05 d'archivage.md ; la formulation la plus stricte des deux, amendement préalable de l'ADR, est retenue dans les deux documents, § 18.3) | ADR 0001 ; modele-stockage § 10.1 ; archivage.md § 9.3, § 9.6 |
 | Le Z contient « CA HT, TVA par taux, TTC, GT période, GT perpétuel » | Couvert, et **étendu** : ventilation par moyen de paiement (encaissé, rendu, net), par nature (ventes, annulations, retours), compteurs, GT perpétuel en valeur absolue, cumuls « mois à date » et « exercice à date », espèces (fond, mouvements, attendu, compté, écart), intervalle de séquences et racine Merkle | Leçons Dolibarr (Z sans TVA ni tous les moyens), TiBillet (remboursements et chèques hors Z) ; BOI § 170 ; LNE exig. 6-7 |
 | Mode « formation » : mention « FORMATION - NE PAS ENCAISSER » | Couvert, **en plus** de la mention « SIMULATION – FACTICE » exigée par la doctrine (BOI § 150 cite « factice » ou « simulation » ; LNE exig. 5 : « dummy/simulation » en fond) | LEG-SECU-04, TECH-ECOLE-01 |
 | Numérotation distincte du mode formation | Couvert par construction (source, base, clés et chaîne distinctes) ; préfixe imprimé **`F-`** (proposition : renommer les sources `E-*` du modèle en `F-*`, § 16) | modele-stockage § 9 |
@@ -70,7 +70,7 @@ Tous les montants sont des **centimes `i64` signés** (`Centimes`), jamais des f
 
 ## 3. Règles de calcul : ce qui entre dans quel total
 
-Une seule fonction pure, `caisse_fiscal::totaux::agreger`, implémente ces règles (moteur unique, modele-stockage § 8.4). Elle lit **les valeurs stockées** des tickets (`totaux`, `tva[]`, `reglements[]`) ; elle **ne recalcule jamais** la TVA sur des sommes. Les rapports du back-office, l'e-reporting et `caisse-verify` appellent la même fonction (leçon TiBillet : périmètres de rapport divergents).
+Une seule fonction pure, `tilo_fiscal::totaux::agreger`, implémente ces règles (moteur unique, modele-stockage § 8.4). Elle lit **les valeurs stockées** des tickets (`totaux`, `tva[]`, `reglements[]`) ; elle **ne recalcule jamais** la TVA sur des sommes. Les rapports du back-office, l'e-reporting et `tilo-verify` appellent la même fonction (leçon TiBillet : périmètres de rapport divergents).
 
 ### 3.1 Tableau de prise en compte
 
@@ -102,7 +102,7 @@ Une seule fonction pure, `caisse_fiscal::totaux::agreger`, implémente ces règl
 
 ### 3.3 Arrondis
 
-- L'arrondi de TVA est fait **une fois**, à l'émission du ticket, par la règle unique de `caisse-domain` (demi supérieur, à la ligne puis ventilation ; modele-stockage § 3.2). Le Z additionne les valeurs `tva[]` stockées des tickets : **aucun écart d'arrondi** n'est possible entre `Σ tickets` et le Z, par construction.
+- L'arrondi de TVA est fait **une fois**, à l'émission du ticket, par la règle unique de `tilo-domain` (demi supérieur, à la ligne puis ventilation ; modele-stockage § 3.2). Le Z additionne les valeurs `tva[]` stockées des tickets : **aucun écart d'arrondi** n'est possible entre `Σ tickets` et le Z, par construction.
 - La base HT par taux du Z est `Σ base_ht` des tickets pour ce taux ; on ne recalcule jamais « TTC du Z / (1 + taux) ».
 - Pas d'**arrondi de caisse** (pièces de 1 et 2 centimes) en France ; si un établissement l'exige un jour, ce sera une ligne de règlement `ARRONDI` hors CA, jamais une modification du total (**D-CLO-06**).
 
@@ -305,7 +305,7 @@ cloturer_journee(source, declenchement, operateur?):
 ---
 ## 7. Invariants vérifiables
 
-Vérifiés **à trois endroits** avec le même code : (1) auto-vérification avant scellement (poste et serveur), (2) ingestion serveur, (3) `caisse-verify` (y compris sur archive, sans base). Les identifiants `INV-CLO-*` complètent INV-01 à INV-11 de modele-stockage § 6.1 et sont eux-mêmes complétés par INV-INALT-01 à 16 (INA § 9.2), notamment INV-INALT-04 (miroirs JET) et INV-INALT-05 (contre-passations).
+Vérifiés **à trois endroits** avec le même code : (1) auto-vérification avant scellement (poste et serveur), (2) ingestion serveur, (3) `tilo-verify` (y compris sur archive, sans base). Les identifiants `INV-CLO-*` complètent INV-01 à INV-11 de modele-stockage § 6.1 et sont eux-mêmes complétés par INV-INALT-01 à 16 (INA § 9.2), notamment INV-INALT-04 (miroirs JET) et INV-INALT-05 (contre-passations).
 
 | ID | Invariant | Lien |
 |---|---|---|
@@ -407,7 +407,7 @@ Champs de l'en-tête (modele § 3.3), non répétés : `source_id`, `seq`, `type
 
 ## 9. Signature, horodatage, contrôle à l'ingestion
 
-- **Signature** : une clôture est un enregistrement fiscal comme un autre : chaînage SHA-512 (cadre `FR-CAISSE/ENR/1`), **double signature parallèle ML-DSA-87 + ECDSA P-384** sur le TBS (modele § 4.3), politique `POL-FR-2027-1`. Signataires : clés de la source pour J/M/A-source ; HSM `SRV-<etab>` / `SRV-A` pour les clôtures serveur ; jamais de signature dégradée (HSM indisponible → clôture serveur différée, JET).
+- **Signature** : une clôture est un enregistrement fiscal comme un autre : chaînage SHA-512 (cadre `FR-TILO/ENR/1`), **double signature parallèle ML-DSA-87 + ECDSA P-384** sur le TBS (modele § 4.3), politique `POL-FR-2027-1`. Signataires : clés de la source pour J/M/A-source ; HSM `SRV-<etab>` / `SRV-A` pour les clôtures serveur ; jamais de signature dégradée (HSM indisponible → clôture serveur différée, JET).
 - **Contre-signature** : un Z de poste est couvert par le `LOT_INGESTION` qui le reçoit (heure serveur, racine Merkle du lot ; modele § 7.4).
 - **Date certaine** : l'**ancrage quotidien** RFC 3161 inclut le hash de chaque clôture du jour (modele § 4.4). Les clôtures **A** (source, établissement, assujetti) reçoivent en plus un **jeton RFC 3161 dédié** (empreinte SHA-512), conservé dans l'archive et couvert par les Evidence Records RFC 4998 (**proposition, § 16**).
 - **Recalcul à l'ingestion** : le serveur recalcule chaque Z reçu avec le moteur `moteur_v` déclaré (INV-CLO-01 à 06, 11, 12, 14) **avant** de l'accepter. Un Z incohérent mais correctement signé révèle un logiciel altéré ou un bogue : le lot va en quarantaine (`422`), la source est bloquée, JET `ANOMALIE_INTEGRITE` (modele § 7.2-7.3). Le serveur ne « corrige » jamais un Z.
@@ -428,7 +428,7 @@ Champs de l'en-tête (modele § 3.3), non répétés : `source_id`, `seq`, `type
 8. **GT de la période**, cumuls **mois à date** et **exercice à date**.
 9. **GT perpétuel** (TTC, HT) et **GT perpétuel absolu** ; date de mise en service.
 10. Z précédent (n°, 16 premiers caractères hexadécimaux de son hash).
-11. Version logicielle, politique, 16 premiers caractères du hash du Z, **QR code** (`source_id`, `seq`, hash complet) vérifiable avec `caisse-verify` (modele § 8.5).
+11. Version logicielle, politique, 16 premiers caractères du hash du Z, **QR code** (`source_id`, `seq`, hash complet) vérifiable avec `tilo-verify` (modele § 8.5).
 12. Mention de certification ou d'attestation (LNE exig. 9 : « Système de caisse certifié … ») selon la voie D-14.
 13. Si le poste est hors ligne : « Émis hors ligne — non encore transmis ».
 
@@ -452,7 +452,7 @@ Consultables et imprimables (PDF) depuis le back-office avec les mêmes mentions
 2. **Correction après Z** = écriture nouvelle dans la **période ouverte** (`ANNULATION`, `RETOUR`, annulation + ré-émission), avec `ref` vers l'original et motif ; elle apparaît dans le Z suivant (rubrique « corrections de périodes antérieures »). La période close n'est jamais touchée.
 3. **Écart de caisse découvert après le Z** : pas de modification de la session close ; mention au comptage d'ouverture de la session suivante (motif), ou mouvement d'espèces motivé.
 4. **Clôture erronée** (bogue du moteur détecté plus tard) : la clôture reste ; le vérificateur la signale (avec la version `moteur_v`) ; un JET `ANOMALIE_INTEGRITE` signé par un responsable documente l'écart ; la nouvelle version du logiciel corrige les clôtures **futures**. Jamais de « Z rectificatif » qui remplacerait l'ancien.
-5. **Conservation en ligne après purge** (BOI § 170, § 260 ; LEG-CLOT-04, LEG-ARCH-07) : les enregistrements `CLOTURE` (classe `TRACE`), les tables `cloture`, `cloture_ventilation`, `cloture_inclusion`, `cloture_plage`, `cloture_source_manquante`, `referentiel.exercice_version`, le squelette `chaine_index` et les registres monotones `tete_chaine` / `tete_compteur` (INA § 2.5, report I-INA-31) ne sont **jamais** purgés ; les miroirs JET (`SESSION_FERMEE`, `CONTRE_PASSATION`, `DUPLICATA`, `CLOTURE_EFFECTUEE`…) restent en ligne après la purge des enregistrements `TRANSACTION` qu'ils reflètent (AR § 15, report I-INA-30). Après purge des tickets d'un exercice, le back-office affiche toujours les Z, M, A et les GT ; `caisse-verify` vérifie la chaîne des clôtures en ligne et, avec l'archive, l'inclusion de chaque ticket (preuve Merkle Z → ticket).
+5. **Conservation en ligne après purge** (BOI § 170, § 260 ; LEG-CLOT-04, LEG-ARCH-07) : les enregistrements `CLOTURE` (classe `TRACE`), les tables `cloture`, `cloture_ventilation`, `cloture_inclusion`, `cloture_plage`, `cloture_source_manquante`, `referentiel.exercice_version`, le squelette `chaine_index` et les registres monotones `tete_chaine` / `tete_compteur` (INA § 2.5, report I-INA-31) ne sont **jamais** purgés ; les miroirs JET (`SESSION_FERMEE`, `CONTRE_PASSATION`, `DUPLICATA`, `CLOTURE_EFFECTUEE`…) restent en ligne après la purge des enregistrements `TRANSACTION` qu'ils reflètent (AR § 15, report I-INA-30). Après purge des tickets d'un exercice, le back-office affiche toujours les Z, M, A et les GT ; `tilo-verify` vérifie la chaîne des clôtures en ligne et, avec l'archive, l'inclusion de chaque ticket (preuve Merkle Z → ticket).
 6. **Durée** : clôtures en ligne pour toute la vie de la base (au moins 10 ans après la fin de l'exercice, LEG-CONS-01) ; dans les archives d'exercice WORM jusqu'à `retain_until` (fin d'exercice + 11 ans, modele § 10.3, AR § 12.3).
 
 ---
@@ -467,7 +467,7 @@ Le mode formation **est** le « mode école » de modele-stockage § 9 : cette s
 | Stockage | fichier SQLite distinct sur le poste (`ecole-<source>.db`, même schéma et mêmes protections que le fichier fiscal, INA § 2.2) ; base PostgreSQL distincte `caisse_<siren>_ecole` côté serveur, rôles distincts ; aucune table, vue ni requête croisée (modele § 9) |
 | Sources et numérotation | sources **`F-<etab>-<poste>`** (proposition : remplace `E-*`, § 16 ; décision **D-CLO-10** ouverte, option par défaut `F-` déjà appliquée par INA § 5.3 et § 5.11 et par AR § 4.3), jamais réutilisées en réel ; chaîne, `seq` et `num_doc` propres ; n° imprimé **`F-<etab>-<poste>-<num_doc>`** ; Z « **F-Z n° k** » |
 | Clés | paires ML-DSA-87 + ECDSA P-384 distinctes, émises par les racines **ÉCOLE** (`pki = ECOLE_PQ / ECOLE_CL`) ; protection logicielle simple |
-| Domaine | étiquettes `FR-CAISSE-ECOLE/…` : un enregistrement formation ne peut jamais être valide dans une chaîne réelle |
+| Domaine | étiquettes `FR-TILO-ECOLE/…` : un enregistrement formation ne peut jamais être valide dans une chaîne réelle |
 | Politique | `POL-FR-ECOLE-2027-1` (`"ecole": true`) ; le vérificateur réel rejette toute racine, politique ou étiquette école (INV-10, INV-CLO-13) |
 | Canon | `"mode":"FORMATION"` dans **chaque** enregistrement (ticket, Z…) — valeur affichée ; la valeur technique `ECOLE` du modèle est renommée `FORMATION` (§ 16) |
 | Sécurisation | **même** moteur, mêmes contrôles, mêmes signatures et clôtures J/M/A que le réel (LEG-SECU-04 : opérations fictives sécurisées) ; GT et perpétuels **propres à la base formation** |
@@ -614,7 +614,7 @@ CREATE VIEW fiscal.v_controle_z AS                 -- recoupement SQL rapide (le
 ```
 
 Remarques :
-- La contrainte `UNIQUE (inc_source_id, inc_seq, niveau_englobant)` garantit qu'un Z n'est inclus qu'une fois dans une M-source et une fois dans une J-etab ; la cohérence de `niveau_englobant` avec la clôture englobante, la complétude et l'ordre sont garantis par le service et vérifiés par `caisse-verify` (la base n'est qu'une barrière supplémentaire).
+- La contrainte `UNIQUE (inc_source_id, inc_seq, niveau_englobant)` garantit qu'un Z n'est inclus qu'une fois dans une M-source et une fois dans une J-etab ; la cohérence de `niveau_englobant` avec la clôture englobante, la complétude et l'ordre sont garantis par le service et vérifiés par `tilo-verify` (la base n'est qu'une barrière supplémentaire).
 - La base formation a **le même schéma** (`mode = 'FORMATION'` imposé par un `CHECK` propre à cette base).
 - **Protection** : toutes ces tables relèvent de la catégorie A d'INA § 2.2 : `REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER` explicites sur chaque table et partition, triggers d'interdiction, event triggers DDL, empreinte de schéma (INA § 3.2-3.9). `referentiel.exercice_version` relève de la catégorie B (versions par ajout, trigger `referentiel.exiger_jet`).
 - **Compteurs ajoutés par I-INA-22** : stockés dans `cloture_ventilation`, axe `COMPTEUR` (clés `CORRECTION.<type_correction>` avec `nb` et `ttc`, `PRIX_MODIFIE`, `REMISE_SEUIL`, `VENTE_ABANDONNEE` avec `ttc` indicatif, `RETOUR_EXCEDENTAIRE`) : aucune colonne nouvelle, l'axe `COMPTEUR` existe déjà.
@@ -665,10 +665,10 @@ Le poste ne conserve localement que ses propres clôtures ; il reçoit en lectur
 ---
 ## 15. API Rust
 
-Répartition (modele § 12.1) : types et fonctions **pures** dans `caisse-domain` (montants) et `caisse-fiscal::totaux` / `caisse-fiscal::cloture` (sans I/O, partagés poste / serveur / `caisse-verify`) ; services avec I/O dans `apps/pos-*` (via `caisse-store-local`) et `apps/server-storage` (via `caisse-store-pg`). Calcul de dates : crate `jiff` (Unlicense OR MIT, base tz embarquée ou système) **[à vérifier : version, licence, mise à jour de tzdata]** derrière le trait `HorlogeMetier` (injectable pour les tests). Erreurs typées `thiserror`, pas de `unwrap` en production.
+Répartition (modele § 12.1) : types et fonctions **pures** dans `tilo-domain` (montants) et `tilo-fiscal::totaux` / `tilo-fiscal::cloture` (sans I/O, partagés poste / serveur / `tilo-verify`) ; services avec I/O dans `apps/pos-*` (via `caisse-store-local`) et `apps/server-storage` (via `caisse-store-pg`). Calcul de dates : crate `jiff` (Unlicense OR MIT, base tz embarquée ou système) **[à vérifier : version, licence, mise à jour de tzdata]** derrière le trait `HorlogeMetier` (injectable pour les tests). Erreurs typées `thiserror`, pas de `unwrap` en production.
 
 ```rust
-// ---------- caisse-domain ----------
+// ---------- tilo-domain ----------
 /// Centimes signés ; arithmétique contrôlée uniquement (pas d'impl Add qui panique).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Centimes(i64);
@@ -678,14 +678,14 @@ impl Centimes {
 }
 pub struct TauxBp(pub u16);
 
-// ---------- caisse-fiscal::mode ----------
+// ---------- tilo-fiscal::mode ----------
 pub trait Mode: sealed::Sealed + 'static { const CANON: &'static str; }
 pub enum Reel {}      impl Mode for Reel      { const CANON: &'static str = "REEL"; }
 pub enum Formation {} impl Mode for Formation { const CANON: &'static str = "FORMATION"; }
 /// Enregistrement vérifié (hash, signatures, politique) pour le mode M uniquement.
 pub struct Verified<M: Mode> { rec: SealedRecord, _m: PhantomData<M> }
 
-// ---------- caisse-fiscal::totaux (moteur unique, pur) ----------
+// ---------- tilo-fiscal::totaux (moteur unique, pur) ----------
 pub struct MoteurV(pub u16);
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Agregats {
@@ -709,7 +709,7 @@ pub trait MoteurTotaux {
 /// Registre de toutes les versions du moteur (le vérificateur recalcule avec moteur_v).
 pub fn moteur(v: MoteurV) -> Option<&'static dyn MoteurTotauxDyn>;
 
-// ---------- caisse-fiscal::cloture (pur) ----------
+// ---------- tilo-fiscal::cloture (pur) ----------
 pub enum Niveau { J, M, A }
 pub enum Perimetre { Source(SourceId), Etablissement(EtabId), Assujetti(Siren) }
 pub enum Declenchement { Manuel(OperateurRef), AutoHeureFixe, Secours(Option<OperateurRef>),
@@ -730,7 +730,7 @@ pub enum Couverture { Intervalle { seq_debut: u64, seq_fin: u64, prev_hash_debut
 /// Construit la charge canonique d'une clôture (aucune I/O, aucune signature).
 pub fn cloturer<M: Mode>(precedente: Option<&ClotureCanonV1>, agregats: Agregats, couverture: Couverture,
                          ctx: &ContexteCloture, moteur: MoteurV) -> Result<ClotureCanonV1, ClotureError>;
-/// Vérifie INV-CLO-01..16 (utilisé avant scellement, à l'ingestion et par caisse-verify).
+/// Vérifie INV-CLO-01..16 (utilisé avant scellement, à l'ingestion et par tilo-verify).
 pub fn verifier_cloture(c: &ClotureCanonV1, precedente: Option<&ClotureCanonV1>,
                         couverts: Couverts<'_>) -> Result<(), Vec<ViolationInvariant>>;
 
@@ -806,7 +806,7 @@ Ajouts ou écarts à reporter dans [modele-stockage.md](modele-stockage.md) (PR 
 
 | # | § du modèle | Changement | Nature |
 |---|---|---|---|
-| I-01 | § 3.2, § 9, § 3.6 (`certificat.pki` inchangé) | Préfixe des sources formation **`F-`** au lieu de `E-` ; numéro imprimé `F-<etab>-<poste>-<num_doc>` ; valeur canonique `mode` = `FORMATION` au lieu de `ECOLE` (les étiquettes `FR-CAISSE-ECOLE/…`, les codes JET `ENTREE_ECOLE`/`SORTIE_ECOLE` et `POL-FR-ECOLE-*` restent) | écart (proposition, D-CLO-10) |
+| I-01 | § 3.2, § 9, § 3.6 (`certificat.pki` inchangé) | Préfixe des sources formation **`F-`** au lieu de `E-` ; numéro imprimé `F-<etab>-<poste>-<num_doc>` ; valeur canonique `mode` = `FORMATION` au lieu de `ECOLE` (les étiquettes `FR-TILO-ECOLE/…`, les codes JET `ENTREE_ECOLE`/`SORTIE_ECOLE` et `POL-FR-ECOLE-*` restent) | écart (proposition, D-CLO-10) |
 | I-02 | § 9 | Mentions : « FORMATION - NE PAS ENCAISSER » (tête et pied) + « SIMULATION – FACTICE » répété, sur **tous** les formats, remplace « SIMULATION — FACTICE — NE PAS REMETTRE AU CLIENT » | écart |
 | I-03 | § 9, § 14.3 D-12 | Conservation des données formation : 10 ans proposés au lieu d'1 an (LEG-DATA-02) | écart (D-CLO-09) |
 | I-04 | § 3.4.1, § 6.1 INV-05 | Signes imposés : `VENTE` ≥ 0, `ANNULATION`/`RETOUR` ≤ 0 ; échange = deux tickets ; moyens `AVOIR_EMIS` / `AVOIR_UTILISE` ; champ de ligne `regime` (si D-CLO-04) | ajout |
@@ -815,7 +815,7 @@ Ajouts ou écarts à reporter dans [modele-stockage.md](modele-stockage.md) (PR 
 | I-07 | § 3.6 | `fiscal.cloture` : colonnes et `CHECK` du § 14.1 ; `cloture_ventilation` : axes étendus et colonnes `encaisse`, `rendu`, `date_origine` ; nouvelles tables `cloture_inclusion`, `cloture_plage`, `cloture_source_manquante`, `referentiel.exercice_version` ; vues `v_gt_courant`, `v_controle_z` ; liste « jamais purgées » (§ 10.4) complétée par ces tables | ajout |
 | I-08 | § 3.7 | Table `cloture` SQLite complétée, tables `cloture_ventilation`, `cloture_inclusion`, `cloture_plage` ; report de la dernière clôture de chaque niveau dans un nouveau segment | ajout |
 | I-09 | § 6.1 INV-06 | Exemptions étendues : `JET`, `IMPRESSION` **et** `CLOTURE` (cascade M/A émise après le Z) ; précision : l'intervalle d'un Z couvre tous les types d'enregistrement | précision |
-| I-10 | § 6.1 | Invariants INV-CLO-01 à 16 (§ 7) ajoutés à la liste vérifiée par l'ingestion et `caisse-verify` | ajout |
+| I-10 | § 6.1 | Invariants INV-CLO-01 à 16 (§ 7) ajoutés à la liste vérifiée par l'ingestion et `tilo-verify` | ajout |
 | I-11 | § 8.3 | Règles de déclenchement (§ 5), sources actives et échéance, M « vides », ordre d'inclusion des Z tardifs, interdiction pour le serveur de produire le Z d'un poste, clôture groupée | précision |
 | I-12 | § 4.4 | Arbre de Merkle d'une J-etab : feuilles = hashes des Z inclus, ordre `(source_id, numero)` | précision |
 | I-13 | § 9 / § 10.2 | Jeton RFC 3161 dédié pour chaque clôture A (en plus de l'ancrage quotidien) | ajout (proposition) |
@@ -841,7 +841,7 @@ Reports d'inalterabilite-jet.md § 11.2 intégrés dans ce document le 2026-12-1
 
 ## 17. Stratégie de tests
 
-### 17.1 Tests de propriétés (`proptest`, `caisse-fiscal`)
+### 17.1 Tests de propriétés (`proptest`, `tilo-fiscal`)
 
 Générateur : chaînes réalistes multi-postes, multi-jours, multi-taux, avec ventes, annulations (même jour et jours antérieurs), retours, échanges, avoirs, remboursements, paiements mixtes avec rendu, mouvements d'espèces, sessions forcées, JET, duplicatas, commandes ouvertes, sauts de coupure, changements d'heure.
 
@@ -888,7 +888,7 @@ Vecteurs figés : canon de Z / M / A / J-etab, cadre et hash, racine Merkle ; re
 
 ### 17.4 Suite « attaquant » (complète modele § 13.3)
 
-Z modifié (un total, une ventilation, un perpétuel) ; Z supprimé ; deux Z pour la même journée ; Z couvrant un intervalle non contigu ; perpétuel remis à zéro ; M omettant un Z ; J-etab incluant deux fois un Z ; Z formation présenté au serveur réel ; Z signé par une clé école ; Z recalculé avec un autre `moteur_v` ; réouverture simulée par insertion d'un ticket daté d'une journée close ; miroir `CLOTURE_EFFECTUEE` supprimé (INV-INALT-04) ; voir aussi T-01 à T-24 d'INA § 9.4. **Chaque cas est détecté** par l'ingestion et/ou `caisse-verify`, avec l'identifiant d'invariant.
+Z modifié (un total, une ventilation, un perpétuel) ; Z supprimé ; deux Z pour la même journée ; Z couvrant un intervalle non contigu ; perpétuel remis à zéro ; M omettant un Z ; J-etab incluant deux fois un Z ; Z formation présenté au serveur réel ; Z signé par une clé école ; Z recalculé avec un autre `moteur_v` ; réouverture simulée par insertion d'un ticket daté d'une journée close ; miroir `CLOTURE_EFFECTUEE` supprimé (INV-INALT-04) ; voir aussi T-01 à T-24 d'INA § 9.4. **Chaque cas est détecté** par l'ingestion et/ou `tilo-verify`, avec l'identifiant d'invariant.
 
 ### 17.5 Chaos
 
@@ -904,7 +904,7 @@ Z modifié (un total, une ventilation, un perpétuel) ; Z supprimé ; deux Z pou
 |---|---|---|
 | RC-1 | Le blocage « Z en retard » gêne l'exploitation (bar ouvert après la coupure) | coupure paramétrable, assistant de configuration, Z de secours en un geste ; jamais de contournement |
 | RC-2 | Postes longtemps hors ligne : J-etab incomplètes, rattrapages fréquents, CA d'établissement par date de réception | ventilation `rattrapage` par date d'origine ; seuils D-05 ; tableau de bord des sources manquantes |
-| RC-3 | Évolution du moteur de totaux sur 10 ans | `moteur_v` dans chaque clôture, registre de toutes les versions dans `caisse-verify`, corpus de compatibilité (modele § 13.6) |
+| RC-3 | Évolution du moteur de totaux sur 10 ans | `moteur_v` dans chaque clôture, registre de toutes les versions dans `tilo-verify`, corpus de compatibilité (modele § 13.6) |
 | RC-4 | Référentiel de certification imposant un autre contenu de Z, un JET de clôture, ou une forme de GT (ex. GT par taux) | canon versionné ; champs déjà larges ; obtenir le référentiel avant de figer `canon_v = 1` (D-14) |
 | RC-5 | Lignes hors CA mal qualifiées (TVA des bons et consignes) | D-CLO-04 tranchée avec l'expert-comptable ; par défaut tout est CA |
 | RC-6 | Erreur de manipulation du mode formation (vente réelle saisie en formation) | bandeau, mentions, TPE de test, tiroir fermé ; la vente réelle doit être ressaisie en réel (pas de transfert de données formation → réel) |

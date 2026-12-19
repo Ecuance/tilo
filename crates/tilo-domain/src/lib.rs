@@ -2,7 +2,7 @@
 //!
 //! Crate sans I/O : aucune dépendance d'IHM, de réseau, de base de données, de fichier ni
 //! d'horloge (le temps est passé en paramètre). Tout le calcul normatif (MET § 4) y vit,
-//! partagé par le poste, le serveur (revalidation à l'ingestion) et `caisse-verify`.
+//! partagé par le poste, le serveur (revalidation à l'ingestion) et `tilo-verify`.
 //!
 //! Modules :
 //! - [`valeurs`], [`temps`], [`identifiants`] : types de valeur (montants en centimes `i64`) ;

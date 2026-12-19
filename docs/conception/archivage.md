@@ -22,7 +22,7 @@
 11. [Processus de génération et enregistrement au JET](#11-processus-de-génération-et-enregistrement-au-jet)
 12. [Dépôt externe](#12-dépôt-externe)
 13. [Vérification post-dépôt et contrôles périodiques](#13-vérification-post-dépôt-et-contrôles-périodiques)
-14. [Outil `caisse-verify` et documentation du contrôleur](#14-outil-caisse-verify-et-documentation-du-contrôleur)
+14. [Outil `tilo-verify` et documentation du contrôleur](#14-outil-tilo-verify-et-documentation-du-contrôleur)
 15. [Purge partielle après archive vérifiée](#15-purge-partielle-après-archive-vérifiée)
 16. [Lecture à long terme et migration de format](#16-lecture-à-long-terme-et-migration-de-format)
 17. [Chiffrement (option) et clé de restitution](#17-chiffrement-option-et-clé-de-restitution)
@@ -41,7 +41,7 @@
 
 | Sujet | Choix |
 |---|---|
-| Objets | **Archive fiscale** (`FR-CAISSE-ARCHIVE/1`, WORM, ≥ 10 ans) ≠ **export de contrôle / restitution** (à la demande, formats versionnés) ≠ **sauvegarde technique** (pgBackRest). Le FEC est un export **distinct**, hors archive fiscale |
+| Objets | **Archive fiscale** (`FR-TILO-ARCHIVE/1`, WORM, ≥ 10 ans) ≠ **export de contrôle / restitution** (à la demande, formats versionnés) ≠ **sauvegarde technique** (pgBackRest). Le FEC est un export **distinct**, hors archive fiscale |
 | Périodicité | **Exercice** obligatoire (archive complète et autonome) ; **mensuelle** activée par défaut (dépôt externe rapide) ; **complémentaire** pour les données synchronisées en retard ; **à la demande** pour toute période passée encore conservée |
 | Couverture | Par **intervalles de séquences** de chaque chaîne de source (et non par requête métier sur des dates) : chaque série d'archives **partitionne** chaque chaîne sans trou ni recouvrement. Rien ne peut « manquer » dans une archive (leçon TiBillet : chèques, tireuses, remboursements absents) |
 | Format | **JSON Lines** (enregistrements canoniques JCS, **font foi**) + **CSV RFC 4180 UTF-8** (projections lisibles au tableur) + **Frictionless Data Package / Table Schema** (dictionnaire des CSV) + **JSON Schema 2020-12** (canon, manifeste) + notice française (PDF/A et Markdown) |
@@ -49,7 +49,7 @@
 | Scellement | Deux niveaux : (1) **interne** : `manifeste.json` (SHA-512 de chaque fichier, têtes de chaîne, racines de Merkle, totaux de contrôle) doublement signé + jeton RFC 3161, dans le ZIP ; (2) **externe** : **SHA-512 du ZIP complet**, fichiers compagnons `.sha512`, `.sig` (ML-DSA-87 + ECDSA P-384), `.tsr` (RFC 3161), et en option `.p7s` (CMS vérifiable avec OpenSSL) |
 | Chaîne fiscale | Un enregistrement `ARCHIVE` (source `SRV-A`) porte l'empreinte du ZIP et du manifeste et ses signatures ; JET `ARCHIVE`, `ARCHIVE_DEPOSEE`, `ARCHIVE_VERIFIEE`, `ARCHIVE_ECHEC`, `REHORODATAGE`, `EXPORT`, `PURGE` (catalogue INA § 6.4.11 ; `ARCHIVE` et `EXPORT` sont les **miroirs** de leurs enregistrements) |
 | Dépôt | **S3 Object Lock en mode COMPLIANCE** chez **deux** fournisseurs français (Scaleway fr-par, OVHcloud), `retain_until` = fin d'exercice + 10 ans + 1 an ; file d'attente persistante, reprises, alertes. Alternative sans cloud : **deux supports physiques** (dont un hors site), dont au moins un WORM |
-| Long terme | Evidence Records **RFC 4998** (renouvellement des horodatages au moins tous les 2 ans), `caisse-verify` autonome embarqué dans chaque archive, corpus de compatibilité, migration de format **par ajout** (jamais de réécriture) |
+| Long terme | Evidence Records **RFC 4998** (renouvellement des horodatages au moins tous les 2 ans), `tilo-verify` autonome embarqué dans chaque archive, corpus de compatibilité, migration de format **par ajout** (jamais de réécriture) |
 | Chiffrement | **Désactivé par défaut** (lisibilité, BOFiP § 230). Option : AES-256-GCM par archive, clé de données encapsulée en ML-KEM-1024 + ECDH P-384, clé de restitution remise archive par archive |
 
 ### 1.2 Écarts avec l'expression de besoin (arbitrages imposés par les documents du projet)
@@ -73,7 +73,7 @@
 | LEG-ARCH-01 (archive au moins annuelle / exercice, figée, date certaine ; BOI § 220) | Archive d'exercice obligatoire, mensuelles, RFC 3161 qualifié eIDAS | 4, 9 |
 | LEG-ARCH-02 (intégrité, conformité aux données d'origine ; BOI § 220) | Enregistrements canoniques recopiés **octet pour octet** (mêmes hashes et signatures que la base), manifeste SHA-512, double signature, Merkle, recoupement base ↔ archive | 6, 8, 15 |
 | LEG-ARCH-03 (format ouvert, notice FR, chiffrement admis si lecture sans contrainte ; BOI § 230) | JSONL + CSV + schémas publics ; `NOTICE_FR.pdf` ; chiffrement désactivé par défaut, clé de restitution sinon | 5, 6, 17 |
-| LEG-ARCH-04 (lisible et vérifiable après changement de logiciel ou de version ; LNE exig. 12) | `caisse-verify` autonome embarqué, spécification du chaînage en français, corpus de compatibilité, ERS, migration par ajout | 10, 14, 16 |
+| LEG-ARCH-04 (lisible et vérifiable après changement de logiciel ou de version ; LNE exig. 12) | `tilo-verify` autonome embarqué, spécification du chaînage en français, corpus de compatibilité, ERS, migration par ajout | 10, 14, 16 |
 | LEG-ARCH-05 (traçabilité de la génération et des purges ; BOI § 240 ; LNE exig. 15) | Enregistrement `ARCHIVE` + codes JET, `fiscal.archive_depot` en ajout seul | 11 |
 | LEG-ARCH-06 (archive complète sur support externe avant purge ; fonction de génération ; BOI § 250) | Dépôt externe automatique, conditions de purge cumulatives | 12, 15 |
 | LEG-ARCH-07, LEG-CLOT-04 (purge partielle, cumuls en ligne ; BOI § 170, § 260) | Classe `TRACE` jamais purgée (MS § 10.4) | 15 |
@@ -82,13 +82,13 @@
 | LEG-CONS-01/02, TECH-CONS-01 (10 ans) | `retain_until` fin d'exercice + 10 + 1 ans, prolongeable, jamais réductible | 12.3 |
 | LEG-CONS-03 (ligne à ligne ; BOI § 180) | Lignes de tickets dans le canon (JSONL) et dans `ticket_lignes.csv` | 6.3 |
 | LEG-CONS-05 (forme informatique) | Archives électroniques ; aucune impression comme support de conservation | 5 |
-| TECH-ARCH-01 (archive ≤ 1 an / exercice, manifeste signé, horodatage, notice, CLI) | Contrainte `periode_fin − periode_debut ≤ 371` (MS ; borne maintenue tant que CL D-CLO-08 n'est pas tranchée, § 22), manifeste, `caisse-verify` | 4, 8, 14 |
-| TECH-JET-01, TECH-JET-02 (JET chaîné ; l'échec d'écriture du JET bloque l'archivage, l'export et la purge) | Codes du catalogue INA § 6.4.11, `jet.csv` + `schemas/jet-codes-v1.json`, `caisse-verify jet` | 6, 11, 14 |
+| TECH-ARCH-01 (archive ≤ 1 an / exercice, manifeste signé, horodatage, notice, CLI) | Contrainte `periode_fin − periode_debut ≤ 371` (MS ; borne maintenue tant que CL D-CLO-08 n'est pas tranchée, § 22), manifeste, `tilo-verify` | 4, 8, 14 |
+| TECH-JET-01, TECH-JET-02 (JET chaîné ; l'échec d'écriture du JET bloque l'archivage, l'export et la purge) | Codes du catalogue INA § 6.4.11, `jet.csv` + `schemas/jet-codes-v1.json`, `tilo-verify jet` | 6, 11, 14 |
 | LEG-DATA-02, LEG-SECU-04, TECH-ECOLE-01 (données du mode école) | Série d'archives formation séparée, conservée comme le réel (option par défaut de CL D-CLO-09) | 4.3 |
 | TECH-ARCH-02 (purge seulement après archive vérifiée sur stockage externe / WORM) | Double dépôt vérifié + seconde vérification + délai + double validation | 15 |
 | TECH-CONS-02 (formats ouverts, clés publiques archivées, rotation documentée) | Dossier `pki/` (deux PKI, chaînes, LCR, réponses OCSP, politiques) | 6.3 |
 | LNE exig. 11 (toute période passée < 7 ans générable à tout moment) | Génération à la demande depuis la base, ou restitution de l'archive WORM d'origine si la période est purgée | 4.4 |
-| LNE exig. 19 (accès administration, outil de vérification, manuel FR pour non-informaticien) | `caisse-verify` + notice + procédure pas à pas | 14 |
+| LNE exig. 19 (accès administration, outil de vérification, manuel FR pour non-informaticien) | `tilo-verify` + notice + procédure pas à pas | 14 |
 | ADR 0001 règles 1, 2, 5 | Double signature sur manifeste, ZIP et enregistrement `ARCHIVE` ; `hash_alg` / `alg_id` / `key_id` partout ; changement de format ou d'algorithme = ADR + JET | 8, 9, 16 |
 
 ---
@@ -100,9 +100,9 @@ BOI § 220 et LEG-ARCH-09 : archivage et sauvegarde sont deux choses distinctes.
 | | **Archive fiscale** | **Export de contrôle / restitution** | **Sauvegarde technique** |
 |---|---|---|---|
 | Finalité | Figer et dater les données clôturées ; preuve sur ≥ 10 ans ; condition préalable à toute purge | Remettre les données d'une période à un contrôleur, à l'expert-comptable, ou au format imposé par l'administration (LEG-ARCH-08) | Reprise d'activité après sinistre (PRA) |
-| Déclencheur | Automatique (clôture mensuelle, clôture d'exercice), complément, à la demande | Manuel (back-office, rôle habilité) ou `caisse-verify extraire` | Continu (WAL) + complète hebdomadaire |
-| Contenu | Tous les enregistrements des intervalles couverts, preuves, PKI, schémas, notice, outil | Sous-ensemble ou format cible (`FR-CAISSE-NATIF/1`, `CSV-CONTROLE/1`, futur `ADMIN-<norme>/<version>`) **produit depuis les enregistrements canoniques** (MS § 10.5) | Base complète (fichiers PostgreSQL) |
-| Format | `FR-CAISSE-ARCHIVE/1` (§ 6) | Selon le format ; enveloppe scellée identique (§ 9) | pgBackRest (format propre à l'outil) |
+| Déclencheur | Automatique (clôture mensuelle, clôture d'exercice), complément, à la demande | Manuel (back-office, rôle habilité) ou `tilo-verify extraire` | Continu (WAL) + complète hebdomadaire |
+| Contenu | Tous les enregistrements des intervalles couverts, preuves, PKI, schémas, notice, outil | Sous-ensemble ou format cible (`FR-TILO-NATIF/1`, `CSV-CONTROLE/1`, futur `ADMIN-<norme>/<version>`) **produit depuis les enregistrements canoniques** (MS § 10.5) | Base complète (fichiers PostgreSQL) |
+| Format | `FR-TILO-ARCHIVE/1` (§ 6) | Selon le format ; enveloppe scellée identique (§ 9) | pgBackRest (format propre à l'outil) |
 | Trace fiscale | Enregistrement `ARCHIVE` (`SRV-A`) + JET | Enregistrement `EXPORT` (demandeur, finalité, format et version, période, SHA-512) | JET `RESTAURATION` si restauration |
 | Stockage | WORM COMPLIANCE × 2 fournisseurs (ou 2 supports physiques) | Remis au demandeur ; copie WORM facultative de ce qui a été remis **[décision D-A08]** | Compartiment **séparé**, chiffré AES-256, rétention courte |
 | Probant ? | Oui (objet de la preuve) | Oui pour son contenu (scellé), mais ne remplace pas l'archive | **Jamais** présenté comme archive |
@@ -141,12 +141,12 @@ Conséquence : le **périmètre** d'une archive est par construction **toute la 
 
 ### 4.3 Mode école
 
-Les données du mode formation (« mode école » de MS § 9 ; bases séparées, sources `F-*` — préfixe proposé par CL **D-CLO-10**, `E-*` dans MS tant que la décision n'est pas prise —, AC École, étiquettes `FR-CAISSE-ECOLE/…` conservées, CL § 12) **n'entrent jamais** dans une archive fiscale réelle. **Conservation : 10 ans, comme le réel** (option par défaut proposée par CL **D-CLO-09**, qui remplace D-12 « 1 an » de MS ; règle la plus stricte au regard de LEG-DATA-02 et LEG-CONS-01, appliquée tant que la décision n'est pas prise). Elles ont leur **propre série** d'archives : nom préfixé `ecole-`, format `FR-CAISSE-ARCHIVE-ECOLE/1`, étiquette de domaine `FR-CAISSE-ECOLE/MANIFESTE/1\0`, bandeau « FORMATION - NE PAS ENCAISSER — SIMULATION – FACTICE » en tête de la notice et de chaque CSV (colonne `mode` = `FORMATION`, valeur canonique proposée par CL I-01 ; `ECOLE` dans MS tant que D-CLO-10 n'est pas tranchée), compartiment S3 distinct, `retain_until` identique au réel ; verrou COMPLIANCE proposé par cohérence avec cette durée (GOVERNANCE seulement si D-CLO-09 retenait une durée courte). `caisse-verify` refuse une archive formation présentée comme réelle (INV-10 de MS, INV-CLO-13, INV-INALT-16). Les événements `ENTREE_ECOLE` / `SORTIE_ECOLE` du JET réel figurent, eux, dans l'archive réelle.
+Les données du mode formation (« mode école » de MS § 9 ; bases séparées, sources `F-*` — préfixe proposé par CL **D-CLO-10**, `E-*` dans MS tant que la décision n'est pas prise —, AC École, étiquettes `FR-TILO-ECOLE/…` conservées, CL § 12) **n'entrent jamais** dans une archive fiscale réelle. **Conservation : 10 ans, comme le réel** (option par défaut proposée par CL **D-CLO-09**, qui remplace D-12 « 1 an » de MS ; règle la plus stricte au regard de LEG-DATA-02 et LEG-CONS-01, appliquée tant que la décision n'est pas prise). Elles ont leur **propre série** d'archives : nom préfixé `ecole-`, format `FR-TILO-ARCHIVE-ECOLE/1`, étiquette de domaine `FR-TILO-ECOLE/MANIFESTE/1\0`, bandeau « FORMATION - NE PAS ENCAISSER — SIMULATION – FACTICE » en tête de la notice et de chaque CSV (colonne `mode` = `FORMATION`, valeur canonique proposée par CL I-01 ; `ECOLE` dans MS tant que D-CLO-10 n'est pas tranchée), compartiment S3 distinct, `retain_until` identique au réel ; verrou COMPLIANCE proposé par cohérence avec cette durée (GOVERNANCE seulement si D-CLO-09 retenait une durée courte). `tilo-verify` refuse une archive formation présentée comme réelle (INV-10 de MS, INV-CLO-13, INV-INALT-16). Les événements `ENTREE_ECOLE` / `SORTIE_ECOLE` du JET réel figurent, eux, dans l'archive réelle.
 
 ### 4.4 Génération à la demande d'une période ancienne (LNE exig. 11)
 
 - Période encore en ligne : génération normale (nature `D`) depuis les enregistrements canoniques.
-- Période purgée : **restitution de l'archive WORM d'origine** (téléchargement depuis un fournisseur, vérification `caisse-verify`, remise) ; on ne régénère jamais une archive à partir d'agrégats. Tracé par un enregistrement `EXPORT` (finalité `RESTITUTION_ARCHIVE`).
+- Période purgée : **restitution de l'archive WORM d'origine** (téléchargement depuis un fournisseur, vérification `tilo-verify`, remise) ; on ne régénère jamais une archive à partir d'agrégats. Tracé par un enregistrement `EXPORT` (finalité `RESTITUTION_ARCHIVE`).
 - Au-delà de la conservation légale : refus motivé (archives expirées), jamais de reconstitution.
 
 ---
@@ -167,7 +167,7 @@ Les données du mode formation (« mode école » de MS § 9 ; bases séparées,
 ### 5.2 Décision
 
 - **JSON Lines = format de preuve.** `donnees/enregistrements.jsonl` contient chaque enregistrement scellé avec son **canon JCS identique octet pour octet** à celui stocké en base et signé. La vérification recalcule hash et signatures **sans transformation** : c'est la garantie de « conformité aux données d'origine » (BOI § 220, LEG-ARCH-02).
-- **CSV = format de lecture.** Les CSV sont des **projections** dérivées du JSONL par le même code que la base (projection relationnelle de MS § 3.6). Chaque ligne de CSV porte `source_id`, `seq` et `hash` (hex) pour relier la donnée lue à sa preuve. `caisse-verify` recoupe intégralement CSV ↔ JSONL (une divergence = anomalie).
+- **CSV = format de lecture.** Les CSV sont des **projections** dérivées du JSONL par le même code que la base (projection relationnelle de MS § 3.6). Chaque ligne de CSV porte `source_id`, `seq` et `hash` (hex) pour relier la donnée lue à sa preuve. `tilo-verify` recoupe intégralement CSV ↔ JSONL (une divergence = anomalie).
 - **Description** : `datapackage.json` au format **Frictionless Data Package v2** avec un **Table Schema** par CSV (noms, types, unités, contraintes, clés primaires et étrangères entre CSV), et **JSON Schema 2020-12** pour le canon v1 de chaque type, le manifeste et le sceau. Raisons : spécifications publiques, stables, lisibles, outillées par des validateurs indépendants (dont le validateur Frictionless de référence, utilisable par un contrôleur ou un expert), et le dictionnaire est **à la fois** documentation humaine et contrat vérifiable par machine.
 - **XML écarté** pour l'archive native (verbeux, aucun gain de preuve, ré-encodage). Il reste possible dans `restitution/` si une norme de l'administration l'impose.
 - **JSON unique écarté** (pas de traitement en flux sur des Go). **Parquet / SQLite écartés** pour la preuve (binaires, lisibilité, dépendance d'outil sur 10 ans) ; une copie SQLite « commodité » pourrait être ajoutée plus tard dans `restitution/`, jamais comme preuve.
@@ -189,7 +189,7 @@ Les données du mode formation (« mode école » de MS § 9 ; bases séparées,
 ### 5.4 Règles du JSONL
 
 - Une ligne = un objet JSON **canonique JCS** (RFC 8785), terminé par `\n` (LF), encodage UTF-8 sans BOM.
-- `enregistrements.jsonl` : `{"canon": <objet canonique imbriqué>, "canon_v", "hash", "hash_alg", "num_doc", "politique_id", "prev_hash", "prev_type_hash"?, "seq", "source_id", "type_enr"}`. Comme la ligne entière est JCS et que le canon est lui-même canonique (MS § 4.3, vérification 2), la sous-chaîne `canon` de la ligne est **exactement** l'octet-flux signé. `caisse-verify` le contrôle (re-sérialisation identique, sinon anomalie).
+- `enregistrements.jsonl` : `{"canon": <objet canonique imbriqué>, "canon_v", "hash", "hash_alg", "num_doc", "politique_id", "prev_hash", "prev_type_hash"?, "seq", "source_id", "type_enr"}`. Comme la ligne entière est JCS et que le canon est lui-même canonique (MS § 4.3, vérification 2), la sous-chaîne `canon` de la ligne est **exactement** l'octet-flux signé. `tilo-verify` le contrôle (re-sérialisation identique, sinon anomalie).
 - `signatures.jsonl` : `{"alg_id", "idx", "key_id", "role", "seq", "source_id", "valeur"}` (`valeur` en base64 standard RFC 4648 avec remplissage ; hashes et identifiants en hexadécimal minuscule comme dans le canon).
 - Un fichier par source pour les gros volumes ? Non : un seul fichier trié `(source_id, seq)` ; au-delà de 4 Gio par fichier, découpage en `enregistrements-0001.jsonl`, `-0002`… (ordre conservé, chaque partie listée au manifeste).
 
@@ -255,9 +255,9 @@ archive-123456789-2027-A-000013.zip            ZIP STORED, ZIP64, déterministe 
 │   └── vecteurs/                              vecteurs de test figés (canon → cadre → hash → TBS → signatures)
 ├── restitution/<format>/<version>/            formats de l'administration dès leur publication (§ 5.5) ; vide sinon
 ├── outils/
-│   ├── caisse-verify-<version>-x86_64-pc-windows-msvc.exe
-│   ├── caisse-verify-<version>-x86_64-unknown-linux-musl
-│   ├── caisse-verify-<version>-aarch64-unknown-linux-musl
+│   ├── tilo-verify-<version>-x86_64-pc-windows-msvc.exe
+│   ├── tilo-verify-<version>-x86_64-unknown-linux-musl
+│   ├── tilo-verify-<version>-aarch64-unknown-linux-musl
 │   ├── SHA512SUMS, SHA512SUMS.sig.json        empreintes et double signature (clé MISE_A_JOUR) des binaires
 │   └── SOURCES.txt                            URL, version, SHA-512 de l'archive de code source ; archive d'exercice : source incluse (§ 14.6)
 ├── manifeste.json                             JCS (§ 8)
@@ -298,7 +298,7 @@ Chaque CSV commence par les colonnes `source_id ; seq ; hash` (preuve) puis les 
 
 Écrite pour un **non-informaticien** (LNE exig. 19) ; générée par gabarit (données de l'assujetti, période, empreintes), texte figé par version de format. Plan :
 1. Identification : assujetti, établissements, période, nature d'archive, logiciel et version(s), référence du certificat ou de l'attestation de conformité, éditeur.
-2. **Vérifier l'archive en 4 étapes** : (a) empreinte SHA-512 du fichier avec un outil du système (commandes exactes Windows, Linux, macOS) et comparaison avec le `.sha512` et la valeur publiée dans le JET ; (b) **comparer les empreintes des certificats racines** à celles publiées hors archive (site de l'éditeur, dossier de certification, notice papier remise à l'installation) — une racine lue dans l'archive seule ne prouve rien ; (c) lancer `caisse-verify` (commande exacte, lecture du rapport, codes retour) ; (d) ouvrir les CSV dans un tableur.
+2. **Vérifier l'archive en 4 étapes** : (a) empreinte SHA-512 du fichier avec un outil du système (commandes exactes Windows, Linux, macOS) et comparaison avec le `.sha512` et la valeur publiée dans le JET ; (b) **comparer les empreintes des certificats racines** à celles publiées hors archive (site de l'éditeur, dossier de certification, notice papier remise à l'installation) — une racine lue dans l'archive seule ne prouve rien ; (c) lancer `tilo-verify` (commande exacte, lecture du rapport, codes retour) ; (d) ouvrir les CSV dans un tableur.
 3. Contenu de l'archive, fichier par fichier ; lecture des montants (centimes / euros), des dates, des numéros.
 4. Où trouver : un ticket par numéro ; un Z ; le grand total perpétuel ; les annulations et retours (colonnes `type_correction`, `ref_hash` ; JET `CONTRE_PASSATION`) ; les duplicatas (JET `DUPLICATA`) ; les ouvertures de tiroir sans vente ; les changements de paramètres ; les mises à jour logicielles.
 5. Principes de sécurisation (chaînage, double signature, horodatage, ré-horodatage) en langage courant, avec renvoi à `schemas/specification-chainage-v1.md`.
@@ -335,7 +335,7 @@ PDF/A-2u généré par `typst` (prise en charge PDF/A **[à vérifier]**) ; en r
 
 Contrepartie : archive ≈ 1,6 fois plus grosse qu'en DEFLATE **[à mesurer]**. Coût de stockage marginal (§ 19). Alternative documentée : DEFLATE avec implémentation **figée et vendorisée** (version épinglée, tests de vecteurs) **[décision D-A02]**.
 
-### 7.3 Règles de déterminisme (spécification `FR-CAISSE-ZIP/1`)
+### 7.3 Règles de déterminisme (spécification `FR-TILO-ZIP/1`)
 
 1. Entrées triées par **chemin en octets UTF-8** (ordre lexicographique), **sauf** les trois fichiers `manifeste.json`, `manifeste.sig.json`, `manifeste.tsr`, placés en dernier dans cet ordre. Séparateur `/`, aucun chemin absolu, aucun `..`, aucune entrée de répertoire (les répertoires sont implicites), aucun doublon.
 2. Méthode 0 (STORED) ; drapeau bit 11 (noms UTF-8) positionné ; pas de chiffrement ZIP ; pas de descripteur de données (bit 3 à 0 : tailles et CRC dans l'en-tête local).
@@ -344,7 +344,7 @@ Contrepartie : archive ≈ 1,6 fois plus grosse qu'en DEFLATE **[à mesurer]**. 
 5. Commentaire d'archive et commentaires de fichiers vides.
 6. Contenu des fichiers lui-même déterministe : JSON en JCS, CSV triés, notice générée sans date de génération variable (la date de génération est une donnée de l'archive, identique d'une régénération à l'autre car elle vient de l'enregistrement de demande), PDF sans identifiant aléatoire ni date de production variable.
 
-**Écrivain interne minimal** (`caisse-archive::zipw`, ≈ 300 lignes, en-têtes locaux + répertoire central + ZIP64, STORED uniquement) plutôt que la crate `zip` 9.10.0 en écriture : les octets du conteneur font partie d'un format qui doit rester **stable 10 ans**, indépendamment des évolutions d'une dépendance (champs ajoutés, « version made by », ordre des extra fields). La crate `zip` (MIT) reste utilisée **en lecture** dans `caisse-verify` et dans les tests de compatibilité, avec d'autres lecteurs **[décision D-A01]**. Lecture robuste dans `caisse-verify` : refus des chemins dangereux, des doublons, des entrées non listées au manifeste, des écarts entre en-tête local et répertoire central, limites de taille.
+**Écrivain interne minimal** (`caisse-archive::zipw`, ≈ 300 lignes, en-têtes locaux + répertoire central + ZIP64, STORED uniquement) plutôt que la crate `zip` 9.10.0 en écriture : les octets du conteneur font partie d'un format qui doit rester **stable 10 ans**, indépendamment des évolutions d'une dépendance (champs ajoutés, « version made by », ordre des extra fields). La crate `zip` (MIT) reste utilisée **en lecture** dans `tilo-verify` et dans les tests de compatibilité, avec d'autres lecteurs **[décision D-A01]**. Lecture robuste dans `tilo-verify` : refus des chemins dangereux, des doublons, des entrées non listées au manifeste, des écarts entre en-tête local et répertoire central, limites de taille.
 
 ---
 
@@ -354,7 +354,7 @@ Contrepartie : archive ≈ 1,6 fois plus grosse qu'en DEFLATE **[à mesurer]**. 
 
 ```json
 {
-  "format": "FR-CAISSE-ARCHIVE", "format_version": 1, "zip_profil": "FR-CAISSE-ZIP/1",
+  "format": "FR-TILO-ARCHIVE", "format_version": 1, "zip_profil": "FR-TILO-ZIP/1",
   "nature": "A", "nom": "archive-123456789-2027-A-000013.zip",
   "assujetti": {"siren": "123456789", "raison_sociale": "…", "etablissements": [{"siret": "…", "etab_id": "…", "adresse": "…"}]},
   "exercice": {"debut": "2027-01-01", "fin": "2027-12-31"},
@@ -395,7 +395,7 @@ Règles : JCS ; tous les entiers bornés à 2^53 − 1 (MS § 4.1) ; `fichiers` 
 
 ### 8.2 Racines de Merkle
 
-Construction de MS § 4.4 (SHA-512, étiquettes `FR-CAISSE/MERKLE-FEUILLE/1\0`, `FR-CAISSE/MERKLE-NOEUD/1\0`, `FR-CAISSE/MERKLE-VIDE/1\0`) :
+Construction de MS § 4.4 (SHA-512, étiquettes `FR-TILO/MERKLE-FEUILLE/1\0`, `FR-TILO/MERKLE-NOEUD/1\0`, `FR-TILO/MERKLE-VIDE/1\0`) :
 - **racine de source** = MTH des hashes `[seq_debut..seq_fin]` de la source, dans l'ordre des `seq` ;
 - **racine de l'archive** = MTH des racines de source, triées par `source_id` (octets UTF-8).
 
@@ -404,7 +404,7 @@ Ce découpage à deux niveaux **précise** MS § 4.4 (« hashes de tous les enre
 ### 8.3 Chaînage des archives
 
 - Chaque archive cite l'**archive précédente de sa série** (`archive_precedente`) : SHA-512 du ZIP et du manifeste.
-- Pour chaque source, `prev_hash_entree` = `hash_sortie` de l'archive précédente de la série (continuité vérifiée par `caisse-verify dossier`).
+- Pour chaque source, `prev_hash_entree` = `hash_sortie` de l'archive précédente de la série (continuité vérifiée par `tilo-verify dossier`).
 - L'enregistrement `ARCHIVE` de l'archive `k` est un maillon de la chaîne `SRV-A`, donc couvert par l'archive `k+1` et par les ancrages quotidiens.
 
 ---
@@ -425,27 +425,27 @@ Une signature ne peut pas être **intégrée** dans le fichier qu'elle couvre en
 Clé `ARCHIVE` (AC Services, deux PKI, HSM ; MS § 5.1, § 5.2), ML-DSA-87 **pur** (contexte vide) et ECDSA P-384 / SHA-384, sur des TBS encadrés comme dans MS § 4.2 / § 4.3 :
 
 ```text
-TBS_manifeste(alg) = "FR-CAISSE/MANIFESTE/1\0"                 // étiquette existante (MS § 4.2)
+TBS_manifeste(alg) = "FR-TILO/MANIFESTE/1\0"                 // étiquette existante (MS § 4.2)
                    ‖ be16(alg_id) ‖ lv16(key_id) ‖ be16(hash_alg = 1)
                    ‖ lv16(SHA-512(manifeste.json))
 
-TBS_archive(alg)   = "FR-CAISSE/ARCHIVE/1\0"                   // NOUVELLE étiquette (§ 22)
+TBS_archive(alg)   = "FR-TILO/ARCHIVE/1\0"                   // NOUVELLE étiquette (§ 22)
                    ‖ be16(alg_id) ‖ lv16(key_id) ‖ be16(hash_alg = 1)
                    ‖ lv16(nom_fichier) ‖ be64(taille)
                    ‖ lv16(SHA-512(fichier ZIP)) ‖ lv16(SHA-512(manifeste.json))
 ```
 
-Précision : MS § 10.1 écrit `TBS = "FR-CAISSE/MANIFESTE/1\0" ‖ lv16(SHA-512(manifeste.json))` ; on y ajoute `alg_id`, `key_id` et `hash_alg` pour la même raison que dans le TBS d'enregistrement (MS § 4.3 : une signature ne peut pas être réattribuée à une autre clé ou un autre algorithme). Voir § 22. Mode école : étiquettes `FR-CAISSE-ECOLE/…`.
+Précision : MS § 10.1 écrit `TBS = "FR-TILO/MANIFESTE/1\0" ‖ lv16(SHA-512(manifeste.json))` ; on y ajoute `alg_id`, `key_id` et `hash_alg` pour la même raison que dans le TBS d'enregistrement (MS § 4.3 : une signature ne peut pas être réattribuée à une autre clé ou un autre algorithme). Voir § 22. Mode école : étiquettes `FR-TILO-ECOLE/…`.
 
 ### 9.3 Fichiers compagnons
 
 | Fichier | Contenu | Vérifiable avec |
 |---|---|---|
 | `<nom>.zip.sha512` | une ligne au format `sha512sum` : `<128 hex>  <nom>.zip` (deux espaces), LF | `sha512sum -c` ; `certutil -hashfile <nom>.zip SHA512` ; `Get-FileHash -Algorithm SHA512` ; `shasum -a 512` |
-| `<nom>.zip.sig` | **sceau** `FR-CAISSE-SCEAU/1` en JSON canonique : `{format, fichier, taille, hash_alg: "SHA-512", empreinte, manifeste_sha512, politique_id, signatures: [{alg_id: 257, alg: "ML-DSA-87", key_id, certificat_ref, valeur}, {alg_id: 513, alg: "ECDSA-P384-SHA384", …}], horodatages: ["<nom>.zip.tsr"], enregistrement_archive: {source_id: "SRV-A", seq, hash}}` | `caisse-verify sceau` ; spécification publique (schéma `sceau-v1`) |
-| `<nom>.zip.tsr` | jeton RFC 3161 (DER) d'une TSA qualifiée eIDAS, `messageImprint` = SHA-512 du ZIP ; seconde TSA : `<nom>.zip.tsa2.tsr` si D-07 retient deux TSA | `caisse-verify` ; `openssl ts -verify` |
+| `<nom>.zip.sig` | **sceau** `FR-TILO-SCEAU/1` en JSON canonique : `{format, fichier, taille, hash_alg: "SHA-512", empreinte, manifeste_sha512, politique_id, signatures: [{alg_id: 257, alg: "ML-DSA-87", key_id, certificat_ref, valeur}, {alg_id: 513, alg: "ECDSA-P384-SHA384", …}], horodatages: ["<nom>.zip.tsr"], enregistrement_archive: {source_id: "SRV-A", seq, hash}}` | `tilo-verify sceau` ; spécification publique (schéma `sceau-v1`) |
+| `<nom>.zip.tsr` | jeton RFC 3161 (DER) d'une TSA qualifiée eIDAS, `messageImprint` = SHA-512 du ZIP ; seconde TSA : `<nom>.zip.tsa2.tsr` si D-07 retient deux TSA | `tilo-verify` ; `openssl ts -verify` |
 | `<nom>.zip.pq.p7s`, `<nom>.zip.cl.p7s` (option, **[décision D-A06]**) | CMS `SignedData` détaché (RFC 5652), un par PKI, attribut signé `message-digest` SHA-512 du ZIP | **OpenSSL ≥ 3.5** (ML-DSA pris en charge) : `openssl cms -verify -binary -inform DER -in <nom>.zip.cl.p7s -content <nom>.zip -CAfile racine-cl.pem` ; ML-DSA dans CMS selon le RFC LAMPS **[à vérifier : numéro de RFC et prise en charge OpenSSL]** |
-| `<nom>.zip.ers.<n>` | Evidence Record RFC 4998 (DER), cumulatif (§ 10) | `caisse-verify` |
+| `<nom>.zip.ers.<n>` | Evidence Record RFC 4998 (DER), cumulatif (§ 10) | `tilo-verify` |
 
 Le CMS signe ses **attributs signés** (qui contiennent l'empreinte SHA-512) avec ML-DSA **pur** : ce n'est pas HashML-DSA (interdit par l'ADR 0001). Intérêt : un contrôleur ou un expert peut vérifier le sceau **avec un outil généraliste sans lien avec l'éditeur**.
 
@@ -499,7 +499,7 @@ L'**état courant** est dans une table technique mutable (`technique.archive_tac
 1. **Demande** : enregistrement JET `ARCHIVE_DEMANDEE {nature, periode, couverture calculée, declencheur, operateur}` (nouveau code, § 22). Sa date fixe la date de génération utilisée dans le manifeste (déterminisme).
 2. **Préconditions** (bloquantes) : clôtures requises scellées ; complétude des sources (§ 4.2) ; aucune source en quarantaine non résolue sur l'intervalle (sinon archive refusée et alerte : un fork doit d'abord être tranché, MS § 7.3) ; HSM, TSA et espace disque disponibles.
 3. **Génération en flux** dans un répertoire de travail du serveur (volume chiffré, quota) : lecture des enregistrements **canoniques** par source et par `seq` (jamais des projections), écriture du JSONL et des CSV, SHA-512 en continu ; fichiers de `pki/`, `politiques/`, `preuves/`, `schemas/`, notice, outils ; `fsync`.
-4. **Vérification avant scellement** : moteur de `caisse-verify` (lié en bibliothèque, implémentation crypto RustCrypto indépendante de la production) sur les fichiers produits : chaînage, signatures, invariants, recalcul des clôtures et des perpétuels, recoupement CSV ↔ JSONL, totaux de contrôle = clôtures. Échec = `ARCHIVE_ECHEC {etape: "VERIFICATION"}` + `ANOMALIE_INTEGRITE`, **jamais de correction automatique**.
+4. **Vérification avant scellement** : moteur de `tilo-verify` (lié en bibliothèque, implémentation crypto RustCrypto indépendante de la production) sur les fichiers produits : chaînage, signatures, invariants, recalcul des clôtures et des perpétuels, recoupement CSV ↔ JSONL, totaux de contrôle = clôtures. Échec = `ARCHIVE_ECHEC {etape: "VERIFICATION"}` + `ANOMALIE_INTEGRITE`, **jamais de correction automatique**.
 5. **Manifeste** (JCS), signature ML-DSA-87 + P-384 par le HSM (`TBS_manifeste`), jeton RFC 3161 → assemblage du ZIP (§ 7.3) → SHA-512 du ZIP → signatures `TBS_archive` → jeton RFC 3161 sur le ZIP → compagnons (`.sha512`, `.sig`, `.tsr`, `.p7s`).
 6. **Enregistrement** (une transaction de la source `SRV-A`, ouverte par `FiscalStore::begin_exclusive` sous `fiscal.verrouiller_tete('SRV-A')`, INA § 5.5 et § 10.2 ; dépend de D-INA-01, option par défaut proposée : oui) : enregistrement `ARCHIVE` (`SRV-A`) + projection `fiscal.archive` (+ `fiscal.archive_couverture`, § 22) + JET `ARCHIVE {nom, zip_sha512, manifeste_sha512}`, **miroir** de l'enregistrement (INA § 6.3). L'archive est désormais **tracée** même si le dépôt échoue ensuite (LEG-ARCH-05).
 7. **Dépôts** (§ 12) sur chaque destination, indépendamment ; chaque succès : JET `ARCHIVE_DEPOSEE {fournisseur, uri, version_id, retain_until}` + `archive_depot(DEPOSEE)`.
@@ -582,7 +582,7 @@ Pour une installation sans accès à un stockage objet (D-08) :
 | **Disque externe USB** dédié, deux exemplaires en rotation, un hors site | aucune (la preuve reste cryptographique : toute modification est détectée) | simple ; protège contre la perte, pas contre un administrateur malveillant qui détruirait les deux copies |
 | **NAS avec instantanés immuables / WORM** chez un tiers ou hors site | logicielle (selon le produit) | produit matériel, pas une dépendance logicielle du projet ; à qualifier **[à vérifier]** |
 
-Règles : **deux supports distincts**, dont un **hors des locaux** ; écriture par l'`ArchiveSink` `SupportAmovible` (copie de l'archive et des compagnons, `fsync`, démontage, **relecture complète** et vérification SHA-512 + `caisse-verify`) ; enregistrement de l'identifiant du support (numéro de série du volume, étiquette, emplacement déclaré par l'opérateur) dans `ARCHIVE_DEPOSEE` ; contrôle périodique annuel par relecture (§ 13.2) ; un WORM sur site seul ne protège pas contre root (MS § 10.3), d'où l'exigence d'une copie hors site.
+Règles : **deux supports distincts**, dont un **hors des locaux** ; écriture par l'`ArchiveSink` `SupportAmovible` (copie de l'archive et des compagnons, `fsync`, démontage, **relecture complète** et vérification SHA-512 + `tilo-verify`) ; enregistrement de l'identifiant du support (numéro de série du volume, étiquette, emplacement déclaré par l'opérateur) dans `ARCHIVE_DEPOSEE` ; contrôle périodique annuel par relecture (§ 13.2) ; un WORM sur site seul ne protège pas contre root (MS § 10.3), d'où l'exigence d'une copie hors site.
 
 ---
 
@@ -593,7 +593,7 @@ Règles : **deux supports distincts**, dont un **hors des locaux** ; écriture p
 Avec la **clé de lecture** (distincte de la clé d'écriture), pour chaque destination :
 1. `HeadObject` / `GetObjectRetention` / `GetObjectLegalHold` : présence, `version_id`, taille, mode = `COMPLIANCE`, `retain_until` ≥ valeur attendue.
 2. **Relecture intégrale** en flux et **SHA-512** comparé à l'enregistrement `ARCHIVE` ; idem pour chaque compagnon.
-3. `caisse-verify archive` complet sur la copie relue (et non sur le fichier local) : rapport JSON dont le SHA-512 est inscrit au JET.
+3. `tilo-verify archive` complet sur la copie relue (et non sur le fichier local) : rapport JSON dont le SHA-512 est inscrit au JET.
 4. JET `ARCHIVE_VERIFIEE {destination, POST_DEPOT, OK}` + `archive_depot(VERIFIEE)` ; en cas d'écart : `ARCHIVE_ECHEC {etape: "VERIF_DEPOT"}`, alerte critique, nouveau dépôt **sous un nouveau nom** si l'objet déposé est corrompu (l'objet corrompu, verrouillé, reste en place et tracé).
 
 ### 13.2 Contrôles périodiques
@@ -601,14 +601,14 @@ Avec la **clé de lecture** (distincte de la clé d'écriture), pour chaque dest
 | Contrôle | Fréquence | Action |
 |---|---|---|
 | `HEAD` + rétention de **toutes** les archives et compagnons sur chaque destination | mensuel | JET agrégé `ARCHIVE_VERIFIEE {PERIODIQUE}` |
-| Relecture intégrale + `caisse-verify` d'un **échantillon** (toutes les archives d'exercice + 10 % des mensuelles, tirage aléatoire) | annuel | idem |
+| Relecture intégrale + `tilo-verify` d'un **échantillon** (toutes les archives d'exercice + 10 % des mensuelles, tirage aléatoire) | annuel | idem |
 | **Objet témoin** : tentative de suppression d'un objet témoin verrouillé, avec une clé d'administration de test → doit être refusée | trimestriel | preuve que le verrou est effectif ; `ARCHIVE_ECHEC` critique sinon |
 | Supports physiques : relecture complète déclarée par l'opérateur avec l'outil | annuel | rappel ; JET |
 | Échéances de TSA et ERS | quotidien (calcul) | tâche `rehorodatage` (§ 10) |
 
 ---
 
-## 14. Outil `caisse-verify` et documentation du contrôleur
+## 14. Outil `tilo-verify` et documentation du contrôleur
 
 ### 14.1 Principes (complète MS § 10.6)
 
@@ -622,15 +622,15 @@ Avec la **clé de lecture** (distincte de la clé d'écriture), pour chaque dest
 
 | Commande | Rôle |
 |---|---|
-| `caisse-verify archive <zip> [--sceau <zip.sig>] [--racines <f>] [--politique-lecture <f>]` | vérification complète d'une archive (structure, manifeste, sceaux, TSA, ERS, chaînes, signatures, invariants INV-*, INV-CLO-* et INV-INALT-*, clôtures, perpétuels, Merkle, CSV ↔ JSONL) |
-| `caisse-verify jet <archive\|base>` | vérification du JET : contiguïté, signatures, catalogue (`code_v`, schéma des `details`, gravités, chaînes autorisées), miroirs présents (INV-INALT-04), signatures orphelines (INV-INALT-13), chronologie (INV-INALT-09) ; contrôles INV-INALT-01 à 16 (INA § 9.2) ; export `JET-CONTROLE/1` (INA § 6.9) |
-| `caisse-verify sceau <fichier>` | vérifie seulement `.sha512` / `.sig` / `.tsr` / `.ers.n` d'un fichier (rapide, avant ouverture) |
-| `caisse-verify dossier <répertoire>` | vérifie une **série** d'archives : continuité par source (`hash_sortie` = `prev_hash_entree`), numérotation des archives sans trou, absence de recouvrement, chaînage `archive_precedente`, cohérence mensuelles ↔ exercice |
-| `caisse-verify ticket --qr <texte> --archive <zip>` | retrouve un ticket (QR imprimé, MS § 8.5) et prouve son inclusion (chemin de Merkle) |
-| `caisse-verify inclusion <source> <seq> --archive <zip>` | preuve d'inclusion exportable |
-| `caisse-verify base --sqlite <fichier>` / `--pg-export <rép.>` | vérification d'un poste ou d'un export de base (MS § 10.6) |
-| `caisse-verify extraire <zip> --vers <rép.>` | extraction sûre (chemins contrôlés) pour lecture au tableur |
-| `caisse-verify notice` | affiche le manuel en français |
+| `tilo-verify archive <zip> [--sceau <zip.sig>] [--racines <f>] [--politique-lecture <f>]` | vérification complète d'une archive (structure, manifeste, sceaux, TSA, ERS, chaînes, signatures, invariants INV-*, INV-CLO-* et INV-INALT-*, clôtures, perpétuels, Merkle, CSV ↔ JSONL) |
+| `tilo-verify jet <archive\|base>` | vérification du JET : contiguïté, signatures, catalogue (`code_v`, schéma des `details`, gravités, chaînes autorisées), miroirs présents (INV-INALT-04), signatures orphelines (INV-INALT-13), chronologie (INV-INALT-09) ; contrôles INV-INALT-01 à 16 (INA § 9.2) ; export `JET-CONTROLE/1` (INA § 6.9) |
+| `tilo-verify sceau <fichier>` | vérifie seulement `.sha512` / `.sig` / `.tsr` / `.ers.n` d'un fichier (rapide, avant ouverture) |
+| `tilo-verify dossier <répertoire>` | vérifie une **série** d'archives : continuité par source (`hash_sortie` = `prev_hash_entree`), numérotation des archives sans trou, absence de recouvrement, chaînage `archive_precedente`, cohérence mensuelles ↔ exercice |
+| `tilo-verify ticket --qr <texte> --archive <zip>` | retrouve un ticket (QR imprimé, MS § 8.5) et prouve son inclusion (chemin de Merkle) |
+| `tilo-verify inclusion <source> <seq> --archive <zip>` | preuve d'inclusion exportable |
+| `tilo-verify base --sqlite <fichier>` / `--pg-export <rép.>` | vérification d'un poste ou d'un export de base (MS § 10.6) |
+| `tilo-verify extraire <zip> --vers <rép.>` | extraction sûre (chemins contrôlés) pour lecture au tableur |
+| `tilo-verify notice` | affiche le manuel en français |
 
 ### 14.3 Sorties
 
@@ -663,8 +663,8 @@ Documentée dans la notice et dans `schemas/specification-chainage-v1.md` :
 
 ### 14.6 Pérennité de l'outil
 
-- Binaire de `caisse-verify` **embarqué dans chaque archive** (≈ 10-20 Mo **[à mesurer]**).
-- Archive d'exercice : **code source complet** de `caisse-verify` avec dépendances vendorisées (`cargo vendor`) et `rust-toolchain.toml`, pour pouvoir le recompiler dans 10 ans (≈ 30-80 Mo **[à mesurer]**) **[décision D-A09]** ; archives mensuelles : référence (URL + SHA-512).
+- Binaire de `tilo-verify` **embarqué dans chaque archive** (≈ 10-20 Mo **[à mesurer]**).
+- Archive d'exercice : **code source complet** de `tilo-verify` avec dépendances vendorisées (`cargo vendor`) et `rust-toolchain.toml`, pour pouvoir le recompiler dans 10 ans (≈ 30-80 Mo **[à mesurer]**) **[décision D-A09]** ; archives mensuelles : référence (URL + SHA-512).
 - Corpus de compatibilité dans le dépôt (§ 16.1).
 
 ---
@@ -692,21 +692,21 @@ Postes : segments SQLite par exercice supprimés selon MS § 3.7 (acquittement s
 
 ### 16.1 Compatibilité
 
-- Format **versionné** : `FR-CAISSE-ARCHIVE/1`, `FR-CAISSE-ZIP/1`, `FR-CAISSE-SCEAU/1`, `canon_v`, schémas. Toute modification incompatible crée une version **2**, la version 1 restant vérifiable indéfiniment.
-- **Corpus de compatibilité** : une archive de référence par version de format et par version majeure du logiciel, conservée dans le dépôt et vérifiée en CI par **toutes** les versions ultérieures de `caisse-verify` (LEG-ARCH-04, MS § 13.6).
+- Format **versionné** : `FR-TILO-ARCHIVE/1`, `FR-TILO-ZIP/1`, `FR-TILO-SCEAU/1`, `canon_v`, schémas. Toute modification incompatible crée une version **2**, la version 1 restant vérifiable indéfiniment.
+- **Corpus de compatibilité** : une archive de référence par version de format et par version majeure du logiciel, conservée dans le dépôt et vérifiée en CI par **toutes** les versions ultérieures de `tilo-verify` (LEG-ARCH-04, MS § 13.6).
 - Ce qui rend la lecture indépendante du logiciel : formats texte normalisés, spécification en français, binaires statiques embarqués, source vendorisée, clés publiques et éléments de révocation embarqués.
 
 ### 16.2 Changement de version ou d'outil
 
 - Une mise à jour du logiciel **ne modifie jamais** une archive existante ; la version de l'archiveur est dans le manifeste ; le JET `VERSION_LOGICIEL` / `MISE_A_JOUR` figure dans l'archive qui couvre la période.
-- Changement de logiciel de caisse (remplacement complet) : archive à la demande de clôture des anciens compteurs (LEG-CLOT-03), restitution de la série complète à l'assujetti avec `caisse-verify` ; le nouvel éditeur n'a pas besoin de notre logiciel pour lire les archives.
+- Changement de logiciel de caisse (remplacement complet) : archive à la demande de clôture des anciens compteurs (LEG-CLOT-03), restitution de la série complète à l'assujetti avec `tilo-verify` ; le nouvel éditeur n'a pas besoin de notre logiciel pour lire les archives.
 
 ### 16.3 Migration de format sans perte de preuve
 
 Si un format devient illisible ou si l'administration impose une norme de restitution :
 1. On **n'écrit jamais** dans l'archive d'origine ; elle reste en WORM jusqu'à son `retain_until`.
 2. On produit une **nouvelle archive** (nature `D`, format cible), **depuis l'archive d'origine** (la base peut être purgée) ; les **octets canoniques signés sont recopiés à l'identique** (la preuve d'origine reste vérifiable : mêmes hashes, mêmes signatures) ; seules les vues (CSV, format de restitution) changent.
-3. `caisse-verify` prouve l'**équivalence** : mêmes enregistrements, mêmes hashes, même racine de Merkle par source.
+3. `tilo-verify` prouve l'**équivalence** : mêmes enregistrements, mêmes hashes, même racine de Merkle par source.
 4. La nouvelle archive cite l'ancienne (SHA-512) ; JET `ARCHIVE_MIGREE` ; enregistrement `EXPORT` si c'est une restitution.
 5. Changement d'algorithme de hash (affaiblissement de SHA-512) : traité par le renouvellement d'arbre RFC 4998 (§ 10), pas par une migration de format.
 
@@ -721,9 +721,9 @@ BOI § 230 / LEG-ARCH-03 : le chiffrement est admis **si l'administration peut l
 ### 17.2 Option « archive chiffrée » **[décision D-A10]**
 
 Pour les assujettis qui l'exigent (données sensibles, stockage chez un tiers) :
-- **Ordre** : l'archive est **d'abord** construite et scellée **en clair** (manifeste, ZIP, sceau ; la preuve porte sur le clair), **puis** chiffrée dans une enveloppe `FR-CAISSE-CHIFFRE/1` (`<nom>.zip.chiffre`) elle-même scellée (`.sha512` / `.sig` sur le chiffré, pour vérifier le dépôt sans déchiffrer).
+- **Ordre** : l'archive est **d'abord** construite et scellée **en clair** (manifeste, ZIP, sceau ; la preuve porte sur le clair), **puis** chiffrée dans une enveloppe `FR-TILO-CHIFFRE/1` (`<nom>.zip.chiffre`) elle-même scellée (`.sha512` / `.sig` sur le chiffré, pour vérifier le dépôt sans déchiffrer).
 - **Algorithmes (ADR 0001)** : AES-256-GCM par segments de 1 Mio (nonce = préfixe aléatoire 32 bits ‖ compteur 63 bits ‖ drapeau « dernier segment » 1 bit ; en-tête authentifié en données associées) avec une **clé de données (DEK) aléatoire propre à chaque archive** ; DEK encapsulée par **ML-KEM-1024 + ECDH P-384** (hybride ANSSI), dérivation HKDF-SHA-512, enveloppe AES-256-GCM, pour **chacun** des destinataires : clé de restitution de l'assujetti, clé de séquestre de l'éditeur (HSM, quorum M-de-N). Format documenté dans l'archive de spécification ; **pas** d'`age` (X25519 / ChaCha20-Poly1305, hors CNSA 2.0) ni d'OpenPGP.
-- **Clé de restitution** : en cas de contrôle, l'assujetti (ou l'éditeur par séquestre) **remet la DEK de l'archive demandée** (et elle seule) ou l'archive déchiffrée ; `caisse-verify dechiffrer --cle <fichier>` ; JET `CLE_RESTITUTION_REMISE`. Une DEK par archive limite l'exposition.
+- **Clé de restitution** : en cas de contrôle, l'assujetti (ou l'éditeur par séquestre) **remet la DEK de l'archive demandée** (et elle seule) ou l'archive déchiffrée ; `tilo-verify dechiffrer --cle <fichier>` ; JET `CLE_RESTITUTION_REMISE`. Une DEK par archive limite l'exposition.
 - **Copie en clair** conservée au moins sur une destination maîtrisée par l'assujetti **[décision D-A10]**, ou séquestre obligatoire chez deux dépositaires : pas de clé unique dont la perte rendrait l'archive illisible.
 - Mode école : jamais chiffré (inutile).
 
@@ -739,7 +739,7 @@ Pour les assujettis qui l'exigent (données sensibles, stockage chez un tiers) :
 | Envoi électronique de justificatif | destinataire | **pas d'adresse en clair** dans `IMPRESSION` : empreinte SHA-512 salée par assujetti **[décision D-A11]** |
 | Moyens de paiement | référence d'autorisation, n° de chèque | jamais de numéro de carte (PAN) ni de donnée d'authentification |
 
-- **Base légale** : obligation légale (RGPD art. 6.1.c : CGI 286 I 3° bis, LPF L. 102 B) ; durée fixée par la loi ; le droit à l'effacement ne s'applique pas pendant la durée légale (RGPD art. 17.3.b) ; le droit d'accès reste exerçable (extraction par `caisse-verify extraire` filtrée).
+- **Base légale** : obligation légale (RGPD art. 6.1.c : CGI 286 I 3° bis, LPF L. 102 B) ; durée fixée par la loi ; le droit à l'effacement ne s'applique pas pendant la durée légale (RGPD art. 17.3.b) ; le droit d'accès reste exerçable (extraction par `tilo-verify extraire` filtrée).
 - La rétention COMPLIANCE est **irréversible** : toute donnée personnelle entrée dans une archive y reste 11 ans. D'où la minimisation **dès le canon** (R7 de MS).
 - Hébergeurs français, compartiments privés, clés d'accès séparées ; journal des accès en lecture côté fournisseur si disponible **[à vérifier]** ; registre des traitements (RGPD art. 30) à tenir par l'assujetti, modèle fourni ; AIPD probablement non requise **[à vérifier avec le DPO / CNIL]**.
 - Exports de contrôle : remis sur support chiffré si transmis hors des locaux (le scellement reste en clair dans l'enveloppe), sauf demande contraire du contrôleur.
@@ -788,10 +788,10 @@ Génération en flux (mémoire bornée, indépendante du volume), vérification 
 
 ### 20.1 Répartition dans le workspace (MS § 12.1)
 
-- `caisse-fiscal` (sans I/O) : types `ArchivePlan`, `Couverture`, calcul de couverture et de complétude, construction du manifeste (JCS), TBS `MANIFESTE` / `ARCHIVE`, Merkle à deux niveaux, canon de l'enregistrement `ARCHIVE`.
+- `tilo-fiscal` (sans I/O) : types `ArchivePlan`, `Couverture`, calcul de couverture et de complétude, construction du manifeste (JCS), TBS `MANIFESTE` / `ARCHIVE`, Merkle à deux niveaux, canon de l'enregistrement `ARCHIVE`.
 - `caisse-archive` (I/O) : écrivain ZIP déterministe, CSV, JSONL, Data Package, notice, assemblage, scellement, ERS, puits de dépôt (S3, support amovible), file d'attente.
 - `caisse-restitution` : formats de restitution et FEC éventuel.
-- `tools/caisse-verify` : CLI ; la bibliothèque de vérification (`caisse-verify-core`) est aussi liée par le serveur pour l'étape 4 (§ 11.2).
+- `tools/tilo-verify` : CLI ; la bibliothèque de vérification (`tilo-verify-core`) est aussi liée par le serveur pour l'étape 4 (§ 11.2).
 
 ### 20.2 Traits (esquisses originales ; `Archiver` **remplace** l'esquisse de MS § 12.2)
 
@@ -818,7 +818,7 @@ pub struct ArchivePlan {
     pub destinations: Vec<SinkId>,
 }
 
-/// Planification : pure, sans I/O (caisse-fiscal), à partir d'une vue en lecture du registre.
+/// Planification : pure, sans I/O (tilo-fiscal), à partir d'une vue en lecture du registre.
 pub trait ArchivePlanner {
     fn plan(&self, nature: ArchiveNature, registre: &dyn RegistreLecture) -> Result<ArchivePlan, PlanError>;
     /// Clôtures présentes, sources complètes, pas de quarantaine ouverte, totaux = clôtures.
@@ -830,7 +830,7 @@ pub trait Archiver {
     /// Écrit les fichiers de contenu en flux dans l'espace de travail et construit le manifeste (non signé).
     fn build(&self, plan: &ArchivePlan, source: &mut dyn RecordSource, ws: &mut dyn Workspace)
         -> Result<BuiltArchive, ArchiveError>;
-    /// Signe le manifeste (ML-DSA-87 + P-384), obtient manifeste.tsr, assemble le ZIP (FR-CAISSE-ZIP/1),
+    /// Signe le manifeste (ML-DSA-87 + P-384), obtient manifeste.tsr, assemble le ZIP (FR-TILO-ZIP/1),
     /// calcule SHA-512 du ZIP, signe TBS_archive, obtient le jeton externe, écrit les compagnons.
     fn seal(&self, built: BuiltArchive, signers: &[&dyn Signer], tsa: &[&dyn TimeStamper])
         -> Result<SealedArchive, ArchiveError>;
@@ -921,7 +921,7 @@ worker DEPOT(a, d):
 
 worker VERIF(a, d):
   etat ← d.head(cle) ; exiger COMPLIANCE et retain_until ≥ attendu
-  flux ← d.get(cle) ; exiger SHA-512(flux) = a.zip_sha512 ; rapport ← caisse-verify(flux)
+  flux ← d.get(cle) ; exiger SHA-512(flux) = a.zip_sha512 ; rapport ← tilo-verify(flux)
   jet ARCHIVE_VERIFIEE(d, POST_DEPOT, sha512(rapport))
   si toutes destinations VERIFIEE : file.ajouter(ERS_INITIAL(a)) ; nettoyer l'espace de travail
 ```
@@ -933,7 +933,7 @@ worker VERIF(a, d):
 | CSV | `csv` | 1.4.0 | Unlicense OR MIT | retenue (écriture RFC 4180, CRLF configurable) |
 | JSON | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | retenue |
 | JSON canonique | `serde_json_canonicalizer` | 0.4.1 | MIT | déjà retenue (MS) |
-| Validation JSON Schema (tests, `caisse-verify`) | `jsonschema` | 0.66.1 | MIT | retenue ; schémas **écrits et figés à la main** (pas générés à chaque build) |
+| Validation JSON Schema (tests, `tilo-verify`) | `jsonschema` | 0.66.1 | MIT | retenue ; schémas **écrits et figés à la main** (pas générés à chaque build) |
 | Génération initiale des schémas | `schemars` | 1.2.3 | MIT | outil de départ seulement ; le schéma publié est figé et testé par instantané |
 | ZIP (lecture, tests de compatibilité) | `zip` | 9.10.0 | MIT | lecture ; options d'écriture déterministes disponibles (`last_modified_time`, `compression_method`, `unix_permissions`, `large_file`, vérifié dans le code source) mais écriture par **écrivain interne** (D-A01) |
 | TAR | `tar` | 0.4.47 | MIT OR Apache-2.0 | non retenue (§ 7.1) |
@@ -987,7 +987,7 @@ worker VERIF(a, d):
 | R-A10 | Données personnelles figées 11 ans | RGPD | minimisation dès le canon, revue avant gel du `canon_v = 1` |
 | R-A11 | Enregistrements tardifs empêchant la purge d'une partition | purge retardée | purge partition par partition (§ 15 condition 6) |
 | R-A12 | Supports physiques dégradés ou perdus | perte d'une copie | deux supports, relecture annuelle, rappels, copie hors site |
-| R-A13 | Référentiel de certification imposant un format ou une périodicité d'archive différente | adaptation | format versionné ; obtenir le référentiel (D-14) avant de figer `FR-CAISSE-ARCHIVE/1` |
+| R-A13 | Référentiel de certification imposant un format ou une périodicité d'archive différente | adaptation | format versionné ; obtenir le référentiel (D-14) avant de figer `FR-TILO-ARCHIVE/1` |
 
 ### 21.3 Décisions ouvertes
 
@@ -1001,13 +1001,13 @@ worker VERIF(a, d):
 | D-A06 | Compagnons CMS `.p7s` (vérification OpenSSL) | **oui** si OpenSSL et `cms` gèrent ML-DSA en CMS **[à vérifier]** |
 | D-A07 | TSA indisponible | **attendre** (aucune archive sans jeton) + seconde TSA de repli (lié à D-07) |
 | D-A08 | Copie WORM des exports de contrôle remis | **oui** pour les exports à finalité `CONTROLE` / `RESTITUTION` |
-| D-A09 | Code source vendorisé de `caisse-verify` dans l'archive d'exercice | **oui** |
+| D-A09 | Code source vendorisé de `tilo-verify` dans l'archive d'exercice | **oui** |
 | D-A10 | Option de chiffrement et copie en clair | option **désactivée par défaut** ; si activée : séquestre éditeur + clé assujetti + copie en clair sur une destination maîtrisée |
 | D-A11 | Destinataire d'un envoi électronique | empreinte salée, pas d'adresse en clair |
 | D-A12 | Archive d'exercice complète vs « par volumes » réutilisant les mensuelles | **complète** pour les profils A / B ; « par volumes » (volume de tête qui lie les SHA-512 des mensuelles et des complémentaires + clôture d'exercice) étudiée pour C / D |
 | D-A13 | Archives mensuelles activées par défaut | **oui** |
 | D-A14 | Périmètre des arbres ERS | par assujetti (isolement, MS D-01) ; regroupement SaaS possible (feuilles = empreintes seules) |
-| rappel | D-07 (TSA), D-08 (sans cloud), D-10 (double validation), D-13 (licence de `caisse-verify`), D-14 (voie de justification) | voir MS § 14.3 |
+| rappel | D-07 (TSA), D-08 (sans cloud), D-10 (double validation), D-13 (licence de `tilo-verify`), D-14 (voie de justification) | voir MS § 14.3 |
 | rappel | CL D-CLO-08 (borne de l'archive d'exercice), D-CLO-09 (conservation formation), D-CLO-10 (préfixe `F-`), D-CLO-13 (jeton dédié des clôtures A) ; INA D-INA-01 (verrou `SRV-A`), D-INA-10 (format des numéros) | non tranchées ; options par défaut appliquées dans ce document en attendant : § 4.1, § 4.3, § 6.2, § 11.2, § 22 |
 
 ### 21.4 Points [à vérifier] propres à l'archivage
@@ -1033,9 +1033,9 @@ Ajouts et écarts à reporter dans MS (aucun ne remet en cause ses principes). *
 |---|---|---|
 | § 10.1 | **Écart** | « deflate niveau fixe (zip 9.10.0) » → **STORED sans compression, ZIP64 systématique, écrivain interne** (§ 7) ; ordre des entrées : tri UTF-8 sauf `manifeste.*` en dernier |
 | § 10.1 | Ajout | arborescence complétée : `datapackage.json`, `politiques/`, `referentiel/`, `preuves/ers/`, `preuves/archive_precedente.json`, CSV `grands_totaux`, `sources`, `versions_logicielles`, `anomalies`, `archives`, `ticket_remises`, `justificatifs_provisoires`, `mouvements_especes`, `comptages` ; colonnes de preuve `source_id ; seq ; hash` sur chaque CSV ; BOM |
-| § 10.1 | Ajout | **scellement externe** du ZIP complet : `.sha512`, `.sig` (`FR-CAISSE-SCEAU/1`), `.tsr`, option `.p7s` ; `.ers.<n>` |
+| § 10.1 | Ajout | **scellement externe** du ZIP complet : `.sha512`, `.sig` (`FR-TILO-SCEAU/1`), `.tsr`, option `.p7s` ; `.ers.<n>` |
 | § 10.1 | Précision | `TBS_manifeste` inclut `alg_id`, `key_id`, `hash_alg` (§ 9.2) |
-| § 4.2 | Ajout | étiquettes `FR-CAISSE/ARCHIVE/1\0` (sceau du ZIP) et `FR-CAISSE/CHIFFRE/1\0` (information HKDF de l'option de chiffrement) ; variantes `FR-CAISSE-ECOLE/…` |
+| § 4.2 | Ajout | étiquettes `FR-TILO/ARCHIVE/1\0` (sceau du ZIP) et `FR-TILO/CHIFFRE/1\0` (information HKDF de l'option de chiffrement) ; variantes `FR-TILO-ECOLE/…` |
 | § 4.4 | Précision | racine de Merkle de l'archive à deux niveaux (racines de source triées par `source_id`) |
 | § 3.4.6 | Ajout | codes JET `ARCHIVE_DEMANDEE`, `ARCHIVE_RETENTION`, `ARCHIVE_MIGREE`, `CLE_RESTITUTION_REMISE` ; **`PURGE_DEMANDEE`** (utilisé en § 10.4 mais absent de la liste) |
 | § 3.4.9 | Ajout | canon `ARCHIVE` : `nom`, `nature`, `couverture`, `zip_sha512`, `zip_taille`, `merkle_racine_archive`, `chiffrement`, `archive_precedente` (§ 9.5) ; `EXPORT` : même enveloppe de scellement |
@@ -1062,7 +1062,7 @@ CREATE TABLE fiscal.archive (
   manifeste_sha512 BYTEA NOT NULL CHECK (octet_length(manifeste_sha512) = 64),
   merkle_racine BYTEA NOT NULL CHECK (octet_length(merkle_racine) = 64),
   retain_until DATE NOT NULL,
-  format_version TEXT NOT NULL,                              -- 'FR-CAISSE-ARCHIVE/1'
+  format_version TEXT NOT NULL,                              -- 'FR-TILO-ARCHIVE/1'
   chiffree BOOLEAN NOT NULL DEFAULT false,
   precedente_seq BIGINT,                                     -- archive précédente de la même série
   PRIMARY KEY (source_id, seq),
@@ -1141,7 +1141,7 @@ Les tables `fiscal.archive*` relèvent de la classe `TRACE` (jamais purgées) et
 |---|---|---|
 | I-INA-27 | inalterabilite-jet.md § 11.3 | § 6.2 (`schemas/jet-codes-v1.json`) ; § 6.3 (`jet.csv` : `code_v`, `responsable`, `refs`… ; `tickets.csv` : `type_correction`, `ref_hash`, `motif_code`, `responsable` ; `ticket_lignes.csv` : `ref_num`, `prix_reference` ; `impressions.csv`) ; § 6.4 (notice : dictionnaire des codes, contre-passations) |
 | I-INA-28 | inalterabilite-jet.md § 11.3 | § 1.1 et § 11.3 (`ARCHIVE` et `EXPORT` miroirs ; `ANCRAGE_ECHEC` ; renvoi au catalogue normatif) ; § 11.2 étape 6 |
-| I-INA-29 | inalterabilite-jet.md § 11.3 | § 14.2 (commande `caisse-verify jet` ; contrôles INV-INALT-01 à 16 dans `caisse-verify archive`) |
+| I-INA-29 | inalterabilite-jet.md § 11.3 | § 14.2 (commande `tilo-verify jet` ; contrôles INV-INALT-01 à 16 dans `tilo-verify archive`) |
 | I-INA-30 | inalterabilite-jet.md § 11.3 | § 15 (miroirs JET laissés en ligne par la purge des enregistrements `TRANSACTION`) |
 | I-INA-31 | inalterabilite-jet.md § 11.3 | § 15 et § 22 (`tete_chaine` / `tete_compteur` jamais purgées) |
 | I-INA-01 / I-INA-16 (reflets) | inalterabilite-jet.md § 11.1 | § 11.2 étape 6, § 20.2 (`register` sur `FiscalTxDyn` + `Journal`), § 20.3 (pseudo-code) ; dépend de D-INA-01 |

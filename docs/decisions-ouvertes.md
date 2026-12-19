@@ -1,9 +1,9 @@
 # Registre unique des décisions ouvertes
 
-- **Date** : 2026-12-18 (révision du 2026-12-18 : intégration du modèle de données métier et du catalogue des fonctionnalités, arbitrages, recalcul des lots, dossier du lot 1 ; voir § 8). **Statut du registre** : vivant, mis à jour à chaque décision.
+- **Date** : 2026-12-18 (révision du 2026-12-18 : intégration du modèle de données métier et du catalogue des fonctionnalités, arbitrages, recalcul des lots, dossier du lot 1 ; révision du 2026-12-19 : intégration des décisions D-CAT et D-REF ; voir § 8). **Statut du registre** : vivant, mis à jour à chaque décision.
 - **Rôle** : rassembler en un seul endroit **toutes** les décisions encore à trancher par l'utilisateur, aujourd'hui dispersées dans les documents de conception, les études et le document légal. Ce registre ne remplace pas ces documents : il les indexe, fusionne les doublons et propose un ordre de traitement.
-- **Sources lues** : [CLAUDE.md](../CLAUDE.md) ; [ADR 0001](adr/0001-cryptographie-post-quantique.md) ; [modele-stockage.md](conception/modele-stockage.md) (MS § 14.3, décisions D-01 à D-17) ; [clotures-grands-totaux.md](conception/clotures-grands-totaux.md) (CL § 18.3, D-CLO-*) ; [archivage.md](conception/archivage.md) (AR § 21.3, D-A*) ; [inalterabilite-jet.md](conception/inalterabilite-jet.md) (IN § 12.3, D-INA-*) ; [etude-stack-ihm.md](etudes/etude-stack-ihm.md) ; [etude-stockage.md](etudes/etude-stockage.md) ; [obligations-caisse.md](legal/obligations-caisse.md) (OC § 8.2, § 11) ; [ADR 0002](adr/0002-allocation-sequences-et-verrous.md) ; [modele-donnees-metier.md](conception/modele-donnees-metier.md) (MET § 8.1 D-MET-01 à 23, § 8.2 MV-01 à 14, § 8.3) ; [fonctionnalites.md](specifications/fonctionnalites.md) (FON § 7.1 D-FON-01 à 15, § 7.2 VF-01 à 11).
-- **Abréviations** : MS = modele-stockage, CL = clotures-grands-totaux, AR = archivage, IN = inalterabilite-jet, OC = obligations-caisse, IHM = etude-stack-ihm, MET = modele-donnees-metier, FON = fonctionnalites, ADR 0002 = allocation-sequences-et-verrous. Impact : **C** conformité, **S** sécurité, **€** coût, **P** planning.
+- **Sources lues** : [CLAUDE.md](../CLAUDE.md) ; [ADR 0001](adr/0001-cryptographie-post-quantique.md) ; [modele-stockage.md](conception/modele-stockage.md) (MS § 14.3, décisions D-01 à D-17) ; [clotures-grands-totaux.md](conception/clotures-grands-totaux.md) (CL § 18.3, D-CLO-*) ; [archivage.md](conception/archivage.md) (AR § 21.3, D-A*) ; [inalterabilite-jet.md](conception/inalterabilite-jet.md) (IN § 12.3, D-INA-*) ; [etude-stack-ihm.md](etudes/etude-stack-ihm.md) ; [etude-stockage.md](etudes/etude-stockage.md) ; [obligations-caisse.md](legal/obligations-caisse.md) (OC § 8.2, § 11) ; [ADR 0002](adr/0002-allocation-sequences-et-verrous.md) ; [modele-donnees-metier.md](conception/modele-donnees-metier.md) (MET § 8.1 D-MET-01 à 23, § 8.2 MV-01 à 14, § 8.3) ; [fonctionnalites.md](specifications/fonctionnalites.md) (FON § 7.1 D-FON-01 à 15, § 7.2 VF-01 à 11) ; [schema-catalogue-prix.md](conception/schema-catalogue-prix.md) (CAT § 12, D-CAT-01 à 30) ; [schema-referentiel.md](conception/schema-referentiel.md) (REF § 12, D-REF-01 à 17) ; [contraintes-catalogue-prix.md](etudes/contraintes-catalogue-prix.md) (§ 11.1).
+- **Abréviations** : MS = modele-stockage, CL = clotures-grands-totaux, AR = archivage, IN = inalterabilite-jet, OC = obligations-caisse, IHM = etude-stack-ihm, MET = modele-donnees-metier, FON = fonctionnalites, ADR 0002 = allocation-sequences-et-verrous, CAT = schema-catalogue-prix, REF = schema-referentiel. Impact : **C** conformité, **S** sécurité, **€** coût, **P** planning.
 
 > Les documents de conception sont édités en parallèle par d'autres travaux : les numéros de section cités sont ceux du 2026-12-18. En cas d'écart, le document source fait foi.
 
@@ -19,7 +19,7 @@
 | **proposée** | une option est formellement soumise à l'utilisateur, avec ses conséquences (souvent : rédaction de l'ADR ou de la PR en brouillon) | équipe projet |
 | **tranchée** | l'utilisateur a choisi ; le choix est reporté (voir § 1.2) et la ligne du registre garde la trace (date, option, référence) | utilisateur |
 
-Au 2026-12-18, toutes les lignes du § 2 sont **ouvertes**, sauf mention contraire. Une décision ouverte peut être **utilisée provisoirement avec son option par défaut** pour avancer le code, à condition que ce choix reste réversible (paramètre, canon non figé). Ce n'est pas le cas des décisions qui figent un format (`canon_v = 1`, `code_v = 1`, `FR-CAISSE-ARCHIVE/1`) : elles doivent être **tranchées avant le gel**.
+Au 2026-12-18, toutes les lignes du § 2 sont **ouvertes**, sauf mention contraire. Une décision ouverte peut être **utilisée provisoirement avec son option par défaut** pour avancer le code, à condition que ce choix reste réversible (paramètre, canon non figé). Ce n'est pas le cas des décisions qui figent un format (`canon_v = 1`, `code_v = 1`, `FR-TILO-ARCHIVE/1`) : elles doivent être **tranchées avant le gel**.
 
 ### 1.2 Comment trancher
 
@@ -32,20 +32,20 @@ Au 2026-12-18, toutes les lignes du § 2 sont **ouvertes**, sauf mention contrai
 
 ### 1.3 Identifiants
 
-Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les décisions de MS § 14.3, numérotées D-01 à D-17, reçoivent l'identifiant **D-STO-xx** (même numéro : D-04 → D-STO-04). Nouveaux identifiants créés par ce registre : **D-IHM-xx** (étude IHM), **D-CERT-xx** (justification fiscale), **D-TPE-xx** (terminal de paiement), **D-ARB-xx** (arbitrage d'une incohérence entre documents, révision du 2026-12-18). Les identifiants **D-MET-xx** (MET § 8.1) et **D-FON-xx** (FON § 7.1) sont conservés tels quels ; les points à vérifier MV-xx et VF-xx reçoivent un numéro **V-xx** (ancien identifiant entre parenthèses, § 5). Dans les autres documents, l'ancien identifiant reste valable.
+Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les décisions de MS § 14.3, numérotées D-01 à D-17, reçoivent l'identifiant **D-STO-xx** (même numéro : D-04 → D-STO-04). Nouveaux identifiants créés par ce registre : **D-IHM-xx** (étude IHM), **D-CERT-xx** (justification fiscale), **D-TPE-xx** (terminal de paiement), **D-ARB-xx** (arbitrage d'une incohérence entre documents, révision du 2026-12-18). Les identifiants **D-MET-xx** (MET § 8.1) et **D-FON-xx** (FON § 7.1) sont conservés tels quels ; les points à vérifier MV-xx et VF-xx reçoivent un numéro **V-xx** (ancien identifiant entre parenthèses, § 5). Les identifiants **D-CAT-xx** (CAT § 12) et **D-REF-xx** (REF § 12) sont conservés tels quels (révision du 2026-12-19). Dans les autres documents, l'ancien identifiant reste valable.
 
 ---
 
 ## 2. Tableau de synthèse
 
-**105 décisions ouvertes** (après fusion des doublons, § 3 ; 28 en lot 1, 47 en lot 2, 30 en lot 3) et **2 décisions de MS déjà tranchées** (§ 2.2). Colonne « Bloquant noyau » : bloquant pour initialiser le workspace et coder `caisse-domain` / `caisse-fiscal` (y compris les canons qu'ils sérialisent). **Mise à jour du 2026-12-18 :** les 28 décisions du lot 1 sont tranchées (voir § 6) ; il reste 77 décisions ouvertes (lots 2 et 3).
+**105 décisions ouvertes** (après fusion des doublons, § 3 ; 28 en lot 1, 47 en lot 2, 30 en lot 3) et **2 décisions de MS déjà tranchées** (§ 2.2). Colonne « Bloquant noyau » : bloquant pour initialiser le workspace et coder `tilo-domain` / `tilo-fiscal` (y compris les canons qu'ils sérialisent). **Mise à jour du 2026-12-18 :** les 28 décisions du lot 1 sont tranchées (voir § 6) ; il reste 77 décisions ouvertes (lots 2 et 3). **Mise à jour du 2026-12-19 :** ajout de 47 décisions D-CAT et D-REF (§ 2.4), dont 1 doublon fusionné (D-CAT-19 dans D-REF-14) : **151 décisions** au total après fusion (42 en lot 1, 77 en lot 2, 32 en lot 3), dont 28 tranchées ; il reste **123 décisions ouvertes** (14 en lot 1, 77 en lot 2, 32 en lot 3). Le lot 1 est donc **rouvert** par 14 décisions D-CAT / D-REF qui touchent le canon `TICKET`, le catalogue JET ou les calculs de `tilo-domain`.
 
 ### 2.1 Décisions ouvertes
 
 | ID | Domaine | Intitulé | Options | Défaut recommandé | Impact | Bloquant noyau | Lot | Dépendances | Source |
 |---|---|---|---|---|---|---|---|---|---|
 | D-CERT-01 *(= D-STO-14)* | Certification | Voie de justification fiscale | a) certificat d'un organisme accrédité ; b) attestation individuelle éditeur (BOI-LETTRE-000242) | **Tranché le 2026-12-18 : a) certificat d'un organisme accrédité (l'attestation, rétablie par la loi n° 2026-103 art. 125, reste juridiquement instable : L. 80 O et 1770 duodecies ne visent que le certificat)** *(délégation)* | C, €, P | oui (gel `canon_v = 1`) | 1 | D-CERT-04 | [OC § 8.2](legal/obligations-caisse.md), [MS § 14.3](conception/modele-stockage.md) |
-| D-CERT-02 | Certification | Organisme certificateur | a) LNE / BYCYB (référentiel v1.8 public) ; b) NF525 (Infocert / AFNOR, référentiel remis après inscription) | **Tranché le 2026-12-18 : a) LNE / BYCYB, à confirmer sur devis ; NF525 seulement si un client l'exige** *(délégation)* | C, €, P | oui (gel `canon_v = 1`, `code_v = 1`, `FR-CAISSE-ARCHIVE/1`) | 1 | D-CERT-01 | [OC § 6](legal/obligations-caisse.md), MS R1, CL RC-4, IN RI-4, AR R-A13 |
+| D-CERT-02 | Certification | Organisme certificateur | a) LNE / BYCYB (référentiel v1.8 public) ; b) NF525 (Infocert / AFNOR, référentiel remis après inscription) | **Tranché le 2026-12-18 : a) LNE / BYCYB, à confirmer sur devis ; NF525 seulement si un client l'exige** *(délégation)* | C, €, P | oui (gel `canon_v = 1`, `code_v = 1`, `FR-TILO-ARCHIVE/1`) | 1 | D-CERT-01 | [OC § 6](legal/obligations-caisse.md), MS R1, CL RC-4, IN RI-4, AR R-A13 |
 | D-CERT-03 | Certification | Calendrier d'engagement avec l'organisme | a) inscription immédiate pour obtenir le référentiel et un pré-audit ; b) après le MVP | **Tranché le 2026-12-18 : a) inscription immédiate pour obtenir le référentiel avant le gel des canons** *(délégation)* | P, € | oui | 1 | D-CERT-02 | MS § 14.1 R1, CL § 18.1 RC-4 |
 | D-CERT-04 | Certification | Modèle de diffusion du logiciel | a) édité et vendu à des tiers (SaaS / licence) ; b) usage interne d'un assujetti | **Tranché le 2026-12-18 : a) logiciel édité et vendu à des tiers (licence ou SaaS multi-client)** | C, € | oui (cadre) | 1 | — | [OC § 8.1](legal/obligations-caisse.md) |
 | D-STO-01 *(D-01)* | Stockage | Isolation multi-assujetti | a) une base PostgreSQL par assujetti ; b) base partagée + schémas ; c) base partagée + RLS | **a) une base par assujetti** (purge, cumuls séparés LNE exig. 7) | C, S, € | non | 2 | D-CERT-04 ; ← D-A14 | MS § 2, [MS § 14.3](conception/modele-stockage.md) |
@@ -53,14 +53,14 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-STO-03 *(D-03)* | Clés / PKI | Arc OID privé (EKU « scellement fiscal ») | a) arc d'entreprise IANA PEN ; b) arc d'un tiers | **a) IANA PEN** (gratuit, délai de quelques semaines) | P | non | 2 | — | MS § 5, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-04 *(D-04)* | Clés / PKI | HSM serveur et repli | a) HSM PKCS#11 3.2 avec `CKM_ML_DSA` ; b) repli : graine ML-DSA chiffrée sous KEK du HSM, processus isolé | **a**, avec **b** documenté tant que le micrologiciel ML-DSA manque | S, € | non (SoftHSM en dev) | 3 | D-STO-06 | MS R4, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-05 *(D-05)* | Synchronisation | Seuils hors ligne | alerte 15 min / 24 h ; blocage du Z local > 72 h sans Z imprimé ; variantes par métier (marchés, foires) | **valeurs proposées**, paramètres fiscaux versionnés | C, exploitation | non | 2 | lié D-CLO-07, D-INA-06 | MS § 7, [MS § 14.3](conception/modele-stockage.md) |
-| D-STO-06 *(D-06)* | Cryptographie | Bibliothèque crypto de production | a) `aws-lc-rs` en signature + vérification différentielle RustCrypto ; b) 100 % Rust (`ml-dsa` / `fips204`, non audités) | **Tranché le 2026-12-18 : a) `aws-lc-rs` en signature + vérification différentielle RustCrypto (déjà en place dans `tilo-fiscal`)** | S, C, build | **oui** (dépendances de `caisse-fiscal`, `deny.toml`) | 1 | ← D-A06, D-STO-04 | MS § 12.5, [MS § 14.3](conception/modele-stockage.md) |
+| D-STO-06 *(D-06)* | Cryptographie | Bibliothèque crypto de production | a) `aws-lc-rs` en signature + vérification différentielle RustCrypto ; b) 100 % Rust (`ml-dsa` / `fips204`, non audités) | **Tranché le 2026-12-18 : a) `aws-lc-rs` en signature + vérification différentielle RustCrypto (déjà en place dans `tilo-fiscal`)** | S, C, build | **oui** (dépendances de `tilo-fiscal`, `deny.toml`) | 1 | ← D-A06, D-STO-04 | MS § 12.5, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-07 *(D-07)* *(+ D-A07)* | Horodatage | Prestataire(s) TSA et indisponibilité | a) deux TSA qualifiées eIDAS acceptant SHA-512 ; b) une TSA ; indisponibilité : attendre / archiver sans jeton | **deux TSA** ; **aucune archive sans jeton** (attendre + TSA de repli) | C, S, € | non | 3 | ← D-CLO-13 | MS § 10, [MS § 14.3](conception/modele-stockage.md), [AR § 21.3](conception/archivage.md) |
 | D-STO-08 *(D-08)* | Archivage | Installation sans cloud : support WORM | a) supports WORM hors ligne + copie chez un tiers ; b) NAS WORM ; c) interdit (cloud obligatoire) | **a)** | C, € | non | 3 | D-A12 | MS § 10.3, AR § 12.5, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-09 *(D-09)* | Données / RGPD | Nom de l'opérateur sur les tickets et dans le canon | a) nom d'affichage court (prénom ou code) ; b) nom complet ; c) code seul | **Tranché le 2026-12-18 : a) nom d'affichage court + identifiant technique de l'opérateur** | C (RGPD) | **oui** (champ du canon `TICKET`) | 1 | — | MS § 3.4, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-10 *(D-10)* | Gouvernance | Double validation (paramètres fiscaux, purge) | a) deux personnes habilitées distinctes ; b) une personne + JET | **a)** | C, S | non | 2 | — | MS § 4, § 10.4, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-11 *(D-11)* | Poste | Rétention locale du poste et réserve disque | 13 mois ; réserve 500 Mo + lest 256 Mo | **valeurs proposées** | exploitation | non | 2 | — | MS § 6, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-12 *(D-12)* | Mode formation | Mode école : tiroir, synchronisation *(conservation : remplacée par D-CLO-09)* | tiroir désactivé ; sync facultative | **tiroir désactivé, sync facultative** | C | non | 2 | D-CLO-09, D-CLO-10 | MS § 9, [MS § 14.3](conception/modele-stockage.md) |
-| D-STO-13 *(D-13)* | Licences | Licence de `caisse-verify` et du projet | a) Apache-2.0 OR MIT ; b) Apache-2.0 seul ; c) projet propriétaire + `caisse-verify` libre | **Tranché le 2026-12-18 : `caisse-verify` (`tilo-verify`) sous Apache-2.0 OR MIT ; reste du projet : c) propriétaire (suite de D-CERT-04 a)** | €, C | **oui** (`Cargo.toml`, `deny.toml`, en-têtes) | 1 | ← D-A09 | MS § 10.6, [MS § 14.3](conception/modele-stockage.md) |
+| D-STO-13 *(D-13)* | Licences | Licence de `tilo-verify` et du projet | a) Apache-2.0 OR MIT ; b) Apache-2.0 seul ; c) projet propriétaire + `tilo-verify` libre | **Tranché le 2026-12-18 : `tilo-verify` (ex-`caisse-verify`) sous Apache-2.0 OR MIT ; reste du projet : c) propriétaire (suite de D-CERT-04 a)** | €, C | **oui** (`Cargo.toml`, `deny.toml`, en-têtes) | 1 | ← D-A09 | MS § 10.6, [MS § 14.3](conception/modele-stockage.md) |
 | D-STO-16 *(D-16)* | Plateforme | Système d'exploitation des postes | a) Linux (accès TPM via `tss-esapi`) ; b) Windows (CNG / Platform Crypto Provider, à qualifier) ; c) les deux | **Linux privilégié**, Windows à qualifier | S, €, P | non | 2 | ↔ D-IHM-01, D-IHM-02, D-INA-15 | MS § 5.4, [MS § 14.3](conception/modele-stockage.md) |
 | D-INA-01 | Inaltérabilité | Allocation des compteurs serveur | a) registre monotone `tete_chaine` + `SELECT … FOR UPDATE` ; b) verrou consultatif + `SERIALIZABLE` (MS initial) | **Tranché le 2026-12-18 : a) registre monotone + `SELECT … FOR UPDATE` ; ADR 0002 accepté** | C, S | **oui** (trait `FiscalTx`, transaction d'allocation) | 1 | — | IN § 5.5, [IN § 12.3](conception/inalterabilite-jet.md) |
 | D-INA-02 | JET | JET « miroirs » des actions sensibles déjà représentées par un enregistrement métier | a) oui (liste IN § 6.3) ; b) non | **Tranché le 2026-12-18 : a) JET miroirs obligatoires** *(délégation)* | C | **oui** (catalogue `code_v = 1`) | 1 | D-CERT-02 | IN § 6.3, [IN § 12.3](conception/inalterabilite-jet.md) |
@@ -71,7 +71,7 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-INA-07 | Justificatifs | Duplicata émis par une autre source ; nouvelle tentative après échec physique | autorisé, rang par source émettrice ; nouvelle tentative = nouveau rang | **proposition** | C | non | 2 | — | IN § 10.7, [IN § 12.3](conception/inalterabilite-jet.md) |
 | D-INA-08 | Cryptographie | Dérivation des secrets d'authentification | a) Argon2id (RFC 9106) ; b) PBKDF2-HMAC-SHA-512 | **a)** par **addendum à l'ADR 0001** | S | non | 2 | ADR 0001 | IN § 2.4, [IN § 12.3](conception/inalterabilite-jet.md) |
 | D-INA-09 | JET | Agrégation de `SYNC_OK` | 1 par heure et par source + 1 à chaque Z | **proposition** | volume | non | 2 | — | [IN § 12.3](conception/inalterabilite-jet.md) |
-| D-INA-10 | Numérotation | Format des numéros ; préfixe d'une source successeur | 8 chiffres minimum ; suffixe de génération (`P03` → `P03B`) | **Tranché le 2026-12-18 : 8 chiffres minimum + suffixe de génération (`P03` → `P03B`)** | C | **oui** (newtypes `NumDoc`, `Seq` de `caisse-domain`) | 1 | D-CLO-10 | IN § 5.3, [IN § 12.3](conception/inalterabilite-jet.md) |
+| D-INA-10 | Numérotation | Format des numéros ; préfixe d'une source successeur | 8 chiffres minimum ; suffixe de génération (`P03` → `P03B`) | **Tranché le 2026-12-18 : 8 chiffres minimum + suffixe de génération (`P03` → `P03B`)** | C | **oui** (newtypes `NumDoc`, `Seq` de `tilo-domain`) | 1 | D-CLO-10 | IN § 5.3, [IN § 12.3](conception/inalterabilite-jet.md) |
 | D-INA-11 | Contre-passation | Retour excédentaire inter-sources | a) alerte serveur ; b) quarantaine | **a)** | métier | non | 2 | — | [IN § 12.3](conception/inalterabilite-jet.md) |
 | D-INA-12 | JET | Suppressions de lignes d'un panier jamais présenté | agrégées dans la transaction du ticket ou de l'abandon ; immédiates après justificatif provisoire | **Tranché le 2026-12-18 : agrégation dans le ticket ou l'abandon (réversible)** *(délégation)* | C | **oui** (canon `TICKET`, `VENTE_ABANDONNEE`) | 1 | D-CERT-02 | IN § 4.1, [IN § 12.3](conception/inalterabilite-jet.md) |
 | D-INA-13 | Sécurité BDD | RLS pour la confidentialité par établissement | optionnelle, désactivée au MVP | **désactivée au MVP** | S | non | 3 | D-STO-01 | IN § 3.5, [IN § 12.3](conception/inalterabilite-jet.md) |
@@ -82,9 +82,9 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-CLO-03 | Clôtures | Z de secours au démarrage | automatique si aucune session ouverte ; sinon confirmation par un opérateur habilité | **proposition** | C | non | 2 | — | CL § 5.3, [CL § 18.3](conception/clotures-grands-totaux.md) |
 | D-CLO-04 | Totaux | Lignes « hors chiffre d'affaires » (`regime`) | champ présent dès `canon_v = 1`, seule valeur `CA` autorisée tant que non validé par l'expert-comptable | **Tranché le 2026-12-18 : a) champ `regime` dès v1, seule valeur `CA` autorisée** *(délégation)* | C | **oui** (canon) | 1 | expert-comptable | CL § 3.5, [CL § 18.3](conception/clotures-grands-totaux.md) |
 | D-CLO-05 | Contre-passation | Nature de ticket dédiée (CA nul) à la correction de moyen de paiement *(libellé initial « type `CORRECTION_REGLEMENT` » : voir D-ARB-01)* | a) non au MVP (annulation + ré-émission, avec `type_correction = CORRECTION_REGLEMENT`) ; b) oui | **Tranché le 2026-12-18 : a) pas de nature dédiée au MVP (annulation + ré-émission)** | C | **oui** (énumération des natures) | 1 | D-INA-04, D-ARB-01 | CL § 3.2, [CL § 18.3](conception/clotures-grands-totaux.md) |
-| D-CLO-06 | Totaux | Arrondi de caisse | a) non (France) ; b) oui | **Tranché le 2026-12-18 : a) pas d'arrondi de caisse** | C | **oui** (`caisse-domain`) | 1 | — | CL § 3.3, [CL § 18.3](conception/clotures-grands-totaux.md) |
+| D-CLO-06 | Totaux | Arrondi de caisse | a) non (France) ; b) oui | **Tranché le 2026-12-18 : a) pas d'arrondi de caisse** | C | **oui** (`tilo-domain`) | 1 | — | CL § 3.3, [CL § 18.3](conception/clotures-grands-totaux.md) |
 | D-CLO-07 | Horloge | Seuil de blocage pour dérive d'horloge hors ligne | blocage de l'ouverture de session au-delà de 10 min d'écart avec la dernière heure serveur connue corrigée | **10 min** | C, exploitation | non | 2 | lié D-STO-05 | CL § 5.3, IN, [CL § 18.3](conception/clotures-grands-totaux.md) |
-| D-CLO-08 | Clôtures | Exercices à fin en milieu de mois ou > 12 mois | refus des fins en milieu de mois ; archive d'exercice jusqu'à 24 mois | **Tranché le 2026-12-18 : proposition CL § 4.5 : fin de mois obligatoire, exercice ≤ 24 mois (C. com. L123-12 : premier exercice au plus 24 mois)** *(délégation)* | C | **oui** (calendrier fiscal de `caisse-fiscal`) | 1 | — | CL § 4.5, [CL § 18.3](conception/clotures-grands-totaux.md) |
+| D-CLO-08 | Clôtures | Exercices à fin en milieu de mois ou > 12 mois | refus des fins en milieu de mois ; archive d'exercice jusqu'à 24 mois | **Tranché le 2026-12-18 : proposition CL § 4.5 : fin de mois obligatoire, exercice ≤ 24 mois (C. com. L123-12 : premier exercice au plus 24 mois)** *(délégation)* | C | **oui** (calendrier fiscal de `tilo-fiscal`) | 1 | — | CL § 4.5, [CL § 18.3](conception/clotures-grands-totaux.md) |
 | D-CLO-09 *(remplace D-STO-12 conservation)* | Mode formation | Conservation des données formation | a) 10 ans, archives séparées ; b) 1 an (D-12 initial) | **a) 10 ans** | C | non | 2 | D-STO-12 | CL § 12.4, [CL § 18.3](conception/clotures-grands-totaux.md) |
 | D-CLO-10 | Mode formation | Préfixe des sources formation | a) `F-` ; b) `E-` (MS initial) | **Tranché le 2026-12-18 : a) préfixe `F-`** | C | **oui** (identifiants de source) | 1 | D-INA-10 | CL § 12, [CL § 18.3](conception/clotures-grands-totaux.md) |
 | D-CLO-11 | Clôtures | Impression du Z | imprimé par défaut, désactivable au profit de l'affichage et de l'envoi électronique tracés | **proposition** | C | non | 2 | — | CL § 10, [CL § 18.3](conception/clotures-grands-totaux.md) |
@@ -97,7 +97,7 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-A04 | Archivage | Neutralisation des formules CSV | oui (apostrophe, documentée) / non | **oui** | S | non | 3 | — | AR § 5.3, [AR § 21.3](conception/archivage.md) |
 | D-A06 | Archivage | Compagnons CMS `.p7s` | oui si OpenSSL / crate `cms` gèrent ML-DSA en CMS ; non | **oui sous réserve** | C (vérification indépendante) | non | 3 | D-STO-06 | AR § 9.3, [AR § 21.3](conception/archivage.md) |
 | D-A08 | Archivage | Copie WORM des exports de contrôle remis | oui / non | **oui** (`CONTROLE`, `RESTITUTION`) | C | non | 3 | — | AR § 3, [AR § 21.3](conception/archivage.md) |
-| D-A09 | Archivage | Source vendorisé de `caisse-verify` dans l'archive d'exercice | oui / non | **oui** | C | non | 3 | D-STO-13 | AR § 14.6, [AR § 21.3](conception/archivage.md) |
+| D-A09 | Archivage | Source vendorisé de `tilo-verify` dans l'archive d'exercice | oui / non | **oui** | C | non | 3 | D-STO-13 | AR § 14.6, [AR § 21.3](conception/archivage.md) |
 | D-A10 | Archivage | Chiffrement de l'archive | désactivé par défaut ; si activé : séquestre éditeur + clé assujetti + copie en clair | **désactivé** | S, C | non | 3 | — | AR § 17.2, [AR § 21.3](conception/archivage.md) |
 | D-A11 | Données / RGPD | Destinataire d'un envoi électronique | empreinte salée / adresse en clair | **empreinte salée** | C (RGPD) | non | 2 | — | [AR § 21.3](conception/archivage.md) |
 | D-A12 | Archivage | Archive d'exercice complète vs « par volumes » | complète (profils A / B) ; par volumes (C / D) | **complète**, « par volumes » étudiée | € | non | 3 | D-A02 | AR § 4, [AR § 21.3](conception/archivage.md) |
@@ -112,11 +112,11 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-TPE-01 | TPE | Intégration TPE en phase 1 | a) TPE autonome (montant saisi sur le TPE, règlement « CB » enregistré) ; b) intégration immédiate | **a)** | €, P | non | 2 | — | [IHM § 3](etudes/etude-stack-ihm.md) |
 | D-TPE-02 | TPE | Protocole caisse-TPE en phase 2 | a) Caisse-AP v3.20 (achat de la spécification, ≈ 950 € [à vérifier]) ; b) nexo Retailer (spécifications libres [à vérifier]) ; c) rester autonome | **a)** après vérification de b) ; implémentation maison `tpe-caisse-ap`, aucun SDK | €, P | non | 3 | D-TPE-01 | IHM § 3, R4 |
 | D-MET-01 | Données métier | Schéma `metier` pour les données de gestion (clients, stocks, documents commerciaux) | a) nouveau schéma `metier` (catégorie C, journaux de mouvements en ajout seul par trigger, rôle `caisse_metier`) ; b) tout dans `technique` ; c) base séparée | **a)** (ADR si retenu) | S, exploitation | non | 2 | IN § 2.1 ; V-31 | MET § 1.1, § 2.0, [MET § 8.1](conception/modele-donnees-metier.md) |
-| D-MET-02 | Référentiel | Extension des tables versionnées du référentiel et crate `caisse-referentiel` | a) liste MET § 2.0.3, `caisse-referentiel` **dans** le périmètre fiscal (il émet des JET) ; b) idem hors périmètre | **Tranché le 2026-12-18 : a) crate du référentiel dans le périmètre fiscal** | C (TECH-VERS-01) | **oui** (structure du workspace, périmètre fiscal) | 1 | MS § 3.5, MS § 12.1 | MET § 2.0, § 6.1, [MET § 8.1](conception/modele-donnees-metier.md) |
+| D-MET-02 | Référentiel | Extension des tables versionnées du référentiel et crate `tilo-referentiel` | a) liste MET § 2.0.3, `tilo-referentiel` **dans** le périmètre fiscal (il émet des JET) ; b) idem hors périmètre | **Tranché le 2026-12-18 : a) crate du référentiel dans le périmètre fiscal** | C (TECH-VERS-01) | **oui** (structure du workspace, périmètre fiscal) | 1 | MS § 3.5, MS § 12.1 | MET § 2.0, § 6.1, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-03 | Canon | Lignes parent / enfant (menus, compositions) dans le canon `TICKET` | a) `role`, `parent_num`, `pu_ttc_affiche`, en-tête `COMPOSITION` à montants nuls hors `tva[]` ; b) composants seuls avec `groupe_libelle` | **Tranché le 2026-12-18 : a) `role`, `parent_num`, `pu_ttc_affiche`, en-tête `COMPOSITION`** *(délégation)* | C (canon) | **oui** (format du ticket scellé) | 1 | D-CERT-02 ; ← D-MET-04, D-MET-06 | MET § 4.5, § 5.3, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-04 | Canon | Options gratuites (précisions : cuisson…) dans le canon | a) non (préparation seulement) ; b) `lignes[].precisions[]` | **Tranché le 2026-12-18 : a) précisions non scellées (préparation seulement)** | volume, lisibilité | **oui** (format du ticket scellé) | 1 | D-MET-03 | MET § 5.3, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-05 | Canon | Champs de traçabilité additionnels du canon (code article, classe fiscale, régime de consommation, liste / règle de prix, `base_calcul`, `instrument_id`, table, couverts) | a) tous ; b) `base_calcul` et `instrument_id` seuls ; c) aucun | **Tranché le 2026-12-18 : b) `base_calcul` et `instrument_id` seuls ; le reste en `details` de JET** *(délégation)* | C (canon), volume | **oui** (format du ticket scellé) | 1 | D-CERT-02 ; V-38 | MET § 5.3, [MET § 8.1](conception/modele-donnees-metier.md) |
-| D-MET-06 | Calculs / TVA | Base de ventilation du prix des menus entre taux | a) prorata des prix à la carte ; b) poids fixés par composition ; c) les deux (choix par composition) | **Tranché le 2026-12-18 : c) deux modes par composition, a) prorata des prix à la carte par défaut (BOI-TVA-LIQ-30-20-10-20 § 70 à 80)** *(délégation)* | C (TVA) | **oui** (calcul de `caisse-domain`) | 1 | D-MET-03 ; V-06, V-22 | MET § 4.5, [MET § 8.1](conception/modele-donnees-metier.md) |
+| D-MET-06 | Calculs / TVA | Base de ventilation du prix des menus entre taux | a) prorata des prix à la carte ; b) poids fixés par composition ; c) les deux (choix par composition) | **Tranché le 2026-12-18 : c) deux modes par composition, a) prorata des prix à la carte par défaut (BOI-TVA-LIQ-30-20-10-20 § 70 à 80)** *(délégation)* | C (TVA) | **oui** (calcul de `tilo-domain`) | 1 | D-MET-03 ; V-06, V-22 | MET § 4.5, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-07 | Tarification | Heure d'évaluation des règles horaires (happy hour) | a) heure d'ajout de la ligne ; b) heure de validation | **a)** | métier, litiges | non | 2 | — | MET § 2.5, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-08 | Pesée | Code-barres à prix intégré | a) quantité 1 000 et PU = prix étiqueté ; b) quantité recalculée depuis le prix au kilo | **a)** | métier, mentions | non | 2 | lié D-FON-02 ; V-23 | MET § 4.7, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-09 | Canon | Part de remise de ticket par ligne | a) recopiée (`lignes[].part_remise_ticket`) ; b) recalculée de façon déterministe (`moteur_v`) | **Tranché le 2026-12-18 : a) part de remise de ticket portée par ligne** | C (canon), retours | **oui** (format du ticket scellé) | 1 | D-CERT-02 | MET § 4.4, § 5.3, [MET § 8.1](conception/modele-donnees-metier.md) |
@@ -131,7 +131,7 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-MET-18 | Restauration | Commandes ouvertes partagées entre postes | a) propriétaire unique, copie serveur en lecture, transfert explicite ; b) édition concurrente avec verrou serveur (impossible hors ligne) | **a)** | métier, cohérence | non | 2 | D-MET-19 | MET § 2.12, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-19 | JET | Codes JET pour `code_v = 2` : `COMMANDE_TRANSFEREE`, `SOLDE_AJUSTE`, `DONNEES_CLIENT_EFFACEES` | a) valider ; b) refuser ou modifier (catalogue fermé, IN § 6.4) | **à valider** | C | non (`code_v = 2`) | 2 | D-INA-02, D-CERT-02 | MET § 2.12, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-20 *(+ D-FON-04)* | Documents | Acomptes et arrhes (commandes, devis, click & collect) | a) non gérés en caisse au MVP (facture d'acompte au back-office), puis V2 avec ticket d'acompte et ticket de solde liés ; b) acompte en caisse dès le MVP ; c) hors périmètre | **a)**, V2 après avis sur l'exigibilité de la TVA (V-25) | C | non | 3 | V-06, V-25 | MET § 2.14, [MET § 8.1](conception/modele-donnees-metier.md) ; FON § 2.10, [FON § 7.1](specifications/fonctionnalites.md) |
-| D-MET-21 | Calculs | Sens de « demi supérieur » (MS § 3.2) pour les montants négatifs | a) demi-unité en s'éloignant de zéro (symétrique) ; b) demi vers +∞ | **Tranché le 2026-12-18 : a) demi-unité en s'éloignant de zéro (symétrique)** | C | **oui** (arrondi unique de `caisse-domain`) | 1 | — | MET § 4.1, § 4.9, [MET § 8.1](conception/modele-donnees-metier.md) |
+| D-MET-21 | Calculs | Sens de « demi supérieur » (MS § 3.2) pour les montants négatifs | a) demi-unité en s'éloignant de zéro (symétrique) ; b) demi vers +∞ | **Tranché le 2026-12-18 : a) demi-unité en s'éloignant de zéro (symétrique)** | C | **oui** (arrondi unique de `tilo-domain`) | 1 | — | MET § 4.1, § 4.9, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-22 | Comptabilité | Granularité et gel des exports comptables (FEC) | a) écritures générées par clôture J, figées et citées par un `EXPORT` ; b) génération à la demande | **a)** | C (comptable) | non | 3 | V-04 | MET § 2.18, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-MET-23 | Paiement | Pourboires encaissés en CB et reversés | a) non gérés au MVP ; b) ligne hors CA `regime = POURBOIRE` (exige D-CLO-04) ; c) règlement excédentaire distinct | **a)** | C, social | non | 3 | D-CLO-04, V-06 | MET § 2.7, [MET § 8.1](conception/modele-donnees-metier.md) |
 | D-FON-01 | Justificatifs | Note de prestation (forme `NOTE`) au MVP | a) V1 ; b) MVP | **a) V1** (le champ `forme` existe déjà dans le canon) | C, P | non | 2 | V-26 ; lié D-FON-15 | FON § 2.1, § 2.8, [FON § 7.1](specifications/fonctionnalites.md) |
@@ -163,7 +163,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 
 | Où | Incohérence | Correction attendue |
 |---|---|---|
-| IHM § 7 (et § 2.4 pour les mises à jour) | `caisse-fiscal` y signe avec `ed25519-dalek` ; vérification de mise à jour par Ed25519 | Ed25519 est interdit (ADR 0001) : signature ML-DSA-87 + ECDSA P-384 ; voir D-IHM-06 |
+| IHM § 7 (et § 2.4 pour les mises à jour) | `tilo-fiscal` y signe avec `ed25519-dalek` ; vérification de mise à jour par Ed25519 | Ed25519 est interdit (ADR 0001) : signature ML-DSA-87 + ECDSA P-384 ; voir D-IHM-06 |
 | etude-stockage § 6 risque 2 | « ECDSA P-256 retenu par défaut » | remplacé par l'ADR 0001 (ECDSA P-384) ; MS fait foi |
 | OC § 11 / CL / AR | durée de conservation 6 ans (BOFiP, LNE) vs 10 ans (loi n° 2026-534) | déjà arbitré à 10 ans + 1 an de marge (CLAUDE.md règle 6) ; reste un point [à vérifier] (§ 5) |
 | MS § 9 | sources formation `E-*` | `F-*` si D-CLO-10 est tranchée |
@@ -172,9 +172,62 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | ADR 0002 / IN § 3.3, § 3.9 | contrainte « (`source_id`, `chaine_index`) » : `chaine_index` est une table, la position est `seq` ; contrainte non rappelée dans IN | arbitrage **D-ARB-02** |
 | MS § 3.2 / CL § 3.3 | « demi supérieur » sans sens pour les montants négatifs | D-MET-21 |
 | MS § 3.4.1 | pas de lien parent / enfant entre lignes ; pas de base de calcul | D-MET-03, D-MET-05 |
-| IN § 10.3 | `Panier::valider` renvoie directement un `TicketBrouillon` | répartition `caisse-domain` (`TicketCalcule`) / `caisse-fiscal` (MET § 6.2), sémantique inchangée |
+| IN § 10.3 | `Panier::valider` renvoie directement un `TicketBrouillon` | répartition `tilo-domain` (`TicketCalcule`) / `tilo-fiscal` (MET § 6.2), sémantique inchangée |
 | MS § 3.5 règle 8 | tables de versions limitées au catalogue de base | D-MET-02 |
 | IN § 2.4 | aucun emplacement pour les données de gestion | D-MET-01 |
+
+### 2.4 Décisions du catalogue et du référentiel (D-CAT, D-REF)
+
+*Ajouté le 2026-12-19.* Décisions issues de [schema-catalogue-prix.md](conception/schema-catalogue-prix.md) § 12 (CAT, **D-CAT-01 à 30** ; D-CAT-01 à 07 reprennent l'étude [contraintes-catalogue-prix.md](etudes/contraintes-catalogue-prix.md) § 11.1, la recommandation de CAT prévalant) et de [schema-referentiel.md](conception/schema-referentiel.md) § 12 (REF, **D-REF-01 à 17**). Toutes sont **ouvertes**. Elles ont la même structure que le § 2.1, avec une colonne « Qui tranche » ; la colonne « Bloquant noyau » indique l'**impact sur un canon** (`TICKET`, catalogue JET `code_v`) ou sur une règle de calcul de `tilo-domain`. D-CAT-19 est fusionnée dans D-REF-14 (même question, § 3). Les points à vérifier de CAT (§ 13.1), de REF (§ 14.1) et de l'étude (VC-01 à VC-14) ne sont pas encore numérotés en V-xx.
+
+| ID | Domaine | Intitulé | Options | Défaut recommandé | Impact | Bloquant noyau (impact canon) | Lot | Qui tranche | Dépendances | Source |
+|---|---|---|---|---|---|---|---|---|---|---|
+| D-CAT-01 | Canon / e-reporting | `nature_operation` (bien / service) dans le canon `TICKET` | a) obligatoire ; b) dérivée de la classe fiscale à l'export | **a)** : agrégats TLB1 / TPS1 sans catalogue (TECH-CAT-21) | C | **oui** (canon `TICKET`) | 1 | utilisateur, certificateur (séance « canon v1 ») | lié D-CAT-22, D-MET-05 | [CAT § 12](conception/schema-catalogue-prix.md), étude B § 11.1 |
+| D-CAT-02 | Fiscalité | Consommation immédiate / différée | a) portée par la classe fiscale (deux articles si besoin) ; b) attribut de ligne | **a)** (colonne `classe_fiscale_version.consommation`) ; b) en option ultérieure | C | non | 1 | utilisateur | lié D-CAT-22 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-03 | Fiscalité | Instant de résolution d'une commande ouverte qui chevauche un changement de taux | a) ajout de chaque ligne ; b) validation | **a)**, cohérent avec D-MET-07 a **[à valider]** | C | non | 2 | expert-comptable | lié D-MET-07, D-CAT-17 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-04 | Fiscalité | Territoires de TVA | a) 7 valeurs (une par DOM) ; b) 4 valeurs groupées (REF) | **b)** pour le MVP (CAT ; l'étude B proposait a), passage à a) par migration si un taux local diverge | C, P | non | 1 | utilisateur | MV-05 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-05 | Pesée | Rôle métrologique du poste en pesée | a) balance calculatrice homologuée, le poste recopie ; b) poste évalué comme dispositif de point de vente | **a)** ; recopie de `pesee{…}` dans tous les cas | C, € | oui (recopie `pesee` dans le canon) | 2 | utilisateur (après avis métrologie légale) | D-FON-02, D-MET-08, V-23 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-06 | Canon | Recopie de l'éco-contribution et du prix barré dans le canon | a) oui ; b) impression seule | **a)** | C | **oui** (canon `TICKET`) | 1 | utilisateur, certificateur | lié D-CAT-22 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-07 | Prix | Historique des prix pour C. conso. L. 112-1-1 | a) calcul à la demande ; b) table matérialisée | **b)** `metier.prix_public_jour` (dérivée, reconstructible) + a) en contrôle | C | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-08 | Prix | Granularité de version des listes de prix | a) liste entière ; b) en-tête + série par (liste × article) | **b)** (appliquée) | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-09 | Fiscalité | Prix et taux programmés | a) périodes datées, diffusion anticipée ; b) publication le jour J | **a)** (appliquée) ; dates d'effet dans le JET | C | non | 1 | utilisateur | lié D-CAT-16 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-10 | Prix | Prix propre à un établissement | a) listes à portée ; b) surcharge sur l'article | **a)** (appliquée) | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-11 | Catalogue | Préréglage de vente versionné | a) entité `preset_vente_version` ; b) simple énumération | **a)** (appliquée) | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-12 | Prix | Base du prix de base | a) TTC imposé pour `BASE`, HT dans les listes professionnelles ; b) libre | **a)** (appliquée, CHECK) | C | non | 1 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-13 | Pesée | Décodage des codes de balance | a) entité versionnée `regle_balance_version` ; b) paramètre | **a)** (retrait du paramètre REF fait en REF révision 2) | P | non | 2 | utilisateur | lié D-MET-08 ; écart E-10 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-14 | Catalogue | Unités | a) liste fermée ; b) dictionnaire extensible | **a)** `unite_constante` (migration) | P | non | 2 | utilisateur | ↔ D-REF-15 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-15 | Catalogue | Retrait de `prix_ttc` / `taux_tva_bp` de `article_version` ; colonnes typées + `extensions` | a) retrait (E-01, E-02) ; b) conserver comme valeurs indicatives | **a)** : une seule source de vérité par valeur | C, P | non (DDL de MS § 3.6 à aligner) | 1 | utilisateur | lié D-REF-05 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-16 | Fiscalité | Modèle des séries datées | a) chronologie complète par version + exclusion (E-03) ; b) une ligne par période (MET) | **a)** : corrections futures sans `UPDATE` | C | non | 1 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-17 | Fiscalité | Date de lecture des périodes fiscales | a) date civile locale de l'ajout de ligne ; b) date métier | **a)** (fait générateur) **[à valider]** ; précision de F-CAT-03 | C | **oui** (règle de résolution de `tilo-domain`) | 1 | expert-comptable, certificateur | lié D-CAT-03, D-MET-07 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-18 | JET | Chaîne des JET du catalogue | a) règle REF § 1.6 (portée) ; b) tout en `SRV-A` | **a)** | C | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-20 | JET / sécurisation | Authentification du jeu de référentiel par un JET `REFERENTIEL_PUBLIE` + colonne `ref_jeu.publication` | a) oui ; b) manifeste signé hors chaîne ; c) confiance dans le canal TLS seul | **a)** : aucun nouveau format de signature | C, S | **oui** (nouveau code JET, `code_v = 1`) | 1 | utilisateur, certificateur | lié D-CAT-21, D-INA-02 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-21 | JET | Codes JET `REFERENTIEL_OBSOLETE` et `REFERENTIEL_ECART` | a) ajouter ; b) alertes techniques seules | **a)** | C | oui si avant le gel de `code_v = 1` | 2 | utilisateur | D-MET-19 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-22 | Canon | Compléments de ligne du canon : `classe_fiscale`, `regime_conso`, `categorie_tva`, `vatex`, `liste_prix`, `remises[]` | a) tous ; b) `categorie_tva` et `remises[]` seuls ; c) aucun (D-MET-05 b) | **a)** : justification du taux réduit (V-38), e-reporting sans catalogue ; **rouvre partiellement D-MET-05** (tranchée b) | C | **oui** (canon `TICKET`) | 1 | utilisateur, expert-comptable, certificateur | D-MET-05, V-38, D-REF-08 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-23 | Prix | Prix des options payantes | a) via l'article `OPTION` et les listes (E-05) ; b) prix dans le groupe d'options (MET) | **a)** | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-24 | Catalogue | Coût d'achat | a) `metier.article_fournisseur` (E-06) ; b) référentiel | **a)** ; à revoir si D-CAT-29 change | P | non | 2 | utilisateur | lié D-CAT-29 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-25 | Fiscalité | Poids de ventilation `PRORATA_PRIX_CARTE` des menus | a) prix carte résolu à la vente ; b) figé à la publication de la composition | **a)** ; `PRORATA_COUT_REVIENT` seulement après avis (V-22) | C | **oui** (calcul de `tilo-domain`) | 1 | utilisateur (expert-comptable pour le coût de revient) | D-MET-06, V-22 | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-26 | Fiscalité | Porteur de la catégorie UNTDID 5305 / VATEX | a) période de taux, surcharge par l'entrée (E-07) ; b) classe fiscale | **a)** | C | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-27 | Catalogue | Objet code-barres = valeur du code | a) oui (E-09) ; b) objet libre + unicité « parmi les actifs » | **a)** | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-28 | Catalogue | Rupture temporaire | a) donnée C sans JET ; b) version d'article (`actif`) | **a)** | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-29 | Fiscalité | Régime de la marge (biens d'occasion) | a) hors MVP, classe non activable ; b) dès le MVP | **a)** jusqu'à avis | C | non | 3 | expert-comptable | lié D-CAT-24 | [CAT § 12](conception/schema-catalogue-prix.md), étude B § 2.6 |
+| D-CAT-30 | Prix | Paliers de quantité | a) quantité de la ligne + règle `PALIER_QUANTITE` ; b) cumul du panier dans la liste | **a)** | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-REF-01 | RGPD | Identité civile des utilisateurs | a) hors référentiel (`metier.utilisateur_identite`), seul `nom_affiche` versionné ; b) dans `utilisateur_version` | **a)** | RGPD, C | non | 2 | utilisateur, DPO | D-MET-15, D-STO-09, D-MET-19 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-02 | Poste | Lecture du référentiel sur le poste | a) cache typé `referentiel.db` vérifié contre `ref_version` ; b) tables typées dans le fichier fiscal ; c) lecture du JSON | **a)** | S, P | non | 2 | utilisateur | MS § 3.7 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-03 | JET | Valeur de domaine JET `SECURISATION` | a) ajouter au champ `domaine` ; b) réutiliser `PARAMETRE` | **a)** | C | **oui** (catalogue JET `code_v = 1`) | 1 | utilisateur, certificateur | D-INA-02, D-CERT-02 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-04 | Référentiel | Registre `referentiel.objet` | a) registre unique + FK ; b) aucune FK | **a)** | S | non | 2 | utilisateur | — | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-05 | Référentiel | Forme des tables de versions | a) colonnes typées + `extensions` ; b) colonnes minimales + `contenu` JSONB | **a)** ; le catalogue suit (D-CAT-15) | S, P | non | 2 | utilisateur | lié D-CAT-15 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-06 | Sécurité | Second facteur du back-office | a) WebAuthn (addendum ADR 0001) ; b) TOTP HMAC-SHA-512 ; c) aucun | **a)** pour les droits fiscaux, b) en repli | S | non | 2 | utilisateur | ADR 0001, D-INA-08 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-07 | Sécurité | Stockage de l'identifiant de badge | a) index HMAC-SHA-512 ; b) Argon2id ; c) en clair | **a)** ; badge + PIN pour tout droit fiscal | S, RGPD | non | 2 | utilisateur | D-MET-16 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-08 | Canon | Recopie dans le canon `TICKET` : `raison_sociale`, `tva_intracom`, mention de régime, libellé du moyen de paiement | a) recopier ; b) codes seuls | **a)** : autoportance à 10 ans | C | **oui** (canon `TICKET`) | 1 | utilisateur, certificateur | D-MET-05, D-CAT-22, D-CERT-02 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-09 | Droits | Rôles livrés | a) modèles copiables, `SYS_CONTROLEUR` figé ; b) libres ; c) figés | **a)** | S, C | non | 2 | utilisateur | F-SEC-01, F-SEC-05 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-10 | RGPD | Durées de conservation RGPD par défaut et rôle de purge | valeurs de REF § 7.6 ; rôle dédié | valeurs proposées, à valider | RGPD | non | 3 | DPO | MV-09, D-MET-15 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-11 | Impression | Personnalisation des gabarits | a) blocs libres seulement ; b) gabarit libre | **a)** | C | non | 2 | utilisateur | D-MET-14 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-12 | Périphériques | Ajustement local des périphériques sur le poste | a) ajustement local tracé puis version maître ; b) back-office seul | **a)** | exploitation | non | 2 | utilisateur | — | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-13 | Référentiel | Statut des motifs | a) fiscaux (J+1, double validation) ; b) non fiscaux | **a)** pour les familles fiscales, b) pour `AJUSTEMENT_STOCK` | C | non | 2 | utilisateur | MET § 2.0.3 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-14 *(= D-CAT-19)* | JET | JET des imports en lot | a) JET de lot (`membres[]` + racine Merkle) ; b) un JET par version | **a)** au-delà de 20 versions (lots ≤ 500), b) sinon | C | non | 2 | utilisateur | MV-07 | [REF § 12](conception/schema-referentiel.md), [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-REF-15 | Référentiel | Propriétaire de la table des unités | a) CAT ; b) constante de REF | **a)** (CAT § 5.1 définit `unite_constante`) | — | non | 2 | utilisateur | ↔ D-CAT-14 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-16 | Gouvernance | Double validation lors de la première installation | a) deux administrateurs ; b) représentant de l'éditeur en `INTERVENTION_TECHNIQUE` ; c) validation différée | **a)**, b) en repli ; jamais c) | C | non | 2 | utilisateur | D-STO-10, D-CERT-04 | [REF § 12](conception/schema-referentiel.md) |
+| D-REF-17 | Clôtures | Clé de `exercice_version` | a) conserver `(siren, exercice_id)` ; b) UUID + registre | **a)** | — | non | 2 | utilisateur | CL § 14.1 | [REF § 12](conception/schema-referentiel.md) |
 
 ---
 
@@ -190,7 +243,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | **D-STO-16 / D-IHM-01 / D-IHM-02 / D-INA-15** | OS des postes, toolkit, runtime web, compteur TPM | liées | l'OS conditionne l'accès TPM (`tss-esapi` sous Linux, CNG sous Windows) et le moteur web |
 | **D-STO-05 / D-CLO-07 / D-INA-06 / D-CLO-02** | seuils hors ligne, horloge, seuils JET, échéance J-etab | liées (paramètres fiscaux versionnés) | à valider en une seule séance « paramètres par défaut » |
 | **D-CERT-02 / D-INA-02 / D-INA-12 / D-CLO-04** | contenu du JET et du canon | liées | dépendent du référentiel de l'organisme (MS R1, CL RC-4, IN RI-4) |
-| **D-STO-13 / D-A09** | licence de `caisse-verify` et source vendorisé dans l'archive | liées | une licence permissive est un prérequis de D-A09 |
+| **D-STO-13 / D-A09** | licence de `tilo-verify` et source vendorisé dans l'archive | liées | une licence permissive est un prérequis de D-A09 |
 | **D-STO-01 / D-A14 / D-INA-13** | isolation par assujetti, arbres ERS, RLS | liées | la base par assujetti rend la RLS optionnelle et fixe le périmètre ERS |
 | **D-INA-08** | addendum ADR 0001 | liée à D-STO-15 | prochain amendement de l'ADR 0001 ; à grouper avec D-CLO-12 (dérogation `.sha256`) |
 | **D-MET-12** | D-FON-12 | doublon | même question (bons, cartes, comptes hors ligne) ; D-FON-12 (émis par une autre source : refus) est inclus dans le défaut de D-MET-12 |
@@ -198,7 +251,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | **D-ARB-01 / D-CLO-05 / D-INA-04** | portée de `CORRECTION_REGLEMENT` | liées | D-ARB-01 fixe le libellé de D-CLO-05 |
 | **D-ARB-02 / D-INA-01** | ADR 0002 | liées | à acter ensemble dans l'ADR 0002 |
 | **D-MET-03 / D-MET-04 / D-MET-05 / D-MET-09 / D-MET-10 / D-MET-14 / D-CLO-04 / D-STO-09** | format des enregistrements scellés (`TICKET`, `IMPRESSION`) | liées | une séance « canon v1 », à soumettre au certificateur avant le gel |
-| **D-MET-06 / D-MET-21 / D-CLO-06** | calculs de `caisse-domain` | liées | règles de calcul et d'arrondi uniques |
+| **D-MET-06 / D-MET-21 / D-CLO-06** | calculs de `tilo-domain` | liées | règles de calcul et d'arrondi uniques |
 | **D-MET-08 / D-FON-02** | pesée | liées | architecture de pesée (D-FON-02) avant le traitement des codes à prix intégré (D-MET-08) ; V-23 |
 | **D-MET-10 / D-FON-08 / D-MET-23 / D-FON-06 / D-CLO-04** | moyens de paiement particuliers et lignes hors CA | liées | dépendent de V-06 et V-24 |
 | **D-MET-16 / D-INA-08** | authentification hors ligne, Argon2id | liées | paramètres Argon2id sur le matériel (V-18) |
@@ -207,32 +260,41 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | **D-FON-01 / D-FON-15** | périmètre MVP (note, facture) | liées | à confirmer avec les pilotes (V-37) |
 | **D-FON-03 / D-FON-09** | vente en ligne | liées | source fiscale et PSP |
 | **D-FON-07 / D-MET-01** | stocks dans le schéma `metier` | liées | — |
+| **D-REF-14** | D-CAT-19 | doublon | même question (seuil du JET de lot) ; CAT applique D-REF-14 au catalogue |
+| **D-CAT-22 / D-REF-08 / D-CAT-01 / D-CAT-06 / D-MET-05** | compléments du canon `TICKET` | liées | une seule séance « canon v1 » avec le certificateur ; D-CAT-22 rouvre partiellement D-MET-05 (tranchée b) |
+| **D-CAT-17 / D-CAT-03 / D-MET-07** | instant de résolution du taux | liées | à valider ensemble par l'expert-comptable |
+| **D-CAT-14 / D-REF-15** | unités | liées | CAT est propriétaire de `unite_constante` |
+| **D-CAT-15 / D-REF-05** | forme des tables de versions | liées | même gabarit de colonnes et même `hash_contenu` |
+| **D-CAT-20 / D-CAT-21 / D-REF-03 / D-INA-02** | catalogue JET `code_v = 1` | liées | nouveaux codes et domaine à intégrer avant le gel |
+| **D-CAT-05 / D-CAT-13 / D-MET-08 / D-FON-02** | pesée et codes de balance | liées | — |
 
-Bilan (révision du 2026-12-18) : 112 décisions recensées (17 D-STO, 14 D-CLO, 14 D-A, 15 D-INA, 6 D-IHM, 4 D-CERT, 2 D-TPE, 23 D-MET, 15 D-FON, 2 D-ARB) − 5 doublons fusionnés (D-STO-14, D-A05, D-A07, D-FON-04, D-FON-12) − 2 tranchées (D-STO-15, D-STO-17) = **105 ouvertes**. Points à vérifier : 20 V + 14 MV + 11 VF = 45 recensés − 7 fusionnés (MV-01 et VF-07 dans V-06, VF-08 dans V-19, MV-10 et VF-09 dans V-18, VF-01 dans V-23, VF-02 dans V-24) = **38 points**.
+Bilan (révision du 2026-12-18) : 112 décisions recensées (17 D-STO, 14 D-CLO, 14 D-A, 15 D-INA, 6 D-IHM, 4 D-CERT, 2 D-TPE, 23 D-MET, 15 D-FON, 2 D-ARB) − 5 doublons fusionnés (D-STO-14, D-A05, D-A07, D-FON-04, D-FON-12) − 2 tranchées (D-STO-15, D-STO-17) = **105 ouvertes**. Points à vérifier : 20 V + 14 MV + 11 VF = 45 recensés − 7 fusionnés (MV-01 et VF-07 dans V-06, VF-08 dans V-19, MV-10 et VF-09 dans V-18, VF-01 dans V-23, VF-02 dans V-24) = **38 points**. **Révision du 2026-12-19** : + 47 décisions (30 D-CAT, 17 D-REF) − 1 doublon fusionné (D-CAT-19) = **159 recensées, 151 après fusion** ; 30 tranchées (2 constatées + 28 du lot 1) ; **123 ouvertes**.
 
 ---
 
 ## 4. Ordre de traitement recommandé
 
-*Recalculé le 2026-12-18 (intégration de MET et FON) : 28 décisions en lot 1, 47 en lot 2, 30 en lot 3.*
+*Recalculé le 2026-12-18 (intégration de MET et FON) : 28 décisions en lot 1, 47 en lot 2, 30 en lot 3. Complété le 2026-12-19 (D-CAT, D-REF) : 42 en lot 1 (dont 28 tranchées), 77 en lot 2, 32 en lot 3.*
 
 ### 4.1 Lot 1 — indispensable avant de figer le noyau fiscal et d'initialiser le workspace (28 décisions)
 
-Objectif : pouvoir créer le workspace (`Cargo.toml`, `deny.toml`, licences, liste des crates du périmètre fiscal), coder `caisse-domain` et `caisse-fiscal` (types, calculs et arrondis, compteurs, chaînage, clôtures) et **figer `canon_v = 1`, `code_v = 1` et le schéma des enregistrements scellés** (`TICKET`, `IMPRESSION`, `CLOTURE`, `JET`) sans refonte ultérieure. Le dossier de décision de chaque ligne est au § 7.
+Objectif : pouvoir créer le workspace (`Cargo.toml`, `deny.toml`, licences, liste des crates du périmètre fiscal), coder `tilo-domain` et `tilo-fiscal` (types, calculs et arrondis, compteurs, chaînage, clôtures) et **figer `canon_v = 1`, `code_v = 1` et le schéma des enregistrements scellés** (`TICKET`, `IMPRESSION`, `CLOTURE`, `JET`) sans refonte ultérieure. Le dossier de décision de chaque ligne est au § 7.
 
 | Ordre | Décisions | Pourquoi maintenant |
 |---|---|---|
 | 1 | **D-CERT-04**, **D-CERT-01**, **D-CERT-02**, **D-CERT-03** | le référentiel de l'organisme peut imposer liste et ordre des champs signés, contenu du JET et du Z : à obtenir **avant** de figer les canons (MS R1). Le code peut démarrer en parallèle, pas le gel |
-| 2 | **D-STO-13**, **D-MET-02** | licence et liste des crates du périmètre fiscal (`caisse-referentiel`) à inscrire dès le premier commit |
-| 3 | **D-STO-06** | dépendances crypto de `caisse-fiscal` (signature / vérification, vecteurs ACVP en CI) |
+| 2 | **D-STO-13**, **D-MET-02** | licence et liste des crates du périmètre fiscal (`tilo-referentiel`) à inscrire dès le premier commit |
+| 3 | **D-STO-06** | dépendances crypto de `tilo-fiscal` (signature / vérification, vecteurs ACVP en CI) |
 | 4 | **D-INA-01**, **D-ARB-02** (→ finaliser l'**ADR 0002**) | trait `FiscalTx`, allocation sans trou et contraintes d'unicité réelles du DDL |
 | 5 | **D-INA-10**, **D-CLO-10** | newtypes `Seq` / `NumDoc` et identifiants de source (`F-` pour la formation) |
-| 6 | **D-ARB-01**, **D-CLO-05**, **D-INA-04**, **D-CLO-06**, **D-MET-21** | énumérations `nature` / `type_correction`, règle d'arrondi unique et symétrique de `caisse-domain` |
+| 6 | **D-ARB-01**, **D-CLO-05**, **D-INA-04**, **D-CLO-06**, **D-MET-21** | énumérations `nature` / `type_correction`, règle d'arrondi unique et symétrique de `tilo-domain` |
 | 7 | **D-MET-03**, **D-MET-04**, **D-MET-05**, **D-MET-09**, **D-MET-10**, **D-MET-06**, **D-STO-09**, **D-CLO-04** | **format du ticket scellé** (canon `TICKET` : lignes parent / enfant, précisions, traçabilité, part de remise, lignes hors CA, opérateur) et calcul de TVA des menus |
 | 8 | **D-MET-14**, **D-INA-12**, **D-INA-02** | canon `IMPRESSION` (gabarit) et catalogue du JET `code_v = 1` |
 | 9 | **D-CLO-08** | calendrier fiscal (exercices) dans le moteur de clôture |
 
-Les **6 décisions D-MET qui touchent le format des enregistrements scellés** sont D-MET-03, D-MET-04, D-MET-05, D-MET-09, D-MET-10 (canon `TICKET`) et D-MET-14 (canon `IMPRESSION`) ; D-MET-02, D-MET-06 et D-MET-21 sont en lot 1 parce qu'elles fixent la structure du workspace ou un calcul de `caisse-domain`. Tant que le lot 1 n'est pas tranché, coder avec les options par défaut **sans figer** les versions de canon.
+Les **6 décisions D-MET qui touchent le format des enregistrements scellés** sont D-MET-03, D-MET-04, D-MET-05, D-MET-09, D-MET-10 (canon `TICKET`) et D-MET-14 (canon `IMPRESSION`) ; D-MET-02, D-MET-06 et D-MET-21 sont en lot 1 parce qu'elles fixent la structure du workspace ou un calcul de `tilo-domain`. Tant que le lot 1 n'est pas tranché, coder avec les options par défaut **sans figer** les versions de canon.
+
+**Complément du 2026-12-19 (lot 1 rouvert, 14 décisions ouvertes)** : D-CAT-01, D-CAT-06, D-CAT-22, D-REF-08 (compléments du canon `TICKET`, séance « canon v1 ») ; D-CAT-20, D-REF-03 (catalogue JET `code_v = 1`) ; D-CAT-17, D-CAT-25 (règles de calcul de `tilo-domain`) ; D-CAT-02, D-CAT-04, D-CAT-09, D-CAT-12, D-CAT-15, D-CAT-16 (structure du catalogue et des séries datées, à figer avant le DDL du référentiel).
 
 ### 4.2 Lot 2 — avant le premier poste fonctionnel (47 décisions)
 
@@ -247,6 +309,8 @@ Les **6 décisions D-MET qui touchent le format des enregistrements scellés** s
 - **Encaissement, pesée, tarification** : D-MET-07, D-MET-08, D-FON-02.
 - **Restauration et sessions** : D-MET-17, D-MET-18, D-FON-13.
 - **Périmètre MVP / V1** : D-FON-01, D-FON-07, D-FON-10, D-FON-15.
+- **Catalogue et prix (ajout du 2026-12-19)** : D-CAT-03, D-CAT-05, D-CAT-07, D-CAT-08, D-CAT-10, D-CAT-11, D-CAT-13, D-CAT-14, D-CAT-18, D-CAT-21, D-CAT-23, D-CAT-24, D-CAT-26, D-CAT-27, D-CAT-28, D-CAT-30.
+- **Référentiel (ajout du 2026-12-19)** : D-REF-01, D-REF-02, D-REF-04, D-REF-05, D-REF-06, D-REF-07, D-REF-09, D-REF-11, D-REF-12, D-REF-13, D-REF-14 (+ D-CAT-19), D-REF-15, D-REF-16, D-REF-17.
 
 ### 4.3 Lot 3 — avant certification et mise en production (30 décisions)
 
@@ -255,8 +319,9 @@ Les **6 décisions D-MET qui touchent le format des enregistrements scellés** s
 - **Comptabilité et traitements fiscaux à valider** : D-MET-13, D-MET-20 (+ D-FON-04), D-MET-22, D-MET-23.
 - **Sécurité complémentaire** : D-INA-13, D-IHM-06 (mises à jour signées ML-DSA-87).
 - **Périmètre fonctionnel** : D-IHM-04 (sites web), D-TPE-02 (protocole TPE phase 2), D-FON-03, D-FON-05, D-FON-06, D-FON-09, D-FON-11, D-FON-14.
+- **Catalogue et référentiel (ajout du 2026-12-19)** : D-CAT-29 (régime de la marge), D-REF-10 (durées RGPD).
 
-Le **format d'archive `FR-CAISSE-ARCHIVE/1`** dépend aussi de D-CERT-02 (lot 1) et des normes de restitution de l'administration (§ 5).
+Le **format d'archive `FR-TILO-ARCHIVE/1`** dépend aussi de D-CERT-02 (lot 1) et des normes de restitution de l'administration (§ 5).
 
 ---
 
@@ -269,7 +334,7 @@ Consolidation de MS § 14.2, CL § 18.2, AR § 21.4, IN § 12.2, OC § 6, § 8.2
 | V-01 | Référentiel **NF525** : version en vigueur, liste et ordre des champs signés, JET (événements, motifs, journal distinct ou non), mentions du duplicata et du Z, GT en valeur absolue, opérations provisoires | Infocert / AFNOR Certification | inscription (le référentiel est remis après inscription), demande de pré-audit / « attestation d'avancement » | D-CERT-02, D-INA-02, D-INA-12, D-CLO-04 |
 | V-02 | Référentiel **LNE v1.8** en français ; acceptation de **ML-DSA-87 en parallèle d'ECDSA P-384**, du schéma « signature d'un TBS contenant le hash », de la règle de la signature orpheline, de l'agrégation des suppressions de panier, d'un Z de secours au démarrage | BYCYB (LNE) | demande écrite et réunion de cadrage avant devis ; obtenir la version FR | D-CERT-02, D-INA-12, D-CLO-03 |
 | V-03 | Statut de l'**attestation éditeur** après 2027 : décret CIBS L. 216-40, mise à jour de BOI-CF-COM-20-60, modèle BOI-LETTRE-000242 version 2026 | juriste fiscal / expert-comptable | veille Légifrance (décrets R./D. 216-*) et BOFiP ; loi de finances 2027 (JO fin décembre 2026) | D-CERT-01, D-CERT-04 |
-| V-04 | **Normes de restitution** des archives fixées par l'administration (CGI 286 I 3° bis dernier alinéa) ; arrêté FEC (continuité d'`EcritureNum`) | DGFiP (bureau GF-3C / service du contrôle fiscal), expert-comptable | BOFiP, arrêtés, impots.gouv.fr ; question écrite au service des impôts des entreprises si rien n'est publié | format `FR-CAISSE-ARCHIVE/1`, D-A01 à D-A04 |
+| V-04 | **Normes de restitution** des archives fixées par l'administration (CGI 286 I 3° bis dernier alinéa) ; arrêté FEC (continuité d'`EcritureNum`) | DGFiP (bureau GF-3C / service du contrôle fiscal), expert-comptable | BOFiP, arrêtés, impots.gouv.fr ; question écrite au service des impôts des entreprises si rien n'est publié | format `FR-TILO-ARCHIVE/1`, D-A01 à D-A04 |
 | V-05 | Alignement du **BOFiP (§ 155, § 250)** et du référentiel LNE (exig. 11, 16, 17) sur **10 ans** ; marge de rétention + 1 an | expert-comptable, BYCYB | veille BOFiP ; question à l'organisme | D-CLO-09, D-A13, rétention WORM |
 | V-06 *(+ MV-01, VF-07)* | Traitement TVA et CA des **bons polyvalents** (CGI 256 ter) et à usage unique, consignes, recharges cashless, dons, **pourboires**, **acomptes**, points de fidélité (remise ou moyen de paiement) ; mentions légales d'un ticket Z (TVA intracommunautaire, SIRET) ; mentions d'un bon d'avoir | **expert-comptable** | consultation écrite, sources primaires (CGI, BOFiP) | D-CLO-04, D-MET-06, D-MET-10, D-MET-13, D-MET-20, D-MET-23, D-FON-06 |
 | V-07 | Premier exercice > 12 mois et archive « au plus un an ou un exercice » (LNE exig. 11) | BYCYB / Infocert | question écrite | D-CLO-08, D-A12 |
@@ -319,7 +384,7 @@ Lot 1 tranché le 2026-12-18. *(délégation)* : l'utilisateur, non expert-compt
 | 2026-12-18 | D-CERT-01 | a) certificat d'un organisme accrédité (l'attestation, rétablie par la loi n° 2026-103 art. 125, reste juridiquement instable : L. 80 O et 1770 duodecies ne visent que le certificat) *(délégation)* | [ADR 0003](adr/0003-diffusion-justification-licences.md) |
 | 2026-12-18 | D-CERT-02 | a) LNE / BYCYB, à confirmer sur devis ; NF525 seulement si un client l'exige *(délégation)* | [ADR 0003](adr/0003-diffusion-justification-licences.md) |
 | 2026-12-18 | D-CERT-03 | a) inscription immédiate pour obtenir le référentiel avant le gel des canons *(délégation)* | [ADR 0003](adr/0003-diffusion-justification-licences.md) |
-| 2026-12-18 | D-STO-13 | `caisse-verify` (`tilo-verify`) sous Apache-2.0 OR MIT ; reste du projet : c) propriétaire (suite de D-CERT-04 a) | [ADR 0003](adr/0003-diffusion-justification-licences.md) |
+| 2026-12-18 | D-STO-13 | `tilo-verify` (ex-`caisse-verify`) sous Apache-2.0 OR MIT ; reste du projet : c) propriétaire (suite de D-CERT-04 a) | [ADR 0003](adr/0003-diffusion-justification-licences.md) |
 | 2026-12-18 | D-MET-02 | a) crate du référentiel dans le périmètre fiscal | registre ; report dans le document source à faire |
 | 2026-12-18 | D-STO-06 | a) `aws-lc-rs` en signature + vérification différentielle RustCrypto (déjà en place dans `tilo-fiscal`) | ADR 0001 ; `crates/tilo-fiscal` |
 | 2026-12-18 | D-INA-01 | a) registre monotone + `SELECT … FOR UPDATE` ; ADR 0002 accepté | [ADR 0002](adr/0002-allocation-sequences-et-verrous.md) (accepté) |
@@ -402,21 +467,21 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 - **Dépendances** : D-CERT-02
 - **Qui tranche** : utilisateur avec certificateur
 
-### D-STO-13 — Licence de `caisse-verify` et du projet
+### D-STO-13 — Licence de `tilo-verify` et du projet
 
 - **Question** : Quelle licence pour le vérificateur indépendant et pour le reste du projet ?
-- **Contexte** : `caisse-verify` est vendorisé dans l'archive (D-A09) pour un contrôleur : une licence permissive est un prérequis. La licence doit figurer dans `Cargo.toml`, `deny.toml` et les en-têtes dès le premier commit.
+- **Contexte** : `tilo-verify` est vendorisé dans l'archive (D-A09) pour un contrôleur : une licence permissive est un prérequis. La licence doit figurer dans `Cargo.toml`, `deny.toml` et les en-têtes dès le premier commit.
 - **Options** :
   - a) Apache-2.0 OR MIT — + standard Rust, compatible avec tout / − aucune protection du code
   - b) Apache-2.0 seul — + clause brevets / − moins usuel en Rust
-  - c) projet propriétaire + `caisse-verify` libre — + protège le produit / − deux régimes à gérer
-- **Recommandation** : **`caisse-verify` Apache-2.0 OR MIT** ; reste du projet : c) si diffusion commerciale (D-CERT-04 a), sinon a).
-- **Décision** : **tranchée le 2026-12-18 : `caisse-verify` (`tilo-verify`) sous Apache-2.0 OR MIT ; reste du projet : c) propriétaire (suite de D-CERT-04 a)**.
-- **Si défaut retenu** : `caisse-verify` libre ; la licence du reste du projet doit être précisée en même temps.
+  - c) projet propriétaire + `tilo-verify` libre — + protège le produit / − deux régimes à gérer
+- **Recommandation** : **`tilo-verify` Apache-2.0 OR MIT** ; reste du projet : c) si diffusion commerciale (D-CERT-04 a), sinon a).
+- **Décision** : **tranchée le 2026-12-18 : `tilo-verify` (ex-`caisse-verify`) sous Apache-2.0 OR MIT ; reste du projet : c) propriétaire (suite de D-CERT-04 a)**.
+- **Si défaut retenu** : `tilo-verify` libre ; la licence du reste du projet doit être précisée en même temps.
 - **Dépendances** : D-CERT-04 ; ← D-A09
 - **Qui tranche** : utilisateur seul
 
-### D-MET-02 — Tables versionnées du référentiel et crate `caisse-referentiel`
+### D-MET-02 — Tables versionnées du référentiel et crate `tilo-referentiel`
 
 - **Question** : La crate du référentiel versionné est-elle dans le périmètre fiscal ?
 - **Contexte** : Toute modification du référentiel (articles, taux, prix) émet un JET `PARAM_MODIFIE` et alimente le recalcul (TECH-VERS-01). MS § 3.5 ne liste que le catalogue de base.
@@ -425,14 +490,14 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
   - b) idem hors périmètre — + moins de code certifié / − émission de JET depuis du code non certifié
 - **Recommandation** : **a)** : une crate qui émet des JET relève du périmètre fiscal.
 - **Décision** : **tranchée le 2026-12-18 : a) crate du référentiel dans le périmètre fiscal**.
-- **Si défaut retenu** : `caisse-referentiel` soumis aux règles de code fiscal (CLAUDE.md) et à la revue du certificateur.
+- **Si défaut retenu** : `tilo-referentiel` soumis aux règles de code fiscal (CLAUDE.md) et à la revue du certificateur.
 - **Dépendances** : MS § 3.5, MS § 12.1 ; V-21, V-28
 - **Qui tranche** : utilisateur seul
 
 ### D-STO-06 — Bibliothèque cryptographique de production
 
 - **Question** : `aws-lc-rs` (+ vérification RustCrypto) ou 100 % Rust non audité ?
-- **Contexte** : Dépendance centrale de `caisse-fiscal` (ML-DSA-87, ECDSA P-384, SHA-512) ; `ml-dsa` / `fips204` ne sont pas audités (V-12).
+- **Contexte** : Dépendance centrale de `tilo-fiscal` (ML-DSA-87, ECDSA P-384, SHA-512) ; `ml-dsa` / `fips204` ne sont pas audités (V-12).
 - **Options** :
   - a) `aws-lc-rs` en signature + vérification différentielle RustCrypto — + validation FIPS 140-3 d'AWS-LC, double implémentation / − code C, compilation Windows à qualifier
   - b) 100 % Rust — + chaîne pure Rust / − aucune implémentation auditée
@@ -471,7 +536,7 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 ### D-INA-10 — Format des numéros et préfixe des sources successeurs
 
 - **Question** : Combien de chiffres, et comment nommer la source qui remplace un poste ?
-- **Contexte** : Fixe les newtypes `NumDoc` / `Seq` de `caisse-domain` et l'affichage sur les justificatifs ; un poste remplacé ne réutilise jamais une chaîne (IN § 5.8).
+- **Contexte** : Fixe les newtypes `NumDoc` / `Seq` de `tilo-domain` et l'affichage sur les justificatifs ; un poste remplacé ne réutilise jamais une chaîne (IN § 5.8).
 - **Options** :
   - 8 chiffres minimum + suffixe de génération (`P03` → `P03B`) — + lisible, sans collision / − numéros longs sur le ticket
   - variante : numérotation sans suffixe (nouvel identifiant de poste) — + plus court / − filiation moins visible
@@ -536,7 +601,7 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 ### D-CLO-06 — Arrondi de caisse (pièces de 1 et 2 centimes)
 
 - **Question** : Faut-il un arrondi du total espèces ?
-- **Contexte** : Fixe les règles de rendu de `caisse-domain`. La France n'a pas supprimé les pièces de 1 et 2 centimes.
+- **Contexte** : Fixe les règles de rendu de `tilo-domain`. La France n'a pas supprimé les pièces de 1 et 2 centimes.
 - **Options** :
   - a) non — + aucune ligne d'arrondi, totaux exacts / − aucun
   - b) oui — + prêt pour une réforme / − ligne hors CA à créer, règles de Z supplémentaires
@@ -555,7 +620,7 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
   - b) demi vers +∞ — + usage de certains tableurs / − annulation inexacte d'un centime possible
 - **Recommandation** : **a)** : seule option compatible avec l'inverse exact.
 - **Décision** : **tranchée le 2026-12-18 : a) demi-unité en s'éloignant de zéro (symétrique)**.
-- **Si défaut retenu** : Règle unique de `caisse-domain` testée par propriété (`arrondi(−x) = −arrondi(x)`).
+- **Si défaut retenu** : Règle unique de `tilo-domain` testée par propriété (`arrondi(−x) = −arrondi(x)`).
 - **Dépendances** : —
 - **Qui tranche** : utilisateur seul
 
@@ -636,7 +701,7 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
   - c) les deux, choix par composition — + couvre tous les cas / − deux chemins à tester
 - **Recommandation** : **c)**, avec a) par défaut.
 - **Décision** : **tranchée le 2026-12-18 : c) deux modes par composition, a) prorata des prix à la carte par défaut (BOI-TVA-LIQ-30-20-10-20 § 70 à 80)**. Tranchée par l'assistant sur délégation explicite de l'utilisateur (« lance les recherches et tranche au mieux ») ; **à confirmer** par la personne citée dans « Qui tranche » avant le gel des canons.
-- **Si défaut retenu** : Moteur de ventilation à deux modes dans `caisse-domain` ; mode retenu recopié par ligne.
+- **Si défaut retenu** : Moteur de ventilation à deux modes dans `tilo-domain` ; mode retenu recopié par ligne.
 - **Dépendances** : D-MET-03 ; V-06, V-22
 - **Qui tranche** : utilisateur avec expert-comptable
 
@@ -715,7 +780,7 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
   - variante : 12 mois max, archive intermédiaire forcée — + strict / − archives supplémentaires
 - **Recommandation** : **proposition CL § 4.5**, sous réserve de V-07.
 - **Décision** : **tranchée le 2026-12-18 : proposition CL § 4.5 : fin de mois obligatoire, exercice ≤ 24 mois (C. com. L123-12 : premier exercice au plus 24 mois)**. Tranchée par l'assistant sur délégation explicite de l'utilisateur (« lance les recherches et tranche au mieux ») ; **à confirmer** par la personne citée dans « Qui tranche » avant le gel des canons.
-- **Si défaut retenu** : Calendrier fiscal de `caisse-fiscal` : fin de mois obligatoire, durée ≤ 24 mois.
+- **Si défaut retenu** : Calendrier fiscal de `tilo-fiscal` : fin de mois obligatoire, durée ≤ 24 mois.
 - **Dépendances** : — ; V-07
 - **Qui tranche** : utilisateur avec expert-comptable et certificateur
 
@@ -728,3 +793,4 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 | 2026-12-18 | création | 72 décisions recensées, 67 ouvertes, 2 tranchées constatées, lots 1 à 3 (17 / 30 / 20), points V-01 à V-20 |
 | 2026-12-18 | révision « MET / FON » | ajout de D-MET-01 à 23 et D-FON-01 à 15 (D-FON-12 fusionnée dans D-MET-12, D-FON-04 dans D-MET-20) ; ajout des arbitrages D-ARB-01 (portée de D-CLO-05) et D-ARB-02 (contrainte d'unicité de l'ADR 0002) ; libellé de D-CLO-05 précisé ; points MV-01 à 14 et VF-01 à 11 intégrés (V-21 à V-38 ; 7 fusionnés dans V-06, V-18, V-19, V-23, V-24) ; incohérences de MET § 8.3 reportées au § 2.3 ; lots recalculés (28 / 47 / 30, total 105) ; ajout du dossier de décision du lot 1 (§ 7) |
 | 2026-12-18 | lot 1 tranché | les 28 décisions du lot 1 passent en « tranchée » (§ 2.1, fiches du § 7, journal du § 6) ; 12 tranchées par délégation, à confirmer ; ADR 0002 accepté ; ADR 0003 créé (diffusion, justification fiscale, licences) |
+| 2026-12-19 | révision « CAT / REF » | ajout de D-CAT-01 à 30 et D-REF-01 à 17 (§ 2.4) ; D-CAT-19 fusionnée dans D-REF-14 ; liaisons au § 3 ; lots complétés (42 / 77 / 32, total 151, 123 ouvertes ; lot 1 rouvert par 14 décisions) ; renommage `caisse-*` → `tilo-*` ; IHM : voir l'[ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md) (proposé), qui propose de remplacer l'alternative Tauri + Leptos / egui de D-IHM-01 et D-IHM-02 |

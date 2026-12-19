@@ -7,6 +7,25 @@
 > **Règle de conflit appliquée en r2** : en cas de divergence entre documents, la règle la plus récente ou la plus stricte, cohérente avec l'ADR 0001, est retenue et signalée « **[conflit résolu]** ». Les décisions ouvertes (`D-*`) ne sont **pas** tranchées : l'option par défaut proposée est appliquée dans le texte et marquée **[défaut D-…]**.
 > **Conventions** : **[à vérifier]** = non confirmé sur source primaire ; **[à mesurer]** = valeur à établir par banc d'essai ; **[décision]** = choix à trancher par l'utilisateur (§ 14). Versions de crates relevées sur l'API crates.io le 2026-12-18. Aucun code n'est repris de projets GPL/AGPL (démarche « clean room ») : les pseudo-codes et esquisses de traits ci-dessous sont originaux.
 
+> **Encadré de mise en cohérence (2026-12-19).** Ce document n'a pas été réécrit ; les points ci-dessous **prévalent** sur le texte qui suit en cas d'écart.
+>
+> **1. Écarts volontaires introduits par [schema-catalogue-prix.md](schema-catalogue-prix.md) § 1 (CAT), soumis aux décisions D-CAT du registre** :
+>
+> | # | Point de ce document ou de MS / MET | Écart retenu par CAT | Décision |
+> |---|---|---|---|
+> | E-01 | `article_version` porte `prix_ttc`, `taux_tva_bp`, `categorie TEXT` (MS § 3.6, MET § 2.3.2) | `prix_ttc` et `taux_tva_bp` retirés : prix de base = ligne de la liste `BASE` (`prix_version`), taux toujours résolu ; `categorie_id` | D-CAT-15 |
+> | E-02 | `article_version.contenu JSONB` (MS § 3.6) | colonnes typées + `extensions JSONB`, comme REF | D-CAT-15 |
+> | E-03 | `taux_tva_version` = une ligne par période (MET § 2.4.1) | une série par (code de taux, territoire) avec chronologie `taux_tva_periode` | D-CAT-16 |
+> | E-04 | résolution du taux « à la date métier » (MET § 2.4.1, § 2.4.4) | version choisie selon REF § 1.4 ; **période fiscale lue à la date civile locale** de l'ajout de la ligne | D-CAT-17 |
+> | E-05 | `options[].prix_ttc` dans le groupe d'options (MET § 2.3.6) | prix de l'option = article `OPTION` résolu par les listes de prix | D-CAT-23 |
+> | E-06 | `cout_achat` dans `article_version` (MET § 2.3.2) | coût d'achat dans `metier.article_fournisseur` (catégorie C) | D-CAT-24 |
+> | E-07 | catégorie UNTDID 5305 / VATEX sur la classe fiscale (étude B § 9.2) | portées par la période de taux (code × territoire), surchargeables | D-CAT-26 |
+> | E-08 | authentification du jeu de référentiel non décrite (MS § 3.5 règle 3, IN § 2.3) | JET `REFERENTIEL_PUBLIE` scellé dans `SRV-<etab>` portant la racine du jeu ; colonne `ref_jeu.publication` | D-CAT-20 |
+> | E-09 | unicité des codes-barres « parmi les versions actives » (MET § 2.3.4) | l'objet code-barres **est** la valeur du code (figée, unique en version 1) | D-CAT-27 |
+> | E-10 | paramètre `balance.prefixes_prix_integre` (REF § 8) | entité `regle_balance_version` (retirée de REF en révision 2) | D-CAT-13 |
+>
+> **2. Décisions du lot 1 tranchées le 2026-12-18** (détail : [decisions-ouvertes.md](../decisions-ouvertes.md) § 6 ; les mentions **[défaut D-…]** ou **[décision]** de ce document sur ces points sont donc des règles) : D-CERT-01 à 04 et D-STO-13 ([ADR 0003](../adr/0003-diffusion-justification-licences.md) : certification LNE, `tilo-fiscal` et `tilo-verify` sous Apache-2.0 OR MIT, reste propriétaire) ; D-INA-01 et D-ARB-02 ([ADR 0002](../adr/0002-allocation-sequences-et-verrous.md) accepté : registre monotone + `SELECT … FOR UPDATE`, plus de verrou consultatif) ; D-STO-06 (`aws-lc-rs` + vérification différentielle RustCrypto) ; D-MET-02 (crate du référentiel dans le périmètre fiscal) ; D-INA-10 (8 chiffres minimum, suffixe de génération `P03B`) ; D-CLO-10 (préfixe `F-` des sources formation) ; D-ARB-01 et D-CLO-05 (`CORRECTION_REGLEMENT` conservé, pas de nature dédiée au MVP) ; D-INA-04 (pas de retour sans ticket d'origine au MVP) ; D-CLO-06 (pas d'arrondi de caisse) ; D-MET-21 (demi-unité en s'éloignant de zéro) ; D-MET-03, 04, 05, 09, 10, 06, D-STO-09, D-CLO-04, D-MET-14 (format du canon `TICKET` / `IMPRESSION`) ; D-INA-12, D-INA-02 (JET) ; D-CLO-08 (exercices). Plusieurs sont tranchées par délégation et **à confirmer** par l'expert-comptable ou le certificateur. D-CAT-22 (lot 1, ouverte) rouvre partiellement D-MET-05.
+
 ---
 
 ## Table des matières
@@ -20,7 +39,7 @@
 7. [Synchronisation poste → serveur, postes virtuels web](#7-synchronisation-poste--serveur-postes-virtuels-web)
 8. [Sessions de caisse, clôtures, grands totaux, Z](#8-sessions-de-caisse-clôtures-grands-totaux-z)
 9. [Mode formation (mode école)](#9-mode-formation-mode-école)
-10. [Archivage, purge, restitution, caisse-verify](#10-archivage-purge-restitution-caisse-verify)
+10. [Archivage, purge, restitution, tilo-verify](#10-archivage-purge-restitution-tilo-verify)
 11. [Volumétrie, performances, index, partitionnement](#11-volumétrie-performances-index-partitionnement)
 12. [Organisation en crates Rust](#12-organisation-en-crates-rust)
 13. [Stratégie de tests](#13-stratégie-de-tests)
@@ -49,24 +68,24 @@
 | LEG-DATA-01 (données de transaction) | Charge utile canonique `TICKET` : n° de justificatif, horodatage (ms, UTC + fuseau), n° de caisse, lignes (libellé, quantité, PU, HT, taux), TVA ventilée, règlements, références de correction | 3.4, 4.1 |
 | LEG-DATA-02 (traçabilité, intégrité, mode école) | En-tête de scellement, table `signature`, JET (catalogue normatif, miroirs), base formation séparée, données formation conservées comme les réelles **[défaut D-CLO-09]** | 3.3, 3.4.6, 9 |
 | LEG-DATA-03 (dès émission d'un justificatif, même provisoire) | Types `JUSTIFICATIF_PROVISOIRE`, `TICKET`, `IMPRESSION` (duplicata) ; commit durable **avant** impression | 3.4, 6.2 |
-| LEG-DATA-04, TECH-ACCES-01 (accès administration) | Rôle PostgreSQL `caisse_lecture`, vues SQL documentées, export intégral, `caisse-verify`, notice FR | 3.6, 10.6 |
+| LEG-DATA-04, TECH-ACCES-01 (accès administration) | Rôle PostgreSQL `caisse_lecture`, vues SQL documentées, export intégral, `tilo-verify`, notice FR | 3.6, 10.6 |
 | LEG-INALT-01/03, TECH-STO-01 (pas de modification) | Tables fiscales append-only : API sans UPDATE/DELETE (transaction explicite `FiscalTx`), `REVOKE` explicites par table **et par partition**, triggers d'interdiction et de contiguïté, event triggers DDL (`ddl_command_start`, `sql_drop`), empreinte du schéma ; SQLite : triggers `RAISE(ABORT)`, authorizer, `SQLITE_DBCONFIG_DEFENSIVE` | 3.6, 3.7 |
 | LEG-INALT-02, TECH-STO-02 (corrections « plus/moins ») | Natures de ticket `ANNULATION` / `RETOUR` + `type_correction` (`ANNULATION_TOTALE`, `RETOUR_PARTIEL`, `RETOUR_ECHANGE`, `CORRECTION_REGLEMENT`, `REEMISSION`), référence `ref {source_id, seq, numero, hash}` vers l'original ; l'avoir est un `RETOUR` réglé par `AVOIR_EMIS` (pas de nature `AVOIR`) ; miroir JET `CONTRE_PASSATION` | 3.4.1 |
 | LEG-INALT-04, LEG-SECU-03, TECH-STO-03 (chaînage, empreinte à clé) | Chaîne SHA-512 par source + double signature ML-DSA-87 / ECDSA P-384 (remplace P-256/Ed25519/HMAC de TECH-STO-03) | 4.3, 5 |
 | LEG-INALT-05 (accès aux originaux et corrections) | Enregistrements jamais supprimés en ligne avant archive vérifiée ; squelette de chaîne conservé à vie | 3.5, 10.4 |
-| LEG-INALT-06, LEG-ARCH-04 (intégrité dans le temps) | ML-DSA-87 (résistance quantique), RFC 3161 + Evidence Records RFC 4998, politiques versionnées, `caisse-verify` autonome | 4.5, 10.2 |
+| LEG-INALT-06, LEG-ARCH-04 (intégrité dans le temps) | ML-DSA-87 (résistance quantique), RFC 3161 + Evidence Records RFC 4998, politiques versionnées, `tilo-verify` autonome | 4.5, 10.2 |
 | LEG-SECU-01 (y compris administrateur) | Clés hors base (TPM / HSM), contre-signature serveur, ancrage horodaté, WORM chez deux tiers, détection de rollback (compteur TPM NV, ACK serveur) | 2.3, 5, 7 |
 | LEG-SECU-02 (données servant aux justificatifs) | Le justificatif imprimé est généré depuis la charge canonique signée ; QR de vérification | 4.1, 8.5 |
-| LEG-SECU-04, TECH-ECOLE-01 (mode école) | Base/fichier physiquement séparé, sources `F-*` **[défaut D-CLO-10]**, clés et AC distinctes, séparation de domaine `FR-CAISSE-ECOLE`, mentions « FORMATION - NE PAS ENCAISSER » | 9 |
+| LEG-SECU-04, TECH-ECOLE-01 (mode école) | Base/fichier physiquement séparé, sources `F-*` **[défaut D-CLO-10]**, clés et AC distinctes, séparation de domaine `FR-TILO-ECOLE`, mentions « FORMATION - NE PAS ENCAISSER » | 9 |
 | LEG-CONS-01/02, TECH-CONS-01 (10 ans) | `retain_until` = fin d'exercice + 10 ans + 1 an de marge ; politique de rétention paramétrable **à la hausse seulement** | 10.3 |
 | LEG-CONS-03 (ligne à ligne) | Lignes dans la charge canonique et en projection relationnelle | 3.4 |
 | LEG-CONS-04, TECH-STO-06, LNE 18 (centralisation, transfert fiable) | Protocole de synchronisation idempotent, contrôle de continuité, ACK signé, contre-signature de lot | 7 |
 | LEG-CONS-05 (forme informatique) | Archives électroniques (JSONL/CSV), pas d'impression comme support de conservation | 10.1 |
 | LEG-CLOT-01..05, TECH-CLOT-01/02 (clôtures, totaux perpétuels) | Z journalier par poste, clôtures M et exercice cumulatives, totaux perpétuels jamais remis à zéro, verrou de période par intervalle de séquences | 8 |
-| LEG-ARCH-01..03, TECH-ARCH-01 (archive annuelle, format ouvert, notice) | ZIP déterministe **STORED** (`FR-CAISSE-ZIP/1`) JSONL + CSV + Data Package, manifeste doublement signé, sceau externe du ZIP complet (`.sha512`, `.sig`, `.tsr`), RFC 3161, notice FR | 10.1 |
+| LEG-ARCH-01..03, TECH-ARCH-01 (archive annuelle, format ouvert, notice) | ZIP déterministe **STORED** (`FR-TILO-ZIP/1`) JSONL + CSV + Data Package, manifeste doublement signé, sceau externe du ZIP complet (`.sha512`, `.sig`, `.tsr`), RFC 3161, notice FR | 10.1 |
 | LEG-ARCH-05 (traçabilité génération et purge) | Événements JET `ARCHIVE_DEMANDEE`, `ARCHIVE` (miroir), `ARCHIVE_DEPOSEE`, `ARCHIVE_VERIFIEE`, `ARCHIVE_ECHEC`, `ARCHIVE_RETENTION`, `PURGE_DEMANDEE`, `PURGE` ; tables `fiscal.archive*` | 3.4.6, 10 |
 | LEG-ARCH-06/07, TECH-ARCH-02 (purge après archive externe ; cumuls en ligne) | Purge par `DETACH PARTITION` après double vérification sur deux fournisseurs ; clôtures, totaux, JET, squelette de chaîne jamais purgés | 10.4 |
-| LEG-ARCH-08, TECH-ARCH-03 (format de restitution administration) | Trait `Restituteur` versionné ; format natif `FR-CAISSE-NATIF/1` en attendant les normes | 10.5 |
+| LEG-ARCH-08, TECH-ARCH-03 (format de restitution administration) | Trait `Restituteur` versionné ; format natif `FR-TILO-NATIF/1` en attendant les normes | 10.5 |
 | LEG-ARCH-09 (archive ≠ sauvegarde) | Sauvegardes pgBackRest séparées, jamais présentées comme archive | 10.7 |
 | LEG-VERS-01..03, TECH-VERS-01/02 | `version_logicielle` (semver + hash de build) dans chaque enregistrement ; périmètre fiscal = crates listées § 12 ; paramètres fiscaux versionnés et tracés | 3.5, 12 |
 | LEG-TICKET-04, TECH-TICKET-01 (duplicata, impressions) | Type `IMPRESSION` (original, duplicata n, envoi électronique, échec) | 3.4 |
@@ -112,7 +131,7 @@
  ┌──────────────────┐  │  ┌────────────────────────────────────────────────────────────────────────────────────┐  │
  │ Poste de caisse  │  │  │ Serveur de stockage (axum, Rust)                                                   │  │
  │ (Tauri/egui)     │  │  │  ingestion : vérif. chaîne + 2 signatures + invariants → INSERT (1 transaction)    │  │
- │  caisse-fiscal   │──┼──┼▶ contre-signature de lot (ML-DSA-87 + P-384, HSM)                                  │  │
+ │  tilo-fiscal   │──┼──┼▶ contre-signature de lot (ML-DSA-87 + P-384, HSM)                                  │  │
  │  SQLite WAL FULL │◀─┼──┼─ ACK signé {seq, hash, lot}                                                        │  │
  │  segments/mois   │  │  │  clôtures d'établissement, JET serveur (source SRV-*), postes virtuels WEB-*       │  │
  │  caisse-signer   │  │  │  PostgreSQL 18 : schémas fiscal / referentiel / technique, partitions par mois     │  │
@@ -126,7 +145,7 @@
  │ (back-office,    │  │                                                                                           │
  │  e-commerce)     │  │   Base « caisse_ecole » séparée (mode école), AC École distincte                         │
  └──────────────────┘  └───────────────────────────────────────────────────────────────────────────────────────────┘
-        ▲ caisse-verify (CLI autonome, sans réseau ni base) fourni à l'administration avec chaque archive
+        ▲ tilo-verify (CLI autonome, sans réseau ni base) fourni à l'administration avec chaque archive
 ```
 
 - **Poste** : SQLite local qui est à la fois source de vérité locale tant que non synchronisé **et** file d'envoi (outbox). Le processus `caisse-signer` (compte système dédié) détient les clés ; l'application de caisse ne voit jamais de clé privée.
@@ -184,7 +203,7 @@ Les tables relationnelles (`ticket`, `ticket_ligne`, `reglement`, `cloture`…) 
 
 Pourquoi stocker les octets canoniques plutôt que les recalculer depuis les lignes :
 - la preuve ne dépend pas du schéma relationnel, qui évoluera en 10 ans (leçon Odoo : hash sur champs dérivés corrompu par une évolution du calcul) ;
-- l'archive et `caisse-verify` travaillent sur un seul format, autoportant ;
+- l'archive et `tilo-verify` travaillent sur un seul format, autoportant ;
 - le vérificateur fait un **recoupement bidirectionnel** : `canonicalise(projection) == canon` octet pour octet et `SHA-512(cadre ‖ canon) == hash`. Toute divergence projection/canon est une anomalie d'intégrité (JET `ANOMALIE_INTEGRITE`).
 - Coût : environ 1 à 3 Ko par ticket, négligeable devant la signature ML-DSA-87 (4 627 octets).
 
@@ -192,7 +211,7 @@ Pourquoi stocker les octets canoniques plutôt que les recalculer depuis les lig
 
 | Donnée | Type logique | PostgreSQL | SQLite (STRICT) | Règle |
 |---|---|---|---|---|
-| Montant | centimes `i64` | `BIGINT` | `INTEGER` | jamais de flottant ; `rust_decimal` seulement en calcul intermédiaire de TVA, arrondi figé (demi supérieur, à la ligne puis ventilation, règle unique dans `caisse-domain`) |
+| Montant | centimes `i64` | `BIGINT` | `INTEGER` | jamais de flottant ; `rust_decimal` seulement en calcul intermédiaire de TVA, arrondi figé (demi supérieur, à la ligne puis ventilation, règle unique dans `tilo-domain`) |
 | Quantité | millièmes `i64` | `BIGINT` | `INTEGER` | 1,5 kg = 1500 |
 | Taux de TVA | points de base `i32` | `INTEGER` | `INTEGER` | 20,00 % = 2000 ; 5,5 % = 550 |
 | Hash | 64 octets | `BYTEA` + `CHECK (octet_length = 64)` | `BLOB` + `CHECK (length = 64)` | SHA-512 tant que `hash_alg = 1` |
@@ -476,7 +495,7 @@ Même chaîne que les ventes : l'ordre entre un changement de paramètre et une 
 | `CRYPTO_POLITIQUE` | miroir de `POLITIQUE` ; tout changement cryptographique (ADR 0001 règle 5) | A | A | MS |
 | `RESTAURATION` | restauration de sauvegarde (serveur) ou d'un segment en lecture seule (poste) | C/I (lecture seule) | A, P | MS (précisé) |
 
-Les codes `ENTREE_ECOLE` / `SORTIE_ECOLE` et les étiquettes `FR-CAISSE-ECOLE/…` conservent le mot « école » (CL I-01) ; les libellés affichés sont « Entrée / sortie du mode formation ».
+Les codes `ENTREE_ECOLE` / `SORTIE_ECOLE` et les étiquettes `FR-TILO-ECOLE/…` conservent le mot « école » (CL I-01) ; les libellés affichés sont « Entrée / sortie du mode formation ».
 
 #### 3.4.7 Sessions de caisse
 
@@ -750,21 +769,27 @@ BEGIN
   IF TG_OP <> 'UPDATE' THEN
     RAISE EXCEPTION 'registre monotone %: % interdit', TG_TABLE_NAME, TG_OP;
   END IF;
-  IF TG_TABLE_NAME = 'tete_chaine'
-     AND current_setting('caisse.blocage', true) = NEW.source_id
-     AND NEW.dernier_seq = OLD.dernier_seq AND NEW.dernier_hash = OLD.dernier_hash THEN
-    RETURN NEW;                                    -- seul changement admis hors avancement : bloquee
+  -- IF imbriqués, jamais « TG_TABLE_NAME = … AND NEW.<colonne> … » : PL/pgSQL n'évalue pas
+  -- les AND en court-circuit et résout tous les champs de NEW de l'expression ; sur
+  -- tete_compteur (sans dernier_seq ni bloquee), l'ancienne forme échouait avec
+  -- « record "new" has no field ». Aligné sur crates/tilo-store-pg/migrations/0001_socle.sql.
+  IF TG_TABLE_NAME = 'tete_chaine' THEN
+    IF current_setting('caisse.blocage', true) = NEW.source_id THEN
+      IF NEW.dernier_seq = OLD.dernier_seq AND NEW.dernier_hash = OLD.dernier_hash THEN
+        RETURN NEW;                                -- seul changement admis hors avancement : bloquee
+      END IF;
+    END IF;
   END IF;
   IF current_setting('caisse.avance_tete', true) IS DISTINCT FROM
      (NEW.source_id || ':' || (SELECT max(seq) FROM fiscal.chaine_index
                                WHERE source_id = NEW.source_id)) THEN
     RAISE EXCEPTION 'registre monotone % : mise à jour hors avancement de chaîne', TG_TABLE_NAME;
   END IF;
-  IF TG_TABLE_NAME = 'tete_chaine' AND
-     (NEW.dernier_seq <> OLD.dernier_seq + 1 OR NEW.bloquee <> OLD.bloquee) THEN
-    RAISE EXCEPTION 'tete_chaine : avance d''un pas seulement';
-  END IF;
-  IF TG_TABLE_NAME = 'tete_compteur' AND NEW.dernier_num_doc <> OLD.dernier_num_doc + 1 THEN
+  IF TG_TABLE_NAME = 'tete_chaine' THEN
+    IF NEW.dernier_seq <> OLD.dernier_seq + 1 OR NEW.bloquee <> OLD.bloquee THEN
+      RAISE EXCEPTION 'tete_chaine : avance d''un pas seulement';
+    END IF;
+  ELSIF NEW.dernier_num_doc <> OLD.dernier_num_doc + 1 THEN   -- tete_compteur
     RAISE EXCEPTION 'tete_compteur : avance d''un pas seulement';
   END IF;
   RETURN NEW;
@@ -1015,7 +1040,7 @@ CREATE TABLE fiscal.archive (
   manifeste_sha512 BYTEA NOT NULL CHECK (octet_length(manifeste_sha512) = 64),
   merkle_racine BYTEA NOT NULL CHECK (octet_length(merkle_racine) = 64),
   retain_until DATE NOT NULL,
-  format_version TEXT NOT NULL,                              -- 'FR-CAISSE-ARCHIVE/1'
+  format_version TEXT NOT NULL,                              -- 'FR-TILO-ARCHIVE/1'
   chiffree BOOLEAN NOT NULL DEFAULT false,
   precedente_seq BIGINT,                                     -- archive précédente de la même série
   PRIMARY KEY (source_id, seq),
@@ -1090,7 +1115,7 @@ CREATE VIEW referentiel.article AS
   ORDER BY article_id, version DESC;
 
 -- ============ Technique (catégorie C : mutable, hors périmètre de preuve, I-INA-10) ============
--- Jamais lu par le moteur de totaux, l'ingestion, caisse-verify ni le rendu d'un justificatif.
+-- Jamais lu par le moteur de totaux, l'ingestion, tilo-verify ni le rendu d'un justificatif.
 -- Les identifiants IDENTITY ci-dessous sont techniques : jamais un numéro fiscal (ADR 0002).
 CREATE TABLE technique.job_etat (job TEXT PRIMARY KEY, dernier_succes TIMESTAMPTZ, detail JSONB);
 CREATE TABLE technique.archive_tache (
@@ -1491,7 +1516,7 @@ Le fichier formation (`ecole-<source>.db`, sources `F-*`) a **le même schéma**
 
 Choix : **JSON canonique RFC 8785 (JCS)**, restreint. Raisons : lisible par un contrôleur avec un éditeur de texte (format ouvert, LEG-ARCH-03), spécification publique stable, implémentation Rust permissive (`serde_json_canonicalizer` 0.4.1, MIT), réutilisable tel quel dans l'archive JSONL. Le CBOR déterministe (RFC 8949 § 4.2) est plus compact mais illisible sans outil : écarté pour la preuve.
 
-Règles (implémentées dans `caisse-fiscal::canon::v1`, figées pour toujours une fois publiées) :
+Règles (implémentées dans `tilo-fiscal::canon::v1`, figées pour toujours une fois publiées) :
 1. Une structure Rust **dédiée** par type d'enregistrement (`TicketCanonV1`…), distincte du modèle de stockage, `#[serde(deny_unknown_fields)]`. Champ racine `"t"` = type, `"v"` = 1.
 2. Noms de champs ASCII `snake_case`, fixes ; ordre imposé par JCS (tri UTF-16 des clés).
 3. **Aucun flottant.** Entiers uniquement, bornés à `|n| ≤ 2^53 − 1` (au-delà, erreur de canonicalisation, jamais d'arrondi) : JCS sérialise les nombres comme des doubles IEEE 754, la borne garantit l'exactitude. 2^53 centimes ≈ 90 000 milliards d'euros : suffisant pour les totaux perpétuels.
@@ -1510,16 +1535,16 @@ Toutes les entrées de hash et de signature commencent par une **étiquette de d
 
 | Étiquette | Usage |
 |---|---|
-| `FR-CAISSE/ENR/1\0` | hash d'un enregistrement réel |
-| `FR-CAISSE/GENESE/1\0` | hash de genèse d'une source |
-| `FR-CAISSE/SIG/1\0` | message signé (TBS) |
-| `FR-CAISSE/MERKLE-FEUILLE/1\0`, `FR-CAISSE/MERKLE-NOEUD/1\0` | arbres de Merkle |
-| `FR-CAISSE/MERKLE-VIDE/1\0` | racine d'un arbre vide (§ 4.4 ; utilisée en r1 sans figurer dans ce tableau) |
-| `FR-CAISSE/MANIFESTE/1\0` | TBS du manifeste d'archive (`TBS_manifeste`, § 10.1) |
-| `FR-CAISSE/ARCHIVE/1\0` | **ajout (AR § 22)** : TBS du **sceau externe du fichier ZIP complet** (`TBS_archive`, § 10.1) |
-| `FR-CAISSE/CHIFFRE/1\0` | **ajout (AR § 22)** : information HKDF-SHA-512 de l'option de chiffrement d'archive **[décision D-A10]** |
-| `FR-CAISSE/CLE/1` | AAD du chiffrement AES-256-GCM de la graine ML-DSA du poste (§ 5.4.3) |
-| `FR-CAISSE-ECOLE/…` | **toutes** les étiquettes ci-dessus, préfixe distinct en mode formation (§ 9), y compris `FR-CAISSE-ECOLE/ARCHIVE/1\0` et `FR-CAISSE-ECOLE/CHIFFRE/1\0` |
+| `FR-TILO/ENR/1\0` | hash d'un enregistrement réel |
+| `FR-TILO/GENESE/1\0` | hash de genèse d'une source |
+| `FR-TILO/SIG/1\0` | message signé (TBS) |
+| `FR-TILO/MERKLE-FEUILLE/1\0`, `FR-TILO/MERKLE-NOEUD/1\0` | arbres de Merkle |
+| `FR-TILO/MERKLE-VIDE/1\0` | racine d'un arbre vide (§ 4.4 ; utilisée en r1 sans figurer dans ce tableau) |
+| `FR-TILO/MANIFESTE/1\0` | TBS du manifeste d'archive (`TBS_manifeste`, § 10.1) |
+| `FR-TILO/ARCHIVE/1\0` | **ajout (AR § 22)** : TBS du **sceau externe du fichier ZIP complet** (`TBS_archive`, § 10.1) |
+| `FR-TILO/CHIFFRE/1\0` | **ajout (AR § 22)** : information HKDF-SHA-512 de l'option de chiffrement d'archive **[décision D-A10]** |
+| `FR-TILO/CLE/1` | AAD du chiffrement AES-256-GCM de la graine ML-DSA du poste (§ 5.4.3) |
+| `FR-TILO-ECOLE/…` | **toutes** les étiquettes ci-dessus, préfixe distinct en mode formation (§ 9), y compris `FR-TILO-ECOLE/ARCHIVE/1\0` et `FR-TILO-ECOLE/CHIFFRE/1\0` |
 
 Notation : `be16(x)`, `be64(x)` entiers gros-boutistes ; `lv16(b) = be16(len(b)) ‖ b` ; `lv32(b) = be32(len(b)) ‖ b`.
 
@@ -1530,13 +1555,13 @@ ENTRÉES : en-tête H (source_id, seq, type_enr, num_doc, hash_alg=1, canon_v, p
           prev_hash, prev_type_hash?), canon C (octets)
 
 genese(source) =
-  SHA-512( "FR-CAISSE/GENESE/1\0"
+  SHA-512( "FR-TILO/GENESE/1\0"
            ‖ lv16(siren) ‖ lv16(source_id) ‖ lv16(nature)
            ‖ lv16(key_id_pq_enrolement) ‖ lv16(key_id_cl_enrolement)
            ‖ lv16(hash_tete_source_precedente | vide) )        // reprise après remplacement
 
 cadre(H, C) =
-     "FR-CAISSE/ENR/1\0"
+     "FR-TILO/ENR/1\0"
   ‖ be16(hash_alg) ‖ be16(canon_v)
   ‖ lv16(source_id) ‖ be64(seq)
   ‖ lv16(type_enr)  ‖ be64(num_doc)
@@ -1548,7 +1573,7 @@ cadre(H, C) =
 hash(H, C) = SHA-512( cadre(H, C) )
 
 TBS(sig) =                                          // message signé, ML-DSA-87 pur, ctx vide
-     "FR-CAISSE/SIG/1\0"
+     "FR-TILO/SIG/1\0"
   ‖ be16(alg_id) ‖ lv16(key_id) ‖ lv16(role)
   ‖ be16(hash_alg) ‖ lv16(hash(H, C))
   ‖ lv16(politique_id)
@@ -1564,7 +1589,7 @@ Choix et justifications :
 - **ML-DSA hedged** (aléatoire, mode par défaut de FIPS 204) : protège contre les attaques par fautes ; les tests utilisent le mode déterministe pour les vecteurs connus.
 - Le TBS inclut `alg_id`, `key_id` et `role` : une signature ne peut pas être réattribuée à une autre clé, un autre algorithme ou un autre rôle.
 
-Vérification d'un enregistrement `n` (ingestion serveur, job périodique, `caisse-verify`) :
+Vérification d'un enregistrement `n` (ingestion serveur, job périodique, `tilo-verify`) :
 1. `seq_n = seq_{n-1} + 1` ; `prev_hash_n = hash_{n-1}` (ou genèse) ; `num_doc` contigu par type ; `prev_type_hash` cohérent.
 2. `canon` se re-sérialise à l'identique (le canon est lui-même canonique) ; schéma `canon_v` valide ; colonnes extraites = canon ; projection relationnelle re-canonicalisée = canon.
 3. `hash` recalculé = `hash` stocké.
@@ -1579,9 +1604,9 @@ Toute anomalie → JET `ANOMALIE_INTEGRITE` (serveur) avec le détail, **aucune 
 Construction inspirée de RFC 6962 (arbre non équilibré, découpage à la plus grande puissance de 2 inférieure), avec SHA-512 et étiquettes de domaine :
 
 ```text
-feuille(h)   = SHA-512("FR-CAISSE/MERKLE-FEUILLE/1\0" ‖ h)          // h = hash d'un enregistrement
-noeud(g, d)  = SHA-512("FR-CAISSE/MERKLE-NOEUD/1\0" ‖ g ‖ d)
-MTH([])      = SHA-512("FR-CAISSE/MERKLE-VIDE/1\0")
+feuille(h)   = SHA-512("FR-TILO/MERKLE-FEUILLE/1\0" ‖ h)          // h = hash d'un enregistrement
+noeud(g, d)  = SHA-512("FR-TILO/MERKLE-NOEUD/1\0" ‖ g ‖ d)
+MTH([])      = SHA-512("FR-TILO/MERKLE-VIDE/1\0")
 MTH([h])     = feuille(h)
 MTH(D[0..n]) = noeud(MTH(D[0..k]), MTH(D[k..n])),  k = plus grande puissance de 2 < n
 ```
@@ -1596,7 +1621,7 @@ MTH(D[0..n]) = noeud(MTH(D[0..k]), MTH(D[k..n])),  k = plus grande puissance de 
 | Ancrage quotidien | hash de tête de chaque source + hash de chaque clôture du jour (ordre trié par `source_id`) | `ANCRAGE` + jeton RFC 3161 |
 | Archive (**deux niveaux**, AR § 8.2) | niveau 1 : par source, MTH des hashes `[seq_debut..seq_fin]` dans l'ordre des `seq` (racine de source) ; niveau 2 : MTH des racines de source triées par `source_id` (octets UTF-8) | manifeste (`merkle_racine_archive`), enregistrement `ARCHIVE`, `fiscal.archive_couverture` |
 
-Implémentation interne (≈ 150 lignes dans `caisse-fiscal::merkle`) plutôt que `ct-merkle` 0.3.0 : éviter une dépendance pour une fonction aussi critique et garder la maîtrise de la séparation de domaine. Preuves d'inclusion et de cohérence fournies par `caisse-verify` (« ce ticket est dans l'archive 2027 » : chemin dans l'arbre de la source + chemin de la source dans l'arbre de l'archive ; « ce Z est dans la clôture d'établissement du jour »).
+Implémentation interne (≈ 150 lignes dans `tilo-fiscal::merkle`) plutôt que `ct-merkle` 0.3.0 : éviter une dépendance pour une fonction aussi critique et garder la maîtrise de la séparation de domaine. Preuves d'inclusion et de cohérence fournies par `tilo-verify` (« ce ticket est dans l'archive 2027 » : chemin dans l'arbre de la source + chemin de la source dans l'arbre de l'archive ; « ce Z est dans la clôture d'établissement du jour »).
 
 ### 4.5 Politiques de scellement et de vérification versionnées
 
@@ -1689,12 +1714,12 @@ Disponibilité de ML-DSA dans les HSM : PKCS#11 3.2 définit `CKM_ML_DSA` (`cryp
 #### 5.4.3 Choix retenu : B + E (+ C/D dès que disponibles)
 
 1. **ECDSA P-384** : clé **non extractible dans le TPM** quand le TPM gère P-384 ; sinon même schéma que ML-DSA (option B).
-2. **ML-DSA-87** : graine (32 octets) chiffrée **AES-256-GCM** (nonce aléatoire 96 bits, AAD = `source_id ‖ key_id ‖ "FR-CAISSE/CLE/1"`) ; KEK 256 bits **scellée dans le TPM** (objet scellé sous la clé racine de stockage, politique `PolicyPCR` sur l'état de démarrage sécurisé + `PolicyAuthValue` dérivée par HKDF-SHA-512 d'un secret machine). La clé de stockage du TPM est créée avec un modèle **ECC P-384 / AES-256** si le TPM le permet **[à vérifier]** (à défaut RSA-2048/AES-128, écart documenté dans le dossier de conformité, comme le prévoit l'ADR 0001 règle 3).
+2. **ML-DSA-87** : graine (32 octets) chiffrée **AES-256-GCM** (nonce aléatoire 96 bits, AAD = `source_id ‖ key_id ‖ "FR-TILO/CLE/1"`) ; KEK 256 bits **scellée dans le TPM** (objet scellé sous la clé racine de stockage, politique `PolicyPCR` sur l'état de démarrage sécurisé + `PolicyAuthValue` dérivée par HKDF-SHA-512 d'un secret machine). La clé de stockage du TPM est créée avec un modèle **ECC P-384 / AES-256** si le TPM le permet **[à vérifier]** (à défaut RSA-2048/AES-128, écart documenté dans le dossier de conformité, comme le prévoit l'ADR 0001 règle 3).
 3. **Processus `caisse-signer` isolé** : compte système dédié, mémoire verrouillée (`mlock` / `VirtualLock`), effacement `zeroize` 1.9.2, désactivation des vidages mémoire ; IPC locale (socket Unix / tube nommé avec ACL). Il **ne signe que des TBS bien formés** et applique ses propres invariants : `seq` strictement croissant par source (dernier `(seq, prev_hash, hash)` signé persisté dans un état scellé et **recoupé avec un compteur monotone TPM NV** incrémenté à chaque Z, à chaque ACK serveur et au plus tous les 100 enregistrements **[défaut D-INA-15]**), refus de tout `seq` inférieur au dernier signé (anti-retour M3), refus si le `prev_hash` ne correspond pas au dernier hash signé.
    **[conflit résolu — écart I-INA-14]** La r1 refusait strictement « un `seq` déjà signé » : après une panne **entre la signature et le commit** (arrêt brutal, disque plein au commit), la position `n` aurait été bloquée à jamais, imposant soit un trou, soit la désactivation de la protection. Règle retenue (INA § 5.12, ADR 0002) — **re-signature d'une position après panne avec publication du hash abandonné** :
    - une demande pour la position du dernier signé avec **le même hash** est idempotente (nouvelle signature du même message) ;
    - une demande pour cette position avec **un autre hash** n'est acceptée que si le `prev_hash` est identique (même position de chaîne) **et** si la demande joint le canon d'un JET `SIGNATURE_ORPHELINE {seq: n, hash_orphelin: h, cause}`, que le signataire (périmètre fiscal) vérifie lui-même ; ce JET occupe la position `n` au redémarrage, avant toute autre opération ;
-   - conséquences : aucun trou ; aucune fourche cachée (le hash abandonné est **publié** dans la chaîne ; le serveur et `caisse-verify` refusent tout enregistrement portant un hash orphelin publié, INV-INALT-13) ; un attaquant root n'obtient, par position, qu'un seul contenu signé non publié, aussitôt divulgué ;
+   - conséquences : aucun trou ; aucune fourche cachée (le hash abandonné est **publié** dans la chaîne ; le serveur et `tilo-verify` refusent tout enregistrement portant un hash orphelin publié, INV-INALT-13) ; un attaquant root n'obtient, par position, qu'un seul contenu signé non publié, aussitôt divulgué ;
    - côté serveur (HSM), une signature orpheline est sans effet visible ; le service de signature en garde une trace technique (`tracing`, hors JET).
 4. **Contre-signature serveur par lot** (option E, § 7.4) et **ancrage quotidien** RFC 3161 (§ 4.4).
 5. La politique exige **les deux** signatures : falsifier un enregistrement passé demande la clé ML-DSA (logicielle scellée) **et** la clé ECDSA (dans le TPM, non extractible) **ou** un CRQC pour ECDSA. La double signature parallèle sert donc aussi de défense en profondeur aujourd'hui.
@@ -1724,7 +1749,7 @@ DRBG du système d'exploitation (`getrandom` ; conforme SP 800-90A/B/C côté OS
 
 ## 6. Transactions, invariants et pannes
 
-### 6.1 Invariants (vérifiés à l'écriture, à l'ingestion et par `caisse-verify`)
+### 6.1 Invariants (vérifiés à l'écriture, à l'ingestion et par `tilo-verify`)
 
 | ID | Invariant |
 |---|---|
@@ -1740,7 +1765,7 @@ DRBG du système d'exploitation (`getrandom` ; conforme SP 800-90A/B/C côté OS
 | INV-10 | Mode : aucune clé, source ou politique école dans la base réelle (et réciproquement) |
 | INV-11 | Toute `PAIEMENT_TENTATIVE INITIEE` a une issue (règlement, refus, abandon, inconnue réconciliée) avant le Z |
 
-Invariants complémentaires, vérifiés par le même code à l'écriture (quand c'est possible), à l'ingestion, par la tâche périodique du serveur et par `caisse-verify` ; toute violation → JET `ANOMALIE_INTEGRITE {invariant_id}` (serveur), **aucune correction automatique** (définitions complètes : CL § 7 et INA § 9.2).
+Invariants complémentaires, vérifiés par le même code à l'écriture (quand c'est possible), à l'ingestion, par la tâche périodique du serveur et par `tilo-verify` ; toute violation → JET `ANOMALIE_INTEGRITE {invariant_id}` (serveur), **aucune correction automatique** (définitions complètes : CL § 7 et INA § 9.2).
 
 | ID | Invariant (résumé) | Réf. |
 |---|---|---|
@@ -1783,7 +1808,7 @@ Une violation d'INV-INALT-05 **inter-sources** (retour excédentaire découvert 
 
 ```text
 valider_vente(panier, reglements):
-  1. Calcul (caisse-domain, moteur unique) : lignes, remises, TVA, totaux → TicketCanonV1 ; contrôles INV-04/05
+  1. Calcul (tilo-domain, moteur unique) : lignes, remises, TVA, totaux → TicketCanonV1 ; contrôles INV-04/05
   2. BEGIN IMMEDIATE                                    -- verrou d'écriture SQLite pris AVANT la lecture de la tête
                                                         -- (locking_mode = EXCLUSIVE : aucun autre processus)
   3. tête ← SELECT seq, hash FROM enregistrement WHERE source_id = ? ORDER BY seq DESC LIMIT 1
@@ -1896,7 +1921,7 @@ Si un poste a perdu des enregistrements non synchronisés (disque détruit) : JE
 ### 7.6 Postes virtuels web (e-commerce, back-office encaissant)
 
 - Le module web appelle `POST /v1/fiscal/web/{site}/tickets` avec la commande payée (ou `…/tentatives`, `…/impressions` pour l'envoi électronique du justificatif).
-- Le serveur : `fiscal.verrouiller_tete('WEB-<site>')` (`SELECT … FOR UPDATE` sur la tête ; **remplace** le `pg_advisory_xact_lock(hashtext('WEB-' || site))` de la r1, ADR 0002, I-INA-01) ; lit la tête et le compteur (`fiscal.lire_compteur`) ; construit le canon (même code `caisse-fiscal`) ; signe via le HSM avec les clés de service `WEB-<site>` (deux PKI), le verrou étant tenu pendant la signature (quelques ms **[à mesurer]**) ; insère (miroir JET le cas échéant) ; commit. Au-delà de quelques centaines de ventes par seconde sur un même site : plusieurs sources `WEB-<site>-<n>`, chacune sa série. Pas de contre-signature distincte (le signataire est déjà le serveur), mais même ancrage quotidien.
+- Le serveur : `fiscal.verrouiller_tete('WEB-<site>')` (`SELECT … FOR UPDATE` sur la tête ; **remplace** le `pg_advisory_xact_lock(hashtext('WEB-' || site))` de la r1, ADR 0002, I-INA-01) ; lit la tête et le compteur (`fiscal.lire_compteur`) ; construit le canon (même code `tilo-fiscal`) ; signe via le HSM avec les clés de service `WEB-<site>` (deux PKI), le verrou étant tenu pendant la signature (quelques ms **[à mesurer]**) ; insère (miroir JET le cas échéant) ; commit. Au-delà de quelques centaines de ventes par seconde sur un même site : plusieurs sources `WEB-<site>-<n>`, chacune sa série. Pas de contre-signature distincte (le signataire est déjà le serveur), mais même ancrage quotidien.
 - Z journalier automatique de la source `WEB-<site>` à l'heure de coupure.
 - Les paiements PSP sont des règlements `CB_EN_LIGNE` avec la référence de transaction ; la dispense éventuelle (BOI §35-37) n'est pas présumée.
 - Le module web n'a **aucun** droit d'écriture direct en base.
@@ -1952,11 +1977,11 @@ Règles de déclenchement et cas limites (CL § 4-5, I-11) :
 
 ### 8.4 Moteur unique de calcul
 
-`caisse-fiscal::totaux` : fonctions **pures** `agreger(enregistrements) -> Agregats` et `cloturer(precedente, agregats) -> ClotureCanonV1`, sans I/O. Utilisées **à l'identique** par : Z du poste, clôtures serveur, rapports du back-office, agrégats e-reporting, `caisse-verify`. Leçon TiBillet : un seul moteur, qui lit des ventes réglées et des règlements, avec des tests de bout en bout « de la vente au Z ». Les rapports du back-office ne recalculent jamais « à leur façon » : ils lisent des clôtures ou appellent ce moteur.
+`tilo-fiscal::totaux` : fonctions **pures** `agreger(enregistrements) -> Agregats` et `cloturer(precedente, agregats) -> ClotureCanonV1`, sans I/O. Utilisées **à l'identique** par : Z du poste, clôtures serveur, rapports du back-office, agrégats e-reporting, `tilo-verify`. Leçon TiBillet : un seul moteur, qui lit des ventes réglées et des règlements, avec des tests de bout en bout « de la vente au Z ». Les rapports du back-office ne recalculent jamais « à leur façon » : ils lisent des clôtures ou appellent ce moteur.
 
 ### 8.5 Ticket Z et justificatifs
 
-Le Z imprimé reprend les totaux, les perpétuels, le numéro, les 16 premiers caractères hexadécimaux du hash et un **QR code** (`source_id, seq, hash`) vérifiable avec `caisse-verify`. Même principe pour les tickets clients (mention « hors ligne » si applicable, LNE 9).
+Le Z imprimé reprend les totaux, les perpétuels, le numéro, les 16 premiers caractères hexadécimaux du hash et un **QR code** (`source_id, seq, hash`) vérifiable avec `tilo-verify`. Même principe pour les tickets clients (mention « hors ligne » si applicable, LNE 9).
 
 Mentions détaillées du Z (CL § 10.1, I-15) : titre « TICKET Z — CLÔTURE JOURNALIÈRE N° k » (ou mensuelle / d'exercice), identité de l'établissement et du poste, journée commerciale, horodatage, **mode de déclenchement**, sessions couvertes (dont fermées d'office), plages de tickets et de séquences, CA HT / TVA / TTC et tableau par taux, natures, remises, corrections de périodes antérieures, **chaque** moyen de paiement (nb, encaissé, rendu, net), espèces (fond, mouvements, attendu, compté, écart ou « comptage non effectué »), compteurs, GT de la période, cumuls mois et exercice à date, GT perpétuel et perpétuel absolu, date de mise en service, Z précédent (n° et début de hash), version logicielle, politique, mention de certification (selon D-14), « Émis hors ligne — non encore transmis » le cas échéant. Impression par défaut, désactivable au profit de l'affichage et de l'envoi électronique, toujours tracés **[défaut D-CLO-11]**. Réimpression = `IMPRESSION DUPLICATA` (« DUPLICATA n° k », I-INA-26).
 
@@ -1966,14 +1991,14 @@ Mentions détaillées du Z (CL § 10.1, I-15) : titre « TICKET Z — CLÔTURE J
 
 ## 9. Mode formation (mode école)
 
-Le « mode école » de la r1 est désigné « **mode formation** » (vocabulaire de l'expression de besoin et de CL § 12, qui en précise l'application aux clôtures, aux mentions et à la numérotation). Les identifiants techniques historiques restent : codes JET `ENTREE_ECOLE` / `SORTIE_ECOLE`, étiquettes `FR-CAISSE-ECOLE/…`, politiques `POL-FR-ECOLE-*`, PKI `ECOLE_PQ` / `ECOLE_CL` (CL I-01).
+Le « mode école » de la r1 est désigné « **mode formation** » (vocabulaire de l'expression de besoin et de CL § 12, qui en précise l'application aux clôtures, aux mentions et à la numérotation). Les identifiants techniques historiques restent : codes JET `ENTREE_ECOLE` / `SORTIE_ECOLE`, étiquettes `FR-TILO-ECOLE/…`, politiques `POL-FR-ECOLE-*`, PKI `ECOLE_PQ` / `ECOLE_CL` (CL I-01).
 
 | Aspect | Réalisation |
 |---|---|
 | Stockage | **fichier SQLite distinct** (`ecole-<source>.db`) sur le poste ; **base PostgreSQL distincte** (`caisse_<siren>_ecole`) côté serveur, rôles distincts. Aucune table, vue ni requête croisée ; **même schéma** que le réel (§ 3.6, § 3.7) avec `CHECK (mode = 'FORMATION')` propre à la base |
 | Sources et numérotation | identifiants **`F-<etab>-<poste>`** (r1 : `E-…`) **[défaut D-CLO-10]**, jamais réutilisés en réel ; chaîne, `seq` et `num_doc` propres, mêmes règles d'allocation ; numéro imprimé **`F-<etab>-<poste>-<num_doc>`**, Z « F-Z n° k » ; aucun compteur réel consommé par la formation, sauf un `num_doc(JET)` réel pour chacun des `ENTREE_ECOLE` et `SORTIE_ECOLE` |
 | Clés | paires ML-DSA-87 + P-384 **distinctes**, émises par les **racines ÉCOLE** ; protection logicielle simple (pas besoin du TPM) |
-| Domaine | étiquettes `FR-CAISSE-ECOLE/…` : un enregistrement formation ne peut jamais être valide dans une chaîne réelle, même avec une clé détournée |
+| Domaine | étiquettes `FR-TILO-ECOLE/…` : un enregistrement formation ne peut jamais être valide dans une chaîne réelle, même avec une clé détournée |
 | Politique | `POL-FR-ECOLE-2027-1` (`"ecole": true`) ; le vérificateur réel rejette toute racine, politique ou étiquette formation (INV-10, INV-CLO-13, INV-INALT-16) |
 | Contenu | canon avec `"mode":"FORMATION"` dans **chaque** enregistrement (r1 : `"ECOLE"`, valeur renommée, CL I-01) ; mêmes types, même moteur de totaux, mêmes contrôles et mêmes clôtures J/M/A que le réel (LEG-SECU-04) ; GT et perpétuels **propres à la base formation** ; `Mode` est un paramètre de type Rust (`Reel` / `Formation`) qui rend impossible à la compilation l'addition d'un total formation à un total réel (§ 12.2) |
 | Interface | bandeau permanent, couleur distincte, « **FORMATION — AUCUNE VENTE RÉELLE** », non masquable ; opérateur visible (LNE exig. 5) |
@@ -1985,16 +2010,16 @@ Le « mode école » de la r1 est désigné « **mode formation** » (vocabulair
 
 ---
 
-## 10. Archivage, purge, restitution, caisse-verify
+## 10. Archivage, purge, restitution, tilo-verify
 
-### 10.1 Format d'archive `FR-CAISSE-ARCHIVE/1`
+### 10.1 Format d'archive `FR-TILO-ARCHIVE/1`
 
 Périodicité : **au moins une archive par exercice** (LEG-ARCH-01), couvrant **au plus un exercice** (LNE 11) ; archives **mensuelles** activées par défaut en complément **[défaut D-A13]** (dépôt plus fréquent hors du système). Génération possible à tout moment pour toute période passée encore conservée. Archive d'exercice **complète** pour les profils A / B ; variante « par volumes » réutilisant les mensuelles étudiée pour C / D **[décision D-A12]**. Spécification détaillée : AR § 4-9.
 
-**Conteneur (écart r1 → r2, AR § 7, [conflit résolu])** : la r1 prévoyait « deflate niveau fixe, crate `zip` 9.10.0 ». **Suppression de la compression DEFLATE** : ZIP **STORED** (méthode 0), **ZIP64 systématique**, produit par un **écrivain interne** (`caisse-archive::zipw`) selon la spécification `FR-CAISSE-ZIP/1` **[défaut D-A01, D-A02]**. Motifs : la sortie DEFLATE dépend de la bibliothèque et de sa version (régénérer une archive doit redonner les mêmes octets pendant 10 ans) ; gain faible (≈ 70 % du volume est la signature ML-DSA-87, incompressible) ; robustesse et absence de « bombe de décompression ». Règles : entrées triées par chemin en octets UTF-8, **sauf** `manifeste.json`, `manifeste.sig.json`, `manifeste.tsr` placés en dernier ; date DOS fixe 1980-01-01 ; aucun champ supplémentaire hors ZIP64 ; aucune entrée de répertoire ; noms UTF-8 ; pas de descripteur de données. Le CRC-32 exigé par le format est une donnée de structure, **jamais** un moyen de preuve. La crate `zip` reste utilisée **en lecture** (`caisse-verify`, tests de compatibilité).
+**Conteneur (écart r1 → r2, AR § 7, [conflit résolu])** : la r1 prévoyait « deflate niveau fixe, crate `zip` 9.10.0 ». **Suppression de la compression DEFLATE** : ZIP **STORED** (méthode 0), **ZIP64 systématique**, produit par un **écrivain interne** (`caisse-archive::zipw`) selon la spécification `FR-TILO-ZIP/1` **[défaut D-A01, D-A02]**. Motifs : la sortie DEFLATE dépend de la bibliothèque et de sa version (régénérer une archive doit redonner les mêmes octets pendant 10 ans) ; gain faible (≈ 70 % du volume est la signature ML-DSA-87, incompressible) ; robustesse et absence de « bombe de décompression ». Règles : entrées triées par chemin en octets UTF-8, **sauf** `manifeste.json`, `manifeste.sig.json`, `manifeste.tsr` placés en dernier ; date DOS fixe 1980-01-01 ; aucun champ supplémentaire hors ZIP64 ; aucune entrée de répertoire ; noms UTF-8 ; pas de descripteur de données. Le CRC-32 exigé par le format est une donnée de structure, **jamais** un moyen de preuve. La crate `zip` reste utilisée **en lecture** (`tilo-verify`, tests de compatibilité).
 
 ```text
-archive-<siren>-<exercice>-<nature>-<n>.zip    ZIP STORED, ZIP64, déterministe (FR-CAISSE-ZIP/1)
+archive-<siren>-<exercice>-<nature>-<n>.zip    ZIP STORED, ZIP64, déterministe (FR-TILO-ZIP/1)
 │   <exercice> = AAAA ou AAAAMM-AAAAMM ; <nature> = A | M01..M12 | C01.. | Daaaammjj ;
 │   <n> = num_doc ARCHIVE de SRV-A sur 6 chiffres (sans trou) ; formation : préfixe « ecole- »
 ├── LISEZMOI.txt                      où commencer, en français
@@ -2023,34 +2048,34 @@ archive-<siren>-<exercice>-<nature>-<n>.zip    ZIP STORED, ZIP64, déterministe 
 │                                      jet-codes-v1.json (dictionnaire des codes JET, schémas de details, gravités),
 │                                      spécification du chaînage (§ 4, en français) et vecteurs de test figés
 ├── restitution/<format>/<version>/   export au format de l'administration dès qu'il est défini (§ 10.5)
-├── outils/                           caisse-verify (Windows x86_64, Linux x86_64 et aarch64 musl), SHA512SUMS (+ .sig.json),
-│                                      SOURCES.txt ; archive d'exercice : code source vendorisé de caisse-verify [défaut D-A09]
+├── outils/                           tilo-verify (Windows x86_64, Linux x86_64 et aarch64 musl), SHA512SUMS (+ .sig.json),
+│                                      SOURCES.txt ; archive d'exercice : code source vendorisé de tilo-verify [défaut D-A09]
 ├── manifeste.json                    JCS (AR § 8.1), en avant-dernière position
 ├── manifeste.sig.json                double signature détachée (ML-DSA-87, P-384) par la clé ARCHIVE sur TBS_manifeste
 └── manifeste.tsr                     jeton RFC 3161 qualifié eIDAS sur SHA-512(manifeste.json)
 ```
 
-`manifeste.json` (canonique JCS) : `format` (`FR-CAISSE-ARCHIVE`, version 1, `zip_profil` `FR-CAISSE-ZIP/1`), nature et nom, assujetti (SIREN, raison sociale), établissements, exercice et période métier, enregistrement de demande (`ARCHIVE_DEMANDEE`), **pour chaque source** : `seq` premier/dernier, `prev_hash_entree` (genèse ou hash de sortie de l'archive précédente), hash de sortie, nombre d'enregistrements par type, plages `num_doc`, racine Merkle de source, clôtures incluses ; **pour chaque fichier** : chemin, taille, `hash_alg`, SHA-512, nombre de lignes (toutes les entrées sauf les trois `manifeste.*`) ; racine Merkle de l'archive ; totaux de contrôle (période, par taux, par moyen, perpétuels de début et de fin) ; archive précédente ; versions logicielles rencontrées ; politiques et versions de canon ; référence du certificat ou de l'attestation de conformité ; empreintes des racines attendues ; date de génération (issue de la demande, donc reproductible) ; `retain_until` ; `chiffrement` ; `ecole`.
+`manifeste.json` (canonique JCS) : `format` (`FR-TILO-ARCHIVE`, version 1, `zip_profil` `FR-TILO-ZIP/1`), nature et nom, assujetti (SIREN, raison sociale), établissements, exercice et période métier, enregistrement de demande (`ARCHIVE_DEMANDEE`), **pour chaque source** : `seq` premier/dernier, `prev_hash_entree` (genèse ou hash de sortie de l'archive précédente), hash de sortie, nombre d'enregistrements par type, plages `num_doc`, racine Merkle de source, clôtures incluses ; **pour chaque fichier** : chemin, taille, `hash_alg`, SHA-512, nombre de lignes (toutes les entrées sauf les trois `manifeste.*`) ; racine Merkle de l'archive ; totaux de contrôle (période, par taux, par moyen, perpétuels de début et de fin) ; archive précédente ; versions logicielles rencontrées ; politiques et versions de canon ; référence du certificat ou de l'attestation de conformité ; empreintes des racines attendues ; date de génération (issue de la demande, donc reproductible) ; `retain_until` ; `chiffrement` ; `ecole`.
 
 **Scellement à deux niveaux** (AR § 9) :
 
 ```text
-TBS_manifeste(alg) = "FR-CAISSE/MANIFESTE/1\0"                     // niveau interne (dans le ZIP)
+TBS_manifeste(alg) = "FR-TILO/MANIFESTE/1\0"                     // niveau interne (dans le ZIP)
                    ‖ be16(alg_id) ‖ lv16(key_id) ‖ be16(hash_alg = 1)  // précision r2 : alg_id, key_id,
                    ‖ lv16(SHA-512(manifeste.json))                     // hash_alg ajoutés (AR § 22)
 
-TBS_archive(alg)   = "FR-CAISSE/ARCHIVE/1\0"                       // niveau externe : ZIP COMPLET
+TBS_archive(alg)   = "FR-TILO/ARCHIVE/1\0"                       // niveau externe : ZIP COMPLET
                    ‖ be16(alg_id) ‖ lv16(key_id) ‖ be16(hash_alg = 1)
                    ‖ lv16(nom_fichier) ‖ be64(taille)
                    ‖ lv16(SHA-512(fichier ZIP)) ‖ lv16(SHA-512(manifeste.json))
 ```
 
-La r1 écrivait `TBS = "FR-CAISSE/MANIFESTE/1\0" ‖ lv16(SHA-512(manifeste.json))` : `alg_id`, `key_id` et `hash_alg` y sont ajoutés pour la même raison que dans le TBS d'enregistrement (§ 4.3 : une signature ne peut pas être réattribuée à une autre clé ou un autre algorithme). Le **sceau externe** du fichier ZIP complet est détaché (une signature ne peut pas être incluse dans le fichier qu'elle couvre) et produit des **fichiers compagnons** :
+La r1 écrivait `TBS = "FR-TILO/MANIFESTE/1\0" ‖ lv16(SHA-512(manifeste.json))` : `alg_id`, `key_id` et `hash_alg` y sont ajoutés pour la même raison que dans le TBS d'enregistrement (§ 4.3 : une signature ne peut pas être réattribuée à une autre clé ou un autre algorithme). Le **sceau externe** du fichier ZIP complet est détaché (une signature ne peut pas être incluse dans le fichier qu'elle couvre) et produit des **fichiers compagnons** :
 
 | Fichier | Contenu |
 |---|---|
 | `<nom>.zip.sha512` | une ligne au format `sha512sum` (vérifiable avec `sha512sum`, `certutil`, `Get-FileHash`, `shasum -a 512`) |
-| `<nom>.zip.sig` | sceau `FR-CAISSE-SCEAU/1` en JSON canonique : fichier, taille, `hash_alg`, empreinte, `manifeste_sha512`, `politique_id`, deux signatures (`alg_id` 257 ML-DSA-87 et 513 ECDSA P-384, `key_id`), horodatages, référence de l'enregistrement `ARCHIVE` (`SRV-A`, seq, hash) |
+| `<nom>.zip.sig` | sceau `FR-TILO-SCEAU/1` en JSON canonique : fichier, taille, `hash_alg`, empreinte, `manifeste_sha512`, `politique_id`, deux signatures (`alg_id` 257 ML-DSA-87 et 513 ECDSA P-384, `key_id`), horodatages, référence de l'enregistrement `ARCHIVE` (`SRV-A`, seq, hash) |
 | `<nom>.zip.tsr` | jeton RFC 3161 sur le SHA-512 du ZIP (date certaine de l'archive complète) ; `.zip.tsa2.tsr` si deux TSA (D-07) |
 | `<nom>.zip.pq.p7s`, `<nom>.zip.cl.p7s` | option : CMS `SignedData` détaché, un par PKI, vérifiable par un outil généraliste (OpenSSL ≥ 3.5) **[décision D-A06]** |
 | `<nom>.zip.ers.<n>` | Evidence Record RFC 4998 cumulatif (§ 10.2) |
@@ -2078,7 +2103,7 @@ Aucun fichier `.sha256` n'est produit par défaut (SHA-256 interdit par l'ADR 00
 | Écriture | **conditionnelle** (pas d'écrasement d'un objet existant ; idempotence par comparaison du SHA-512) ; `checksum_sha512` S3 fourni à l'envoi = somme de **transport**, non probante (la preuve reste le sceau) |
 | Objet témoin | une tentative de suppression d'un objet témoin doit être **refusée** (`ArchiveSink::probe_lock`) : contrôle périodique du verrouillage effectif du compartiment |
 | Client | `aws-sdk-s3` 1.166.0 (Apache-2.0) avec point de terminaison Scaleway / OVH (en-têtes `x-amz-object-lock-mode`, `…-retain-until-date`) |
-| Vérification post-dépôt | relecture depuis **chaque** fournisseur, SHA-512 du flux = `zip_sha512`, `caisse-verify` complet, contrôle des en-têtes de rétention (mode COMPLIANCE, `retain_until` ≥ attendu) → JET `ARCHIVE_VERIFIEE {destination}` et ligne `fiscal.archive_depot` (`VERIFIEE`) |
+| Vérification post-dépôt | relecture depuis **chaque** fournisseur, SHA-512 du flux = `zip_sha512`, `tilo-verify` complet, contrôle des en-têtes de rétention (mode COMPLIANCE, `retain_until` ≥ attendu) → JET `ARCHIVE_VERIFIEE {destination}` et ligne `fiscal.archive_depot` (`VERIFIEE`) |
 | File d'attente | `technique.archive_tache` (reconstructible depuis le JET), reprises à attente exponentielle (`backon`), alertes (AR § 12.4) |
 | Vérification périodique | annuelle : lecture complète d'un échantillon, `HEAD` de toutes les archives, contrôle de rétention |
 | Installation sans cloud | **[décision D-08]** : supports WORM hors ligne + copie chez un tiers ; un WORM sur site ne protège pas contre root |
@@ -2100,22 +2125,22 @@ Procédure : JET `PURGE_DEMANDEE` → contrôles 1 à 5 → procédure de purge 
 
 ### 10.5 Restitution à l'administration (format configurable et versionné)
 
-- Trait `Restituteur` (§ 12.2) : chaque format a un identifiant et une version (`FR-CAISSE-NATIF/1`, `CSV-CONTROLE/1`, plus tard `ADMIN-<norme>/<version>`) ; registre des formats dans le code, tests de non-régression par format.
+- Trait `Restituteur` (§ 12.2) : chaque format a un identifiant et une version (`FR-TILO-NATIF/1`, `CSV-CONTROLE/1`, plus tard `ADMIN-<norme>/<version>`) ; registre des formats dans le code, tests de non-régression par format.
 - Les exports sont produits **depuis les enregistrements canoniques** (en ligne ou archivés), jamais depuis des agrégats : tout format futur pourra être généré sur 10 ans d'historique.
 - Chaque export produit un enregistrement `EXPORT` (journal des exports) : demandeur, finalité, format et version, période, SHA-512 du fichier.
 - FEC (LPF A. 47 A-1) seulement si un module comptable est ajouté (hors périmètre de ce document).
 - Les « normes établies par l'administration » (CGI 286 I 3° bis dernier alinéa) ne sont pas publiées au 18/12/2026 **[à vérifier, veille]** : le format natif + CSV documentés tiennent lieu de restitution en attendant.
 
-### 10.6 Outil `caisse-verify` (alias `jet-verify`)
+### 10.6 Outil `tilo-verify`
 
 - CLI **autonome** : aucun accès réseau, aucune base requise ; binaires statiques Windows et Linux, **builds reproductibles**, empreinte publiée par version ; code source publié sous licence permissive **[décision D-13]** ; manuel en français (LNE 19).
 - Entrées : archive ZIP, export de base PostgreSQL (rôle `caisse_lecture`), fichier SQLite de poste, ou un QR de ticket + archive.
 - Contrôles : manifeste (2 signatures, chaînes de certificats vers les racines de la politique), jeton RFC 3161 et ERS, SHA-512 des fichiers, chaînage complet par source (INV-01/02), hashes et signatures de chaque enregistrement sous sa politique **et** sous une politique de lecture fournie, recoupement JSONL ↔ CSV, invariants métier (INV-04..11) **avec le moteur unique compilé dans l'outil**, recalcul des Z et des perpétuels, racines Merkle, contre-signatures de lots, continuité entre archives successives (hash de sortie = `prev_hash` d'entrée de la suivante).
 - **Implémentation cryptographique indépendante** du serveur : RustCrypto pur Rust (`ml-dsa`, `p384`, `sha2`) alors que la production signe avec `aws-lc-rs` (§ 12.5).
 - Sortie : rapport en français (texte, JSON ; PDF en option), code de retour non nul en cas d'anomalie, liste précise des enregistrements fautifs.
-- **Commandes** (AR § 14.2) : vérification d'une archive, d'un sceau (`sceau`), d'une série d'archives (`dossier` : continuité `prev_hash_entree` = `hash_sortie`), d'une base ou d'un fichier SQLite, preuve d'inclusion, et **`caisse-verify jet`** (contiguïté, signatures, schéma de `details` par code et `code_v`, gravités, miroirs, orphelins, chronologie : INV-INALT-01 à 16, I-INA-29) ; **codes retour** distincts par classe d'anomalie (AR § 14.4).
+- **Commandes** (AR § 14.2) : vérification d'une archive, d'un sceau (`sceau`), d'une série d'archives (`dossier` : continuité `prev_hash_entree` = `hash_sortie`), d'une base ou d'un fichier SQLite, preuve d'inclusion, et **`tilo-verify jet`** (contiguïté, signatures, schéma de `details` par code et `code_v`, gravités, miroirs, orphelins, chronologie : INV-INALT-01 à 16, I-INA-29) ; **codes retour** distincts par classe d'anomalie (AR § 14.4).
 - **Ancres de confiance externes** : les empreintes des racines sont fournies **hors archive** (option `ancres`) ; une archive ne peut pas s'auto-certifier.
-- **Source vendorisée** : le code source de `caisse-verify` est inclus dans l'archive d'exercice **[défaut D-A09]** ; licence **[décision D-13]**.
+- **Source vendorisée** : le code source de `tilo-verify` est inclus dans l'archive d'exercice **[défaut D-A09]** ; licence **[décision D-13]**.
 - Corpus de compatibilité : des archives produites par chaque version majeure sont conservées dans le dépôt et vérifiées par toutes les versions ultérieures de l'outil (LEG-ARCH-04).
 
 ### 10.7 Sauvegardes (distinctes de l'archive)
@@ -2195,8 +2220,8 @@ Poste (profil B) : ≈ 2,4 Go par an de SQLite, ≈ 2,6 Go avec la rétention lo
 
 ```text
 crates/
-├── caisse-domain/        modèles, montants (centimes), TVA, arrondis — sans I/O              [périmètre fiscal]
-├── caisse-fiscal/        canon v1, cadre et chaînage, Merkle, politiques, invariants,
+├── tilo-domain/        modèles, montants (centimes), TVA, arrondis — sans I/O              [périmètre fiscal]
+├── tilo-fiscal/        canon v1, cadre et chaînage, Merkle, politiques, invariants,
 │                         moteur unique de totaux, clôtures, traits (ports) — sans I/O        [périmètre fiscal]
 ├── caisse-crypto/        implémentations Signer/Verifier : aws-lc-rs (production),
 │                         RustCrypto (vérification indépendante), registres alg_id/hash_alg   [périmètre fiscal]
@@ -2206,17 +2231,17 @@ crates/
 ├── caisse-store-local/   SQLite poste (rusqlite) : migrations, triggers, segments           [périmètre fiscal]
 ├── caisse-store-pg/      PostgreSQL (sqlx) : migrations, rôles, partitions, ingestion       [périmètre fiscal]
 ├── caisse-sync/          protocole § 7 (client et serveur)                                   [périmètre fiscal]
-├── caisse-archive/       écrivain ZIP STORED/ZIP64 (FR-CAISSE-ZIP/1), CSV/JSONL/Data Package, notice,
+├── caisse-archive/       écrivain ZIP STORED/ZIP64 (FR-TILO-ZIP/1), CSV/JSONL/Data Package, notice,
 │                         sceau, RFC 3161, ERS RFC 4998, puits S3 Object Lock / supports, file   [périmètre fiscal]
 ├── caisse-restitution/   formats de restitution versionnés                                    [périmètre fiscal]
 ├── caisse-secu-fr/       module de sécurisation « France » (implémentation par défaut)       [périmètre fiscal]
 ├── caisse-ereporting/    points d'extension e-reporting / facturation électronique
 └── caisse-api-types/     DTO serde partagés
 apps/  server-storage (axum), pos-tauri | pos-egui, backoffice, site-web
-tools/ caisse-verify (alias jet-verify ; bibliothèque caisse-verify-core liée aussi par le serveur), caisse-keyceremony, device-sim
+tools/ tilo-verify (bibliothèque tilo-verify-core liée aussi par le serveur), caisse-keyceremony, device-sim
 ```
 
-Règles : `caisse-domain` et `caisse-fiscal` ne dépendent d'aucune crate d'I/O, d'IHM, de réseau ou de base, ni d'aucune bibliothèque cryptographique concrète (seulement `sha2` pour le hash de référence et les traits). La liste « périmètre fiscal » est la liste exhaustive exigée par LNE 20 / TECH-VERS-01 : toute modification incrémente la version majeure et déclenche l'évaluation d'une nouvelle justification.
+Règles : `tilo-domain` et `tilo-fiscal` ne dépendent d'aucune crate d'I/O, d'IHM, de réseau ou de base, ni d'aucune bibliothèque cryptographique concrète (seulement `sha2` pour le hash de référence et les traits). La liste « périmètre fiscal » est la liste exhaustive exigée par LNE 20 / TECH-VERS-01 : toute modification incrémente la version majeure et déclenche l'évaluation d'une nouvelle justification.
 
 ### 12.2 Traits principaux (esquisses originales)
 
@@ -2358,7 +2383,7 @@ pub trait TimeStamper {
 }
 
 /// Archivage (AR § 20.2) : l'esquisse r1 « Archiver { build, deposit, verify_deposit } » est REMPLACÉE.
-/// Planification pure (caisse-fiscal), à partir d'une vue en lecture du registre.
+/// Planification pure (tilo-fiscal), à partir d'une vue en lecture du registre.
 pub trait ArchivePlanner {
     fn plan(&self, nature: ArchiveNature, registre: &dyn RegistreLecture) -> Result<ArchivePlan, PlanError>;
     fn preconditions(&self, plan: &ArchivePlan, registre: &dyn RegistreLecture) -> Result<(), Vec<Precondition>>;
@@ -2400,7 +2425,7 @@ pub trait EvidenceRecorder {
 }
 
 pub trait Restituteur {
-    fn format_id(&self) -> &'static str;     // "FR-CAISSE-NATIF"
+    fn format_id(&self) -> &'static str;     // "FR-TILO-NATIF"
     fn format_version(&self) -> u16;
     fn export(&self, records: &mut dyn Iterator<Item = SealedRecord>, out: &mut dyn std::io::Write)
         -> Result<ExportSummary, ExportError>;
@@ -2455,27 +2480,27 @@ Le noyau (chaîne, signatures, politiques, archives) est commun. `RegimeFiscal` 
 | Normalisation Unicode | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | |
 | SQLite / PostgreSQL | `rusqlite` / `sqlx` | 0.44.0 / 0.9.1 | MIT / MIT OR Apache-2.0 | |
 | S3 Object Lock | `aws-sdk-s3` | 1.166.0 | Apache-2.0 | **confirmée** (AR § 20.4) : `PutObject` expose `object_lock_mode`, `object_lock_retain_until_date`, `object_lock_legal_hold_status` et `checksum_sha512` ; compatibilité Scaleway / OVH **[à vérifier en intégration]** |
-| ZIP | `zip` | 9.10.0 | MIT | **lecture seule** (`caisse-verify`, tests de compatibilité) ; l'écriture passe par l'écrivain interne STORED (§ 10.1, D-A01) |
+| ZIP | `zip` | 9.10.0 | MIT | **lecture seule** (`tilo-verify`, tests de compatibilité) ; l'écriture passe par l'écrivain interne STORED (§ 10.1, D-A01) |
 | Dates / décimaux | `jiff` / `rust_decimal` | 1.1.1 / 1.43.0 | Unlicense OR MIT / MIT | `jiff` : calcul des dates locales (coupure, changements d'heure) derrière `HorlogeMetier` ; mise à jour de tzdata **[à vérifier]** (CL I-17) |
 | QR code (Z, justificatifs) | `qrcode` | **[à vérifier : version]** | MIT OR Apache-2.0 **[à vérifier]** | candidat (CL I-17) |
 | CSV | `csv` | 1.4.0 | Unlicense OR MIT | écriture RFC 4180 des projections d'archive (AR § 20.4) |
-| JSON Schema | `jsonschema` / `schemars` | 0.66.1 / 1.2.3 | MIT / MIT | validation (tests, `caisse-verify`) ; `schemars` comme outil de départ seulement : schémas publiés écrits et figés à la main |
+| JSON Schema | `jsonschema` / `schemars` | 0.66.1 / 1.2.3 | MIT / MIT | validation (tests, `tilo-verify`) ; `schemars` comme outil de départ seulement : schémas publiés écrits et figés à la main |
 | Reprises | `backon` | 1.7.1 | Apache-2.0 | attente exponentielle de la file d'archivage |
 | Notice PDF | `typst` | 0.15.1 | Apache-2.0 | candidate (PDF/A **[à vérifier]**) ; alternative `printpdf` 0.13.4 |
-| CLI | `clap` | 4.6.10 | MIT OR Apache-2.0 | `caisse-verify` |
+| CLI | `clap` | 4.6.10 | MIT OR Apache-2.0 | `tilo-verify` |
 | HTTP | `axum` / `reqwest` | 0.8.9 / 0.13.5 | MIT / MIT OR Apache-2.0 | |
 | Tests | `proptest` / `insta` | 1.12.0 / 1.49.0 | MIT OR Apache-2.0 / Apache-2.0 | |
 | Politique de licences | `cargo-deny` | 0.22.3 | MIT OR Apache-2.0 | |
 
 **Écartées** : `openssl` / `openssl-sys` (banni par `deny.toml`) ; `oqs` 0.11.0 (liaison liboqs, orientée expérimentation **[à vérifier]**) ; `pqcrypto-mldsa` 0.1.2 (PQClean) ; `pkcs11` 0.5.0 (abandonnée, 2020) ; `x509-certificate` / `cryptographic-message-syntax` (MPL-2.0, inutiles ici) ; `ct-merkle` / `rs_merkle` (Merkle interne, § 4.4) ; `ed25519-dalek` et `p256` (algorithmes interdits par l'ADR) ; `object_store` 0.14.3 (aucune API Object Lock) et `rust-s3` 0.39.0 (rétention seulement par en-têtes bruts, repli possible) (AR § 20.4) ; `age` 0.13.0 (X25519 / ChaCha20-Poly1305, hors CNSA 2.0) et `sequoia-openpgp` (LGPL) pour l'option de chiffrement ; la crate `zip` en écriture (D-A01) ; toute implémentation « Kyber/Dilithium » antérieure à FIPS 203/204 ; MinIO, KurrentDB (KLv1), immudb ; tout SDK de caisse ou de TPE.
 
-**Choix de la bibliothèque cryptographique** **[décision D-06]** : signature en production avec `aws-lc-rs` (maturité, même fournisseur que `rustls` pour ML-KEM-1024, module FIPS 140-3 disponible pour AWS-LC — couverture de ML-DSA par la validation **[à vérifier]**) ; **vérification différentielle** par RustCrypto (`ml-dsa`, `p384`) à l'ingestion et dans `caisse-verify`. Alternative « 100 % Rust » (sans code C) : signer avec `ml-dsa` ou `fips204`, au prix de l'absence d'audit.
+**Choix de la bibliothèque cryptographique** **[décision D-06]** : signature en production avec `aws-lc-rs` (maturité, même fournisseur que `rustls` pour ML-KEM-1024, module FIPS 140-3 disponible pour AWS-LC — couverture de ML-DSA par la validation **[à vérifier]**) ; **vérification différentielle** par RustCrypto (`ml-dsa`, `p384`) à l'ingestion et dans `tilo-verify`. Alternative « 100 % Rust » (sans code C) : signer avec `ml-dsa` ou `fips204`, au prix de l'absence d'audit.
 
 ---
 
 ## 13. Stratégie de tests
 
-### 13.1 Tests de propriétés (`proptest`) — `caisse-fiscal`, `caisse-domain`
+### 13.1 Tests de propriétés (`proptest`) — `tilo-fiscal`, `tilo-domain`
 
 - Canonicalisation : déterminisme, idempotence `canon(parse(c)) == c`, NFC, refus des flottants et des entiers > 2^53, ordre des clés, refus des champs inconnus.
 - Chaînage : pour toute chaîne générée, **toute** mutation d'un octet (en-tête, canon, signature), suppression, insertion, permutation, duplication, troncature est détectée et localisée.
@@ -2492,7 +2517,7 @@ Le noyau (chaîne, signatures, politiques, archives) est commun. `RegimeFiscal` 
 
 ### 13.3 Falsification (suite « attaquant »)
 
-Sur un jeu de données réaliste : modification d'un montant via `sqlite3` après suppression des triggers ; `UPDATE` en superuser PostgreSQL ; suppression d'un ticket ; réordonnancement ; rejeu d'un lot ; restauration d'une ancienne copie SQLite (rollback) ; substitution de clé et de certificat ; retrait de la signature ML-DSA (rétrogradation) ; politique antérieure déclarée ; clé école dans une chaîne réelle ; Z modifié ; archive modifiée (un octet d'un CSV, d'un JSONL, du manifeste) ; jeton TSA d'une autre archive. **Chaque cas doit être détecté** par l'ingestion et/ou `caisse-verify`, avec un message précis. Suites complètes : cas T-01 à T-24 d'INA § 9.4 (dont trigger désactivé ou supprimé détecté par l'empreinte de schéma — T-02, T-03 —, restauration d'une sauvegarde PostgreSQL — T-09 —, JET miroir supprimé — T-18 —, modification directe de `fiscal.tete_chaine` — T-19 —, contenu orphelin présenté au serveur — T-21 —, référentiel inséré sans JET — T-23) et CL § 17.4 (I-INA-19) ; archive : un octet modifié dans le ZIP hors manifeste, compagnon `.sig` d'une autre archive, entrée ajoutée au ZIP (AR § 21.1).
+Sur un jeu de données réaliste : modification d'un montant via `sqlite3` après suppression des triggers ; `UPDATE` en superuser PostgreSQL ; suppression d'un ticket ; réordonnancement ; rejeu d'un lot ; restauration d'une ancienne copie SQLite (rollback) ; substitution de clé et de certificat ; retrait de la signature ML-DSA (rétrogradation) ; politique antérieure déclarée ; clé école dans une chaîne réelle ; Z modifié ; archive modifiée (un octet d'un CSV, d'un JSONL, du manifeste) ; jeton TSA d'une autre archive. **Chaque cas doit être détecté** par l'ingestion et/ou `tilo-verify`, avec un message précis. Suites complètes : cas T-01 à T-24 d'INA § 9.4 (dont trigger désactivé ou supprimé détecté par l'empreinte de schéma — T-02, T-03 —, restauration d'une sauvegarde PostgreSQL — T-09 —, JET miroir supprimé — T-18 —, modification directe de `fiscal.tete_chaine` — T-19 —, contenu orphelin présenté au serveur — T-21 —, référentiel inséré sans JET — T-23) et CL § 17.4 (I-INA-19) ; archive : un octet modifié dans le ZIP hors manifeste, compagnon `.sig` d'une autre archive, entrée ajoutée au ZIP (AR § 21.1).
 
 ### 13.4 Chaos et pannes
 
@@ -2510,7 +2535,7 @@ Vente simple ; multi-taux ; remises ligne et globale ; paiement mixte avec rendu
 
 ### 13.6 Compatibilité dans le temps et migrations
 
-Corpus d'archives et de bases de chaque version majeure conservé dans le dépôt et vérifié par toutes les versions suivantes ; tests de migration de schéma sur jeux réels avec vérification complète de la chaîne avant et après (leçon Dolibarr) ; CI : `cargo fmt --check`, `clippy -D warnings`, `cargo nextest`, `cargo deny check`, `cargo audit`, SBOM `cargo-cyclonedx`, build reproductible de `caisse-verify` vérifié.
+Corpus d'archives et de bases de chaque version majeure conservé dans le dépôt et vérifié par toutes les versions suivantes ; tests de migration de schéma sur jeux réels avec vérification complète de la chaîne avant et après (leçon Dolibarr) ; CI : `cargo fmt --check`, `clippy -D warnings`, `cargo nextest`, `cargo deny check`, `cargo audit`, SBOM `cargo-cyclonedx`, build reproductible de `tilo-verify` vérifié.
 
 ---
 
@@ -2574,7 +2599,7 @@ Corpus d'archives et de bases de chaque version majeure conservé dans le dépô
 | D-10 | Double validation (paramètres fiscaux, purge) | oui, deux personnes habilitées |
 | D-11 | Rétention locale du poste et réserve disque | 13 mois ; réserve 500 Mo + lest 256 Mo |
 | D-12 | Mode école : tiroir, synchronisation, conservation | tiroir désactivé ; sync facultative ; conservation : **r1 « 1 an » ; proposition remplacée par D-CLO-09 (10 ans, archives séparées)**, appliquée par défaut au § 9, décision toujours ouverte |
-| D-13 | Licence de `caisse-verify` (et du projet) | Apache-2.0 OR MIT pour `caisse-verify` |
+| D-13 | Licence de `tilo-verify` (et du projet) | Apache-2.0 OR MIT pour `tilo-verify` |
 | D-14 | Voie de justification (LNE ou NF525) | certification (recommandation du document légal) ; choisir l'organisme **avant** de figer le canon |
 | D-15 | **Amender l'ADR 0001** : TLS `SECP384R1MLKEM1024` puis `MLKEM1024` (disponibles dans rustls 0.23.49), suppression de l'écart X25519MLKEM768 | oui |
 | D-16 | Système d'exploitation des postes (Windows / Linux) : conditionne l'accès TPM | Linux privilégié pour `tss-esapi` ; Windows à qualifier |
@@ -2606,7 +2631,7 @@ Corpus d'archives et de bases de chaque version majeure conservé dans le dépô
 | D-A06 | Compagnons CMS `.p7s` | oui si OpenSSL gère ML-DSA en CMS (AR) | § 10.1 |
 | D-A07 | TSA indisponible | attendre + seconde TSA (AR, lié à D-07) | § 10.2 |
 | D-A08 | Copie WORM des exports de contrôle remis | oui pour `CONTROLE` / `RESTITUTION` (AR) | § 10.5 |
-| D-A09 | Source vendorisée de `caisse-verify` dans l'archive d'exercice | oui (AR) | § 10.1, § 10.6 |
+| D-A09 | Source vendorisée de `tilo-verify` dans l'archive d'exercice | oui (AR) | § 10.1, § 10.6 |
 | D-A10 | Option de chiffrement et copie en clair | désactivée par défaut (AR) | § 4.2, § 10.1 |
 | D-A11 | Destinataire d'un envoi électronique | empreinte salée (AR) | — |
 | D-A12 | Archive d'exercice complète vs « par volumes » | complète pour A / B ; volumes étudiés pour C / D (AR) | § 10.1, § 11.2 |
@@ -2662,6 +2687,7 @@ Corpus d'archives et de bases de chaque version majeure conservé dans le dépô
 |---|---|---|
 | r1 | 2026-12-18 | Première version (modèle de stockage, ADR 0001) |
 | r2 | 2026-12-18 | Intégration des reports de CL § 16, AR § 22 et INA § 11 ; création de l'ADR 0002 (proposé) |
+| r2.1 | 2026-12-19 | Encadré de mise en cohérence en tête (écarts E-01 à E-10 de CAT, décisions du lot 1 tranchées) ; § 3.6 : trigger `tete_monotone` corrigé (IF imbriqués, aligné sur `crates/tilo-store-pg/migrations/0001_socle.sql`) ; renommage `caisse-*` → `tilo-*` |
 
 ### Révision r2 (2026-12-18) : reports intégrés
 
@@ -2741,7 +2767,7 @@ Corpus d'archives et de bases de chaque version majeure conservé dans le dépô
 | I-INA-26 | § 8.5 |
 | I-INA-27 | § 10.1 |
 | I-INA-28 | § 3.4.6, § 10.2 (`ANCRAGE_ECHEC`) |
-| I-INA-29 | § 10.6 (`caisse-verify jet`) |
+| I-INA-29 | § 10.6 (`tilo-verify jet`) |
 | I-INA-30 | § 10.4 (miroirs conservés) |
 | I-INA-31 | § 10.4 (liste des données jamais purgées) |
 

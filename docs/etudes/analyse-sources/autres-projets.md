@@ -392,7 +392,7 @@ rustpos : « jour » et « mois » = fenêtres glissantes de 24 h / 30 j en UTC,
 ### 7.3 Idées complémentaires
 
 - Tester par **propriétés** les invariants de calcul (somme des lignes = total, retour = opposé de la vente, ventilation TVA reconstituée) comme le fait openpos (suite de tests du cœur).
-- Fournir dans caisse-verify un **recalcul indépendant** des totaux depuis les payloads (équivalent de la revalidation serveur d'openpos, mais hors logiciel).
+- Fournir dans tilo-verify un **recalcul indépendant** des totaux depuis les payloads (équivalent de la revalidation serveur d'openpos, mais hors logiciel).
 - Rapport « trous et anomalies » côté back-office, alimenté par les événements JET de synchronisation.
 - Recherche vocale / multilingue : hors MVP, mais le cœur doit porter des libellés multilingues figés sur la ligne.
 - Identifiants de produit typés multiples (EAN-13, EAN-8, code interne, code balance à prix intégré) avec unicité par (type, valeur).

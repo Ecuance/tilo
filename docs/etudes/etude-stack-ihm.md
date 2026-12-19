@@ -1,6 +1,8 @@
 # Étude technique : stacks IHM possibles en Rust pour le logiciel de caisse (révision 2 : 100 % open source et indépendante)
 
-> **Révision 2026-12-18** : les mentions de `ed25519-dalek` / Ed25519 (signature dans `caisse-fiscal`, vérification des mises à jour) sont **remplacées** par l'[ADR 0001](../adr/0001-cryptographie-post-quantique.md) : SHA-512, double signature ML-DSA-87 + ECDSA P-384, mises à jour signées en ML-DSA-87 (ou LMS) en plus du mécanisme Tauri. Voir la décision D-IHM-06 dans [decisions-ouvertes.md](../decisions-ouvertes.md).
+> **Révision 2026-12-19 — voir l'[ADR 0004](../adr/0004-stack-ihm-et-acces-donnees.md) (proposé)** : les choix de l'utilisateur **remplacent** les recommandations de cette étude sur les couches de présentation. Back-office et sites web : **Laravel Rust** (MIT, axum / Tokio, Inertia) + **React 19** + **Astryx** ; poste de caisse : **Tauri 2 + React + Astryx** avec backend Rust local SQLite (recommandation, à confirmer par PoC) au lieu de Tauri + Leptos / egui ; persistance fiscale en SQL explicite (`sqlx`, `rusqlite`) ; PostgreSQL 18 + JSONB ; Valkey pour cache, sessions et files ; tout calcul fiscal reste en Rust. Le reste de l'étude (périphériques, exigences d'indépendance, `cargo-deny`, risques WebView2) reste valable.
+
+> **Révision 2026-12-18** : les mentions de `ed25519-dalek` / Ed25519 (signature dans `tilo-fiscal`, vérification des mises à jour) sont **remplacées** par l'[ADR 0001](../adr/0001-cryptographie-post-quantique.md) : SHA-512, double signature ML-DSA-87 + ECDSA P-384, mises à jour signées en ML-DSA-87 (ou LMS) en plus du mécanisme Tauri. Voir la décision D-IHM-06 dans [decisions-ouvertes.md](../decisions-ouvertes.md).
 
 > Projet : logiciel de caisse enregistreuse conforme art. 286, I-3° bis du CGI (BOI-TVA-DECLA-30-10-30) / NF525
 > Date : 2026-12-18. Révision 2, qui remplace intégralement la révision 1.
@@ -38,7 +40,7 @@
 5. **Hors-ligne** : le poste produit localement des enregistrements chaînés et signés, synchronisés sans réécriture.
 6. **Ticket** : mentions obligatoires. Les duplicatas sont marqués et tracés.
 
-Principe d'architecture conservé : **l'IHM ne détient jamais la vérité fiscale.** Le JET, le chaînage, la signature, les totaux et les clôtures vivent dans des crates Rust internes (`caisse-domain`, `caisse-fiscal`) sans dépendance IHM ni réseau. L'IHM est remplaçable sans toucher au périmètre certifié.
+Principe d'architecture conservé : **l'IHM ne détient jamais la vérité fiscale.** Le JET, le chaînage, la signature, les totaux et les clôtures vivent dans des crates Rust internes (`tilo-domain`, `tilo-fiscal`) sans dépendance IHM ni réseau. L'IHM est remplaçable sans toucher au périmètre certifié.
 
 ---
 
@@ -85,7 +87,7 @@ Principe d'architecture conservé : **l'IHM ne détient jamais la vérité fisca
 ### 2.4 Recommandation pour le poste de caisse
 
 **Choix principal : Tauri 2 + Leptos 0.8 (CSR/WASM) + cœur Rust natif.** Toutes les briques sont MIT ou Apache-2.0.
-- Le processus Rust de Tauri héberge `caisse-fiscal`, SQLite (`rusqlite`, MIT), les pilotes de périphériques maison et le client TPE maison. La webview ne fait qu'afficher et appeler des commandes Tauri typées (IPC).
+- Le processus Rust de Tauri héberge `tilo-fiscal`, SQLite (`rusqlite`, MIT), les pilotes de périphériques maison et le client TPE maison. La webview ne fait qu'afficher et appeler des commandes Tauri typées (IPC).
 - Leptos est aussi utilisé pour le back-office : bibliothèque de composants partagée `ui-kit` et structs serde partagées sans TypeScript.
 - Tactile, accessibilité et rendu typographique viennent du moteur web. Le kiosque est simple (plein écran, toujours au premier plan). Une deuxième fenêtre sert d'afficheur client.
 - Mises à jour : `tauri-plugin-updater` (Apache-2.0 OR MIT), dont la **signature est obligatoire et ne peut pas être désactivée**.
@@ -204,7 +206,7 @@ Exclus pour licence non standard ou non déclarée sur crates.io : **tuono** (li
 
 ## 7. Partage de code, API et hors-ligne
 
-- Crates internes communes : `caisse-domain` (montants `rust_decimal` MIT, TVA, arrondis figés), `caisse-fiscal` (JET, chaînage `sha2` MIT OR Apache-2.0, signature `ed25519-dalek` BSD-3-Clause, totaux perpétuels, clôtures), `caisse-api-types` (DTO serde + `utoipa::ToSchema`).
+- Crates internes communes : `tilo-domain` (montants `rust_decimal` MIT, TVA, arrondis figés), `tilo-fiscal` (JET, chaînage `sha2` MIT OR Apache-2.0, signature `ed25519-dalek` BSD-3-Clause, totaux perpétuels, clôtures), `caisse-api-types` (DTO serde + `utoipa::ToSchema`).
 - La caisse (Leptos CSR) et le back-office (Leptos SSR) consomment les mêmes structs, sans génération de types. Si un client TypeScript devient nécessaire : `ts-rs` (MIT).
 - **Hors-ligne** : JET append-only par poste (séquence, hash précédent, signature de poste). La synchro pousse les événements tels quels, le serveur vérifie et ajoute sans réécrire, et l'idempotence porte sur (poste, séquence). Pas de CRDT sur le fiscal (`automerge` MIT possible pour du non-fiscal). SQLite local en WAL, `synchronous=FULL`, triggers interdisant UPDATE/DELETE sur les tables du JET.
 - Temps : `jiff` (Unlicense OR MIT) ou `chrono` (MIT OR Apache-2.0). Identifiants : `uuid` v7 (Apache-2.0 OR MIT).
@@ -289,8 +291,8 @@ caisse-enregistreuse/
 ├── deny.toml                   # politique de licences (section 9)
 ├── rust-toolchain.toml
 ├── crates/                     # tout le métier caisse est INTERNE
-│   ├── caisse-domain/          # modèles, montants, TVA, arrondis — sans I/O
-│   ├── caisse-fiscal/          # JET, chaînage, signature, totaux perpétuels, clôtures
+│   ├── tilo-domain/          # modèles, montants, TVA, arrondis — sans I/O
+│   ├── tilo-fiscal/          # JET, chaînage, signature, totaux perpétuels, clôtures
 │   ├── caisse-api-types/       # DTO serde partagés client/serveur/WASM
 │   ├── caisse-sync/            # synchro poste → serveur
 │   ├── caisse-store-local/     # SQLite poste (rusqlite), triggers anti-UPDATE/DELETE
@@ -307,7 +309,7 @@ caisse-enregistreuse/
 │   ├── server-storage/         # axum + sqlx, append-only
 │   ├── backoffice/             # Leptos SSR (cargo-leptos)
 │   └── site-web/               # axum + askama + htmx
-├── tools/jet-verify/           # CLI de vérification d'intégrité (contrôle fiscal)
+├── tools/tilo-verify/           # CLI de vérification d'intégrité (contrôle fiscal)
 ├── tools/device-sim/           # simulateurs imprimante/TPE/balance
 └── tests/e2e/
 ```
@@ -409,7 +411,7 @@ caisse-enregistreuse/
 
 1. **PoC comparatif (2 à 3 semaines)** : écran d'encaissement identique en **Tauri + Leptos** et en **egui**, sur poste Windows bas de gamme et tablette Android. Mesures : démarrage, latence tactile, RAM. Impression via l'encodeur ESC/POS maison + tiroir.
 2. Mettre `deny.toml` en place dès le premier commit. SBOM à chaque build.
-3. Développer `caisse-domain` / `caisse-fiscal` avec tests de propriétés avant toute IHM.
+3. Développer `tilo-domain` / `tilo-fiscal` avec tests de propriétés avant toute IHM.
 4. TPE : démarrer en mode autonome. Décider de l'achat de la spécification Caisse-AP (document) ou de l'étude nexo Retailer pour la phase 2.
 5. Réévaluer Laravel Rust (stable) et Cot (1.0) au T1-T2 2027 pour le back-office.
 

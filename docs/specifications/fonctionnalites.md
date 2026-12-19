@@ -104,7 +104,7 @@ Périmètre : constitution du panier (hors périmètre fiscal, mais suppressions
 
 #### F-ENC-04 — Vente au poids avec balance connectée
 
-- **Description** : Lecture du poids stable sur une balance série, calcul du prix par `caisse-domain` (quantité en millièmes, arrondi centralisé), affichage du poids, de la tare et du prix au kilo.
+- **Description** : Lecture du poids stable sur une balance série, calcul du prix par `tilo-domain` (quantité en millièmes, arrondi centralisé), affichage du poids, de la tare et du prix au kilo.
 - **Persona** : P-BOU ; R-CAI · **Priorité** : **V1** · **Exigences** : LEG-DATA-01
 - **Référence** : Dolibarr partiel (via pont matériel) · Pastèque oui · TiBillet oui (poids/volume saisi) · Odoo oui · Autres partiel (OSPOS)
 - **Différenciation** : Pilote série maison ; poids recopié sur la ligne signée.
@@ -145,7 +145,7 @@ Périmètre : constitution du panier (hors périmètre fiscal, mais suppressions
 - **Dépendances** : F-SEC-04, F-FIS-03
 - **Critères d'acceptation** :
   - Le canon du ticket contient `prix_reference` quand le prix diffère du référentiel.
-  - Un JET `PRIX_MODIFIE` existe pour chaque ligne concernée (INV vérifié par `caisse-verify`).
+  - Un JET `PRIX_MODIFIE` existe pour chaque ligne concernée (INV vérifié par `tilo-verify`).
   - Sans le droit, la modification exige une autorisation superviseur.
 
 #### F-ENC-08 — Remises de ligne et de ticket
@@ -184,7 +184,7 @@ Périmètre : constitution du panier (hors périmètre fiscal, mais suppressions
 
 #### F-ENC-11 — Validation atomique du ticket
 
-- **Description** : Calcul par `caisse-domain` (totaux, TVA par taux, règlements, rendu), allocation du numéro sans trou, chaînage et double signature, écriture durable (fsync) **avant** toute émission du justificatif ; échec du JET = échec de la vente.
+- **Description** : Calcul par `tilo-domain` (totaux, TVA par taux, règlements, rendu), allocation du numéro sans trou, chaînage et double signature, écriture durable (fsync) **avant** toute émission du justificatif ; échec du JET = échec de la vente.
 - **Persona** : tous · **Priorité** : **MVP** · **Exigences** : LEG-INALT-01/04, LEG-SECU-03, TECH-STO-01/03/06, TECH-NUM-01, TECH-JET-02
 - **Référence** : Dolibarr partiel (chaînage HMAC, brouillon mutable) · Pastèque partiel (hash sans clé, 2 transactions) · TiBillet partiel (HMAC) · Odoo partiel (empreinte serveur) · Autres non
 - **Différenciation** : Preuve résistante à un administrateur (signatures asymétriques post-quantiques), au poste et hors ligne.
@@ -219,13 +219,13 @@ Périmètre : constitution du panier (hors périmètre fiscal, mais suppressions
 
 #### F-ENC-14 — QR code de vérification sur le justificatif
 
-- **Description** : Impression d'un QR contenant l'identifiant du ticket (source, séquence, extrait d'empreinte) permettant au contrôleur de retrouver le ticket et de prouver son inclusion (`caisse-verify ticket --qr`).
+- **Description** : Impression d'un QR contenant l'identifiant du ticket (source, séquence, extrait d'empreinte) permettant au contrôleur de retrouver le ticket et de prouver son inclusion (`tilo-verify ticket --qr`).
 - **Persona** : tous ; R-CTL, R-CLI · **Priorité** : **MVP** · **Exigences** : TECH-TICKET-01 (recommandé), LEG-INALT-06
 - **Référence** : Dolibarr partiel (identifiant de signature) · Pastèque non · TiBillet non · Odoo partiel (empreinte imprimée) · Autres non
 - **Différenciation** : Vérification hors logiciel, avec preuve de Merkle depuis l'archive.
 - **Dépendances** : F-FIS-12
 - **Critères d'acceptation** :
-  - Le QR imprimé permet à `caisse-verify` de retrouver le ticket dans l'archive.
+  - Le QR imprimé permet à `tilo-verify` de retrouver le ticket dans l'archive.
   - Le contenu du QR ne contient aucune donnée personnelle.
 
 #### F-ENC-15 — Notes de ligne et ticket cadeau
@@ -289,10 +289,10 @@ Périmètre : règlements du ticket (`reglements[]`), tentatives de paiement él
 
 #### F-PAI-01 — Espèces et rendu de monnaie
 
-- **Description** : Saisie du montant remis, calcul du rendu par `caisse-domain` ; invariant « Σ montant − rendu = TTC » signé ; rendu limité aux espèces (un paiement excédentaire par carte est refusé).
+- **Description** : Saisie du montant remis, calcul du rendu par `tilo-domain` ; invariant « Σ montant − rendu = TTC » signé ; rendu limité aux espèces (un paiement excédentaire par carte est refusé).
 - **Persona** : tous ; R-CAI · **Priorité** : **MVP** · **Exigences** : LEG-DATA-01, TECH-STO-05
 - **Référence** : Dolibarr oui (calcul navigateur) · Pastèque oui · TiBillet oui · Odoo oui · Autres oui
-- **Différenciation** : Rendu calculé dans le noyau partagé et vérifié par `caisse-verify`.
+- **Différenciation** : Rendu calculé dans le noyau partagé et vérifié par `tilo-verify`.
 - **Dépendances** : F-ENC-11
 - **Critères d'acceptation** :
   - Le rendu affiché est égal au calcul du noyau (tests de propriétés).
@@ -630,7 +630,7 @@ Périmètre : sessions par poste, fond et mouvements d'espèces, Z de source, cl
 - **Dépendances** : F-FIS-01
 - **Critères d'acceptation** :
   - Le Z couvre exactement l'intervalle de séquences depuis le Z précédent (aucun trou, aucun recouvrement).
-  - Les totaux du Z sont recalculables depuis les tickets par `caisse-verify`.
+  - Les totaux du Z sont recalculables depuis les tickets par `tilo-verify`.
   - Après le Z, aucune vente ne peut être datée de la journée close.
 
 #### F-SES-07 — Clôture journalière d'établissement
@@ -704,7 +704,7 @@ Périmètre : sessions par poste, fond et mouvements d'espèces, Z de source, cl
 - **Description** : Refus de toute vente ou correction datée dans une période close ; refus du Z tant que des tentatives de paiement sont sans issue ou que la session n'est pas fermée.
 - **Persona** : tous · **Priorité** : **MVP** · **Exigences** : LEG-CLOT-05
 - **Référence** : Dolibarr oui · Pastèque oui (file vide exigée) · TiBillet oui · Odoo partiel (session > 24 h neutralisée) · Autres non
-- **Différenciation** : Invariants vérifiés au poste, à l'ingestion et par `caisse-verify`.
+- **Différenciation** : Invariants vérifiés au poste, à l'ingestion et par `tilo-verify`.
 - **Dépendances** : F-SES-06
 - **Critères d'acceptation** :
   - Une vente horodatée dans une période close est refusée.
@@ -1796,7 +1796,7 @@ Périmètre : MS § 7, INA § 5.8-5.10 ; TECH-STO-06.
 
 ### 2.16 Conformité fiscale (FIS)
 
-Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions ISCA (inaltérabilité, sécurisation, conservation, archivage).
+Périmètre : noyau `tilo-fiscal` partagé poste / serveur ; les 4 conditions ISCA (inaltérabilité, sécurisation, conservation, archivage).
 
 #### F-FIS-01 — Chaînage et double signature
 
@@ -1806,7 +1806,7 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 - **Différenciation** : Preuve vérifiable par un tiers avec les seules clés publiques.
 - **Dépendances** : D-STO-06, D-CERT-02
 - **Critères d'acceptation** :
-  - La modification d'un octet d'un enregistrement est détectée par `caisse-verify`.
+  - La modification d'un octet d'un enregistrement est détectée par `tilo-verify`.
   - Un enregistrement sans les deux signatures valides est refusé à l'ingestion.
 
 #### F-FIS-02 — Numérotation sans trou par source
@@ -1827,7 +1827,7 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 - **Différenciation** : Le JET partage la chaîne des ventes : l'ordre paramètre/vente est prouvé.
 - **Dépendances** : D-INA-02, D-INA-12, D-CERT-02
 - **Critères d'acceptation** :
-  - Toute action du catalogue produit son événement, vérifié par `caisse-verify jet`.
+  - Toute action du catalogue produit son événement, vérifié par `tilo-verify jet`.
   - Une panne d'écriture du JET empêche la vente (aucun mode dégradé).
 
 #### F-FIS-04 — Consultation et export du JET
@@ -1838,7 +1838,7 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 - **Différenciation** : Export scellé, tracé `EXPORT`.
 - **Dépendances** : F-FIS-03
 - **Critères d'acceptation** :
-  - L'export du JET d'une période est vérifiable par `caisse-verify jet`.
+  - L'export du JET d'une période est vérifiable par `tilo-verify jet`.
 
 #### F-FIS-05 — Duplicata tracé
 
@@ -1874,14 +1874,14 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 
 #### F-FIS-08 — Archives fiscales scellées
 
-- **Description** : Archives mensuelles `[défaut D-A13]` et d'exercice complètes `[défaut D-A12]` au format `FR-CAISSE-ARCHIVE/1` (ZIP STORED déterministe, CSV + JSONL, schémas, notice française, manifeste JCS), empreinte SHA-512, double signature, fichiers compagnons, enregistrement `ARCHIVE` et JET.
+- **Description** : Archives mensuelles `[défaut D-A13]` et d'exercice complètes `[défaut D-A12]` au format `FR-TILO-ARCHIVE/1` (ZIP STORED déterministe, CSV + JSONL, schémas, notice française, manifeste JCS), empreinte SHA-512, double signature, fichiers compagnons, enregistrement `ARCHIVE` et JET.
 - **Persona** : R-GER, R-CTL · **Priorité** : **MVP** · **Exigences** : LEG-ARCH-01/02/03/05, TECH-ARCH-01
 - **Référence** : Dolibarr partiel (CSV signé HMAC) · Pastèque partiel (GPG, chaînage bcrypt) · TiBillet partiel (ZIP HMAC) · Odoo non · Autres non
 - **Différenciation** : Archive vérifiable hors logiciel sur 10 ans.
 - **Dépendances** : D-A01..D-A04, D-CERT-02, V-04
 - **Critères d'acceptation** :
   - Deux générations d'une même archive produisent des fichiers identiques octet pour octet.
-  - `caisse-verify archive` valide l'archive sans accès au serveur.
+  - `tilo-verify archive` valide l'archive sans accès au serveur.
 
 #### F-FIS-09 — Horodatage qualifié
 
@@ -1914,7 +1914,7 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 - **Critères d'acceptation** :
   - Une archive ré-horodatée reste vérifiable avec la chaîne de preuves complète.
 
-#### F-FIS-12 — Outil de vérification `caisse-verify`
+#### F-FIS-12 — Outil de vérification `tilo-verify`
 
 - **Description** : Outil open source autonome : archive, JET, sceau, dossier, ticket par QR, inclusion, base, extraction, notice ; licence `[défaut D-STO-13 : Apache-2.0 OR MIT]`, source vendorisé dans l'archive d'exercice `[défaut D-A09]`.
 - **Persona** : R-CTL, R-CPT, R-TEC · **Priorité** : **MVP** · **Exigences** : TECH-ACCES-01, LEG-ARCH-04
@@ -1927,7 +1927,7 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 
 #### F-FIS-13 — Exports de contrôle et restitution
 
-- **Description** : Exports scellés `FR-CAISSE-NATIF/1`, `CSV-CONTROLE/1`, futur `ADMIN-<norme>` dès publication des normes ; enregistrement `EXPORT` (demandeur, finalité, période, empreinte), copie WORM `[défaut D-A08]`.
+- **Description** : Exports scellés `FR-TILO-NATIF/1`, `CSV-CONTROLE/1`, futur `ADMIN-<norme>` dès publication des normes ; enregistrement `EXPORT` (demandeur, finalité, période, empreinte), copie WORM `[défaut D-A08]`.
 - **Persona** : R-CTL, R-CPT · **Priorité** : **MVP** · **Exigences** : LEG-ARCH-08, LEG-DATA-04, TECH-ARCH-03
 - **Référence** : Dolibarr partiel · Pastèque oui (JSON par période) · TiBillet oui · Odoo non · Autres oui (openpos : JSONL)
 - **Différenciation** : Exporteur interchangeable prêt pour les normes administratives.
@@ -2078,7 +2078,7 @@ Périmètre : noyau `caisse-fiscal` partagé poste / serveur ; les 4 conditions 
 - **Différenciation** : Export scellé et vérifiable.
 - **Dépendances** : F-FIS-13
 - **Critères d'acceptation** :
-  - L'export est vérifiable par `caisse-verify`.
+  - L'export est vérifiable par `tilo-verify`.
 
 ### 2.18 Administration et mises à jour (ADM)
 
@@ -2297,7 +2297,7 @@ Une fonctionnalité à double palier (ex. « MVP (impression) ; V1 (courriel) »
 
 **Objectif** : un logiciel **présentable à l'organisme certificateur** `[défaut D-CERT-01 : certification ; D-CERT-02 : LNE]` et utilisable par un **commerce simple (P-COM)**, **mono-établissement**, **multi-postes**, **hors ligne**.
 
-**Noyau fiscal complet** (aucune impasse) : F-FIS-01 à F-FIS-10, F-FIS-12 à F-FIS-17, F-FIS-20 ; sessions et clôtures F-SES-01 à F-SES-13 ; corrections F-COR-01 à F-COR-05 et F-COR-08 à F-COR-11 ; JET complet ; mode formation ; archives horodatées et déposées sur WORM ; `caisse-verify`.
+**Noyau fiscal complet** (aucune impasse) : F-FIS-01 à F-FIS-10, F-FIS-12 à F-FIS-17, F-FIS-20 ; sessions et clôtures F-SES-01 à F-SES-13 ; corrections F-COR-01 à F-COR-05 et F-COR-08 à F-COR-11 ; JET complet ; mode formation ; archives horodatées et déposées sur WORM ; `tilo-verify`.
 
 **Encaissement d'un commerce simple** : F-ENC-01, 02, 05 à 12, 14, 16 ; paiements F-PAI-01, 02, 03 (TPE autonome), 05, 07, 08 ; catalogue F-CAT-01 à 04 et 12 ; périphériques F-PER-01, 02, 03, 06, 09, 10.
 
@@ -2325,10 +2325,10 @@ Les durées sont indicatives **[à vérifier : capacité de l'équipe]** ; les j
 
 | Jalon | Contenu | Décisions à trancher avant | Critère de sortie |
 |---|---|---|---|
-| **J0 — Noyau** | workspace, `caisse-domain` (montants, TVA, arrondis, calcul de ticket), `caisse-fiscal` (canon, chaînage, signatures, compteurs, JET, moteur de clôture), `caisse-verify` embryonnaire | lot 1 (D-CERT-*, D-STO-13, D-STO-06, D-INA-01, D-INA-10, D-CLO-10, D-INA-04, D-CLO-05/06, D-STO-09, D-CLO-04, D-INA-12, D-INA-02, D-CLO-08) | tests de propriétés et suite « attaquant » au vert, **sans gel** de `canon_v` |
+| **J0 — Noyau** | workspace, `tilo-domain` (montants, TVA, arrondis, calcul de ticket), `tilo-fiscal` (canon, chaînage, signatures, compteurs, JET, moteur de clôture), `tilo-verify` embryonnaire | lot 1 (D-CERT-*, D-STO-13, D-STO-06, D-INA-01, D-INA-10, D-CLO-10, D-INA-04, D-CLO-05/06, D-STO-09, D-CLO-04, D-INA-12, D-INA-02, D-CLO-08) | tests de propriétés et suite « attaquant » au vert, **sans gel** de `canon_v` |
 | **J1 — Poste autonome** | PoC IHM (D-IHM-01/02), poste mono hors ligne : vente, corrections, sessions, Z, impression ESC/POS, tiroir, formation | D-STO-16, D-IHM-01/02, D-INA-03/15, D-STO-12, D-CLO-09 | scénarios fiscaux de bout en bout sur un poste, coupure d'alimentation comprise |
 | **J2 — Serveur et multi-postes** | axum + PostgreSQL, enrôlement, synchronisation, contrôles, clôture d'établissement, back-office minimal | D-STO-01/02/03/05/10/11, D-INA-05/06/07/09/11/14, D-CLO-01/02/03/07/11/14, D-IHM-03/05, D-TPE-01 | 3 postes hors ligne 72 h puis resynchronisation sans trou |
-| **J3 — Archivage** | archives `FR-CAISSE-ARCHIVE/1`, TSA, WORM, exports de contrôle, `caisse-verify` complet, MAJ signées | lot 3 (D-STO-04/07/08, D-A*, D-CLO-12/13, D-IHM-06) | archive d'un exercice simulé vérifiée hors ligne par `caisse-verify` |
+| **J3 — Archivage** | archives `FR-TILO-ARCHIVE/1`, TSA, WORM, exports de contrôle, `tilo-verify` complet, MAJ signées | lot 3 (D-STO-04/07/08, D-A*, D-CLO-12/13, D-IHM-06) | archive d'un exercice simulé vérifiée hors ligne par `tilo-verify` |
 | **J4 — Pré-audit** | gel `canon_v = 1`, `code_v = 1`, format d'archive ; dossier de justification ; pilote chez 1 à 3 commerces | D-CERT-02/03 (référentiel obtenu) | pré-audit sans écart majeur |
 | **J5 — MVP certifié** | certification, mise en production des pilotes | — | certificat obtenu |
 | **J6 — V1** | § 4.2 | D-TPE-02, D-FON-01/02/08, D-IHM-04 | e-reporting et e-invoicing opérationnels avant l'échéance |
@@ -2383,7 +2383,7 @@ Les valeurs marquées **[à mesurer]** sont des objectifs à confirmer par des b
 | ENF-11 | Sécurité applicative | Back-office et API : OWASP ASVS niveau 2 **[à vérifier : niveau retenu]** ; dépendances contrôlées par `cargo-deny` ; aucune dépendance copyleft non validée | audit, CI | CLAUDE.md |
 | ENF-12 | Accessibilité | Back-office et sites RGAA / WCAG 2.2 AA ; poste utilisable au clavier seul | audit | F-ACC-01/02 |
 | ENF-13 | Volumétrie | 10 ans sans purge : ≈ 8 Go (profil A), ≈ 110 Go (B), ≈ 1,8 To (C), ≈ 8 To (D SaaS) ; poste ≈ 2,6 Go (B, 13 mois) | estimation MS § 11.2 | MS § 11, AR § 19 |
-| ENF-14 | Conservation | Données et preuves ≥ 10 ans + 1 an de marge WORM ; lisibles après changement de version | `caisse-verify` sur archives anciennes | LEG-CONS-01, TECH-CONS-01 |
+| ENF-14 | Conservation | Données et preuves ≥ 10 ans + 1 an de marge WORM ; lisibles après changement de version | `tilo-verify` sur archives anciennes | LEG-CONS-01, TECH-CONS-01 |
 | ENF-15 | Vérifiabilité dans le temps | Archive vérifiable sans l'éditeur, avec un outil open source et une notice en français | test de vérification indépendante (AR § 14.5) | LEG-ARCH-03/04 |
 | ENF-16 | Matériel | Poste fonctionnel sur PC de caisse modeste (4 Go de RAM, stockage SSD 64 Go) **[à vérifier]** | qualification matérielle | IHM |
 | ENF-17 | Portabilité | Linux privilégié, Windows à qualifier `[défaut D-STO-16]` | CI multi-plateforme | IHM § 8 |

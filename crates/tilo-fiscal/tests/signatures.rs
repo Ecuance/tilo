@@ -18,7 +18,7 @@ use tilo_fiscal::signature::{
     VerificateurMlDsa87AwsLc, VerificateurMlDsa87RustCrypto,
 };
 
-const MESSAGE: &[u8] = b"FR-CAISSE/SIG/1\0 message de test";
+const MESSAGE: &[u8] = b"FR-TILO/SIG/1\0 message de test";
 
 fn verifier_par_tous(
     verificateurs: &[&dyn Verificateur],
