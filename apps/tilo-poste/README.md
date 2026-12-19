@@ -11,13 +11,13 @@ l'[ADR 0004](../../docs/adr/0004-stack-ihm-et-acces-donnees.md). Propriétaire
 
 ## Lancement
 
-Prérequis : toolchain Rust du dépôt, Node ≥ 22 et npm, WebView2 (Windows 11 : présent).
+Prérequis : toolchain Rust du dépôt, **bun ≥ 1.4.3** (gestionnaire de paquets et runtime des scripts du front ; Node.js et npm inutiles), WebView2 (Windows 11 : présent).
 
 ```sh
 cd apps/tilo-poste/ui
-npm ci                      # dépendances figées par package-lock.json
-npm run tauri -- dev        # lance Vite (port 5173) puis l'application Tauri
-npm run tauri -- build      # binaire + installateur MSI (frontendDist = ui/dist)
+bun install --frozen-lockfile   # dépendances figées par bun.lock
+bun run tauri dev               # lance Vite (port 5173) puis l'application Tauri
+bun run tauri build             # binaire + installateur MSI (frontendDist = ui/dist)
 ```
 
 Données (répertoire de données de l'application Tauri, `%APPDATA%\fr.ecuance.tilo.poste` sous
@@ -32,11 +32,11 @@ Autres commandes du front (`apps/tilo-poste/ui`) :
 
 | Commande | Rôle |
 |---|---|
-| `npm run build` | vérification TypeScript (`tsc`) puis construction Vite dans `ui/dist` |
-| `npm test` | tests Vitest (happy-dom) : formatage des montants, écrans clés |
-| `npm run licences` | contrôle des licences npm (développement compris) contre la liste blanche de `deny.toml` |
-| `npm run licences:production` | même contrôle limité aux dépendances livrées |
-| `npm run audit` | `npm audit` des dépendances livrées |
+| `bun run build` | vérification TypeScript (`tsc`) puis construction Vite dans `ui/dist` |
+| `bun run test` | tests Vitest (happy-dom, lancés par bun ; pas `bun test`) : formatage des montants, écrans clés |
+| `bun run licences` | contrôle des licences JS (développement compris) contre la liste blanche de `deny.toml` |
+| `bun run licences:production` | même contrôle limité aux dépendances livrées |
+| `bun run audit` | `bun audit --prod` (avis de sécurité des dépendances livrées) |
 
 Côté Rust : `cargo test -p tilo-poste` (commandes Tauri réelles sur un runtime simulé et un noyau
 réel en répertoire temporaire : session → vente → retour → formation → Z, redémarrage, base
@@ -101,13 +101,15 @@ Règle centrale (ADR 0004, décision 1) : **tout calcul est fait en Rust**. Le r
 - Thème Astryx pré-construit (`theme-neutral/built`) : pas d'injection de thème à l'exécution.
   La police Figtree du thème (OFL-1.1, hors liste blanche) n'est pas embarquée : police système.
 
-## Licences npm
+## Licences des dépendances JS
 
-`scripts/verifier-licences.mjs` inventorie le graphe avec `npm query` (intégré à npm, aucune
-dépendance ajoutée), lit la liste `allow` de `deny.toml` (source unique, même politique que
+`scripts/verifier-licences.mjs` (exécuté par bun, aucune dépendance ajoutée) inventorie tous les
+paquets installés en parcourant `node_modules` (dépendances de développement comprises ; fermeture
+des `dependencies` / `optionalDependencies` / `peerDependencies` avec `--production`), lit la liste `allow` de `deny.toml` (source unique, même politique que
 `cargo-deny`), évalue les expressions SPDX (`OR` / `AND`) et échoue sur toute dépendance hors
-liste ou sans licence. Dérogations nominatives : `licences-exceptions.json` (vide). À brancher
-en CI (bloquant).
+liste, sans champ licence ou sans `package.json` lisible. Dérogations nominatives :
+`licences-exceptions.json` (vide). Bloquant en CI (job « Front »). Les paquets propres à une
+autre plateforme (binaires facultatifs) ne sont contrôlés que sur le runner qui les installe.
 
 ## Ce qui reste provisoire
 

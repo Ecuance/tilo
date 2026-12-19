@@ -181,6 +181,11 @@ pub enum Requete {
     Valider {
         /// Règlements.
         reglements: Vec<ReglementDto>,
+        /// Identifiant du panier validé (`VuePanier.commande`) : un double appui ou une relance
+        /// avec le même identifiant rend le ticket déjà scellé, sans en créer un second
+        /// (F-ENC-16, LEG-INALT-03).
+        #[serde(default)]
+        commande: Option<String>,
     },
     /// Annulation totale d'un ticket (contre-passation, jamais de suppression).
     Annuler {
@@ -349,6 +354,46 @@ pub enum Requete {
         #[serde(default)]
         responsable: Option<AutorisationDto>,
     },
+    /// Prix modifié à la volée sur une ligne du panier (F-ENC-07) : le prix du référentiel est
+    /// conservé (`prix_reference` du canon) et un JET `PRIX_MODIFIE` est scellé dans la
+    /// transaction du ticket. Un caissier doit obtenir l'accord d'un responsable (F-SEC-04).
+    ModifierPrix {
+        /// Numéro de ligne.
+        num: u32,
+        /// Nouveau prix unitaire, centimes (base du panier, positif ou nul).
+        pu: i64,
+        /// Code motif (obligatoire).
+        motif: String,
+        /// Accord d'un responsable (exigé pour un caissier).
+        #[serde(default)]
+        responsable: Option<AutorisationDto>,
+    },
+    /// Mise en attente du panier en cours (F-ENC-09) : non fiscal, retrouvé après redémarrage.
+    MettreEnAttente {
+        /// Nom donné au panier (« Table 4 »…).
+        #[serde(default)]
+        nom: Option<String>,
+    },
+    /// Paniers en attente du mode courant.
+    PaniersAttente,
+    /// Reprise d'un panier en attente (rejoué à l'identique par `tilo-domain`).
+    ReprendrePanier {
+        /// Identifiant du panier (`VuePanierAttente.id`).
+        id: String,
+    },
+    /// Abandon d'un panier en attente (JET `VENTE_ABANDONNEE`).
+    AbandonnerAttente {
+        /// Identifiant du panier.
+        id: String,
+        /// Motif.
+        motif: String,
+    },
+    /// Solde d'un bon d'avoir (F-PAI-08) : montant émis par le retour `numero` moins les
+    /// utilisations, déduit des enregistrements scellés de la chaîne (aucun solde mutable).
+    SoldeAvoir {
+        /// Numéro du ticket de retour qui a émis le bon.
+        numero: String,
+    },
 }
 
 /// Opérateur connecté.
@@ -386,6 +431,9 @@ pub struct VueLignePanier {
     /// Libellé de la remise manuelle de la ligne (retirable par `RETIRER_REMISE_LIGNE`).
     #[serde(default)]
     pub remise_manuelle: Option<String>,
+    /// Prix du référentiel quand le prix a été modifié (affiché barré), centimes.
+    #[serde(default)]
+    pub prix_reference: Option<i64>,
 }
 
 /// Panier en cours.
@@ -409,6 +457,13 @@ pub struct VuePanier {
     /// Régimes proposés au choix (vide : pas de choix par ticket).
     #[serde(default)]
     pub regimes: Vec<String>,
+    /// Identifiant du panier, à renvoyer avec `VALIDER` (idempotence, F-ENC-16) ; absent
+    /// sans panier.
+    #[serde(default)]
+    pub commande: Option<String>,
+    /// Nombre de paniers en attente dans le mode courant (F-ENC-09).
+    #[serde(default)]
+    pub nb_en_attente: u32,
 }
 
 /// Ligne d'un ticket scellé.
@@ -654,6 +709,44 @@ pub enum Reponse {
     Articles(VueGrille),
     /// Rapport X (non fiscal).
     RapportX(Box<VueRapportX>),
+    /// Paniers en attente du mode courant, du plus ancien au plus récent.
+    PaniersAttente(Vec<VuePanierAttente>),
+    /// Solde d'un bon d'avoir.
+    SoldeAvoir(VueSoldeAvoir),
+}
+
+/// Panier en attente (non fiscal, F-ENC-09).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VuePanierAttente {
+    /// Identifiant (repris par `REPRENDRE_PANIER`).
+    pub id: String,
+    /// Nom donné par l'opérateur.
+    pub nom: Option<String>,
+    /// Instant de la mise en attente (RFC 3339).
+    pub mis_en_attente: String,
+    /// Opérateur.
+    pub operateur: String,
+    /// Nombre de lignes.
+    pub nb_lignes: u32,
+    /// Total TTC à la mise en attente, centimes.
+    pub ttc: i64,
+    /// Régime de consommation du ticket.
+    pub regime: Option<String>,
+}
+
+/// Solde d'un bon d'avoir, déduit des enregistrements scellés (F-PAI-08, F-COR-03).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueSoldeAvoir {
+    /// Numéro du ticket de retour qui a émis le bon (identifiant du bon).
+    pub numero: String,
+    /// Montant émis, centimes (positif).
+    pub emis: i64,
+    /// Montant déjà utilisé (net des annulations), centimes.
+    pub utilise: i64,
+    /// Solde restant utilisable, centimes.
+    pub solde: i64,
 }
 
 /// Filtre de consultation des tickets (tous les champs sont facultatifs).

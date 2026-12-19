@@ -1,0 +1,196 @@
+//! Production d'une archive d'exercice, derrière une interface : l'implémentation réelle
+//! (`tilo-archivage` : TSA RFC 3161, clés de la chaîne `SRV-A`, vérification par `tilo-verify`
+//! avant inscription) n'est compilée qu'avec la fonctionnalité `archivage`. Sans elle, ou sans
+//! configuration, l'outil répond « non disponible ».
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use serde::Serialize;
+
+/// Demande d'archive d'exercice.
+#[derive(Clone, Debug)]
+pub struct DemandeArchive {
+    /// Premier jour de l'exercice (`AAAA-MM-JJ`).
+    pub debut: String,
+    /// Dernier jour de l'exercice.
+    pub fin: String,
+    /// Raison sociale de l'assujetti.
+    pub raison_sociale: String,
+    /// Opérateur (`MCP:<identifiant>`).
+    pub operateur: String,
+}
+
+/// Archive produite et inscrite.
+#[derive(Clone, Debug, Serialize)]
+pub struct ArchiveProduiteMcp {
+    /// Nom du ZIP.
+    pub nom: String,
+    /// Chemin du ZIP.
+    pub chemin: PathBuf,
+    /// SHA-512 du ZIP.
+    pub zip_sha512: String,
+    /// Taille.
+    pub taille: u64,
+    /// Fin de rétention.
+    pub retain_until: String,
+    /// Position de l'enregistrement `ARCHIVE` dans `SRV-A`.
+    pub seq: u64,
+    /// Verdict de `tilo-verify` avant inscription.
+    pub verdict: String,
+}
+
+/// Résultat asynchrone d'une production.
+pub type Production<'a> =
+    Pin<Box<dyn Future<Output = Result<ArchiveProduiteMcp, String>> + Send + 'a>>;
+
+/// Producteur d'archives.
+pub trait Archivage: Send + Sync {
+    /// Produit, vérifie, écrit et inscrit l'archive de l'exercice demandé.
+    fn produire(&self, demande: DemandeArchive) -> Production<'_>;
+}
+
+/// Archivage non disponible (fonctionnalité `archivage` absente ou non configurée).
+#[derive(Clone, Debug)]
+pub struct ArchivageIndisponible(pub String);
+
+impl Archivage for ArchivageIndisponible {
+    fn produire(&self, _demande: DemandeArchive) -> Production<'_> {
+        let motif = self.0.clone();
+        Box::pin(async move { Err(motif) })
+    }
+}
+
+/// Producteur par défaut du binaire.
+#[must_use]
+pub fn par_defaut() -> std::sync::Arc<dyn Archivage> {
+    #[cfg(feature = "archivage")]
+    {
+        std::sync::Arc::new(reel::ArchivageTilo)
+    }
+    #[cfg(not(feature = "archivage"))]
+    {
+        std::sync::Arc::new(ArchivageIndisponible(
+            "production d'archive non disponible dans ce binaire (fonctionnalité `archivage`) : \
+             utiliser l'outil tilo-archivage"
+                .to_owned(),
+        ))
+    }
+}
+
+#[cfg(feature = "archivage")]
+mod reel {
+    //! Implémentation par `tilo-archivage` (mêmes variables que l'outil `tilo-archivage` :
+    //! `TILO_DATABASE_URL`, `TILO_SIREN`, `TILO_ARCHIVE_CLE_MLDSA87`,
+    //! `TILO_ARCHIVE_CLE_ECDSA_P384`, `TILO_ARCHIVE_TSA_URL`, `TILO_ARCHIVE_SORTIE`,
+    //! `TILO_ARCHIVE_TSA_CERTIFICATS` (SHA-512 hexadécimaux séparés par des virgules)).
+
+    use std::collections::BTreeSet;
+
+    use tilo_archivage::production::{ParametresArchive, produire_archive};
+    use tilo_archivage::retention::MARGE_DEFAUT_ANNEES;
+    use tilo_archivage::tsa::ClientTsa;
+    use tilo_fiscal::hachage::{Empreinte512, sha512};
+    use tilo_fiscal::jet::VersionLogicielle;
+    use tilo_fiscal::numerotation::{Siren, SourceId};
+    use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+    use tilo_fiscal::temps::DateMetier;
+    use tilo_store_pg::{ChaineServeur, DepotPg};
+
+    use super::{Archivage, ArchiveProduiteMcp, DemandeArchive, Production};
+
+    /// Producteur réel.
+    pub struct ArchivageTilo;
+
+    fn variable(nom: &str) -> Result<String, String> {
+        std::env::var(nom)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| format!("{nom} manquante : archivage non configuré"))
+    }
+
+    fn lire(chemin: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))
+    }
+
+    fn chaine_srv_a() -> Result<ChaineServeur, String> {
+        let siren = Siren::nouveau(&variable("TILO_SIREN")?).map_err(|e| e.to_string())?;
+        let pq = SignataireMlDsa87::depuis_pkcs8(&lire(&variable("TILO_ARCHIVE_CLE_MLDSA87")?)?)
+            .map_err(|e| e.to_string())?;
+        let cl =
+            SignataireEcdsaP384::depuis_pkcs8(&lire(&variable("TILO_ARCHIVE_CLE_ECDSA_P384")?)?)
+                .map_err(|e| e.to_string())?;
+        let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
+        let empreinte = sha512(&lire(&binaire.to_string_lossy())?);
+        let version = VersionLogicielle::nouvelle(&format!(
+            "{}+{}",
+            env!("CARGO_PKG_VERSION"),
+            empreinte.en_hex()
+        ))
+        .map_err(|e| e.to_string())?;
+        let source = SourceId::nouveau("SRV-A").map_err(|e| e.to_string())?;
+        ChaineServeur::nouvelle(source, "Archivage", siren, pq, cl, version)
+            .map_err(|e| e.to_string())
+    }
+
+    impl Archivage for ArchivageTilo {
+        fn produire(&self, demande: DemandeArchive) -> Production<'_> {
+            Box::pin(async move {
+                let exercice = (
+                    DateMetier::depuis_texte(&demande.debut).map_err(|e| e.to_string())?,
+                    DateMetier::depuis_texte(&demande.fin).map_err(|e| e.to_string())?,
+                );
+                let serveur = chaine_srv_a()?;
+                let depot = DepotPg::connecter(&variable("TILO_DATABASE_URL")?)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                depot
+                    .enroler_serveur(&serveur)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let http = reqwest::Client::builder()
+                    .no_proxy()
+                    .timeout(std::time::Duration::from_secs(120))
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let tsa = ClientTsa::nouveau(&variable("TILO_ARCHIVE_TSA_URL")?, http);
+                let tsa_certificats: BTreeSet<Empreinte512> =
+                    std::env::var("TILO_ARCHIVE_TSA_CERTIFICATS")
+                        .unwrap_or_default()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|h| !h.is_empty())
+                        .map(|h| Empreinte512::depuis_hex(h).map_err(|e| e.to_string()))
+                        .collect::<Result<_, _>>()?;
+                let p = ParametresArchive {
+                    exercice,
+                    raison_sociale: demande.raison_sociale,
+                    etablissements: Vec::new(),
+                    operateur: Some(demande.operateur),
+                    declencheur: "MANUEL".to_owned(),
+                    marge_retention_annees: MARGE_DEFAUT_ANNEES,
+                    justification: None,
+                    destinations: vec!["LOCAL".to_owned()],
+                    tsa_certificats,
+                    sortie: variable("TILO_ARCHIVE_SORTIE")?.into(),
+                    binaires: Vec::new(),
+                };
+                let maintenant =
+                    app::services::registre::maintenant().map_err(|e| e.to_string())?;
+                let a = produire_archive(&depot, &serveur, &tsa, &p, maintenant)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(ArchiveProduiteMcp {
+                    nom: a.nom,
+                    chemin: a.chemin,
+                    zip_sha512: a.zip_sha512.en_hex(),
+                    taille: a.taille,
+                    retain_until: a.retain_until.en_texte(),
+                    seq: a.enregistrement.en_tete.seq.get(),
+                    verdict: format!("{:?}", a.rapport.verdict),
+                })
+            })
+        }
+    }
+}

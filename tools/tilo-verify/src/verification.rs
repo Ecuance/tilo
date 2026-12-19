@@ -18,6 +18,7 @@ use tilo_fiscal::chaine::{
     ContexteVerification, EnregistrementScelle, EtatChaine, TeteAttendue, verifier_chaine,
 };
 use tilo_fiscal::controle::{ChaineControlee, EntreeControle, GraviteControle, controler};
+use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::verifier_journal;
 use tilo_fiscal::numerotation::{NumDoc, Seq, SourceId};
 use tilo_fiscal::signature::{Verificateur, verificateurs_croises};
@@ -91,8 +92,19 @@ fn depart_piece(e: &EnregistrementScelle) -> EtatChaine {
 
 /// Vérifie un export lu. Erreur seulement pour une entrée incomplète (tête exigée absente) ou
 /// un argument incohérent (tête donnée pour une source inconnue).
-#[allow(clippy::too_many_lines)]
 pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, ErreurLecture> {
+    verifier_export_avec(export, options, &[])
+}
+
+/// Comme [`verifier_export`], en déclarant des archives (SHA-512 du ZIP) dont la couverture
+/// est vérifiée ailleurs : l'archive précédente citée par le manifeste d'une archive d'exercice
+/// (AR § 8.3 ; [`tilo_fiscal::controle::EntreeControle::archives_verifiees_ailleurs`]).
+#[allow(clippy::too_many_lines)]
+pub fn verifier_export_avec(
+    export: &Export,
+    options: &Options,
+    archives_verifiees_ailleurs: &[Empreinte512],
+) -> Result<Rapport, ErreurLecture> {
     if let Some(inconnue) = options
         .tetes
         .keys()
@@ -248,6 +260,7 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
             .collect(),
         pieces: &export.pieces.enregistrements,
         jeux: &export.jeux,
+        archives_verifiees_ailleurs,
     };
     let bilan = controler(&entree);
     let mut anomalies_generales: Vec<AnomalieRapport> = Vec::new();

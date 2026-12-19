@@ -1,6 +1,6 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Lance la CLI Tauri depuis ui/ en lui indiquant le dossier de l'application Rust (../src-tauri)
-// et celui du front (ui/). Usage : npm run tauri -- dev | build | info
+// et celui du front (ui/). Usage : bun run tauri dev | build | info
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {run} from '@tauri-apps/cli';

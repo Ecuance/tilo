@@ -10,7 +10,7 @@ export interface Compte {
 }
 
 export interface Partage {
-  auth: {compte: Compte | null; peut_gerer_catalogue: boolean; second_facteur: boolean};
+  auth: {compte: Compte | null; peut_gerer_catalogue: boolean; second_facteur: boolean; droits?: string[]};
   [cle: string]: unknown;
 }
 
@@ -40,15 +40,6 @@ export interface VueTableau {
   ttc: string;
   nb_tickets: number;
   nb_formation: number;
-}
-
-export interface VueResume {
-  source_id: string;
-  seq: number;
-  numero: string;
-  date_metier: string | null;
-  horodatage: string | null;
-  empreinte: string;
 }
 
 export interface VueSignature {
@@ -139,10 +130,119 @@ export interface VueArticle {
   prix: {liste: string; debut: string; fin: string | null; palier: string; montant: string}[];
 }
 
-export interface ListeProps {
-  elements: VueResume[];
+/** Filtres des listes du registre, normalisés par Rust. */
+export interface Filtres {
+  source: string | null;
+  du: string | null;
+  au: string | null;
+  code: string | null;
+  gravite: string | null;
+  niveau: string | null;
+}
+
+export interface PageListe<T> {
+  elements: T[];
   total: number;
   page: number;
   par_page: number;
   source: string | null;
+  filtres: Filtres;
+  tronque?: boolean;
+}
+
+export interface VueLigneTicket {
+  source_id: string;
+  seq: number;
+  numero: string;
+  date_metier: string | null;
+  horodatage: string | null;
+  nature: string;
+  mode: string;
+  ttc: string;
+  empreinte: string;
+}
+
+export interface VueLigneCloture {
+  source_id: string;
+  seq: number;
+  numero: string;
+  niveau: string;
+  perimetre: string;
+  mode: string;
+  date_debut: string;
+  date_fin: string;
+  ca_ttc: string;
+  perpetuel_ttc: string;
+  empreinte: string;
+}
+
+export interface VuePerpetuel {
+  source_id: string;
+  mode: string;
+  numero: string;
+  seq: number;
+  date_fin: string;
+  ht: string;
+  tva: string;
+  ttc: string;
+}
+
+export interface VueLigneJet {
+  source_id: string;
+  seq: number;
+  numero: string;
+  date_metier: string | null;
+  horodatage: string | null;
+  code: string;
+  libelle: string;
+  gravite: string;
+  operateur: string | null;
+  resume_details: string;
+  empreinte: string;
+}
+
+export interface VueSource {
+  source_id: string;
+  nature: string;
+  libelle: string;
+  enrole_le: string;
+  dernier_seq: number;
+  dernier_recu_le: string | null;
+  dernier_horodatage: string | null;
+  retard_heures: number | null;
+  statut: string;
+  motif_blocage: string | null;
+  quarantaines: number;
+}
+
+export interface VueArchive {
+  source_id: string;
+  seq: number;
+  numero: string;
+  nom: string;
+  nature: string;
+  mode: string;
+  exercice: string;
+  periode: string;
+  couverture: string[];
+  zip_sha512: string;
+  zip_taille: number;
+  jetons_tsa: number;
+  retain_until: string;
+  destinations: string[];
+  horodatage: string;
+  statut: string;
+}
+
+export interface VueExport {
+  id: number;
+  nom: string;
+  demandeur: string;
+  finalite: string;
+  cree_le: string;
+  sources: number;
+  enregistrements: number;
+  jeux: number;
+  cles: number;
+  fichiers: string[];
 }

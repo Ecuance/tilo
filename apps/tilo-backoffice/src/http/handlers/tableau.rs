@@ -4,6 +4,8 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 
+use crate::http::handlers::exiger_droit;
+use crate::models::{Compte, Droit};
 use crate::services::registre::{Registre, maintenant};
 use crate::services::tableau;
 
@@ -22,8 +24,10 @@ const TRENTE_JOURS_MS: i64 = 30 * 24 * 3600 * 1000;
 /// Tableau de bord.
 pub async fn show(
     registre: Inject<Registre>,
+    Authenticated(compte): Authenticated<Compte>,
     Query(periode): Query<Periode>,
 ) -> laravel::Result<Page> {
+    exiger_droit(&compte, Droit::LectureFiscale)?;
     let (du, au) = bornes(&periode)?;
     let canons = registre.depot().canons_tickets(du, au).await?;
     let vue = tableau::calculer(&canons)?;

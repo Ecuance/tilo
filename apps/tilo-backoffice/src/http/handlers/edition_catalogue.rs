@@ -12,15 +12,12 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
-use serde::Serialize;
-use tilo_referentiel::VersionScellee;
 use tilo_referentiel::edition::derniere_version;
 use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
-use tilo_store_pg::ErreurDepot;
-use tilo_store_pg::catalogue::BilanImport;
 
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
 use crate::models::{Compte, DecisionProposition, Proposition};
+use crate::services::catalogue::{self, FicheArticle};
 use crate::services::edition::{self, DonneesArticle, DonneesPrix, DonneesPromotion, DonneesTaux};
 use crate::services::format;
 use crate::services::registre::{Registre, maintenant};
@@ -37,26 +34,6 @@ fn exiger_ecriture(
     service.exiger(session, compte)?;
     registre.serveur()?;
     Ok(())
-}
-
-/// Écrit des versions par le service commun ; `Err(motif)` pour un refus du référentiel.
-async fn ecrire(
-    registre: &Registre,
-    versions: &[VersionScellee],
-    auteur: &str,
-    validateurs: &[String],
-) -> laravel::Result<Result<BilanImport, String>> {
-    let serveur = registre.serveur()?;
-    registre.depot().enroler_serveur(serveur).await?;
-    match registre
-        .depot()
-        .importer_catalogue(serveur, versions, auteur, validateurs, maintenant()?)
-        .await
-    {
-        Ok(b) => Ok(Ok(b)),
-        Err(ErreurDepot::Referentiel(motif)) => Ok(Err(motif)),
-        Err(e) => Err(e.into()),
-    }
 }
 
 fn vide(o: Option<String>) -> Option<String> {
@@ -142,34 +119,6 @@ impl FormArticle {
     }
 }
 
-/// Période de prix affichée.
-#[derive(Clone, Debug, Serialize)]
-pub struct VuePeriode {
-    /// Liste.
-    pub liste: String,
-    /// Palier.
-    pub palier: String,
-    /// Début.
-    pub debut: String,
-    /// Fin exclue.
-    pub fin: Option<String>,
-    /// Montant formaté.
-    pub montant: String,
-}
-
-/// Version historique.
-#[derive(Clone, Debug, Serialize)]
-pub struct VueVersion {
-    /// Numéro.
-    pub version: u32,
-    /// Valide depuis.
-    pub valide_depuis: String,
-    /// Effet.
-    pub effet: String,
-    /// Empreinte (début).
-    pub empreinte: String,
-}
-
 /// Formulaire de création d'article.
 pub async fn nouveau(
     registre: Inject<Registre>,
@@ -179,8 +128,8 @@ pub async fn nouveau(
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
     let article: Option<serde_json::Value> = None;
-    let prix: Vec<VuePeriode> = Vec::new();
-    let historique: Vec<VueVersion> = Vec::new();
+    let prix: Vec<catalogue::VuePeriode> = Vec::new();
+    let historique: Vec<catalogue::VueVersion> = Vec::new();
     Ok(inertia::render(
         "Catalogue/Article",
         props! { references, article, prix, historique },
@@ -195,64 +144,15 @@ pub async fn afficher(
 ) -> laravel::Result<Page> {
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
-    let Some(derniere) = derniere_version(&versions, Domaine::Article, &id) else {
+    let references = edition::references(&versions, registre.etablissement().as_deref());
+    let Some(fiche) = catalogue::fiche_article(&versions, &references, &id) else {
         return Err(laravel::abort(404));
     };
-    let mut article = serde_json::to_value(&derniere.version.contenu)
-        .map_err(|_| laravel::abort(500))?
-        .get("article")
-        .cloned()
-        .unwrap_or_default();
-    if let Some(objet) = article.as_object_mut() {
-        objet.insert("id".to_owned(), serde_json::json!(id));
-        objet.insert(
-            "version".to_owned(),
-            serde_json::json!(derniere.version.version),
-        );
-        objet.insert(
-            "effet".to_owned(),
-            serde_json::json!(derniere.version.effet),
-        );
-    }
-    let references = edition::references(&versions, registre.etablissement().as_deref());
-    let nom_liste = |l: &str| {
-        references
-            .listes
-            .iter()
-            .find(|c| c.valeur == l)
-            .map_or_else(|| l.to_owned(), |c| c.libelle.clone())
-    };
-    let mut prix = Vec::new();
-    let mut series: Vec<&VersionScellee> = versions
-        .iter()
-        .filter(|v| matches!(&v.version.contenu, Contenu::Prix(p) if p.article == id))
-        .collect();
-    series.sort_by_key(|v| (v.version.id.clone(), core::cmp::Reverse(v.version.version)));
-    series.dedup_by(|a, b| a.version.id == b.version.id);
-    for s in series {
-        if let Contenu::Prix(p) = &s.version.contenu {
-            for periode in &p.periodes {
-                prix.push(VuePeriode {
-                    liste: nom_liste(&p.liste),
-                    palier: format::quantite(periode.palier_milli),
-                    debut: periode.debut.clone(),
-                    fin: periode.fin.clone(),
-                    montant: format::montant(periode.montant),
-                });
-            }
-        }
-    }
-    let mut historique: Vec<VueVersion> = versions
-        .iter()
-        .filter(|v| v.version.domaine() == Domaine::Article && v.version.id == id)
-        .map(|v| VueVersion {
-            version: v.version.version,
-            valide_depuis: v.version.valide_depuis.clone(),
-            effet: v.version.effet.clone(),
-            empreinte: v.hash.en_hex().chars().take(16).collect(),
-        })
-        .collect();
-    historique.sort_by_key(|v| core::cmp::Reverse(v.version));
+    let FicheArticle {
+        article,
+        prix,
+        historique,
+    } = fiche;
     Ok(inertia::render(
         "Catalogue/Article",
         props! { references, article, prix, historique },
@@ -295,7 +195,7 @@ pub async fn creer(
             Err(e) => invalid!(prix => e.0),
         }
     }
-    match ecrire(&registre, &nouvelles, &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(&registre, &nouvelles, &compte.identifiant, &[]).await? {
         Ok(_) => {
             inertia::flash("succes", "Article créé (à publier).")?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
@@ -321,7 +221,7 @@ pub async fn modifier(
             Ok(v) => v,
             Err(e) => invalid!(formulaire => e.0),
         };
-    match ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
         Ok(_) => {
             inertia::flash(
                 "succes",
@@ -387,7 +287,7 @@ pub async fn changer_prix(
         Ok(v) => v,
         Err(e) => invalid!(montant => e.0),
     };
-    match ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
         Ok(_) => {
             inertia::flash("succes", "Prix enregistré (à publier).")?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
@@ -400,27 +300,6 @@ pub async fn changer_prix(
 // Promotions
 // ---------------------------------------------------------------------------------------------
 
-/// Promotion affichée.
-#[derive(Clone, Debug, Serialize)]
-pub struct VuePromotion {
-    /// Code.
-    pub code: String,
-    /// Libellé.
-    pub libelle: String,
-    /// Valeur lisible.
-    pub valeur: String,
-    /// Début.
-    pub debut: String,
-    /// Fin.
-    pub fin: Option<String>,
-    /// Établissements.
-    pub etablissements: Vec<String>,
-    /// Annonce de réduction.
-    pub annonce_reduction: bool,
-    /// Prix de référence (article, montant formaté).
-    pub prix_reference: Vec<(String, String)>,
-}
-
 /// Liste des promotions et formulaire.
 pub async fn promotions(
     registre: Inject<Registre>,
@@ -429,41 +308,7 @@ pub async fn promotions(
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let nom_article = |a: &str| {
-        references
-            .articles
-            .iter()
-            .find(|c| c.valeur == a)
-            .map_or_else(|| a.to_owned(), |c| c.libelle.clone())
-    };
-    let promotions: Vec<VuePromotion> = versions
-        .iter()
-        .filter_map(|v| match &v.version.contenu {
-            Contenu::ReglePrix(r) => Some(VuePromotion {
-                code: r.code.clone(),
-                libelle: r.libelle.clone(),
-                valeur: match &r.valeur {
-                    ValeurPromotion::PrixFixe(m) => format!("prix fixe {}", format::montant(*m)),
-                    ValeurPromotion::RemisePourcent(bp) => {
-                        format!("remise {} %", format::taux(u32::from(*bp)))
-                    }
-                    ValeurPromotion::RemiseMontant(m) => {
-                        format!("remise {}", format::montant(*m))
-                    }
-                },
-                debut: r.debut.clone(),
-                fin: r.fin.clone(),
-                etablissements: r.etablissements.clone(),
-                annonce_reduction: r.annonce_reduction,
-                prix_reference: r
-                    .prix_reference
-                    .iter()
-                    .map(|p| (nom_article(&p.article), format::montant(p.montant)))
-                    .collect(),
-            }),
-            _ => None,
-        })
-        .collect();
+    let promotions = catalogue::promotions(&versions, &references);
     Ok(inertia::render(
         "Catalogue/Promotions",
         props! { references, promotions },
@@ -559,7 +404,7 @@ pub async fn creer_promotion(
         Ok(v) => v,
         Err(e) => invalid!(formulaire => e.0),
     };
-    match ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
         Ok(_) => {
             inertia::flash("succes", "Promotion créée (à publier).")?;
             Ok(Redirect::to("/catalogue/promotions"))
@@ -571,17 +416,6 @@ pub async fn creer_promotion(
 // ---------------------------------------------------------------------------------------------
 // Aperçu
 // ---------------------------------------------------------------------------------------------
-
-/// Bascule affichée.
-#[derive(Clone, Debug, Serialize)]
-pub struct VueBascule {
-    /// Objet.
-    pub objet: String,
-    /// Version.
-    pub version: u32,
-    /// Effet.
-    pub effet: String,
-}
 
 /// Aperçu du jeu que publierait la publication (lecture seule).
 pub async fn apercu(
@@ -604,85 +438,13 @@ pub async fn apercu(
         .depot()
         .apercu_catalogue(&etab, "POSTE", maintenant()?)
         .await?;
-    let nommer = |domaine: &str, id: &str, numero: u32| {
-        versions
-            .iter()
-            .find(|v| {
-                v.version.domaine().code() == domaine
-                    && v.version.id == id
-                    && v.version.version == numero
-            })
-            .map_or_else(
-                || format!("{domaine} {id}"),
-                |v| edition::libelle(&versions, &v.version),
-            )
-    };
-    let nouvelles: Vec<VueBascule> = a
-        .nouvelles
-        .iter()
-        .map(|(d, id, n)| {
-            let effet = versions
-                .iter()
-                .find(|v| v.version.id == *id && v.version.version == *n)
-                .map(|v| v.version.effet.clone())
-                .unwrap_or_default();
-            VueBascule {
-                objet: nommer(d, id, *n),
-                version: *n,
-                effet,
-            }
-        })
-        .collect();
-    let bascules: Vec<VueBascule> = a
-        .bascules
-        .iter()
-        .map(|b| VueBascule {
-            objet: nommer(&b.domaine, &b.objet_id, b.version),
-            version: b.version,
-            effet: b.effet.clone(),
-        })
-        .collect();
-    let apercu = serde_json::json!({
-        "jeu": a.jeu_hash.en_hex().chars().take(16).collect::<String>(),
-        "identique": a.identique,
-        "nb_versions": a.nb_versions,
-        "nouvelles": nouvelles,
-        "bascules": bascules,
-        "nb_bascules": a.nb_bascules,
-        "erreur": a.coherence.err(),
-        "etablissement": etab,
-    });
+    let apercu = catalogue::apercu(&versions, &a, &etab);
     Ok(inertia::render("Catalogue/Apercu", props! { apercu }))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Propositions (double validation des paramètres fiscaux)
 // ---------------------------------------------------------------------------------------------
-
-/// Proposition affichée.
-#[derive(Clone, Debug, Serialize)]
-pub struct VueProposition {
-    /// Clé.
-    pub id: u64,
-    /// Auteur.
-    pub auteur: String,
-    /// Nature.
-    pub nature: String,
-    /// Résumé.
-    pub resume: String,
-    /// Empreinte (début).
-    pub empreinte: String,
-    /// Date.
-    pub creee: String,
-    /// Décision (`VALIDEE`, `REFUSEE`) ou `None` (en attente).
-    pub decision: Option<String>,
-    /// Validateur.
-    pub validateur: Option<String>,
-    /// Motif ou bilan.
-    pub motif: Option<String>,
-    /// Le compte connecté peut décider (autre compte, proposition en attente).
-    pub peut_decider: bool,
-}
 
 /// Propositions et formulaires de classe fiscale et de taux.
 pub async fn propositions(
@@ -692,30 +454,7 @@ pub async fn propositions(
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let liste = Proposition::query()
-        .order_by(Proposition::id.desc())
-        .limit(100)
-        .get()
-        .await?;
-    let decisions = DecisionProposition::query().get().await?;
-    let propositions: Vec<VueProposition> = liste
-        .into_iter()
-        .map(|p| {
-            let d = decisions.iter().find(|d| d.proposition_id == p.id);
-            VueProposition {
-                id: p.id,
-                peut_decider: d.is_none() && p.compte_id != compte.id,
-                auteur: p.auteur,
-                nature: p.nature,
-                resume: p.resume,
-                empreinte: p.empreinte.chars().take(16).collect(),
-                creee: p.created_at.to_string(),
-                decision: d.map(|d| d.decision.clone()),
-                validateur: d.map(|d| d.validateur.clone()),
-                motif: d.and_then(|d| d.motif.clone()),
-            }
-        })
-        .collect();
+    let propositions = catalogue::propositions(compte.id).await?;
     let classes: Vec<serde_json::Value> = versions
         .iter()
         .filter_map(|v| match &v.version.contenu {
@@ -753,40 +492,6 @@ pub async fn propositions(
         "Catalogue/Propositions",
         props! { references, propositions, classes, taux },
     ))
-}
-
-async fn proposer(
-    compte: &Compte,
-    nature: &str,
-    versions: &[VersionScellee],
-    tout: &[VersionScellee],
-) -> laravel::Result<Result<u64, String>> {
-    let (json, empreinte) = match edition::figer(versions) {
-        Ok(f) => f,
-        Err(e) => return Ok(Err(e.0)),
-    };
-    let resume = versions
-        .iter()
-        .map(|v| {
-            format!(
-                "{} (v{}, effet {})",
-                edition::libelle(tout, &v.version),
-                v.version.version,
-                v.version.effet
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ; ");
-    let p = create!(Proposition {
-        compte_id: compte.id,
-        auteur: &compte.identifiant,
-        nature,
-        resume: &resume,
-        versions: &json,
-        empreinte: &empreinte,
-    })
-    .await?;
-    Ok(Ok(p.id))
 }
 
 /// Proposition de classe fiscale.
@@ -827,7 +532,15 @@ pub async fn proposer_classe(
         Ok(v) => v,
         Err(e) => invalid!(formulaire => e.0),
     };
-    match proposer(&compte, "CLASSE_FISCALE", &[v], &versions).await? {
+    match catalogue::proposer(
+        compte.id,
+        &compte.identifiant,
+        "CLASSE_FISCALE",
+        &[v],
+        &versions,
+    )
+    .await?
+    {
         Ok(_) => {
             inertia::flash(
                 "succes",
@@ -897,7 +610,7 @@ pub async fn proposer_taux(
         Ok(v) => v,
         Err(e) => invalid!(formulaire => e.0),
     };
-    match proposer(&compte, "TAUX_TVA", &[v], &versions).await? {
+    match catalogue::proposer(compte.id, &compte.identifiant, "TAUX_TVA", &[v], &versions).await? {
         Ok(_) => {
             inertia::flash(
                 "succes",
@@ -945,7 +658,7 @@ pub async fn valider(
         }
     };
     let validateurs = vec![proposition.auteur.clone(), compte.identifiant.clone()];
-    match ecrire(&registre, &versions, &proposition.auteur, &validateurs).await? {
+    match catalogue::ecrire(&registre, &versions, &proposition.auteur, &validateurs).await? {
         Ok(bilan) => {
             let bilan = format!(
                 "{} version(s) inscrite(s), {} déjà présente(s)",

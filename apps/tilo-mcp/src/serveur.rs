@@ -1,0 +1,794 @@
+//! Serveur MCP (`rmcp`) : routeur d'outils (`#[tool_router]`), contrôle d'identité à chaque appel
+//! et rendu des résultats (contenu structuré JSON, erreurs d'outil `isError`). La journalisation
+//! technique (`tracing`, sur la sortie d'erreur) est distincte du JET.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use app::services::jetons;
+use laravel::Application;
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use serde_json::Value;
+use tilo_fiscal::canon::ValeurCanonique;
+use tilo_fiscal::jet::CodeJet;
+
+use crate::archivage::Archivage;
+use crate::config::ConfigMcp;
+use crate::contexte::{Contexte, ORIGINE, registre};
+use crate::erreurs::ErreurOutil;
+use crate::parametres::{
+    ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCompte, Enregistrement,
+    EtatCompte, FiltresClotures, FiltresJet, FiltresListe, IdArticle, ModificationArticle, Periode,
+    ProductionArchive, Promotion, PropositionClasse, PropositionTaux, Seuil, SourceFacultative,
+    VerificationArchive,
+};
+use crate::{consultation, diagnostic, gestion};
+
+/// Instructions données à l'agent à l'initialisation.
+pub const INSTRUCTIONS: &str = "Serveur d'administration de Tilo (caisse conforme CGI art. 286 I 3° bis). \
+Vous agissez sous l'identité d'un compte back-office (outil identite). Données fiscales en ajout seul : \
+aucune suppression ni modification d'une vente validée ; toute écriture crée une nouvelle version, \
+inscrite au JET avec l'auteur MCP:<compte>. Classes fiscales et taux : proposition seulement, \
+validée par un humain au back-office. Publication et archivage : confirmer=true après relecture \
+(catalogue_apercu). Montants saisis en euros (« 1,80 »), jamais de flottant.";
+
+/// Erreur de démarrage.
+#[derive(Debug, thiserror::Error)]
+pub enum ErreurDemarrage {
+    /// Jeton refusé.
+    #[error("authentification du jeton de service : {0}")]
+    Jeton(#[from] jetons::ErreurJeton),
+}
+
+/// Serveur MCP d'administration.
+#[derive(Clone)]
+pub struct ServeurMcp {
+    app: Application,
+    compte_id: u64,
+    jeton_id: u64,
+    config: Arc<ConfigMcp>,
+    archivage: Arc<dyn Archivage>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl ServeurMcp {
+    /// Authentifie le jeton (Argon2id) dans l'application, inscrit le JET `CONNEXION` de la
+    /// session de service (méthode `JETON_SERVICE`, terminal `MCP`) si la chaîne serveur est
+    /// configurée, et prépare le routeur.
+    pub async fn demarrer(
+        app: Application,
+        jeton: &str,
+        mut config: ConfigMcp,
+        archivage: Arc<dyn Archivage>,
+    ) -> Result<Self, ErreurDemarrage> {
+        config.siren = app
+            .config()
+            .section::<app::config::tilo::TiloConfig>()
+            .siren
+            .clone()
+            .filter(|s| !s.is_empty());
+        let jeton = jeton.to_owned();
+        let identite = app
+            .scope(async move || jetons::authentifier(&jeton).await)
+            .await?;
+        let (compte_id, jeton_id) = (identite.compte.id, identite.jeton.id);
+        let serveur = ServeurMcp {
+            app,
+            compte_id,
+            jeton_id,
+            config: Arc::new(config),
+            archivage,
+            tool_router: Self::tool_router(),
+        };
+        let ctx = serveur.contexte(identite);
+        serveur
+            .app
+            .scope(async move || journaliser_connexion(&ctx).await)
+            .await;
+        Ok(serveur)
+    }
+
+    fn contexte(&self, identite: jetons::Identite) -> Contexte {
+        Contexte {
+            identite,
+            config: Arc::clone(&self.config),
+            archivage: Arc::clone(&self.archivage),
+        }
+    }
+
+    /// Exécute un outil dans l'application : identité relue, corps, rendu, journal technique.
+    async fn executer<F, Fut>(
+        &self,
+        outil: &'static str,
+        corps: F,
+    ) -> Result<CallToolResult, ErrorData>
+    where
+        F: FnOnce(Contexte) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Value, ErreurOutil>> + Send + 'static,
+    {
+        let (compte_id, jeton_id) = (self.compte_id, self.jeton_id);
+        let config = Arc::clone(&self.config);
+        let archivage = Arc::clone(&self.archivage);
+        let resultat = self
+            .app
+            .scope(async move || {
+                let identite = jetons::recharger(compte_id, jeton_id).await?;
+                corps(Contexte {
+                    identite,
+                    config,
+                    archivage,
+                })
+                .await
+            })
+            .await;
+        match resultat {
+            Ok(valeur) => {
+                tracing::info!(outil, compte_id, "outil MCP exécuté");
+                Ok(CallToolResult::structured(valeur))
+            }
+            Err(e) => {
+                tracing::info!(outil, compte_id, erreur = e.code(), message = %e, "outil MCP en erreur");
+                Ok(CallToolResult::structured_error(e.en_json()))
+            }
+        }
+    }
+}
+
+/// JET `CONNEXION` de la session de service (opérateur `MCP:<identifiant>`) ; sans chaîne
+/// serveur (lecture seule), la session n'est tracée qu'au journal technique.
+async fn journaliser_connexion(ctx: &Contexte) {
+    let resultat = async {
+        let registre = registre().await?;
+        let serveur = registre.serveur()?;
+        registre.depot().enroler_serveur(serveur).await?;
+        let enr = registre
+            .depot()
+            .journaliser_administration(
+                serveur,
+                CodeJet::Connexion,
+                Some(ctx.operateur()),
+                vec![
+                    ("methode", ValeurCanonique::chaine("JETON_SERVICE")),
+                    (
+                        "role_effectif",
+                        ValeurCanonique::chaine(&ctx.identite.jeton.role),
+                    ),
+                    ("terminal", ValeurCanonique::chaine(ORIGINE)),
+                ],
+                app::services::registre::maintenant()?,
+            )
+            .await?;
+        Ok::<_, ErreurOutil>(enr.en_tete.seq.get())
+    }
+    .await;
+    match resultat {
+        Ok(seq) => {
+            tracing::info!(compte = %ctx.identite.compte.identifiant, seq, "session MCP ouverte (JET CONNEXION)")
+        }
+        Err(e) => {
+            tracing::warn!(compte = %ctx.identite.compte.identifiant, motif = %e, "session MCP ouverte sans JET (chaîne serveur indisponible)")
+        }
+    }
+}
+
+#[tool_router]
+impl ServeurMcp {
+    // ----------------------------------------------------------------------------------------
+    // Identité et consultation (lecture seule)
+    // ----------------------------------------------------------------------------------------
+
+    /// Identité de l'agent : compte, rôle plafond du jeton, droits effectifs, politique MCP.
+    #[tool(
+        name = "identite",
+        annotations(
+            title = "Identité et droits",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn identite(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("identite", consultation::identite).await
+    }
+
+    /// Tickets synchronisés (F-BO-01), filtrés par source et journées, 50 par page.
+    #[tool(
+        name = "tickets_lister",
+        annotations(title = "Tickets", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn tickets_lister(
+        &self,
+        Parameters(p): Parameters<FiltresListe>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("tickets_lister", move |c| consultation::tickets(c, p))
+            .await
+    }
+
+    /// Détail d'un ticket (lignes, TVA, règlements, signatures ; empreinte recalculée).
+    #[tool(
+        name = "ticket_detail",
+        annotations(
+            title = "Détail d'un ticket",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn ticket_detail(
+        &self,
+        Parameters(p): Parameters<Enregistrement>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("ticket_detail", move |c| consultation::ticket(c, p))
+            .await
+    }
+
+    /// Clôtures Z (J), mensuelles (M) et d'exercice (A) signées (F-BO-03).
+    #[tool(
+        name = "clotures_lister",
+        annotations(title = "Clôtures", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn clotures_lister(
+        &self,
+        Parameters(p): Parameters<FiltresClotures>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("clotures_lister", move |c| consultation::clotures(c, p))
+            .await
+    }
+
+    /// Détail d'une clôture (agrégats, TVA, grand total perpétuel).
+    #[tool(
+        name = "cloture_detail",
+        annotations(
+            title = "Détail d'une clôture",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cloture_detail(
+        &self,
+        Parameters(p): Parameters<Enregistrement>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("cloture_detail", move |c| consultation::cloture(c, p))
+            .await
+    }
+
+    /// Derniers grands totaux perpétuels par source et mode, lus dans les clôtures signées.
+    #[tool(
+        name = "grands_totaux",
+        annotations(
+            title = "Grands totaux perpétuels",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn grands_totaux(
+        &self,
+        Parameters(p): Parameters<SourceFacultative>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("grands_totaux", move |c| consultation::grands_totaux(c, p))
+            .await
+    }
+
+    /// Journal des événements techniques (JET), filtrable par source, journées, code et gravité.
+    #[tool(
+        name = "jet_lister",
+        annotations(title = "JET", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn jet_lister(
+        &self,
+        Parameters(p): Parameters<FiltresJet>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("jet_lister", move |c| consultation::jet(c, p))
+            .await
+    }
+
+    /// Détail d'un événement JET.
+    #[tool(
+        name = "jet_detail",
+        annotations(
+            title = "Détail d'un événement JET",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn jet_detail(
+        &self,
+        Parameters(p): Parameters<Enregistrement>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("jet_detail", move |c| consultation::evenement_jet(c, p))
+            .await
+    }
+
+    /// Codes du catalogue JET et gravités (valeurs des filtres de jet_lister).
+    #[tool(
+        name = "jet_codes",
+        annotations(
+            title = "Catalogue des codes JET",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn jet_codes(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("jet_codes", consultation::codes_jet).await
+    }
+
+    /// Synchronisation des postes (tête, dernière réception, blocage, quarantaines) et anomalies.
+    #[tool(
+        name = "synchronisation_etat",
+        annotations(
+            title = "Synchronisation des postes",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn synchronisation_etat(
+        &self,
+        Parameters(p): Parameters<Seuil>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("synchronisation_etat", move |c| {
+            consultation::synchronisation(c, p)
+        })
+        .await
+    }
+
+    /// Archives inscrites et événements de la procédure d'archivage.
+    #[tool(
+        name = "archives_lister",
+        annotations(title = "Archives", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn archives_lister(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("archives_lister", consultation::archives)
+            .await
+    }
+
+    /// Tableau de bord : chiffre d'affaires par journée et par taux (formation exclue).
+    #[tool(
+        name = "tableau_de_bord",
+        annotations(
+            title = "Tableau de bord",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn tableau_de_bord(
+        &self,
+        Parameters(p): Parameters<Periode>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("tableau_de_bord", move |c| {
+            consultation::tableau_de_bord(c, p)
+        })
+        .await
+    }
+
+    /// Référentiel : assujetti, établissements, postes, rôles ; moyens de paiement et paramètres.
+    #[tool(
+        name = "referentiel_consulter",
+        annotations(title = "Référentiel", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn referentiel_consulter(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("referentiel_consulter", consultation::referentiel)
+            .await
+    }
+
+    /// Comptes du back-office, rôles et jetons de service (sans secret).
+    #[tool(
+        name = "comptes_lister",
+        annotations(
+            title = "Comptes et rôles",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn comptes_lister(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("comptes_lister", consultation::comptes).await
+    }
+
+    /// Catalogue : articles (dernière version et prix) et publication courante.
+    #[tool(
+        name = "catalogue_consulter",
+        annotations(title = "Catalogue", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn catalogue_consulter(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("catalogue_consulter", consultation::catalogue)
+            .await
+    }
+
+    /// Références de saisie : catégories, classes fiscales, listes de prix, articles, établissements.
+    #[tool(
+        name = "catalogue_references",
+        annotations(
+            title = "Références du catalogue",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn catalogue_references(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("catalogue_references", consultation::references)
+            .await
+    }
+
+    /// Fiche d'un article : dernière version, prix datés, historique des versions.
+    #[tool(
+        name = "article_detail",
+        annotations(
+            title = "Fiche article",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn article_detail(
+        &self,
+        Parameters(p): Parameters<IdArticle>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("article_detail", move |c| consultation::article(c, p))
+            .await
+    }
+
+    /// Promotions (avec prix de référence 30 jours figés).
+    #[tool(
+        name = "promotions_lister",
+        annotations(title = "Promotions", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn promotions_lister(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("promotions_lister", consultation::promotions)
+            .await
+    }
+
+    /// Propositions de paramètres fiscaux et leur décision (double validation).
+    #[tool(
+        name = "propositions_lister",
+        annotations(
+            title = "Propositions fiscales",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn propositions_lister(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("propositions_lister", consultation::propositions)
+            .await
+    }
+
+    /// Aperçu du jeu que publierait catalogue_publier (versions nouvelles, bascules, cohérence).
+    #[tool(
+        name = "catalogue_apercu",
+        annotations(
+            title = "Aperçu de publication",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn catalogue_apercu(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("catalogue_apercu", consultation::apercu)
+            .await
+    }
+
+    /// Exports de contrôle déjà écrits.
+    #[tool(
+        name = "exports_lister",
+        annotations(
+            title = "Exports de contrôle",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn exports_lister(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("exports_lister", consultation::exports).await
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Gestion (ajout seul, JET)
+    // ----------------------------------------------------------------------------------------
+
+    /// Crée un article (version 1) et son prix initial facultatif ; à publier ensuite.
+    #[tool(
+        name = "article_creer",
+        annotations(
+            title = "Créer un article",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn article_creer(
+        &self,
+        Parameters(p): Parameters<CreationArticle>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("article_creer", move |c| gestion::article_creer(c, p))
+            .await
+    }
+
+    /// Nouvelle version d'un article (l'ancienne reste dans l'historique) ; à publier ensuite.
+    #[tool(
+        name = "article_modifier",
+        annotations(
+            title = "Nouvelle version d'article",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn article_modifier(
+        &self,
+        Parameters(p): Parameters<ModificationArticle>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("article_modifier", move |c| gestion::article_modifier(c, p))
+            .await
+    }
+
+    /// Nouveau prix daté (nouvelle version de la série, jamais rétroactif) ; à publier ensuite.
+    #[tool(
+        name = "prix_changer",
+        annotations(
+            title = "Changer un prix",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn prix_changer(
+        &self,
+        Parameters(p): Parameters<ChangementPrix>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("prix_changer", move |c| gestion::prix_changer(c, p))
+            .await
+    }
+
+    /// Crée une promotion (prix de référence 30 jours calculé si annonce de réduction).
+    #[tool(
+        name = "promotion_creer",
+        annotations(
+            title = "Créer une promotion",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn promotion_creer(
+        &self,
+        Parameters(p): Parameters<Promotion>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("promotion_creer", move |c| gestion::promotion_creer(c, p))
+            .await
+    }
+
+    /// Propose une classe fiscale : rien n'est inscrit avant validation humaine au back-office.
+    #[tool(
+        name = "classe_fiscale_proposer",
+        annotations(
+            title = "Proposer une classe fiscale",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn classe_fiscale_proposer(
+        &self,
+        Parameters(p): Parameters<PropositionClasse>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("classe_fiscale_proposer", move |c| {
+            gestion::classe_proposer(c, p)
+        })
+        .await
+    }
+
+    /// Propose un taux de TVA : rien n'est inscrit avant validation humaine au back-office.
+    #[tool(
+        name = "taux_proposer",
+        annotations(
+            title = "Proposer un taux de TVA",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn taux_proposer(
+        &self,
+        Parameters(p): Parameters<PropositionTaux>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("taux_proposer", move |c| gestion::taux_proposer(c, p))
+            .await
+    }
+
+    /// Publie le jeu courant pour les postes (JET REFERENTIEL_PUBLIE signé) ; confirmer=true.
+    #[tool(
+        name = "catalogue_publier",
+        annotations(
+            title = "Publier le catalogue",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn catalogue_publier(
+        &self,
+        Parameters(p): Parameters<Confirmation>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("catalogue_publier", move |c| {
+            gestion::catalogue_publier(c, p)
+        })
+        .await
+    }
+
+    /// Écrit un export de contrôle complet (format tilo-verify, JET compris).
+    #[tool(
+        name = "export_controle_creer",
+        annotations(
+            title = "Export de contrôle",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn export_controle_creer(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("export_controle_creer", gestion::export_controle)
+            .await
+    }
+
+    /// Crée un compte (sans mot de passe utilisable ; jamais ADMIN) ; JET PARAM_MODIFIE.
+    #[tool(
+        name = "compte_creer",
+        annotations(
+            title = "Créer un compte",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn compte_creer(
+        &self,
+        Parameters(p): Parameters<CreationCompte>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("compte_creer", move |c| gestion::compte_creer(c, p))
+            .await
+    }
+
+    /// Change le rôle d'un compte (jamais ADMIN, jamais au-delà des droits de l'agent).
+    #[tool(
+        name = "compte_changer_role",
+        annotations(
+            title = "Changer un rôle",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn compte_changer_role(
+        &self,
+        Parameters(p): Parameters<ChangementRole>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("compte_changer_role", move |c| {
+            gestion::compte_changer_role(c, p)
+        })
+        .await
+    }
+
+    /// Désactive un compte (JET COMPTE_VERROUILLE) ; ses droits cessent immédiatement.
+    #[tool(
+        name = "compte_desactiver",
+        annotations(
+            title = "Désactiver un compte",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn compte_desactiver(
+        &self,
+        Parameters(p): Parameters<EtatCompte>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("compte_desactiver", move |c| {
+            gestion::compte_desactiver(c, p)
+        })
+        .await
+    }
+
+    /// Réactive un compte (JET COMPTE_VERROUILLE).
+    #[tool(
+        name = "compte_reactiver",
+        annotations(
+            title = "Réactiver un compte",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn compte_reactiver(
+        &self,
+        Parameters(p): Parameters<EtatCompte>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("compte_reactiver", move |c| gestion::compte_reactiver(c, p))
+            .await
+    }
+
+    /// Produit, vérifie et inscrit l'archive d'un exercice terminé ; confirmer=true.
+    #[tool(
+        name = "archive_produire",
+        annotations(
+            title = "Archiver un exercice",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn archive_produire(
+        &self,
+        Parameters(p): Parameters<ProductionArchive>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("archive_produire", move |c| gestion::archive_produire(c, p))
+            .await
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Diagnostic
+    // ----------------------------------------------------------------------------------------
+
+    /// Contrôle d'intégrité de toutes les chaînes (tilo-verify : chaînage, signatures, contrôles métier).
+    #[tool(
+        name = "integrite_controler",
+        annotations(
+            title = "Contrôle d'intégrité",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn integrite_controler(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("integrite_controler", diagnostic::integrite)
+            .await
+    }
+
+    /// Vérifie une archive FR-TILO-ARCHIVE/1 du répertoire configuré.
+    #[tool(
+        name = "archive_verifier",
+        annotations(
+            title = "Vérifier une archive",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn archive_verifier(
+        &self,
+        Parameters(p): Parameters<VerificationArchive>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("archive_verifier", move |c| diagnostic::archive(c, p))
+            .await
+    }
+
+    /// État de la base : connexion, volumes par type, sources bloquées, quarantaines, tête serveur.
+    #[tool(
+        name = "base_etat",
+        annotations(
+            title = "État de la base",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn base_etat(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("base_etat", diagnostic::base).await
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for ServeurMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(
+                Implementation::new("tilo-mcp", env!("CARGO_PKG_VERSION"))
+                    .with_title("Tilo — administration"),
+            )
+            .with_instructions(INSTRUCTIONS)
+    }
+}

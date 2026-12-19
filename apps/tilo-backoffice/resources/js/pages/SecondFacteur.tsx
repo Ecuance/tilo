@@ -10,7 +10,7 @@ interface Props {
   identifiant: string;
 }
 
-/** Second facteur à la connexion (D-REF-06) : clé de sécurité ES384 ou code de secours. */
+/** Second facteur à la connexion (D-REF-06) : clé de sécurité ES384 ou ES256, ou code de secours. */
 export default function SecondFacteur({options, identifiant}: Props) {
   const [erreur, setErreur] = useState<string | null>(null);
   const [enCours, setEnCours] = useState(false);

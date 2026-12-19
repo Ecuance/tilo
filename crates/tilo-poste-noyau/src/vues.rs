@@ -183,6 +183,8 @@ pub(crate) fn vue_panier(
             totaux: MontantsDto::default(),
             regime: regimes.regime,
             regimes: regimes.regimes,
+            commande: None,
+            nb_en_attente: 0,
         });
     };
     let mut lignes = Vec::with_capacity(p.lignes().len());
@@ -210,6 +212,7 @@ pub(crate) fn vue_panier(
             taux_bp: r.taux.as_ref().map(|t| t.taux.points_de_base()),
             remises,
             remise_manuelle,
+            prix_reference: l.prix_reference.map(|m| m.centimes()),
         });
     }
     let totaux = if p.lignes().is_empty() {
@@ -229,5 +232,7 @@ pub(crate) fn vue_panier(
         totaux,
         regime: regimes.regime,
         regimes: regimes.regimes,
+        commande: None,
+        nb_en_attente: 0,
     })
 }

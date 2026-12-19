@@ -1,144 +1,161 @@
-//! Structure de ré-horodatage **RFC 4998** (Evidence Record Syntax, AR § 9.4 et § 10.3).
+//! Production des preuves de conservation **RFC 4998** (Evidence Record Syntax, AR § 10) :
+//! encodage DER des structures de [`tilo_verify::ers`] (le code de vérification remis au
+//! contrôleur), preuve initiale et **renouvellement d'horodatage**.
 //!
-//! Un jeton RFC 3161 ne prouve que tant que l'algorithme de la TSA et son certificat restent sûrs.
-//! RFC 4998 prolonge la preuve par une chaîne d'`ArchiveTimeStamp` :
+//! - **Preuve initiale** (`<nom>.zip.ers.1`, écrite avec l'archive) : un `ArchiveTimeStamp` sans
+//!   chemin réduit dont le jeton est celui du ZIP (`<nom>.zip.tsr`, SHA-512 du ZIP) ; aucun jeton
+//!   supplémentaire n'est demandé.
+//! - **Renouvellement d'horodatage** (RFC 4998 § 5.2, au moins tous les deux ans et avant
+//!   l'expiration du certificat de la TSA) : l'objet de chaque archive est le SHA-512 du DER du
+//!   `timeStamp` de son dernier horodatage ; les objets de plusieurs archives forment les feuilles
+//!   d'un **arbre de hachage** SHA-512 dont seule la racine est horodatée (un jeton par campagne) ;
+//!   chaque archive reçoit son **chemin réduit** (`reducedHashtree` : première liste = son objet et
+//!   ses frères, puis les frères de chaque ancêtre). Le nouvel `ArchiveTimeStamp` est ajouté à la
+//!   chaîne ; la preuve allongée est écrite comme **nouveau** fichier `<nom>.zip.ers.<n+1>`.
 //!
-//! - **arbre de hachage** : plusieurs archives (feuilles = SHA-512 des ZIP) sont horodatées en un
-//!   seul jeton ; chaque archive garde son **chemin réduit** (`reducedHashtree`) jusqu'à la racine ;
-//! - **renouvellement d'horodatage** (avant l'expiration du certificat de la TSA) : on horodate le
-//!   SHA-512 du dernier jeton ; le nouvel `ArchiveTimeStamp` s'ajoute à la même chaîne ;
-//! - **renouvellement d'arbre** (affaiblissement de l'algorithme de hachage) : nouvelle chaîne
-//!   ouverte sur le hachage des données **et** de la séquence de chaînes précédente.
-//!
-//! Ce module implémente l'arbre (nœud = SHA-512 de la concaténation **triée en ordre binaire** des
-//! fils, RFC 4998 § 4.2), les chemins réduits, leur vérification et l'empreinte à horodater pour un
-//! renouvellement. **Écart documenté** : l'encodage DER `EvidenceRecord` et la file de
-//! ré-horodatage périodique (événement JET `REHORODATAGE`) restent à faire ; seul SHA-512 est admis
-//! (ADR 0001).
+//! Arbre (RFC 4998 § 4.2) : nœud = SHA-512 de la concaténation des fils triés en ordre binaire ;
+//! un nœud isolé en fin de niveau est haché seul (jamais promu tel quel, pour que chaque liste du
+//! chemin réduit se recalcule). Seul SHA-512 est admis (ADR 0001) ; le renouvellement d'arbre
+//! (changement d'algorithme) exigera un nouvel ADR.
 
-use tilo_fiscal::hachage::{Empreinte512, sha512};
+use der::asn1::OctetString;
+use der::{Any, Decode};
+use tilo_fiscal::hachage::Empreinte512;
+use tilo_verify::ers::{
+    ArchiveTimeStamp, EvidenceRecord, PartialHashtree, VERSION_ERS, algorithme_sha512,
+    controler_structure, empreinte_renouvellement, encoder, lire, noeud,
+};
 
-/// Identifiant d'algorithme de hachage des structures (RFC 4998 `digestAlgorithms`).
-pub const ALGORITHME: &str = "SHA-512";
+use crate::ErreurArchivage;
+use crate::tsa::Horodateur;
 
-/// Nœud : SHA-512 de la concaténation des empreintes triées en ordre binaire croissant.
-#[must_use]
-pub fn noeud(empreintes: &[Empreinte512]) -> Empreinte512 {
-    let mut tri: Vec<&Empreinte512> = empreintes.iter().collect();
-    tri.sort_by(|a, b| a.octets().cmp(b.octets()));
-    let mut concat = Vec::with_capacity(tri.len().saturating_mul(64));
-    for e in tri {
-        concat.extend_from_slice(e.octets());
-    }
-    sha512(&concat)
+fn erreur(detail: impl std::fmt::Display) -> ErreurArchivage {
+    ErreurArchivage::Horodatage(format!("preuve RFC 4998 : {detail}"))
 }
 
-/// Chemin réduit d'une feuille : à chaque niveau, les frères à combiner avec l'empreinte courante
-/// (`PartialHashtree` sans la valeur courante, qui est recalculée).
-pub type CheminReduit = Vec<Vec<Empreinte512>>;
+/// Chemin réduit d'une feuille au format RFC 4998 : listes successives (la première contient la
+/// feuille).
+pub type Listes = Vec<Vec<Empreinte512>>;
 
-/// Arbre binaire sur des feuilles (un nœud impair est promu tel quel au niveau supérieur).
-/// Rend la racine et le chemin réduit de chaque feuille. Une seule feuille : racine = feuille.
+/// Arbre de hachage sur `feuilles` : racine et chemin réduit de chaque feuille (vide pour un
+/// arbre à une seule feuille, dont la racine est la feuille elle-même). `None` sans feuille.
 #[must_use]
-pub fn construire(feuilles: &[Empreinte512]) -> Option<(Empreinte512, Vec<CheminReduit>)> {
-    if feuilles.is_empty() {
-        return None;
-    }
-    let mut chemins: Vec<CheminReduit> = vec![Vec::new(); feuilles.len()];
-    // position courante de chaque feuille dans le niveau
+pub fn arbre(feuilles: &[Empreinte512]) -> Option<(Empreinte512, Vec<Listes>)> {
+    let mut chemins: Vec<Listes> = vec![Vec::new(); feuilles.len()];
     let mut positions: Vec<usize> = (0..feuilles.len()).collect();
     let mut niveau: Vec<Empreinte512> = feuilles.to_vec();
+    let mut premier = true;
     while niveau.len() > 1 {
-        let mut suivant = Vec::with_capacity(niveau.len().div_ceil(2));
-        for paire in niveau.chunks(2) {
-            match paire {
-                [a, b] => suivant.push(noeud(&[*a, *b])),
-                [a] => suivant.push(*a),
-                _ => {}
-            }
-        }
-        for (i, p) in positions.iter_mut().enumerate() {
-            let frere = *p ^ 1;
-            if let (Some(f), Some(c)) = (niveau.get(frere), chemins.get_mut(i)) {
-                c.push(vec![*f]);
-            }
+        for (p, chemin) in positions.iter_mut().zip(chemins.iter_mut()) {
+            let debut = *p - *p % 2;
+            let groupe: Vec<Empreinte512> = niveau
+                .get(debut..niveau.len().min(debut.saturating_add(2)))
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| premier || debut.saturating_add(*i) != *p)
+                .map(|(_, e)| *e)
+                .collect();
+            chemin.push(groupe);
             *p /= 2;
         }
-        niveau = suivant;
+        niveau = niveau.chunks(2).map(noeud).collect();
+        premier = false;
     }
     niveau.first().map(|r| (*r, chemins))
 }
 
-/// Racine recalculée depuis une feuille et son chemin réduit.
-#[must_use]
-pub fn racine_depuis_chemin(feuille: &Empreinte512, chemin: &CheminReduit) -> Empreinte512 {
-    let mut h = *feuille;
-    for freres in chemin {
-        let mut groupe = freres.clone();
-        groupe.push(h);
-        h = noeud(&groupe);
+fn horodatage(listes: &Listes, jeton: &[u8]) -> Result<ArchiveTimeStamp, ErreurArchivage> {
+    let reduced_hashtree = if listes.is_empty() {
+        None
+    } else {
+        Some(
+            listes
+                .iter()
+                .map(|l| {
+                    l.iter()
+                        .map(|e| OctetString::new(e.octets().to_vec()).map_err(erreur))
+                        .collect::<Result<PartialHashtree, _>>()
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
+    Ok(ArchiveTimeStamp {
+        digest_algorithm: Some(algorithme_sha512()),
+        attributes: None,
+        reduced_hashtree,
+        time_stamp: Any::from_der(jeton).map_err(erreur)?,
+    })
+}
+
+/// Preuve initiale (DER) d'une archive à partir du jeton RFC 3161 de son ZIP.
+pub fn preuve_initiale(jeton_zip: &[u8]) -> Result<Vec<u8>, ErreurArchivage> {
+    let ers = EvidenceRecord {
+        version: VERSION_ERS,
+        digest_algorithms: vec![algorithme_sha512()],
+        crypto_infos: None,
+        encryption_info: None,
+        archive_time_stamp_sequence: vec![vec![horodatage(&Vec::new(), jeton_zip)?]],
+    };
+    encoder(&ers).map_err(erreur)
+}
+
+/// Objet d'un renouvellement : SHA-512 du `timeStamp` du dernier horodatage de la preuve.
+pub fn objet_renouvellement(preuve: &[u8]) -> Result<Empreinte512, ErreurArchivage> {
+    let ers = lire(preuve).map_err(erreur)?;
+    let chaine = controler_structure(&ers).map_err(erreur)?;
+    let dernier = chaine.last().ok_or_else(|| erreur("chaîne vide"))?;
+    empreinte_renouvellement(dernier).map_err(erreur)
+}
+
+/// Renouvellement d'horodatage groupé : un seul jeton sur la racine de l'arbre des objets de
+/// renouvellement de `preuves` (DER) ; rend les preuves allongées (même ordre) et la racine.
+pub async fn renouveler<H: Horodateur>(
+    preuves: &[Vec<u8>],
+    horodateur: &H,
+) -> Result<(Vec<Vec<u8>>, Empreinte512), ErreurArchivage> {
+    let feuilles = preuves
+        .iter()
+        .map(|p| objet_renouvellement(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (racine, chemins) = arbre(&feuilles).ok_or_else(|| erreur("aucune preuve à renouveler"))?;
+    let jeton = horodateur.horodater(&racine).await?;
+    let mut sorties = Vec::with_capacity(preuves.len());
+    for (p, chemin) in preuves.iter().zip(&chemins) {
+        let mut ers = lire(p).map_err(erreur)?;
+        let ats = horodatage(chemin, &jeton)?;
+        ers.archive_time_stamp_sequence
+            .first_mut()
+            .ok_or_else(|| erreur("aucune chaîne"))?
+            .push(ats);
+        sorties.push(encoder(&ers).map_err(erreur)?);
     }
-    h
-}
-
-/// `ArchiveTimeStamp` : chemin réduit de l'objet et jeton RFC 3161 (DER) horodatant la racine
-/// (ou, pour un renouvellement, le SHA-512 du jeton précédent).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchiveTimeStamp {
-    /// Chemin réduit (vide pour un renouvellement d'horodatage ou un arbre à une feuille).
-    pub chemin: CheminReduit,
-    /// Jeton `TimeStampToken` DER.
-    pub jeton: Vec<u8>,
-}
-
-/// `ArchiveTimeStampChain` : horodatages successifs, chacun couvrant le précédent.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChaineHorodatage(pub Vec<ArchiveTimeStamp>);
-
-impl ChaineHorodatage {
-    /// Empreinte à faire horodater pour un **renouvellement d'horodatage** : SHA-512 du dernier
-    /// jeton de la chaîne (`None` si la chaîne est vide).
-    #[must_use]
-    pub fn empreinte_renouvellement(&self) -> Option<Empreinte512> {
-        self.0.last().map(|a| sha512(&a.jeton))
-    }
-}
-
-/// `EvidenceRecord` (version 1) d'une archive.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PreuveArchive {
-    /// Séquence de chaînes (une nouvelle chaîne par renouvellement d'arbre).
-    pub chaines: Vec<ChaineHorodatage>,
+    Ok((sorties, racine))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+    use tilo_fiscal::hachage::sha512;
+    use tilo_verify::ers::racine_chemin;
 
     #[test]
-    fn chemins_reduits_verifies_pour_chaque_feuille() {
+    fn chemins_reduits_recalcules_par_tilo_verify() {
         for n in 1..=9u8 {
             let feuilles: Vec<Empreinte512> = (0..n).map(|i| sha512(&[i])).collect();
-            let (racine, chemins) = construire(&feuilles).unwrap();
+            let (racine, chemins) = arbre(&feuilles).unwrap();
+            if n == 1 {
+                assert_eq!(racine, feuilles[0]);
+                assert!(chemins[0].is_empty());
+                continue;
+            }
             for (f, c) in feuilles.iter().zip(&chemins) {
-                assert_eq!(racine_depuis_chemin(f, c), racine, "n = {n}");
+                assert!(c[0].contains(f));
+                assert_eq!(racine_chemin(f, c), Some(racine), "n = {n}");
             }
-            if n > 1 {
-                assert_ne!(racine_depuis_chemin(&sha512(b"autre"), &chemins[0]), racine);
-            }
+            assert_eq!(racine_chemin(&sha512(b"autre"), &chemins[0]), None);
         }
-        assert!(construire(&[]).is_none());
-    }
-
-    #[test]
-    fn noeud_independant_de_l_ordre() {
-        let (a, b) = (sha512(b"a"), sha512(b"b"));
-        assert_eq!(noeud(&[a, b]), noeud(&[b, a]));
-        let chaine = ChaineHorodatage(vec![ArchiveTimeStamp {
-            chemin: Vec::new(),
-            jeton: b"jeton".to_vec(),
-        }]);
-        assert_eq!(chaine.empreinte_renouvellement(), Some(sha512(b"jeton")));
+        assert!(arbre(&[]).is_none());
     }
 }

@@ -39,6 +39,8 @@ export type {VueNatureX} from './genere/VueNatureX';
 export type {VueOperateur} from './genere/VueOperateur';
 export type {VueOperateurConnu} from './genere/VueOperateurConnu';
 export type {VuePanier} from './genere/VuePanier';
+export type {VuePanierAttente} from './genere/VuePanierAttente';
+export type {VueSoldeAvoir} from './genere/VueSoldeAvoir';
 export type {VueRapportX} from './genere/VueRapportX';
 export type {VueSession} from './genere/VueSession';
 export type {VueTicket} from './genere/VueTicket';
@@ -154,6 +156,21 @@ export const LIBELLES_MOTIFS_TIROIR: Record<string, string> = {
   FOND: 'Fond de caisse',
   AUTRE: 'Autre motif',
 };
+
+/** Moyen qui émet un bon d'avoir en remboursement d'un retour (F-COR-03). */
+export const MOYEN_AVOIR_EMIS = 'AVOIR_EMIS';
+/** Moyen qui utilise un bon d'avoir en paiement (référence : numéro du ticket de retour, F-PAI-08). */
+export const MOYEN_AVOIR_UTILISE = 'AVOIR_UTILISE';
+
+/** Moyens proposés en paiement d'une vente (un bon s'émet seulement sur un retour). */
+export function moyensPaiement<M extends {code: string}>(moyens: M[]): M[] {
+  return moyens.filter((m) => m.code !== MOYEN_AVOIR_EMIS && m.code !== MOYEN_AVOIR_UTILISE);
+}
+
+/** Moyens proposés en remboursement d'un retour (un bon déjà émis ne rembourse pas). */
+export function moyensRemboursement<M extends {code: string}>(moyens: M[]): M[] {
+  return moyens.filter((m) => m.code !== MOYEN_AVOIR_UTILISE);
+}
 
 /** Libellé d'un moyen de paiement à partir des moyens renvoyés par Rust. */
 export function libelleMoyen(moyens: {code: string; libelle: string}[], code: string): string {

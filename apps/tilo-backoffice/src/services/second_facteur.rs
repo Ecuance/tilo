@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use crate::config::tilo::TiloConfig;
 use crate::models::{CleWebauthn, CodeSecours, Compte};
 use crate::services::mots_de_passe;
-use crate::services::webauthn::{self, CleConnue, DUREE_DEFI_MS, ErreurWebauthn, Rp};
+use crate::services::webauthn::{
+    self, AlgorithmeCle, CleConnue, DUREE_DEFI_MS, ErreurWebauthn, Rp,
+};
 
 /// Clé de session : compte dont le second facteur a été vérifié.
 pub const SESSION_VERIFIE: &str = "second_facteur";
@@ -196,17 +198,27 @@ pub async fn verifier_assertion(
     let reponse: webauthn::ReponseAuthentification = serde_json::from_str(reponse)
         .map_err(|e| ErreurSecondFacteur::from(ErreurWebauthn::Format(e.to_string())))?;
     let mut enrolees = cles(compte).await?;
-    let connues: Vec<CleConnue> = enrolees
+    // Une clé d'algorithme hors politique (D-REF-06) n'est jamais proposée à la vérification.
+    let (positions, connues): (Vec<usize>, Vec<CleConnue>) = enrolees
         .iter()
-        .map(|c| CleConnue {
-            identifiant: c.identifiant.clone(),
-            point: c.cle_publique.clone(),
-            compteur: u32::try_from(c.compteur).unwrap_or(u32::MAX),
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let alg = AlgorithmeCle::depuis_cose(i64::from(c.alg))?;
+            Some((
+                i,
+                CleConnue {
+                    identifiant: c.identifiant.clone(),
+                    alg,
+                    point: c.cle_publique.clone(),
+                    compteur: u32::try_from(c.compteur).unwrap_or(u32::MAX),
+                },
+            ))
         })
-        .collect();
+        .unzip();
     let (indice, compteur) = webauthn::verifier_authentification(&sf.rp, &defi, &reponse, &connues)
         .map_err(ErreurSecondFacteur::from)?;
-    if let Some(cle) = enrolees.get_mut(indice) {
+    let position = positions.get(indice).copied();
+    if let Some(cle) = position.and_then(|p| enrolees.get_mut(p)) {
         let compteur = i64::from(compteur);
         laravel::model::update!(cle { compteur }).await?;
     }

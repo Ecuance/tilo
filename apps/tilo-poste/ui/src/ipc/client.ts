@@ -70,8 +70,21 @@ export function creerClient(t: Transport) {
       extraire(await tilo({type: 'REMISE_TICKET', remise}), 'PANIER'),
     abandonnerPanier: async (motif: string) =>
       extraire(await tilo({type: 'ABANDONNER_PANIER', motif}), 'OK'),
-    valider: async (reglements: ReglementDto[]) =>
-      extraire(await tilo({type: 'VALIDER', reglements}), 'TICKET'),
+    // `commande` : identifiant du panier (VuePanier.commande), une relance rend le même ticket (F-ENC-16).
+    valider: async (reglements: ReglementDto[], commande: string | null = null) =>
+      extraire(await tilo({type: 'VALIDER', reglements, commande}), 'TICKET'),
+    // Prix modifié à la volée (F-ENC-07) : accord d'un responsable pour un caissier.
+    modifierPrix: async (num: number, pu: number, motif: string, responsable: AutorisationDto | null = null) =>
+      extraire(await tilo({type: 'MODIFIER_PRIX', num, pu, motif, responsable}), 'PANIER'),
+    // Paniers en attente (F-ENC-09) : non fiscaux, conservés par Rust après redémarrage.
+    mettreEnAttente: async (nom: string | null = null) =>
+      extraire(await tilo({type: 'METTRE_EN_ATTENTE', nom}), 'PANIERS_ATTENTE'),
+    paniersAttente: async () => extraire(await tilo({type: 'PANIERS_ATTENTE'}), 'PANIERS_ATTENTE'),
+    reprendrePanier: async (id: string) => extraire(await tilo({type: 'REPRENDRE_PANIER', id}), 'PANIER'),
+    abandonnerAttente: async (id: string, motif: string) =>
+      extraire(await tilo({type: 'ABANDONNER_ATTENTE', id, motif}), 'PANIERS_ATTENTE'),
+    // Solde d'un bon d'avoir, déduit des enregistrements scellés (F-PAI-08).
+    soldeAvoir: async (numero: string) => extraire(await tilo({type: 'SOLDE_AVOIR', numero}), 'SOLDE_AVOIR'),
     annuler: async (numero: string, motif_code: string, motif: string | null) =>
       extraire(await tilo({type: 'ANNULER', numero, motif_code, motif}), 'TICKET'),
     retourner: async (

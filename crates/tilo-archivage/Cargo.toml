@@ -33,6 +33,8 @@ tempfile.workspace = true
 axum.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tilo-referentiel.workspace = true
+tilo-domain.workspace = true
+tilo-scellement.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "sync"] }
 
 [lints]

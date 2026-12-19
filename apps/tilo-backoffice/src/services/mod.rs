@@ -1,7 +1,11 @@
 //! Services : mots de passe, accès au registre fiscal, modèles d'affichage calculés en Rust.
 
+pub mod catalogue;
+pub mod consultation;
 pub mod edition;
+pub mod exports;
 pub mod format;
+pub mod jetons;
 pub mod mots_de_passe;
 pub mod registre;
 pub mod second_facteur;

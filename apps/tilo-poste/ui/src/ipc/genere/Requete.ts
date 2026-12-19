@@ -59,7 +59,13 @@ motif: string, } | { "type": "VALIDER",
 /**
  * Règlements.
  */
-reglements: Array<ReglementDto>, } | { "type": "ANNULER", 
+reglements: Array<ReglementDto>, 
+/**
+ * Identifiant du panier validé (`VuePanier.commande`) : un double appui ou une relance
+ * avec le même identifiant rend le ticket déjà scellé, sans en créer un second
+ * (F-ENC-16, LEG-INALT-03).
+ */
+commande: string | null, } | { "type": "ANNULER", 
 /**
  * Numéro du ticket d'origine.
  */
@@ -216,4 +222,40 @@ motif: string | null,
 /**
  * Accord d'un responsable, dès le 2ᵉ duplicata.
  */
-responsable: AutorisationDto | null, };
+responsable: AutorisationDto | null, } | { "type": "MODIFIER_PRIX", 
+/**
+ * Numéro de ligne.
+ */
+num: number, 
+/**
+ * Nouveau prix unitaire, centimes (base du panier, positif ou nul).
+ */
+pu: number, 
+/**
+ * Code motif (obligatoire).
+ */
+motif: string, 
+/**
+ * Accord d'un responsable (exigé pour un caissier).
+ */
+responsable: AutorisationDto | null, } | { "type": "METTRE_EN_ATTENTE", 
+/**
+ * Nom donné au panier (« Table 4 »…).
+ */
+nom: string | null, } | { "type": "PANIERS_ATTENTE" } | { "type": "REPRENDRE_PANIER", 
+/**
+ * Identifiant du panier (`VuePanierAttente.id`).
+ */
+id: string, } | { "type": "ABANDONNER_ATTENTE", 
+/**
+ * Identifiant du panier.
+ */
+id: string, 
+/**
+ * Motif.
+ */
+motif: string, } | { "type": "SOLDE_AVOIR", 
+/**
+ * Numéro du ticket de retour qui a émis le bon.
+ */
+numero: string, };

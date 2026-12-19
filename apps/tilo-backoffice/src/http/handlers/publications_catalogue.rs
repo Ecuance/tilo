@@ -4,11 +4,11 @@
 
 use laravel::inertia;
 use laravel::prelude::*;
-use tilo_store_pg::ErreurDepot;
 
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
 use crate::models::Compte;
-use crate::services::registre::{Registre, maintenant};
+use crate::services::catalogue;
+use crate::services::registre::Registre;
 use crate::services::second_facteur::SecondFacteur;
 
 /// Publie le jeu courant (périmètre `POSTE`).
@@ -20,20 +20,13 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
     service.exiger(&session, &compte)?;
-    let serveur = registre.serveur()?;
-    registre.depot().enroler_serveur(serveur).await?;
-    let message = match registre
-        .depot()
-        .publier_catalogue(serveur, "POSTE", maintenant()?, None)
-        .await
-    {
+    let message = match catalogue::publier(&registre).await? {
         Ok(p) if p.nouvelle => format!("Jeu publié ({} versions).", p.nb_versions),
         Ok(p) => format!("Jeu inchangé, déjà publié ({} versions).", p.nb_versions),
-        Err(ErreurDepot::Referentiel(motif)) => {
+        Err(motif) => {
             inertia::flash("erreur", format!("Publication refusée : {motif}"))?;
             return Ok(Redirect::to("/catalogue"));
         }
-        Err(e) => return Err(e.into()),
     };
     inertia::flash("succes", message)?;
     Ok(Redirect::to("/catalogue"))

@@ -33,7 +33,7 @@ cargo test --workspace
 cargo deny check
 ```
 
-Ces contrôles, les tests PostgreSQL 18, les fronts (build, Vitest, licences npm) et une compilation Windows sont exécutés par la CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) à chaque push sur `main` et sur chaque PR. Dependabot propose chaque semaine les mises à jour (Cargo, npm, actions) ; les correctifs et versions mineures dont la CI est verte sont fusionnés automatiquement, les versions majeures restent à revue humaine.
+Ces contrôles, les tests PostgreSQL 18, les fronts JavaScript (gérés par **bun** : `bun install --frozen-lockfile`, build, Vitest, licences) et une compilation Windows sont exécutés par la CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) à chaque push sur `main` et sur chaque PR. Dependabot propose chaque semaine les mises à jour (Cargo, bun, actions) ; les correctifs et versions mineures dont la CI est verte sont fusionnés automatiquement, les versions majeures restent à revue humaine.
 
 ## Licence
 

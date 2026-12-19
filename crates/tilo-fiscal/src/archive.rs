@@ -26,7 +26,7 @@ use crate::merkle;
 use crate::numerotation::{NatureSource, NumDoc, Seq, Siren, SourceId, TypeEnr};
 use crate::politique::PolitiqueVerification;
 use crate::schema::{
-    Champs, ErreurSchema, Objet, code_valide, entier_u64, invalide, somme, texte_valide,
+    Champs, ErreurSchema, Objet, code_valide, difference, entier_u64, invalide, somme, texte_valide,
 };
 use crate::signature::Signataire;
 use crate::temps::{DateMetier, Horodatage};
@@ -424,6 +424,50 @@ pub struct TotauxSource {
 }
 
 impl TotauxSource {
+    /// Totaux de contrôle d'une source recalculés depuis les **clôtures journalières** (Z de la
+    /// source, niveau J) de sa couverture (AR § 8.1, CLAUDE.md règle 5) : période = Σ des
+    /// agrégats des Z (moteur unique, MS § 8.4), perpétuel de fin = grand total perpétuel du
+    /// dernier Z, perpétuel de début = perpétuel du premier Z diminué de sa période (INV-CLO-04).
+    ///
+    /// `None` si la couverture ne contient aucun Z de la source (chaîne de serveur, poste sans
+    /// journée close). Les tickets postérieurs au dernier Z (journée non close à la date de
+    /// l'archive) ne sont pas comptés : ils le seront par l'archive suivante, avec leur Z.
+    /// Même fonction pour l'archiveur et pour `tilo-verify` (recoupement).
+    pub fn depuis_enregistrements(
+        enregistrements: &[EnregistrementScelle],
+    ) -> Result<Option<Self>, ErreurArchive> {
+        let Some(source) = enregistrements.first().map(|e| e.en_tete.source_id.clone()) else {
+            return Ok(None);
+        };
+        let mut z = Vec::new();
+        for e in enregistrements {
+            exiger(e.en_tete.source_id == source, "AR-4.2", "sources mélangées")?;
+            if e.en_tete.type_enr != TypeEnr::CLOTURE {
+                continue;
+            }
+            let c = ClotureCanonV1::depuis_canon(&e.canon)?;
+            if c.niveau == Niveau::J && c.cible.source_id.as_ref() == Some(&source) {
+                z.push(c);
+            }
+        }
+        let (Some(premier), Some(dernier)) = (z.first(), z.last()) else {
+            return Ok(None);
+        };
+        let mut periode = Agregats::vide();
+        for c in &z {
+            periode = periode.fusionner(&c.agregats)?;
+        }
+        let debut = PerpetuelResume {
+            ttc: difference(premier.perpetuel.ttc, premier.agregats.ca.ttc)?,
+            ht: difference(premier.perpetuel.ht, premier.agregats.ca.ht)?,
+            abs_ttc: difference(premier.perpetuel.abs_ttc, premier.agregats.abs_ttc()?)?,
+        };
+        let mut t =
+            TotauxSource::depuis_agregats(source, &periode, &dernier.perpetuel, &dernier.perpetuel);
+        t.perpetuel_debut = debut;
+        Ok(Some(t))
+    }
+
     /// Totaux d'une source à partir des agrégats de la période (moteur unique, MS § 8.4) et des
     /// perpétuels de début et de fin.
     #[must_use]

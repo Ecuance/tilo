@@ -1,4 +1,4 @@
-//! Authentificateur WebAuthn simulé (tests) : clé ECDSA P-384 (aws-lc-rs), objets CBOR et COSE
+//! Authentificateur WebAuthn simulé (tests) : clé ECDSA P-384 ou P-256 (aws-lc-rs), objets CBOR et COSE
 //! construits par `coset`, réponses au format `PublicKeyCredential.toJSON()`.
 #![allow(
     dead_code,
@@ -13,9 +13,11 @@ use app::services::webauthn::{
 };
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{ECDSA_P384_SHA384_ASN1_SIGNING, EcdsaKeyPair, KeyPair as _};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P384_SHA384_ASN1_SIGNING, EcdsaKeyPair, KeyPair as _,
+};
 use coset::cbor::value::Value;
-use coset::iana;
+use coset::iana::{self, EnumI64 as _};
 use coset::{CborSerializable as _, CoseKeyBuilder};
 
 pub struct Authentificateur {
@@ -24,14 +26,30 @@ pub struct Authentificateur {
     pub compteur: u32,
     pub rp_id: String,
     pub origine: String,
-    /// Algorithme COSE annoncé (ES384 = -35 ; -7 pour simuler un authentificateur ES256).
+    /// Algorithme COSE annoncé (ES384 = -35, ES256 = -7 ; -8 EdDSA ou -257 RS256 pour simuler
+    /// un algorithme refusé).
     pub alg: i64,
 }
 
 impl Authentificateur {
+    /// Authentificateur ES384 (clé de sécurité externe).
     pub fn nouveau(rp_id: &str, origine: &str) -> Self {
+        Self::avec(rp_id, origine, &ECDSA_P384_SHA384_ASN1_SIGNING, -35)
+    }
+
+    /// Authentificateur intégré ES256 (Windows Hello, Touch ID, Android).
+    pub fn nouveau_es256(rp_id: &str, origine: &str) -> Self {
+        Self::avec(rp_id, origine, &ECDSA_P256_SHA256_ASN1_SIGNING, -7)
+    }
+
+    fn avec(
+        rp_id: &str,
+        origine: &str,
+        algorithme: &'static aws_lc_rs::signature::EcdsaSigningAlgorithm,
+        alg: i64,
+    ) -> Self {
         Authentificateur {
-            paire: EcdsaKeyPair::generate(&ECDSA_P384_SHA384_ASN1_SIGNING).unwrap(),
+            paire: EcdsaKeyPair::generate(algorithme).unwrap(),
             identifiant: {
                 let mut id = vec![0u8; 32];
                 aws_lc_rs::rand::fill(&mut id).unwrap();
@@ -40,7 +58,7 @@ impl Authentificateur {
             compteur: 0,
             rp_id: rp_id.to_owned(),
             origine: origine.to_owned(),
-            alg: -35,
+            alg,
         }
     }
 
@@ -66,15 +84,18 @@ impl Authentificateur {
     pub fn inscrire(&mut self, options: &serde_json::Value) -> ReponseInscription {
         let defi = options["challenge"].as_str().unwrap();
         let public = self.paire.public_key().as_ref().to_vec(); // 04 ‖ x ‖ y
-        let (x, y) = public[1..].split_at(48);
-        let mut cle =
-            CoseKeyBuilder::new_ec2_pub_key(iana::EllipticCurve::P_384, x.to_vec(), y.to_vec());
-        cle = if self.alg == -35 {
-            cle.algorithm(iana::Algorithm::ES384)
+        let taille = (public.len() - 1) / 2;
+        let courbe = if taille == 32 {
+            iana::EllipticCurve::P_256
         } else {
-            cle.algorithm(iana::Algorithm::ES256)
+            iana::EllipticCurve::P_384
         };
-        let cle = cle.build().to_vec().unwrap();
+        let (x, y) = public[1..].split_at(taille);
+        let cle = CoseKeyBuilder::new_ec2_pub_key(courbe, x.to_vec(), y.to_vec())
+            .algorithm(iana::Algorithm::from_i64(self.alg).unwrap())
+            .build()
+            .to_vec()
+            .unwrap();
         let mut suite = vec![0u8; 16];
         suite.extend_from_slice(&u16::try_from(self.identifiant.len()).unwrap().to_be_bytes());
         suite.extend_from_slice(&self.identifiant);

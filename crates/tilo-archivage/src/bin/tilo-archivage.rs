@@ -5,15 +5,21 @@
 //!                         --raison-sociale <texte> [--operateur <id>] [--tsa-certificat <sha512>]...
 //! tilo-archivage verifier <archive.zip> [--ancre <fichier>] [--tsa-certificat <sha512>]... [--json]
 //! tilo-archivage deposer <archive.zip> [--tsa-certificat <sha512>]...
+//! tilo-archivage rehorodater <répertoire|archive.zip>... [--age-max-jours 730] [--preavis-jours 90]
+//!                            [--forcer] [--deposer]
 //! ```
+//!
+//! `rehorodater` est la tâche **périodique** de ré-horodatage RFC 4998 (à planifier, par exemple
+//! chaque semaine) : seules les preuves échues sont renouvelées, en un seul jeton.
 //!
 //! Variables d'environnement :
 //! - `TILO_DATABASE_URL` (produire, deposer) : registre PostgreSQL ;
 //! - `TILO_SIREN`, `TILO_ARCHIVE_CLE_MLDSA87`, `TILO_ARCHIVE_CLE_ECDSA_P384` : chaîne `SRV-A`
 //!   (clés PKCS#8 DER ; PROVISOIRE : fichiers, HSM à venir) ;
-//! - `TILO_ARCHIVE_TSA_URL` (produire) : autorité d'horodatage RFC 3161 ;
+//! - `TILO_ARCHIVE_TSA_URL` (produire, rehorodater) : autorité d'horodatage RFC 3161 ;
 //! - `TILO_S3_POINT_ACCES`, `TILO_S3_SEAU`, `TILO_S3_PREFIXE` (facultatif), `TILO_S3_REGION`,
-//!   `TILO_S3_CLE_ACCES`, `TILO_S3_SECRET` (deposer) : stockage WORM S3 Object Lock ;
+//!   `TILO_S3_CLE_ACCES`, `TILO_S3_SECRET` (deposer, rehorodater --deposer) : stockage WORM S3
+//!   Object Lock ;
 //! - `TILO_ARCHIVE_MARGE_ANNEES` (défaut 1) : marge ajoutée aux 10 ans de rétention.
 //!
 //! `verifier` délègue à `tilo-verify` et rend ses codes de sortie (0 conforme, 1 intégrité,
@@ -26,6 +32,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tilo_archivage::production::{ParametresArchive, deposer_archive, produire_archive};
+use tilo_archivage::rehorodatage::{
+    AGE_MAX_JOURS_DEFAUT, PREAVIS_JOURS_DEFAUT, ParametresRehorodatage, archives_du_repertoire,
+    deposer_preuve, rehorodater,
+};
 use tilo_archivage::retention::MARGE_DEFAUT_ANNEES;
 use tilo_archivage::s3::{ClientS3, ConfigS3, IdentifiantsS3};
 use tilo_archivage::tsa::ClientTsa;
@@ -72,6 +82,27 @@ enum Commande {
         /// SHA-512 (hexadécimal) d'un certificat de TSA reconnu, répétable.
         #[arg(long)]
         tsa_certificat: Vec<String>,
+        /// Répertoire des binaires de tilo-verify à embarquer (fichiers tilo-verify-*).
+        #[arg(long)]
+        outils: Option<PathBuf>,
+    },
+    /// Ré-horodatage RFC 4998 des archives dont la preuve est échue (tâche périodique).
+    Rehorodater {
+        /// Répertoires d'archives ou fichiers ZIP.
+        #[arg(required = true)]
+        chemins: Vec<PathBuf>,
+        /// Âge maximal du dernier horodatage, en jours.
+        #[arg(long, default_value_t = AGE_MAX_JOURS_DEFAUT)]
+        age_max_jours: u32,
+        /// Préavis avant expiration du certificat de la TSA, en jours.
+        #[arg(long, default_value_t = PREAVIS_JOURS_DEFAUT)]
+        preavis_jours: u32,
+        /// Renouveler toutes les preuves, échues ou non.
+        #[arg(long)]
+        forcer: bool,
+        /// Déposer chaque nouvelle preuve sur le stockage WORM.
+        #[arg(long)]
+        deposer: bool,
     },
     /// Vérifie une archive (délégué à tilo-verify).
     Verifier {
@@ -162,6 +193,33 @@ fn http() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+fn config_s3() -> Result<ConfigS3, String> {
+    Ok(ConfigS3 {
+        point_acces: variable("TILO_S3_POINT_ACCES")?,
+        seau: variable("TILO_S3_SEAU")?,
+        prefixe: std::env::var("TILO_S3_PREFIXE").unwrap_or_default(),
+        identifiants: IdentifiantsS3 {
+            cle_acces: variable("TILO_S3_CLE_ACCES")?,
+            secret: variable("TILO_S3_SECRET")?,
+            region: variable("TILO_S3_REGION")?,
+        },
+    })
+}
+
+/// Binaires `tilo-verify-*` d'un répertoire, triés par nom.
+fn binaires(dossier: &std::path::Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut v = Vec::new();
+    for e in std::fs::read_dir(dossier).map_err(|e| format!("{} : {e}", dossier.display()))? {
+        let e = e.map_err(|e| e.to_string())?;
+        let nom = e.file_name().to_string_lossy().into_owned();
+        if nom.starts_with("tilo-verify-") && e.path().is_file() {
+            v.push((nom, std::fs::read(e.path()).map_err(|e| e.to_string())?));
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+
 async fn executer(cli: Cli) -> Result<u8, String> {
     match cli.commande {
         Commande::Produire {
@@ -172,6 +230,7 @@ async fn executer(cli: Cli) -> Result<u8, String> {
             operateur,
             destination,
             tsa_certificat,
+            outils,
         } => {
             let exercice = (
                 DateMetier::depuis_texte(&debut).map_err(|e| format!("--debut : {e}"))?,
@@ -196,6 +255,10 @@ async fn executer(cli: Cli) -> Result<u8, String> {
                 destinations: destination,
                 tsa_certificats: certificats(&tsa_certificat)?,
                 sortie,
+                binaires: match outils {
+                    Some(r) => binaires(&r)?,
+                    None => Vec::new(),
+                },
             };
             let a = produire_archive(&depot, &serveur, &tsa, &p, maintenant()?)
                 .await
@@ -208,6 +271,51 @@ async fn executer(cli: Cli) -> Result<u8, String> {
                 a.enregistrement.en_tete.seq,
                 a.retain_until.en_texte()
             );
+            Ok(0)
+        }
+        Commande::Rehorodater {
+            chemins,
+            age_max_jours,
+            preavis_jours,
+            forcer,
+            deposer,
+        } => {
+            let mut zips = Vec::new();
+            for c in chemins {
+                if c.is_dir() {
+                    zips.extend(archives_du_repertoire(&c).map_err(|e| e.to_string())?);
+                } else {
+                    zips.push(c);
+                }
+            }
+            let (depot, serveur) = registre().await?;
+            let tsa = ClientTsa::nouveau(&variable("TILO_ARCHIVE_TSA_URL")?, http()?);
+            let p = ParametresRehorodatage {
+                age_max_jours,
+                preavis_jours,
+                forcer,
+            };
+            let bilan = rehorodater(&depot, &serveur, &tsa, &zips, &p, maintenant()?)
+                .await
+                .map_err(|e| e.to_string())?;
+            for c in &bilan.initialisees {
+                println!("preuve initiale créée : {}", c.display());
+            }
+            for (nom, motif) in &bilan.a_jour {
+                println!("{nom} : {motif}");
+            }
+            for r in &bilan.renouvelees {
+                println!("preuve renouvelée : {}", r.chemin.display());
+            }
+            if deposer && !bilan.renouvelees.is_empty() {
+                let s3 = ClientS3::nouveau(config_s3()?, http()?).map_err(|e| e.to_string())?;
+                for r in &bilan.renouvelees {
+                    let d = deposer_preuve(&s3, r, maintenant()?)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    println!("déposée en COMPLIANCE : {d}");
+                }
+            }
             Ok(0)
         }
         Commande::Verifier {
@@ -245,17 +353,7 @@ async fn executer(cli: Cli) -> Result<u8, String> {
             tsa_certificat,
         } => {
             let (depot, serveur) = registre().await?;
-            let config = ConfigS3 {
-                point_acces: variable("TILO_S3_POINT_ACCES")?,
-                seau: variable("TILO_S3_SEAU")?,
-                prefixe: std::env::var("TILO_S3_PREFIXE").unwrap_or_default(),
-                identifiants: IdentifiantsS3 {
-                    cle_acces: variable("TILO_S3_CLE_ACCES")?,
-                    secret: variable("TILO_S3_SECRET")?,
-                    region: variable("TILO_S3_REGION")?,
-                },
-            };
-            let s3 = ClientS3::nouveau(config, http()?).map_err(|e| e.to_string())?;
+            let s3 = ClientS3::nouveau(config_s3()?, http()?).map_err(|e| e.to_string())?;
             let options = OptionsArchive {
                 ancre,
                 tsa_certificats: certificats(&tsa_certificat)?,

@@ -16,13 +16,14 @@
 //!    [`retention`], relecture et événements `ARCHIVE_DEPOSEE` / `ARCHIVE_VERIFIEE`.
 //!
 //! Aucune fonction de suppression, de purge ou de réécriture (CLAUDE.md règles 1 et 6) : une archive
-//! existante n'est jamais écrasée, ni sur disque ni dans le seau. Le ré-horodatage RFC 4998 est
-//! structuré dans [`ers`] (arbre de hachage et chaînes d'`ArchiveTimeStamp`), sans encodage DER
-//! à ce stade.
+//! existante n'est jamais écrasée, ni sur disque ni dans le seau. Preuves de conservation
+//! RFC 4998 encodées en DER ([`ers`] : preuve initiale `.zip.ers.1`, renouvellement groupé par
+//! arbre de hachage) et ré-horodatage périodique ([`rehorodatage`], JET `REHORODATAGE`).
 
 pub mod contenu;
 pub mod ers;
 pub mod production;
+pub mod rehorodatage;
 pub mod retention;
 pub mod s3;
 pub mod tsa;

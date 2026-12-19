@@ -5,12 +5,16 @@ import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 
 import type {Partage} from '../types';
 
-const LIENS = [
-  {href: '/', libelle: 'Tableau de bord'},
+/** Liens de navigation ; `droit` : droit du référentiel exigé pour voir le lien. */
+const LIENS: {href: string; libelle: string; droit?: string}[] = [
+  {href: '/', libelle: 'Tableau de bord', droit: 'LECTURE_FISCALE'},
   {href: '/catalogue', libelle: 'Catalogue'},
-  {href: '/tickets', libelle: 'Tickets'},
-  {href: '/clotures', libelle: 'Clôtures'},
-  {href: '/journal', libelle: 'Journal (JET)'},
+  {href: '/tickets', libelle: 'Tickets', droit: 'LECTURE_FISCALE'},
+  {href: '/clotures', libelle: 'Clôtures', droit: 'LECTURE_FISCALE'},
+  {href: '/journal', libelle: 'Journal (JET)', droit: 'LECTURE_FISCALE'},
+  {href: '/synchronisation', libelle: 'Synchronisation', droit: 'LECTURE_FISCALE'},
+  {href: '/archives', libelle: 'Archives', droit: 'LECTURE_FISCALE'},
+  {href: '/exports', libelle: 'Exports de contrôle', droit: 'EXPORT_CONTROLE'},
 ];
 
 /** Gabarit commun : navigation, compte connecté, messages flash. */
@@ -19,13 +23,15 @@ export function Gabarit({titre, children}: {titre: string; children: ReactNode})
   const compte = page.props.auth.compte;
   const flash = page.flash as Record<string, unknown>;
   const actif = page.url.split('?')[0] ?? '/';
+  const droits = page.props.auth.droits ?? [];
+  const liens = LIENS.filter((l) => !l.droit || droits.includes(l.droit));
   return (
     <Theme theme={neutralTheme} mode="light">
       <Head title={titre} />
       <div className="gabarit">
         <nav className="navigation" aria-label="Navigation principale">
           <Text weight="bold">Tilo back-office</Text>
-          {LIENS.map((l) => (
+          {liens.map((l) => (
             <Link
               key={l.href}
               href={l.href}

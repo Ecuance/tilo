@@ -3,7 +3,7 @@
 
 use tilo_domain::reglement::ReglementSaisi;
 use tilo_domain::valeurs::{Code, Quantite};
-use tilo_domain::vente::{DemandeRetour, ReferenceDocument, TicketValide};
+use tilo_domain::vente::{DemandeRetour, EvenementVente, ReferenceDocument, TicketValide};
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::{EnregistrementScelle, RefEnregistrement};
 use tilo_fiscal::cloture::{ClotureScellee, Declenchement, Niveau};
@@ -540,6 +540,8 @@ pub(crate) fn vendre<M: ModeCloture>(
         })?;
         if let Some(corr) = &ctx.correction {
             miroir_contre_passation(lot, x, &enr, corr, session)?;
+        } else {
+            prix_modifies(lot, x, &enr, ticket, session)?;
         }
         Ok(enr)
     })?;
@@ -549,6 +551,65 @@ pub(crate) fn vendre<M: ModeCloture>(
         .get(&numero)
         .ok_or_else(|| donnee(format!("ticket {numero} non indexé")))?;
     Ok(vue_ticket(&entree.enr, &entree.canon, &[]))
+}
+
+/// Seuil de baisse de prix (en points de base du prix du référentiel) au-delà duquel le JET
+/// `PRIX_MODIFIE` est en gravité ALERTE (même défaut que `REMISE_SEUIL`, D-INA-06 : 20 %).
+const SEUIL_BAISSE_PRIX_BP: i64 = 2_000;
+
+/// JET `PRIX_MODIFIE` de chaque ligne vendue à un prix différent du référentiel, dans la
+/// transaction du ticket (F-ENC-07, TECH-JET-01) : une seule entrée par ligne (prix final, tel
+/// que recopié dans le canon avec `prix_reference`).
+fn prix_modifies<M: ModeCloture>(
+    lot: &mut Lot<'_, M>,
+    x: &Ctx<'_>,
+    enr: &EnregistrementScelle,
+    ticket: &TicketValide,
+    session: Option<RefSession>,
+) -> Result<(), ErreurNoyau> {
+    let mut par_ligne = std::collections::BTreeMap::new();
+    for ev in ticket.evenements() {
+        if let EvenementVente::PrixModifie {
+            num,
+            prix_reference,
+            prix,
+            motif,
+        } = ev
+        {
+            par_ligne.insert(*num, (*prix_reference, *prix, motif.clone()));
+        }
+    }
+    let document = objet_document(&RefDocument::depuis_enregistrement(enr));
+    for (num, (reference, prix, motif)) in par_ligne {
+        let Some(ligne) = ticket.lignes().iter().find(|l| l.num == num) else {
+            continue;
+        };
+        let (reference, prix) = (reference.centimes(), prix.centimes());
+        if reference == prix {
+            continue;
+        }
+        let mut ev = lot
+            .evenement(
+                CodeJet::PrixModifie,
+                &x.inst,
+                &x.cfg.version,
+                x.operateur.map(Operateur::reference),
+                session.clone(),
+            )
+            .avec_ref(enr.reference(), RoleRef::Document)
+            .avec_detail("ticket_ref", document.clone())
+            .avec_detail("ligne", entier(u64::from(num)))
+            .avec_detail("article", texte(ligne.description.code_article.as_str()))
+            .avec_detail("prix_reference", ValeurCanonique::Entier(reference))
+            .avec_detail("prix_applique", ValeurCanonique::Entier(prix))
+            .avec_detail("motif", texte(motif.as_str()));
+        let baisse = reference.saturating_sub(prix).saturating_mul(10_000);
+        if reference > 0 && baisse > reference.saturating_mul(SEUIL_BAISSE_PRIX_BP) {
+            ev.gravite = Gravite::Alerte;
+        }
+        lot.ecrire_jet(&ev, &x.meta())?;
+    }
+    Ok(())
 }
 
 /// Miroir JET `CONTRE_PASSATION` d'une annulation ou d'un retour, dans la transaction du ticket

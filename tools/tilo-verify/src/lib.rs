@@ -20,11 +20,15 @@
 //! - [`rapport`] : rapport typé, rendu texte français et JSON ;
 //! - [`zip`] : lecture stricte du conteneur `FR-TILO-ZIP/1` ;
 //! - [`horodatage`] : jetons d'horodatage RFC 3161 (extraction, vérification) ;
-//! - [`archive`] : vérification complète d'une archive `FR-TILO-ARCHIVE/1` et de son sceau.
+//! - [`archive`] : vérification complète d'une archive `FR-TILO-ARCHIVE/1` et de son sceau ;
+//! - [`ers`] : preuves de conservation RFC 4998 (`EvidenceRecord` DER), lecture et vérification ;
+//! - [`serie`] : vérification d'une série d'archives d'exercice (`tilo-verify dossier`).
 
 pub mod archive;
+pub mod ers;
 pub mod horodatage;
 pub mod lecture;
 pub mod rapport;
+pub mod serie;
 pub mod verification;
 pub mod zip;

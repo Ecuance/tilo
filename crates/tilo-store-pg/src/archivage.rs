@@ -25,6 +25,7 @@ use sqlx::Row;
 use tilo_fiscal::archive::{ArchiveCanonV1, ArchivePrecedente};
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::EnregistrementScelle;
+use tilo_fiscal::cloture::{ClotureScellee, Niveau};
 use tilo_fiscal::export::JeuExporte;
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::{CodeJet, RoleRef};
@@ -101,6 +102,14 @@ pub struct SourceArchivee {
     pub reprise: Option<RepriseArchive>,
     /// Enregistrements `[seq_debut, seq_fin]` dans l'ordre des `seq`.
     pub enregistrements: Vec<EnregistrementScelle>,
+    /// Pièces de contexte d'une couverture reprise (AR § 8.3 ; INV-CLO-02, INV-CLO-08,
+    /// INV-CLO-11) : enregistrements **antérieurs** à `seq_debut`, déjà couverts par l'archive
+    /// précédente, sans lesquels les clôtures du segment ne se recalculent pas : dernière clôture
+    /// de chaque niveau, Z postérieurs à la dernière M, M postérieures à la dernière A, et
+    /// enregistrements postérieurs au dernier Z. Hors couverture et hors Merkle ; chacune est
+    /// vérifiée seule (hash, signatures) et n'est retenue que si une clôture signée du segment
+    /// la cite par son hash. Vide si la couverture part de la genèse.
+    pub contexte: Vec<EnregistrementScelle>,
 }
 
 /// Données lues pour une archive.
@@ -297,12 +306,18 @@ impl DepotPg {
             for seq in positions {
                 enregistrements.push(charger_enregistrement(&mut tx, id, seq).await?);
             }
+            let contexte = if reprise.is_some() {
+                lire_contexte(&mut tx, id, de.get()).await?
+            } else {
+                Vec::new()
+            };
             donnees.sources.push(SourceArchivee {
                 source_id: source.clone(),
                 libelle,
                 genese: empreinte(&genese)?,
                 reprise,
                 enregistrements,
+                contexte,
             });
         }
         for l in
@@ -463,4 +478,89 @@ pub fn signataires_serveur(
     serveur: &ChaineServeur,
 ) -> [&dyn tilo_fiscal::signature::Signataire; 2] {
     serveur.signataires()
+}
+
+/// Pièces de contexte d'une couverture reprise à `de` (voir [`SourceArchivee::contexte`]) :
+/// parcours des clôtures antérieures de la plus récente à la plus ancienne, arrêté dès qu'une
+/// clôture de chaque niveau a été vue ; puis enregistrements postérieurs au dernier Z (période
+/// ouverte au début du segment). Une source sans clôture (chaîne serveur) n'a pas de contexte.
+async fn lire_contexte(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    de: u64,
+) -> Result<Vec<EnregistrementScelle>, ErreurDepot> {
+    let de_i = vers_i64(de)?;
+    let clotures: Vec<i64> = sqlx::query_scalar(
+        "SELECT seq FROM fiscal.enregistrement WHERE source_id = $1 AND type_enr = 'CLOTURE' \
+         AND seq < $2 ORDER BY seq DESC",
+    )
+    .bind(id)
+    .bind(de_i)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut retenus: BTreeMap<u64, EnregistrementScelle> = BTreeMap::new();
+    let (mut vu_j, mut vu_m, mut vu_a) = (false, false, false);
+    let mut dernier_z: Option<u64> = None;
+    for seq in clotures {
+        if vu_j && vu_m && vu_a {
+            break;
+        }
+        let e = charger_enregistrement(tx, id, seq).await?;
+        let c = ClotureScellee::depuis_enregistrement(&e).map_err(donnee)?;
+        let garder = match c.cloture.niveau {
+            Niveau::J => {
+                let g = !vu_j || !vu_m;
+                if dernier_z.is_none() {
+                    dernier_z = Some(e.en_tete.seq.get());
+                }
+                vu_j = true;
+                g
+            }
+            Niveau::M => {
+                let g = !vu_m || !vu_a;
+                vu_m = true;
+                g
+            }
+            Niveau::A => {
+                let g = !vu_a;
+                vu_a = true;
+                g
+            }
+        };
+        if garder {
+            retenus.insert(e.en_tete.seq.get(), e);
+        }
+    }
+    // Période ouverte : depuis le dernier Z, ou depuis la genèse si la source clôt plus tard.
+    let debut_ouvert = match dernier_z {
+        Some(z) => Some(z),
+        None => {
+            let clot_plus_tard: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM fiscal.enregistrement WHERE source_id = $1 \
+                 AND type_enr = 'CLOTURE' AND seq >= $2)",
+            )
+            .bind(id)
+            .bind(de_i)
+            .fetch_one(&mut **tx)
+            .await?;
+            clot_plus_tard.then_some(0)
+        }
+    };
+    if let Some(apres) = debut_ouvert {
+        let ouverts: Vec<i64> = sqlx::query_scalar(
+            "SELECT seq FROM fiscal.enregistrement WHERE source_id = $1 AND seq > $2 AND seq < $3 \
+             ORDER BY seq",
+        )
+        .bind(id)
+        .bind(vers_i64(apres)?)
+        .bind(de_i)
+        .fetch_all(&mut **tx)
+        .await?;
+        for seq in ouverts {
+            if let Some(s) = vers_u64(seq).ok().filter(|s| !retenus.contains_key(s)) {
+                retenus.insert(s, charger_enregistrement(tx, id, seq).await?);
+            }
+        }
+    }
+    Ok(retenus.into_values().collect())
 }

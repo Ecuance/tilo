@@ -280,7 +280,17 @@ impl Panier {
             );
             i = i.saturating_add(1);
         }
-        for l in self.lignes.iter().filter(|l| a_supprimer.contains(&l.num)) {
+        // Refusé (et annulé) si les remises de ticket ne s'appliquent plus sur l'assiette
+        // restante : le panier reste toujours calculable (F-ENC-09).
+        let lignes_avant = self.lignes.clone();
+        self.lignes.retain(|l| !a_supprimer.contains(&l.num));
+        if !self.lignes.is_empty()
+            && let Err(e) = self.calculer()
+        {
+            self.lignes = lignes_avant;
+            return Err(e);
+        }
+        for l in lignes_avant.iter().filter(|l| a_supprimer.contains(&l.num)) {
             self.evenements.push(EvenementVente::LigneSupprimee {
                 num: l.num,
                 code_article: l.ligne.code_article.clone(),
@@ -288,7 +298,6 @@ impl Panier {
                 motif: motif.clone(),
             });
         }
-        self.lignes.retain(|l| !a_supprimer.contains(&l.num));
         Ok(())
     }
 
@@ -308,13 +317,21 @@ impl Panier {
         Ok(())
     }
 
-    /// Exclut ou réintègre une ligne des remises de ticket.
+    /// Exclut ou réintègre une ligne des remises de ticket. Refusé (et annulé) si les remises
+    /// de ticket déjà saisies ne s'appliquent plus sur la nouvelle assiette : le panier reste
+    /// toujours dans un état calculable, donc validable et rejouable (F-ENC-09).
     pub fn eligibilite_remise_ticket(
         &mut self,
         num: u32,
         eligible: bool,
     ) -> Result<(), ErreurVente> {
-        self.ligne_mut(num)?.eligible_remise_ticket = eligible;
+        let l = self.ligne_mut(num)?;
+        let avant = l.eligible_remise_ticket;
+        l.eligible_remise_ticket = eligible;
+        if let Err(e) = self.calculer() {
+            self.ligne_mut(num)?.eligible_remise_ticket = avant;
+            return Err(e);
+        }
         Ok(())
     }
 

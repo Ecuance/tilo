@@ -1,0 +1,664 @@
+//! Outils MCP de bout en bout, par le client `rmcp` en mémoire (transport `tokio::io::duplex`) :
+//! authentification par jeton (Argon2id), droits du back-office et plafond du jeton (refus
+//! compris), révocation immédiate, écritures du catalogue avec JET d'auteur `MCP:<compte>`,
+//! propositions fiscales sans écriture, publication soumise à autorisation et confirmation,
+//! gestion des comptes, archivage derrière son interface, export et contrôle d'intégrité.
+//! Base PostgreSQL de test (`TILO_TEST_DATABASE_URL`), registre fiscal propre au processus.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    missing_docs
+)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use app::models::{Compte, Proposition, Role};
+use app::services::jetons;
+use laravel::testing::prelude::*;
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt as _};
+use serde_json::{Value, json};
+use tilo_fiscal::jet::VersionLogicielle;
+use tilo_fiscal::numerotation::{Siren, SourceId};
+use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::temps::Horodatage;
+use tilo_mcp::ServeurMcp;
+use tilo_mcp::archivage::{Archivage, ArchivageIndisponible};
+use tilo_mcp::config::{Autorisation, ConfigMcp};
+use tilo_store_pg::{ChaineServeur, DepotPg};
+
+const SERVEUR: &str = "SRV-E01";
+
+struct Banc {
+    url: String,
+    cle_pq: PathBuf,
+    cle_cl: PathBuf,
+    exports: PathBuf,
+}
+
+static BANC: OnceLock<Banc> = OnceLock::new();
+
+fn maintenant() -> Horodatage {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    Horodatage::depuis_ms_unix(i64::try_from(ms).unwrap()).unwrap()
+}
+
+/// Registre fiscal neuf (pid), clés serveur PKCS#8 et catalogue de test importé (double
+/// validation) par la même chaîne serveur que l'application.
+fn banc() -> &'static Banc {
+    BANC.get_or_init(|| {
+        let admin =
+            std::env::var("TILO_TEST_DATABASE_URL").expect("TILO_TEST_DATABASE_URL requise");
+        let nom = format!("tilo_mcp_fiscal_{}", std::process::id());
+        let (racine, _) = admin.rsplit_once('/').expect("URL PostgreSQL");
+        let url = format!("{racine}/{nom}");
+        let dossier = tempfile::tempdir().unwrap().keep();
+        let cle_pq = dossier.join("mldsa87.pk8");
+        let cle_cl = dossier.join("ecdsa-p384.pk8");
+        let pq = SignataireMlDsa87::generer().unwrap().vers_pkcs8().unwrap();
+        let cl = SignataireEcdsaP384::generer()
+            .unwrap()
+            .vers_pkcs8()
+            .unwrap();
+        std::fs::write(&cle_pq, pq.octets()).unwrap();
+        std::fs::write(&cle_cl, cl.octets()).unwrap();
+        let cible = url.clone();
+        let (fpq, fcl) = (cle_pq.clone(), cle_cl.clone());
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let pool = sqlx::PgPool::connect(&admin).await.unwrap();
+                let existe: Option<i32> =
+                    sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
+                        .bind(&nom)
+                        .fetch_optional(&pool)
+                        .await
+                        .unwrap();
+                if existe.is_none() {
+                    // Nom construit localement (pid) : aucune entrée externe.
+                    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                }
+                pool.close().await;
+                let depot = DepotPg::connecter(&cible).await.unwrap();
+                depot.migrer().await.unwrap();
+                let serveur = ChaineServeur::nouvelle(
+                    SourceId::nouveau(SERVEUR).unwrap(),
+                    "Serveur Tilo",
+                    Siren::nouveau("123456789").unwrap(),
+                    SignataireMlDsa87::depuis_pkcs8(&std::fs::read(fpq).unwrap()).unwrap(),
+                    SignataireEcdsaP384::depuis_pkcs8(&std::fs::read(fcl).unwrap()).unwrap(),
+                    VersionLogicielle::nouvelle(&format!(
+                        "0.1.0+{}",
+                        // Même version que le registre du back-office (binaire courant) :
+                        // pas de changement de version sans VERSION_LOGICIEL (INV-INALT-14).
+                        tilo_fiscal::hachage::sha512(
+                            &std::fs::read(std::env::current_exe().unwrap()).unwrap()
+                        )
+                        .en_hex()
+                    ))
+                    .unwrap(),
+                )
+                .unwrap();
+                depot.enroler_serveur(&serveur).await.unwrap();
+                let versions = tilo_referentiel::exemple::catalogue_test()
+                    .unwrap()
+                    .versions_scellees()
+                    .unwrap();
+                depot
+                    .importer_catalogue(
+                        &serveur,
+                        &versions,
+                        "amorcage",
+                        &["amorcage".to_owned(), "second".to_owned()],
+                        maintenant(),
+                    )
+                    .await
+                    .unwrap();
+            });
+        })
+        .join()
+        .unwrap();
+        Banc {
+            url,
+            cle_pq,
+            cle_cl,
+            exports: dossier.join("exports"),
+        }
+    })
+}
+
+/// Application du back-office branchée sur le registre de test, chaîne serveur signée.
+fn app_signee() -> Application {
+    let b = banc();
+    app::testing::configure()
+        .with_env("TILO_DATABASE_URL", b.url.clone())
+        .with_env("TILO_SERVEUR_SOURCE", SERVEUR.to_owned())
+        .with_env("TILO_SIREN", "123456789".to_owned())
+        .with_env("TILO_CLE_MLDSA87", b.cle_pq.to_string_lossy().into_owned())
+        .with_env(
+            "TILO_CLE_ECDSA_P384",
+            b.cle_cl.to_string_lossy().into_owned(),
+        )
+        .with_env(
+            "TILO_EXPORTS_REPERTOIRE",
+            b.exports.to_string_lossy().into_owned(),
+        )
+        .create()
+}
+
+/// Application sans chaîne serveur (lecture seule).
+fn app_lecture() -> Application {
+    app::testing::configure()
+        .with_env("TILO_DATABASE_URL", banc().url.clone())
+        .create()
+}
+
+type Client = RunningService<RoleClient, ()>;
+
+async fn compte_et_jeton(role_compte: Role, plafond: Role) -> (Compte, String) {
+    let compte = Compte::factory()
+        .state(move |c, _| c.role(role_compte.code()))
+        .create()
+        .await
+        .unwrap();
+    let (jeton, _) = jetons::creer(&compte, plafond, "tests", "test", None)
+        .await
+        .unwrap();
+    (compte, jeton)
+}
+
+async fn connecter_avec(
+    app: &Application,
+    jeton: &str,
+    config: ConfigMcp,
+    archivage: Arc<dyn Archivage>,
+) -> Client {
+    let serveur = ServeurMcp::demarrer(app.clone(), jeton, config, archivage)
+        .await
+        .unwrap();
+    let (a, b) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move {
+        if let Ok(s) = serveur.serve(a).await {
+            let _ = s.waiting().await;
+        }
+    });
+    ().serve(b).await.unwrap()
+}
+
+async fn connecter(app: &Application, jeton: &str) -> Client {
+    connecter_avec(
+        app,
+        jeton,
+        ConfigMcp::default(),
+        Arc::new(ArchivageIndisponible("non configuré (test)".to_owned())),
+    )
+    .await
+}
+
+/// Appelle un outil : (en erreur, contenu structuré).
+async fn appeler(client: &Client, outil: &'static str, arguments: Value) -> (bool, Value) {
+    let mut params = CallToolRequestParams::new(outil);
+    if let Value::Object(o) = arguments {
+        params = params.with_arguments(o);
+    }
+    let r = client.call_tool(params).await.unwrap();
+    (
+        r.is_error.unwrap_or(false),
+        r.structured_content.unwrap_or(Value::Null),
+    )
+}
+
+fn erreur(v: &Value) -> &str {
+    v["erreur"].as_str().unwrap_or_default()
+}
+
+#[laravel::test(app = app_lecture)]
+async fn un_lecteur_consulte_et_ne_peut_rien_ecrire(app: Application) {
+    let (compte, jeton) = compte_et_jeton(Role::Lecteur, Role::Lecteur).await;
+    let client = connecter(&app, &jeton).await;
+
+    let outils = client.list_all_tools().await.unwrap();
+    let noms: Vec<&str> = outils.iter().map(|t| t.name.as_ref()).collect();
+    for attendu in [
+        "identite",
+        "tickets_lister",
+        "jet_lister",
+        "synchronisation_etat",
+        "catalogue_publier",
+        "integrite_controler",
+        "compte_desactiver",
+    ] {
+        assert!(noms.contains(&attendu), "{attendu} absent");
+    }
+    // Aucun outil de suppression ni de SQL libre (CLAUDE.md règle 1).
+    assert!(
+        !noms
+            .iter()
+            .any(|n| n.contains("supprim") || n.contains("sql"))
+    );
+    let publier = outils
+        .iter()
+        .find(|t| t.name == "catalogue_publier")
+        .unwrap();
+    let a = publier.annotations.as_ref().unwrap();
+    assert_eq!(a.destructive_hint, Some(false));
+    assert_eq!(a.read_only_hint, Some(false));
+    let lister = outils.iter().find(|t| t.name == "tickets_lister").unwrap();
+    assert_eq!(
+        lister.annotations.as_ref().unwrap().read_only_hint,
+        Some(true)
+    );
+
+    let (err, v) = appeler(&client, "identite", json!({})).await;
+    assert!(!err);
+    assert_eq!(v["compte"], compte.identifiant);
+    assert_eq!(
+        v["droits_effectifs"],
+        json!(["BACKOFFICE_ACCES", "LECTURE_FISCALE"])
+    );
+    assert_eq!(v["politique"]["publication_catalogue"], "INTERDITE");
+
+    let (err, v) = appeler(&client, "tickets_lister", json!({ "page": 1 })).await;
+    assert!(!err, "{v}");
+    assert!(v["elements"].is_array());
+    let (err, _) = appeler(&client, "base_etat", json!({})).await;
+    assert!(!err);
+    let (err, v) = appeler(&client, "referentiel_consulter", json!({})).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["moyens_paiement"]["disponible"], false);
+
+    for (outil, args) in [
+        ("comptes_lister", json!({})),
+        ("catalogue_references", json!({})),
+        ("export_controle_creer", json!({})),
+        ("integrite_controler", json!({})),
+        ("catalogue_publier", json!({ "confirmer": true })),
+        (
+            "compte_desactiver",
+            json!({ "identifiant": "x", "motif": "test" }),
+        ),
+        (
+            "archive_produire",
+            json!({ "debut": "2026-01-01", "fin": "2026-12-31", "raison_sociale": "X", "confirmer": true }),
+        ),
+    ] {
+        let (err, v) = appeler(&client, outil, args).await;
+        assert!(err, "{outil} aurait dû être refusé");
+        assert_eq!(erreur(&v), "REFUS", "{outil} : {v}");
+    }
+    client.cancel().await.unwrap();
+}
+
+#[laravel::test(app = app_lecture)]
+async fn le_role_plafond_du_jeton_borne_les_droits_et_la_revocation_est_immediate(
+    app: Application,
+) {
+    let (_, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Lecteur).await;
+    let client = connecter(&app, &jeton).await;
+    let (_, v) = appeler(&client, "identite", json!({})).await;
+    assert_eq!(
+        v["droits_effectifs"],
+        json!(["BACKOFFICE_ACCES", "LECTURE_FISCALE"])
+    );
+    let (err, v) = appeler(&client, "promotions_lister", json!({})).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+
+    let prefixe = jetons::decouper(&jeton).unwrap().0.to_owned();
+    assert!(jetons::revoquer(&prefixe).await.unwrap());
+    let (err, v) = appeler(&client, "identite", json!({})).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+    client.cancel().await.unwrap();
+
+    // Jeton faux ou révoqué : le serveur ne démarre pas.
+    assert!(
+        ServeurMcp::demarrer(
+            app.clone(),
+            &jeton,
+            ConfigMcp::default(),
+            Arc::new(ArchivageIndisponible(String::new()))
+        )
+        .await
+        .is_err()
+    );
+    let faux = format!("{}x", &jeton[..jeton.len() - 1]);
+    assert!(
+        ServeurMcp::demarrer(
+            app.clone(),
+            &faux,
+            ConfigMcp::default(),
+            Arc::new(ArchivageIndisponible(String::new()))
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[laravel::test(app = app_lecture)]
+async fn un_rôle_plafond_superieur_au_compte_est_refuse(app: Application) {
+    let _ = app;
+    let compte = Compte::factory().create().await.unwrap();
+    assert!(
+        jetons::creer(&compte, Role::Admin, "x", "test", None)
+            .await
+            .is_err()
+    );
+}
+
+fn id_de(references: &Value, cle: &str, libelle: &str) -> String {
+    references[cle]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["libelle"].as_str().unwrap().contains(libelle))
+        .unwrap_or_else(|| panic!("{libelle} absent de {cle} : {references}"))["valeur"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[laravel::test(app = app_signee)]
+async fn un_gestionnaire_edite_le_catalogue_avec_un_jet_d_auteur_mcp(app: Application) {
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let auteur = format!("MCP:{}", compte.identifiant);
+
+    let (err, refs) = appeler(&client, "catalogue_references", json!({})).await;
+    assert!(!err, "{refs}");
+    let categorie = refs["categories"][0]["valeur"].as_str().unwrap().to_owned();
+    let classe = refs["classes"][0]["valeur"].as_str().unwrap().to_owned();
+    let liste = id_de(&refs, "listes", "BASE");
+    let code = format!("MCP-{}", compte.id);
+
+    let (err, v) = appeler(
+        &client,
+        "article_creer",
+        json!({
+            "code": code,
+            "libelle": "Article créé par l'agent",
+            "categorie": categorie,
+            "classe_fiscale": classe,
+            "nature": "STANDARD",
+            "nature_operation": "BIEN",
+            "unite": "PIECE",
+            "mode_quantite": "ENTIERE",
+            "liste": liste,
+            "prix": "2,50",
+        }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["versions_inscrites"], 2);
+    let id = v["id"].as_str().unwrap().to_owned();
+
+    let (err, fiche) = appeler(&client, "article_detail", json!({ "id": id })).await;
+    assert!(!err, "{fiche}");
+    assert_eq!(
+        fiche["prix"][0]["montant"]
+            .as_str()
+            .unwrap()
+            .replace(['\u{a0}', '\u{202f}'], " "),
+        "2,50 €"
+    );
+
+    // Prix rétroactif refusé (I-CAT-06) : saisie invalide, rien d'écrit.
+    let (err, v) = appeler(
+        &client,
+        "prix_changer",
+        json!({ "article": id, "liste": liste, "montant": "3", "debut": "2020-01-01T00:00:00Z" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{v}");
+
+    // JET PARAM_MODIFIE de la chaîne serveur, auteur MCP:<compte>.
+    let (err, page) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "PARAM_MODIFIE" }),
+    )
+    .await;
+    assert!(!err, "{page}");
+    let mut trouve = false;
+    for l in page["elements"].as_array().unwrap() {
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": l["seq"] }),
+        )
+        .await;
+        if d.to_string().contains(&auteur) {
+            trouve = true;
+            break;
+        }
+    }
+    assert!(trouve, "aucun JET PARAM_MODIFIE d'auteur {auteur}");
+
+    // Session de service tracée : JET CONNEXION, opérateur MCP:<compte>.
+    let (_, connexions) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "CONNEXION" }),
+    )
+    .await;
+    assert!(
+        connexions["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["operateur"].as_str() == Some(auteur.as_str())),
+        "{connexions}"
+    );
+
+    // Paramètre fiscal : proposition seulement, auteur MCP, rien au registre.
+    let (err, v) = appeler(
+        &client,
+        "classe_fiscale_proposer",
+        json!({ "code": format!("CL-MCP-{}", compte.id) }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["statut"], "EN_ATTENTE");
+    let p = Proposition::query()
+        .filter(Proposition::id.eq(v["proposition"].as_u64().unwrap()))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.auteur, auteur);
+    let (_, fiscaux) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "PARAM_FISCAL_MODIFIE" }),
+    )
+    .await;
+    assert!(!fiscaux.to_string().contains(&auteur));
+
+    // Publication : interdite par défaut, quelle que soit la confirmation.
+    let (err, v) = appeler(&client, "catalogue_publier", json!({ "confirmer": true })).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+    let (err, v) = appeler(&client, "catalogue_apercu", json!({})).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["etablissement"], "E01");
+    client.cancel().await.unwrap();
+
+    // Autorisée par l'exploitant : confirmation exigée, puis publication signée.
+    let config = ConfigMcp {
+        publication: Autorisation::Autorisee,
+        ..ConfigMcp::default()
+    };
+    let client = connecter_avec(
+        &app,
+        &jeton,
+        config,
+        Arc::new(ArchivageIndisponible(String::new())),
+    )
+    .await;
+    let (err, v) = appeler(&client, "catalogue_publier", json!({})).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "CONFIRMATION_REQUISE");
+    let (err, v) = appeler(&client, "catalogue_publier", json!({ "confirmer": true })).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["jet"]["source"], SERVEUR);
+    let (err, v) = appeler(&client, "catalogue_publier", json!({ "confirmer": true })).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["nouvelle"], false);
+    client.cancel().await.unwrap();
+}
+
+#[laravel::test(app = app_signee)]
+async fn la_gestion_des_comptes_est_bornee_et_journalisee(app: Application) {
+    let (admin, jeton) = compte_et_jeton(Role::Admin, Role::Admin).await;
+    let cible = Compte::factory().create().await.unwrap();
+
+    // Par défaut : création, changement de rôle et réactivation interdits ; désactivation permise.
+    let client = connecter(&app, &jeton).await;
+    let (err, v) = appeler(
+        &client,
+        "compte_creer",
+        json!({ "identifiant": "nouveau.agent", "nom": "Nouveau", "role": "LECTEUR" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+    let (err, v) = appeler(
+        &client,
+        "compte_desactiver",
+        json!({ "identifiant": cible.identifiant, "motif": "départ" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["jet"]["source"], SERVEUR);
+    let relu = Compte::query()
+        .filter(Compte::id.eq(cible.id))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!relu.actif);
+    // Jamais sur soi-même.
+    let (err, v) = appeler(
+        &client,
+        "compte_desactiver",
+        json!({ "identifiant": admin.identifiant, "motif": "x" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+    client.cancel().await.unwrap();
+
+    let config = ConfigMcp {
+        gestion_comptes: Autorisation::Autorisee,
+        ..ConfigMcp::default()
+    };
+    let client = connecter_avec(
+        &app,
+        &jeton,
+        config,
+        Arc::new(ArchivageIndisponible(String::new())),
+    )
+    .await;
+    let identifiant = format!("agent.{}", cible.id);
+    let (err, v) = appeler(
+        &client,
+        "compte_creer",
+        json!({ "identifiant": identifiant, "nom": "Créé par l'agent", "role": "COMPTABLE" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(
+        &client,
+        "compte_creer",
+        json!({ "identifiant": format!("x{identifiant}"), "nom": "X", "role": "ADMIN" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+    let (err, v) = appeler(
+        &client,
+        "compte_changer_role",
+        json!({ "identifiant": identifiant, "role": "LECTEUR" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["avant"], "COMPTABLE");
+    let (err, v) = appeler(
+        &client,
+        "compte_reactiver",
+        json!({ "identifiant": cible.identifiant, "motif": "retour" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(&client, "comptes_lister", json!({})).await;
+    assert!(!err);
+    assert!(v.to_string().contains(&identifiant));
+    assert!(!v.to_string().contains("argon2"));
+    let (_, page) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "COMPTE_VERROUILLE" }),
+    )
+    .await;
+    assert!(page["total"].as_u64().unwrap() >= 2, "{page}");
+    client.cancel().await.unwrap();
+}
+
+#[laravel::test(app = app_signee)]
+async fn archivage_export_et_controle_d_integrite(app: Application) {
+    let (_, jeton) = compte_et_jeton(Role::Admin, Role::Admin).await;
+    let client = connecter(&app, &jeton).await;
+    let demande =
+        json!({ "debut": "2025-01-01", "fin": "2025-12-31", "raison_sociale": "Exemple SAS" });
+    let (err, v) = appeler(&client, "archive_produire", demande.clone()).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "CONFIRMATION_REQUISE");
+    let mut confirme = demande;
+    confirme["confirmer"] = json!(true);
+    let (err, v) = appeler(&client, "archive_produire", confirme).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "INDISPONIBLE");
+
+    let (err, v) = appeler(&client, "export_controle_creer", json!({})).await;
+    assert!(!err, "{v}");
+    assert!(v["demandeur"].as_str().unwrap().starts_with("MCP:"));
+    assert!(v["enregistrements"].as_i64().unwrap() > 0);
+
+    let (err, v) = appeler(&client, "integrite_controler", json!({})).await;
+    assert!(!err, "{v}");
+    assert!(
+        ["INTEGRE", "AVEC_AVERTISSEMENTS"].contains(&v["verdict"].as_str().unwrap()),
+        "{v}"
+    );
+    let (err, v) = appeler(&client, "archive_verifier", json!({ "nom": "../hors.zip" })).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "INDISPONIBLE", "{v}");
+    client.cancel().await.unwrap();
+
+    // Un gestionnaire n'a pas ARCHIVE_GERER.
+    let (_, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let (err, v) = appeler(
+        &client,
+        "archive_produire",
+        json!({ "debut": "2025-01-01", "fin": "2025-12-31", "raison_sociale": "X", "confirmer": true }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS");
+    client.cancel().await.unwrap();
+}

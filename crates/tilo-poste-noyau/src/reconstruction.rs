@@ -72,7 +72,7 @@ fn verifier(t: &TicketValide, canon: &TicketCanonV1) -> Result<(), ErreurNoyau> 
     }
 }
 
-fn article_id(texte: &str) -> Result<ArticleId, ErreurNoyau> {
+pub(crate) fn article_id(texte: &str) -> Result<ArticleId, ErreurNoyau> {
     let hex: String = texte.chars().filter(|c| *c != '-').collect();
     if hex.len() != 32 {
         return Err(impossible(format!("identifiant d'article {texte}")));
@@ -82,7 +82,7 @@ fn article_id(texte: &str) -> Result<ArticleId, ErreurNoyau> {
     ))?))
 }
 
-fn unite(s: &str) -> Result<Unite, ErreurNoyau> {
+pub(crate) fn unite(s: &str) -> Result<Unite, ErreurNoyau> {
     Ok(match s {
         "PIECE" => Unite::Piece,
         "KG" => Unite::Kg,
@@ -94,7 +94,7 @@ fn unite(s: &str) -> Result<Unite, ErreurNoyau> {
     })
 }
 
-fn nature_operation(s: &str) -> Result<NatureOperation, ErreurNoyau> {
+pub(crate) fn nature_operation(s: &str) -> Result<NatureOperation, ErreurNoyau> {
     Ok(match s {
         "BIEN" => NatureOperation::Bien,
         "SERVICE" => NatureOperation::Service,
@@ -102,7 +102,7 @@ fn nature_operation(s: &str) -> Result<NatureOperation, ErreurNoyau> {
     })
 }
 
-fn code_taux(s: &str) -> Result<CodeTaux, ErreurNoyau> {
+pub(crate) fn code_taux(s: &str) -> Result<CodeTaux, ErreurNoyau> {
     Ok(match s {
         "NORMAL" => CodeTaux::Normal,
         "INTERMEDIAIRE" => CodeTaux::Intermediaire,
@@ -118,7 +118,7 @@ fn code_taux(s: &str) -> Result<CodeTaux, ErreurNoyau> {
     })
 }
 
-fn categorie_tva(s: &str) -> Result<CategorieTvaUntdid, ErreurNoyau> {
+pub(crate) fn categorie_tva(s: &str) -> Result<CategorieTvaUntdid, ErreurNoyau> {
     Ok(match s {
         "S" => CategorieTvaUntdid::S,
         "Z" => CategorieTvaUntdid::Z,
@@ -131,7 +131,7 @@ fn categorie_tva(s: &str) -> Result<CategorieTvaUntdid, ErreurNoyau> {
     })
 }
 
-fn regime_conso(s: &str) -> Result<RegimeConsommation, ErreurNoyau> {
+pub(crate) fn regime_conso(s: &str) -> Result<RegimeConsommation, ErreurNoyau> {
     Ok(match s {
         "SUR_PLACE" => RegimeConsommation::SurPlace,
         "A_EMPORTER" => RegimeConsommation::AEmporter,
@@ -141,15 +141,15 @@ fn regime_conso(s: &str) -> Result<RegimeConsommation, ErreurNoyau> {
     })
 }
 
-fn code(s: &str) -> Result<Code, ErreurNoyau> {
+pub(crate) fn code(s: &str) -> Result<Code, ErreurNoyau> {
     valeur(Code::nouveau(s))
 }
 
-fn libelle(s: &str) -> Result<Libelle, ErreurNoyau> {
+pub(crate) fn libelle(s: &str) -> Result<Libelle, ErreurNoyau> {
     valeur(Libelle::nouveau(s))
 }
 
-fn montant(c: i64) -> Result<Montant, ErreurNoyau> {
+pub(crate) fn montant(c: i64) -> Result<Montant, ErreurNoyau> {
     valeur(Montant::depuis_centimes(c))
 }
 

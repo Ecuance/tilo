@@ -1,4 +1,5 @@
-//! Second facteur WebAuthn (D-REF-06) : enrôlement ES384, refus d'ES256, défi à usage unique,
+//! Second facteur WebAuthn (D-REF-06, tranchée le 2026-12-19) : enrôlement ES384 (préférée) ou
+//! ES256 (tolérée pour l'ouverture de session), refus d'EdDSA et de RS256, défi à usage unique,
 //! compteur de signatures, connexion en deux étapes, codes de secours (Argon2id, usage unique).
 #![allow(
     clippy::unwrap_used,
@@ -53,7 +54,7 @@ async fn enroler(app: &Application, compte: &Compte, cle: &mut Authentificateur)
 }
 
 #[laravel::test(app = commun::app)]
-async fn la_page_propose_es384_seulement(app: Application) -> laravel::Result<()> {
+async fn la_page_propose_es384_puis_es256(app: Application) -> laravel::Result<()> {
     let compte = Compte::factory().gestionnaire().create().await?;
     app.get("/compte/securite")
         .acting_as(&compte)
@@ -61,8 +62,9 @@ async fn la_page_propose_es384_seulement(app: Application) -> laravel::Result<()
         .assert_ok()
         .assert_inertia()
         .component("Compte/Securite")
-        .has_count("options.pubKeyCredParams", 1)
+        .has_count("options.pubKeyCredParams", 2)
         .equals("options.pubKeyCredParams.0.alg", -35)
+        .equals("options.pubKeyCredParams.1.alg", -7)
         .equals("options.attestation", "none")
         .equals("verifie", false)
         .equals("politique", "DROITS_FISCAUX");
@@ -127,17 +129,48 @@ async fn enrolement_puis_connexion_en_deux_etapes(app: Application) -> laravel::
 }
 
 #[laravel::test(app = commun::app)]
-async fn une_cle_es256_est_refusee(app: Application) -> laravel::Result<()> {
+async fn une_cle_es256_integree_est_toleree(app: Application) -> laravel::Result<()> {
     let compte = Compte::factory().gestionnaire().create().await?;
-    let mut cle = Authentificateur::nouveau(RP, ORIGINE);
-    cle.alg = -7;
+    let mut cle = Authentificateur::nouveau_es256(RP, ORIGINE);
+    enroler(&app, &compte, &mut cle).await;
+    let stockee = CleWebauthn::query()
+        .filter(CleWebauthn::compte_id.eq(compte.id))
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(stockee.alg, -7);
+    assert_eq!(stockee.cle_publique.len(), 65);
+    app.get("/compte/securite")
+        .acting_as(&compte)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("cles.0.algorithme", "ES256");
+    // Vérification en cours de session par la clé ES256.
+    let d = defi();
+    let reponse = cle.authentifier(&options_defi(&d));
+    app.post("/compte/securite/verification")
+        .acting_as(&compte)
+        .with_session(session_defi(&compte, "authentification", &d, false))
+        .form([("reponse", serde_json::to_string(&reponse).unwrap().as_str())])
+        .follow_redirects()
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("verifie", true);
+    Ok(())
+}
+
+/// Tente un enrôlement et vérifie qu'il est refusé sans rien stocker.
+async fn enrolement_refuse(app: &Application, cle: &mut Authentificateur) -> laravel::Result<()> {
+    let compte = Compte::factory().gestionnaire().create().await?;
     let d = defi();
     let reponse = cle.inscrire(&options_defi(&d));
     app.post("/compte/securite/cles")
         .acting_as(&compte)
         .with_session(session_defi(&compte, "inscription", &d, false))
         .form([
-            ("nom", "ES256"),
+            ("nom", "refusée"),
             ("reponse", serde_json::to_string(&reponse).unwrap().as_str()),
         ])
         .await
@@ -150,6 +183,29 @@ async fn une_cle_es256_est_refusee(app: Application) -> laravel::Result<()> {
         0
     );
     Ok(())
+}
+
+#[laravel::test(app = commun::app)]
+async fn eddsa_et_rs256_restent_refuses(app: Application) -> laravel::Result<()> {
+    for alg in [-8, -257] {
+        let mut cle = Authentificateur::nouveau(RP, ORIGINE);
+        cle.alg = alg;
+        enrolement_refuse(&app, &mut cle).await?;
+    }
+    Ok(())
+}
+
+#[laravel::test(app = commun::app)]
+async fn un_algorithme_incoherent_avec_la_courbe_est_refuse(
+    app: Application,
+) -> laravel::Result<()> {
+    // ES256 annoncé sur une clé P-384, puis ES384 annoncé sur une clé P-256.
+    let mut cle = Authentificateur::nouveau(RP, ORIGINE);
+    cle.alg = -7;
+    enrolement_refuse(&app, &mut cle).await?;
+    let mut cle = Authentificateur::nouveau_es256(RP, ORIGINE);
+    cle.alg = -35;
+    enrolement_refuse(&app, &mut cle).await
 }
 
 #[laravel::test(app = commun::app)]

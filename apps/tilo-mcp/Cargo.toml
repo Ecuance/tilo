@@ -1,0 +1,57 @@
+[package]
+name = "tilo-mcp"
+description = "Serveur MCP d'administration Tilo (rmcp) : fonctions du back-office exposées à un agent IA sous l'identité d'un compte authentifié par jeton de service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[lib]
+name = "tilo_mcp"
+
+[[bin]]
+name = "tilo-mcp"
+path = "src/main.rs"
+
+[features]
+default = []
+# Transport HTTP « streamable » (MCP 2026-07-28), en option : jeton exigé en en-tête Bearer.
+http = ["rmcp/transport-streamable-http-server", "dep:axum"]
+# Production d'archive d'exercice par tilo-archivage (TSA, clés SRV-A) ; sans elle, l'outil
+# archive_produire répond « non disponible ».
+archivage = ["dep:tilo-archivage", "dep:reqwest"]
+
+[dependencies]
+# Couche services, modèles et configuration du back-office (bibliothèque `app`) : aucune
+# logique métier dupliquée ici.
+tilo-backoffice = { path = "../tilo-backoffice" }
+laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
+# SDK MCP officiel (Apache-2.0). Sans `chrono` (RUSTSEC-2026-0543) ni `skill-digest`.
+rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+tilo-fiscal.workspace = true
+tilo-referentiel.workspace = true
+tilo-store-pg.workspace = true
+# Contrôle d'intégrité : vérification complète d'un export ou d'une archive (même code que le
+# contrôleur ; propriétaire → open source : permis).
+tilo-verify = { path = "../../tools/tilo-verify" }
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-std", "fs", "net"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+axum = { workspace = true, optional = true }
+tilo-archivage = { path = "../../crates/tilo-archivage", optional = true }
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "client", "transport-io"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "io-util"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

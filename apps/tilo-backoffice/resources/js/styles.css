@@ -62,6 +62,16 @@ body {
   white-space: nowrap;
 }
 
+.filtre {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.lien-fichier + .lien-fichier {
+  margin-left: 0.75rem;
+}
+
 .empreinte {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-size: 0.85em;

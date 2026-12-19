@@ -9,9 +9,9 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "test": "vitest run",
-    "licences": "node scripts/verifier-licences.mjs",
-    "licences:production": "node scripts/verifier-licences.mjs --production",
-    "audit": "npm audit --omit=dev"
+    "licences": "bun scripts/verifier-licences.mjs",
+    "licences:production": "bun scripts/verifier-licences.mjs --production",
+    "audit": "bun audit --prod"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.29",
@@ -34,6 +34,7 @@
     "vitest": "5.1.2"
   },
   "engines": {
-    "node": ">=22"
-  }
+    "bun": ">=1.4.3"
+  },
+  "packageManager": "bun@1.4.3"
 }

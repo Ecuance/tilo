@@ -1,11 +1,14 @@
-//! Tickets synchronisés sur le serveur : consultation **en lecture seule** (aucune route de
-//! modification ni de suppression, LEG-INALT-01). L'empreinte de chaque enregistrement est
-//! recalculée à la relecture.
+//! Tickets synchronisés sur le serveur : consultation **en lecture seule** (F-BO-01 ; aucune
+//! route de modification ni de suppression, LEG-INALT-01), filtrée par source et par journée
+//! commerciale. Droit `LECTURE_FISCALE` exigé. L'empreinte est recalculée à la relecture du
+//! détail.
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::http::handlers::{PAR_PAGE, Pagination};
+use crate::http::handlers::{PAR_PAGE, Pagination, exiger_droit};
+use crate::models::{Compte, Droit};
+use crate::services::consultation;
 use crate::services::registre::Registre;
 use crate::services::vues;
 
@@ -15,26 +18,39 @@ const TYPE: &str = "TICKET";
 /// Liste paginée.
 pub async fn index(
     registre: Inject<Registre>,
+    Authenticated(compte): Authenticated<Compte>,
     Query(pagination): Query<Pagination>,
 ) -> laravel::Result<Page> {
-    let source = pagination.source.as_deref().filter(|s| !s.is_empty());
-    let depot = registre.depot();
-    let lignes = depot
-        .lister_enregistrements(TYPE, source, PAR_PAGE, pagination.decalage())
-        .await?;
-    let total = depot.compter_enregistrements(TYPE, source).await?;
-    let elements: Vec<vues::VueResume> = lignes.iter().map(vues::resume).collect();
+    exiger_droit(&compte, Droit::LectureFiscale)?;
+    let liste = consultation::page(
+        registre.depot(),
+        TYPE,
+        &pagination.selection(),
+        false,
+        pagination.bornes(),
+        |l| Some(consultation::ligne_ticket(l)),
+    )
+    .await?;
     Ok(inertia::render(
         "Tickets/Index",
-        props! { elements, total, page => pagination.page, par_page => PAR_PAGE, source => source },
+        props! {
+            elements => liste.elements,
+            total => liste.total,
+            page => pagination.page,
+            par_page => PAR_PAGE,
+            source => pagination.source(),
+            filtres => pagination.filtres(),
+        },
     ))
 }
 
 /// Détail d'un enregistrement.
 pub async fn show(
     registre: Inject<Registre>,
+    Authenticated(compte): Authenticated<Compte>,
     Params((source, seq)): Params<(String, u64)>,
 ) -> laravel::Result<Page> {
+    exiger_droit(&compte, Droit::LectureFiscale)?;
     let Some(enr) = registre.depot().lire_enregistrement(&source, seq).await? else {
         return Err(laravel::abort(404));
     };

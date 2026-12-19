@@ -4,7 +4,6 @@ import {Theme} from '@astryxdesign/core';
 import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 import type {ReactNode} from 'react';
 
-import {ListeEnregistrements} from './ListeEnregistrements';
 import {TableauJours} from './TableauJours';
 import {TableauTaux} from './TableauTaux';
 
@@ -41,33 +40,5 @@ describe('TableauJours', () => {
     );
     expect(screen.getByText('2026-12-18')).toBeInTheDocument();
     expect(screen.getByText('20 % : 12,00 €')).toBeInTheDocument();
-  });
-});
-
-describe('ListeEnregistrements', () => {
-  it('propose un état vide explicite', () => {
-    avecTheme(<ListeEnregistrements elements={[]} base="/tickets" libelle="ticket" />);
-    expect(screen.getByText('Aucun ticket synchronisé')).toBeInTheDocument();
-  });
-
-  it("n'offre aucune action de modification ni de suppression", () => {
-    avecTheme(
-      <ListeEnregistrements
-        elements={[
-          {
-            source_id: 'P-E01-P03',
-            seq: 12,
-            numero: 'E01-P03-00000012',
-            date_metier: '2026-12-18',
-            horodatage: '2026-12-18T10:00:00.000Z',
-            empreinte: '0123456789abcdef',
-          },
-        ]}
-        base="/tickets"
-        libelle="ticket"
-      />,
-    );
-    expect(screen.getByRole('link', {name: 'E01-P03-00000012'})).toHaveAttribute('href', '/tickets/P-E01-P03/12');
-    expect(screen.queryByRole('button')).toBeNull();
   });
 });

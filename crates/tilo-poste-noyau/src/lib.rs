@@ -20,6 +20,7 @@
 //!   réels (CLAUDE.md règle 4) ;
 //! - aucun flottant : centimes `i64`, millièmes (CLAUDE.md règle 9).
 
+mod attente;
 mod chaine;
 pub mod erreurs;
 pub mod ipc;

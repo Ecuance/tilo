@@ -1,13 +1,14 @@
 //! Routes web (sessions, cookies chiffrés, CSRF, Inertia). Le registre fiscal n'est exposé
-//! qu'en `GET` ; les seules routes d'écriture fiscale passent par les services communs (import,
-//! édition et publication du catalogue), après le second facteur (D-REF-06).
+//! qu'en `GET` (accès selon les droits du référentiel, REF § 9.1) ; les seules routes d'écriture
+//! fiscale passent par les services communs (import, édition et publication du catalogue), après
+//! le second facteur (D-REF-06). `POST /exports` relit le registre sans l'écrire.
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    catalogue, clotures, connexion, edition_catalogue, imports_catalogue, journal,
-    publications_catalogue, securite, tableau, tickets,
+    archives, catalogue, clotures, connexion, edition_catalogue, exports, imports_catalogue,
+    journal, publications_catalogue, securite, synchronisation, tableau, tickets,
 };
 
 /// Déclare les routes.
@@ -69,6 +70,12 @@ pub fn routes(route: &mut Router) {
         route.get("/clotures/{source}/{seq}", clotures::show);
         route.get("/journal", journal::index);
         route.get("/journal/{source}/{seq}", journal::show);
+        route.get("/synchronisation", synchronisation::index);
+        route.get("/archives", archives::index);
+        // Export de contrôle : lecture seule du registre (aucune écriture fiscale).
+        route.get("/exports", exports::index);
+        route.post("/exports", exports::store);
+        route.get("/exports/{id}/{fichier}", exports::telecharger);
     });
 
     route.fallback(async || laravel::abort(404));

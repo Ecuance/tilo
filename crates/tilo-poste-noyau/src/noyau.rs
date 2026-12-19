@@ -86,6 +86,12 @@ pub(crate) struct Coeur {
     /// Régime de consommation choisi pour le ticket en cours (F-TAR-01) ; `None` : régime par
     /// défaut du poste.
     regime_ticket: Option<tilo_domain::catalogue::RegimeConsommation>,
+    /// Paniers en attente de la source réelle et de la source de formation (F-ENC-09, non
+    /// fiscaux, fichiers séparés).
+    attente_reel: crate::attente::RegistreAttente,
+    attente_formation: crate::attente::RegistreAttente,
+    /// Dernières validations (`commande` → numéro du ticket) : idempotence (F-ENC-16).
+    validations: std::collections::VecDeque<(String, String)>,
 }
 
 fn texte(s: &str) -> ValeurCanonique {
@@ -137,6 +143,7 @@ macro_rules! ctx {
 mod automatique;
 mod complements;
 mod consultation;
+mod encaissement;
 mod impression;
 mod journal_sync;
 mod rapports;
@@ -293,20 +300,28 @@ impl Coeur {
                 Mode::Reel => &self.reel.source,
                 Mode::Formation => &self.formation.source,
             };
+            // Identifiant unique d'un démarrage à l'autre (idempotence de la validation, F-ENC-16).
             self.panier = Some(PanierEnCours {
                 panier: Panier::nouveau(tilo_domain::valeurs::BasePrix::Ttc),
-                commande: format!("{source}-PANIER-{}", self.compteur_paniers),
+                commande: format!(
+                    "{source}-PANIER-{}-{}",
+                    self.demarre_le.ms_unix(),
+                    self.compteur_paniers
+                ),
             });
         }
         self.panier.as_mut().ok_or(ErreurNoyau::PanierVide)
     }
 
     fn vue_panier(&self) -> Result<VuePanier, ErreurNoyau> {
-        vue_panier(
+        let mut vue = vue_panier(
             self.panier.as_ref().map(|p| &p.panier),
             self.mode,
             self.regimes_panier(),
-        )
+        )?;
+        vue.commande = self.panier.as_ref().map(|p| p.commande.clone());
+        vue.nb_en_attente = u32::try_from(self.attente().paniers.len()).unwrap_or(u32::MAX);
+        Ok(vue)
     }
 
     fn ajouter_ligne(
@@ -424,10 +439,20 @@ impl Coeur {
         Ok(())
     }
 
-    fn valider(&mut self, r: &[ReglementDto]) -> Result<VueTicket, ErreurNoyau> {
+    fn valider(
+        &mut self,
+        r: &[ReglementDto],
+        commande: Option<&str>,
+    ) -> Result<VueTicket, ErreurNoyau> {
+        // Idempotence (F-ENC-16) : une relance du même panier rend le ticket déjà scellé.
+        if let Some(vue) = self.validation_deja_faite(commande)? {
+            return Ok(vue);
+        }
         let inst = self.maintenant()?;
         let saisis = reglements(r)?;
+        dans_chaine!(self, c => encaissement::controler_bons(c, true, &saisis))?;
         let pc = self.panier.as_ref().ok_or(ErreurNoyau::PanierVide)?;
+        let id_commande = pc.commande.clone();
         // Le panier n'est consommé qu'après le stockage durable du ticket.
         let ticket = pc
             .panier
@@ -438,6 +463,7 @@ impl Coeur {
         let vue = dans_chaine!(self, c => op::vendre(c, &x, &ticket, None))?;
         self.panier = None;
         self.regime_ticket = None;
+        self.retenir_validation(id_commande, &vue.numero);
         if self.mode == Mode::Formation {
             self.tickets_formation = self.tickets_formation.saturating_add(1);
         }
@@ -687,6 +713,8 @@ impl PosteNoyau {
             &inst,
         )?;
         let source = cfg.source.clone();
+        let source_formation = cfg.source_formation.clone();
+        let cfg_rep = cfg.repertoire.clone();
         let mut coeur = Coeur {
             cfg,
             services,
@@ -704,6 +732,12 @@ impl PosteNoyau {
             tiroir: None,
             tiroir_session: None,
             regime_ticket: None,
+            attente_reel: crate::attente::RegistreAttente::ouvrir(&cfg_rep, source.as_str()),
+            attente_formation: crate::attente::RegistreAttente::ouvrir(
+                &cfg_rep,
+                source_formation.as_str(),
+            ),
+            validations: std::collections::VecDeque::new(),
         };
         coeur.journaliser_demarrage(inst)?;
         let (simules, _) = crate::peripheriques::Peripheriques::simules()?;
@@ -786,7 +820,17 @@ impl PosteNoyau {
     /// Valide le panier avec ses règlements : `TicketValide` → scellement → stockage atomique
     /// → file d'envoi. Hors ligne, la vente est toujours possible (`hors_ligne` dans le canon).
     pub fn valider(&self, reglements: &[ReglementDto]) -> Result<VueTicket, ErreurNoyau> {
-        let vue = self.verrou()?.valider(reglements)?;
+        self.valider_commande(reglements, None)
+    }
+
+    /// Comme [`PosteNoyau::valider`], avec l'identifiant du panier (`VuePanier.commande`) :
+    /// une relance avec le même identifiant rend le ticket déjà scellé (F-ENC-16).
+    pub fn valider_commande(
+        &self,
+        reglements: &[ReglementDto],
+        commande: Option<&str>,
+    ) -> Result<VueTicket, ErreurNoyau> {
+        let vue = self.verrou()?.valider(reglements, commande)?;
         // Après la validation, hors verrou : tiroir (espèces) puis impression (INA § 9.1).
         self.apres_encaissement(&vue);
         Ok(vue)
@@ -830,6 +874,7 @@ impl PosteNoyau {
         g.sans_panier()?;
         let inst = g.maintenant()?;
         let coeur = &mut *g;
+        dans_chaine!(coeur, c => encaissement::controler_bons(c, false, &rembs))?;
         let x = ctx!(coeur, inst);
         let vue = dans_chaine!(coeur, c => op::retourner(c, &x, numero, &demandes, &rembs, motif_code.to_owned(), motif))?;
         coeur.compter_formation();
@@ -974,9 +1019,12 @@ impl PosteNoyau {
                 self.abandonner_panier(&motif)?;
                 Reponse::Ok
             }
-            Requete::Valider { reglements } => {
-                Reponse::Ticket(Box::new(self.valider(&reglements)?))
-            }
+            Requete::Valider {
+                reglements,
+                commande,
+            } => Reponse::Ticket(Box::new(
+                self.valider_commande(&reglements, commande.as_deref())?,
+            )),
             Requete::Annuler {
                 numero,
                 motif_code,
@@ -1062,6 +1110,21 @@ impl PosteNoyau {
                 motif,
                 responsable,
             } => Reponse::Impression(self.imprimer_cloture(seq, motif.as_deref(), responsable)?),
+            Requete::ModifierPrix {
+                num,
+                pu,
+                motif,
+                responsable,
+            } => Reponse::Panier(self.modifier_prix(num, pu, &motif, responsable)?),
+            Requete::MettreEnAttente { nom } => {
+                Reponse::PaniersAttente(self.mettre_en_attente(nom)?)
+            }
+            Requete::PaniersAttente => Reponse::PaniersAttente(self.paniers_attente()?),
+            Requete::ReprendrePanier { id } => Reponse::Panier(self.reprendre_panier(&id)?),
+            Requete::AbandonnerAttente { id, motif } => {
+                Reponse::PaniersAttente(self.abandonner_attente(&id, &motif)?)
+            }
+            Requete::SoldeAvoir { numero } => Reponse::SoldeAvoir(self.solde_avoir(&numero)?),
         })
     }
 }

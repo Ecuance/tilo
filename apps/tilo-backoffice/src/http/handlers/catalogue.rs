@@ -78,8 +78,10 @@ pub async fn index(registre: Inject<Registre>) -> laravel::Result<Page> {
     ))
 }
 
-/// Dernière version de chaque article, avec les périodes de ses séries de prix.
-fn articles(versions: &[VersionScellee]) -> Vec<VueArticle> {
+/// Dernière version de chaque article, avec les périodes de ses séries de prix (partagé avec le
+/// serveur MCP d'administration).
+#[must_use]
+pub fn articles(versions: &[VersionScellee]) -> Vec<VueArticle> {
     let mut derniers: BTreeMap<&str, &VersionScellee> = BTreeMap::new();
     let mut prix: BTreeMap<&str, &VersionScellee> = BTreeMap::new();
     let mut listes: BTreeMap<&str, String> = BTreeMap::new();

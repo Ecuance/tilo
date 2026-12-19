@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use tilo_fiscal::archive::{
     ArchiveCanonV1, CouvertureArchive, DemandeArchive, EtablissementArchive, FichierArchive,
-    JustificationConformite, ManifesteArchiveV1, SignatureSceau, racine_archive,
+    JustificationConformite, ManifesteArchiveV1, SignatureSceau, TotauxSource, racine_archive,
 };
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::EnregistrementScelle;
@@ -64,6 +64,10 @@ pub struct ParametresArchive {
     pub tsa_certificats: BTreeSet<Empreinte512>,
     /// Répertoire de sortie (créé au besoin ; aucun fichier n'y est écrasé).
     pub sortie: PathBuf,
+    /// Binaires de `tilo-verify` à embarquer sous `outils/` (`tilo-verify-<version>-<cible>`,
+    /// contenu), avec leurs empreintes dans `outils/SHA512SUMS` (AR § 14.6) ; vide : sources
+    /// seulement.
+    pub binaires: Vec<(String, Vec<u8>)>,
 }
 
 /// Archive produite et inscrite.
@@ -266,6 +270,16 @@ async fn etapes<H: Horodateur>(
     let siren = siren_serveur(serveur).clone();
     let nom = nom_archive(mode, siren.as_str(), p.exercice, plan.rang);
     let precedente = plan.precedente.as_ref().map(|a| a.reference.clone());
+    // Totaux de contrôle depuis les clôtures journalières et le grand total perpétuel (AR § 8.1).
+    let totaux: Vec<TotauxSource> = donnees
+        .sources
+        .iter()
+        .map(|s| TotauxSource::depuis_enregistrements(&s.enregistrements))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| construction(contenu_err(&e)))?
+        .into_iter()
+        .flatten()
+        .collect();
     let contenus = fichiers(&Description {
         donnees: &donnees,
         couvertures: &couvertures,
@@ -277,6 +291,8 @@ async fn etapes<H: Horodateur>(
         precedente: precedente.as_ref(),
         merkle_racine: merkle,
         retain_until,
+        totaux: &totaux,
+        binaires: &p.binaires,
     })
     .map_err(construction)?;
     let liste = contenus
@@ -323,7 +339,7 @@ async fn etapes<H: Horodateur>(
         },
         couverture: couvertures.clone(),
         merkle_racine_archive: merkle,
-        totaux_par_source: Vec::new(),
+        totaux_par_source: totaux,
         fichiers: liste,
         archive_precedente: precedente,
         politiques: politiques.into_iter().collect(),
@@ -377,6 +393,8 @@ async fn etapes<H: Horodateur>(
         .canoniser()
         .map_err(|e| construction(contenu_err(&e)))?;
     let ligne = ligne_sha512sum(&nom, &zip_sha512);
+    // Preuve de conservation RFC 4998 initiale : le jeton du ZIP, sans jeton supplémentaire.
+    let preuve = crate::ers::preuve_initiale(&jeton_zip).map_err(construction)?;
 
     // Vérification complète par tilo-verify avant toute inscription.
     let rapport = verifier_archive(
@@ -386,6 +404,7 @@ async fn etapes<H: Horodateur>(
             sha512: Some(ligne.clone().into_bytes()),
             sceau: Some(sceau_octets.clone()),
             jeton: Some(jeton_zip.clone()),
+            preuves: vec![(1, preuve.clone())],
         },
         &OptionsArchive {
             ancre: None,
@@ -404,6 +423,7 @@ async fn etapes<H: Horodateur>(
         (format!("{nom}.sha512"), ligne.into_bytes()),
         (format!("{nom}.sig"), sceau_octets),
         (format!("{nom}.tsr"), jeton_zip.clone()),
+        (format!("{nom}.ers.1"), preuve),
     ];
     for (n, _) in &compagnons {
         let c = p.sortie.join(n);
@@ -470,7 +490,8 @@ fn lire_fichier(chemin: &Path) -> Result<Vec<u8>, ErreurArchivage> {
     std::fs::read(chemin).map_err(|e| io(chemin, e))
 }
 
-/// Dépose l'archive `chemin_zip` et ses trois compagnons sur le stockage WORM, relit chaque
+/// Dépose l'archive `chemin_zip` et ses compagnons (`.sha512`, `.sig`, `.tsr`, `.ers.<n>`) sur le
+/// stockage WORM, relit chaque
 /// objet (mode `COMPLIANCE`, rétention, taille, SHA-512 du ZIP) et inscrit `ARCHIVE_DEPOSEE`
 /// puis `ARCHIVE_VERIFIEE` (ou `ARCHIVE_ECHEC`). L'archive est vérifiée localement avant.
 pub async fn deposer_archive(
@@ -500,6 +521,13 @@ pub async fn deposer_archive(
         let mut c = chemin_zip.as_os_str().to_owned();
         c.push(suffixe);
         objets.insert(format!("{nom}{suffixe}"), lire_fichier(Path::new(&c))?);
+    }
+    // Preuves RFC 4998 présentes (`.ers.1` au moins), chacune objet WORM distinct.
+    for (n, o) in Compagnons::a_cote_de(chemin_zip)
+        .map_err(|e| ErreurArchivage::Verification(e.to_string()))?
+        .preuves
+    {
+        objets.insert(format!("{nom}.ers.{n}"), o);
     }
     let zip_sha512 = sha512(&zip);
     objets.insert(nom.clone(), zip);
@@ -544,7 +572,12 @@ pub async fn deposer_archive(
                         ("zip_sha512", ch(&zip_sha512.en_hex())),
                         ("retain_until", ch(&manifeste.retain_until.en_texte())),
                         ("mode_verrou", ch("COMPLIANCE")),
-                        ("objets", ValeurCanonique::Entier(4)),
+                        (
+                            "objets",
+                            ValeurCanonique::Entier(
+                                i64::try_from(objets.len()).unwrap_or(i64::MAX),
+                            ),
+                        ),
                     ],
                 )
                 .await?;

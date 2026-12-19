@@ -14,24 +14,32 @@ de la vérifier sans le logiciel de caisse.
 - Fichiers compagnons déposés à côté du ZIP :
   - <nom>.zip.sha512 : empreinte SHA-512 du ZIP (format sha512sum) ;
   - <nom>.zip.sig : sceau FR-TILO-SCEAU/1, signatures ML-DSA-87 et ECDSA P-384 du ZIP ;
-  - <nom>.zip.tsr : jeton d'horodatage RFC 3161 du SHA-512 du ZIP.
+  - <nom>.zip.tsr : jeton d'horodatage RFC 3161 du SHA-512 du ZIP ;
+  - <nom>.zip.ers.<n> : preuve de conservation RFC 4998 (Evidence Record, DER), n = 1 à la
+    production puis n + 1 à chaque ré-horodatage ; une preuve n'est jamais modifiée, la suivante
+    la reprend et l'allonge.
 
 ## 2. Contenu
 
 | Chemin | Contenu |
 |---|---|
-| manifeste.json | manifeste FR-TILO-ARCHIVE/1 en JSON canonique (RFC 8785) : assujetti, exercice, couverture par source, racines de Merkle, liste des fichiers avec taille, SHA-512 et nombre de lignes, rétention |
+| manifeste.json | manifeste FR-TILO-ARCHIVE/1 en JSON canonique (RFC 8785) : assujetti, exercice, couverture par source, racines de Merkle, totaux de contrôle par source (période, ventilation par taux de TVA et par moyen de paiement, grand total perpétuel de début et de fin, issus des clôtures journalières), archive précédente de la série, liste des fichiers avec taille, SHA-512 et nombre de lignes, rétention |
+| NOTICE_FR.md, NOTICE_FR.html | la présente notice, en texte et en page HTML autoportante (lisible dans tout navigateur, imprimable) |
+| LISEZMOI.txt | présentation et procédure de vérification abrégée |
 | manifeste.sig.json | signatures détachées du manifeste (FR-TILO-SIGNATURE-MANIFESTE/1) |
 | manifeste.tsr | jeton d'horodatage RFC 3161 du SHA-512 du manifeste |
 | donnees/enregistrements.jsonl | enregistrements fiscaux (tickets, règlements, clôtures, événements du JET, accusés, archives), dont le champ canon est recopié octet pour octet |
 | donnees/signatures.jsonl | signatures de chaque enregistrement (ML-DSA-87 et ECDSA P-384) |
+| donnees/pieces.jsonl, donnees/pieces-signatures.jsonl | pièces de contexte (archive suivante) : clôtures antérieures, déjà archivées, citées par leur SHA-512 par les clôtures de l'archive, pour les recalculer ; hors couverture |
 | index/*.csv | index lisibles (séparateur point-virgule, UTF-8 avec BOM) |
 | pki/trousseau.json | clés publiques des sources et du serveur |
 | preuves/sources.json | genèse ou état de reprise de chaque chaîne, tête attendue |
 | preuves/merkle.json | racines de Merkle par source et racine de l'archive |
+| preuves/archive_precedente.json | nom et SHA-512 du ZIP et du manifeste de l'archive précédente de la série |
 | referentiel/jeux.jsonl | référentiels publiés (catalogue, taux de TVA) cités par les enregistrements |
 | schemas/jet-codes-v1.json | catalogue des codes d'événements du JET |
-| outils/SOURCES.txt | références de l'outil de vérification open source |
+| outils/SOURCES.txt | références de l'outil de vérification open source et procédure de construction |
+| outils/sources/ | code source complet de tilo-verify et de tilo-fiscal (Apache-2.0 OR MIT), manifeste Cargo, Cargo.lock et rust-toolchain.toml, pour reconstruire l'outil sans dépendre de l'éditeur |
 
 ## 3. Garanties cryptographiques
 
@@ -40,14 +48,19 @@ de la vérifier sans le logiciel de caisse.
   des clés distinctes ; les deux doivent être valides.
 - Racine de Merkle de chaque intervalle couvert et de l'archive (étiquettes de domaine
   FR-TILO/MERKLE).
-- Horodatage RFC 3161 du manifeste et du ZIP par une autorité d'horodatage ; ré-horodatage
-  périodique selon RFC 4998.
+- Horodatage RFC 3161 du manifeste et du ZIP par une autorité d'horodatage.
+- Ré-horodatage périodique selon RFC 4998 (au moins tous les deux ans et avant l'expiration du
+  certificat de l'autorité d'horodatage) : un nouveau jeton porte sur l'empreinte du jeton
+  précédent ; plusieurs archives peuvent partager un jeton grâce à un arbre de hachage, chacune
+  gardant son chemin réduit. Chaque ré-horodatage est inscrit au journal (REHORODATAGE).
+- Chaînage des archives : chaque archive cite la précédente (SHA-512 du ZIP et du manifeste) et
+  chaque source reprend exactement où l'archive précédente s'est arrêtée.
 - Conservation sur stockage WORM (verrouillage en mode conformité) au moins dix ans après la fin
   de l'exercice.
 
 ## 4. Vérification
 
-Outil : tilo-verify (Apache-2.0 OR MIT), voir outils/SOURCES.txt.
+Outil : tilo-verify (Apache-2.0 OR MIT), voir outils/SOURCES.txt et outils/sources/.
 
     tilo-verify archive archive-<SIREN>-<exercice>-A-000001.zip \
         --ancre ancre.json --tsa-certificat <SHA-512 du certificat de la TSA>
@@ -55,7 +68,17 @@ Outil : tilo-verify (Apache-2.0 OR MIT), voir outils/SOURCES.txt.
 L'ancre (empreintes des clés publiques) et l'empreinte du certificat de l'autorité d'horodatage
 sont remises au contrôleur hors de l'archive. Contrôles effectués : conteneur, manifeste, fichiers
 (taille, SHA-512, lignes), chaînes complètes (chaînage, numérotation sans trou, signatures),
-couverture et racines de Merkle, signature du manifeste, jetons d'horodatage, sceau externe.
+couverture et racines de Merkle, totaux de contrôle recalculés depuis les clôtures, chaînage
+avec l'archive précédente, signature du manifeste, jetons d'horodatage, sceau externe, preuve de
+conservation RFC 4998.
+
+Pour une série d'archives (plusieurs exercices) placées dans un même répertoire :
+
+    tilo-verify dossier <répertoire> --ancre ancre.json --tsa-certificat <SHA-512>
+
+L'outil vérifie chaque archive puis la série : numérotation sans trou, chaînage des archives,
+exercices successifs, continuité de chaque chaîne et du grand total perpétuel d'une archive à
+l'autre.
 
 Codes de sortie : 0 conforme ; 1 atteinte à l'intégrité ; 2 archive incomplète ; 3 conforme avec
 avertissements ; 4 format non pris en charge ; 64 erreur d'usage ; 70 erreur interne.
@@ -65,4 +88,4 @@ avertissements ; 4 format non pris en charge ; 64 erreur d'usage ; 70 erreur int
 Une archive n'est jamais modifiée ni remplacée. Une correction prend la forme d'une nouvelle
 écriture dans les chaînes, archivée à son tour. La production de chaque archive est inscrite au
 journal des événements techniques (ARCHIVE_DEMANDEE, ARCHIVE, ARCHIVE_DEPOSEE, ARCHIVE_VERIFIEE,
-ARCHIVE_ECHEC).
+ARCHIVE_ECHEC, REHORODATAGE).

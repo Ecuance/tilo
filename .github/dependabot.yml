@@ -1,5 +1,5 @@
 # Mises à jour automatiques des dépendances (CLAUDE.md, « Indépendance et licences »).
-# Chaque PR passe la CI complète (dont cargo-deny et le contrôle des licences npm) ; les PR de
+# Chaque PR passe la CI complète (dont cargo-deny et le contrôle des licences JS) ; les PR de
 # correctifs et de versions mineures vertes sont fusionnées automatiquement
 # (.github/workflows/dependabot-automerge.yml), les versions majeures restent à revue humaine.
 #
@@ -29,7 +29,9 @@ updates:
       rust-mineures-et-correctifs:
         update-types: [minor, patch]
 
-  - package-ecosystem: npm
+  # Fronts JavaScript gérés par bun (bun.lock texte) : écosystème « bun » de Dependabot
+  # (bun ≥ 1.1.39 pris en charge, documentation GitHub « Supported ecosystems », 2026-12).
+  - package-ecosystem: bun
     directories:
       - "/apps/tilo-poste/ui"
       - "/apps/tilo-backoffice"
@@ -40,10 +42,10 @@ updates:
       timezone: Europe/Paris
     open-pull-requests-limit: 10
     commit-message:
-      prefix: "Dépendances npm"
+      prefix: "Dépendances JS"
     labels: [dependances, javascript]
     groups:
-      npm-mineures-et-correctifs:
+      js-mineures-et-correctifs:
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions

@@ -114,8 +114,12 @@ pub fn cle_tri(chemin: &str) -> (usize, &str) {
 /// Attributs externes attendus pour un chemin.
 #[must_use]
 pub fn attributs(chemin: &str) -> u32 {
-    if chemin.starts_with("outils/") && !chemin.ends_with(".txt") && !chemin.contains("SHA512SUMS")
-    {
+    // Binaires seulement : fichiers placés directement sous `outils/` (les sources embarquées,
+    // sous `outils/sources/`, sont des fichiers ordinaires).
+    let binaire = chemin
+        .strip_prefix("outils/")
+        .is_some_and(|n| !n.contains('/') && !n.ends_with(".txt") && !n.contains("SHA512SUMS"));
+    if binaire {
         ATTR_EXECUTABLE
     } else {
         ATTR_FICHIER

@@ -140,6 +140,7 @@ describe('Vente (compléments)', () => {
         taux_bp: 1000,
         remises: ['Remise 10 %'],
         remise_manuelle: 'Remise 10 %',
+        prix_reference: null,
       },
     ],
     remises_ticket: ['Remise 1 €'],
@@ -208,5 +209,89 @@ describe('Vente (compléments)', () => {
     const {client} = transportFactice({});
     vente(client, {...panier, mode: 'FORMATION', marquages: ['FORMATION']});
     expect(screen.getByRole('button', {name: 'Ouvrir le tiroir'})).toHaveAttribute('aria-disabled', 'true');
+  });
+});
+
+describe('Encaissement (lot MVP)', () => {
+  const ligne = {
+    num: 1,
+    code_article: 'CAFE',
+    libelle: 'Café',
+    quantite_milli: 1000,
+    pu: 150,
+    brut: 150,
+    taux_bp: 1000,
+    remises: [],
+    remise_manuelle: null,
+    prix_reference: 180,
+  };
+  const panier: VuePanier = {
+    ...panierVide,
+    lignes: [ligne],
+    totaux: {ht: 136, tva: 14, ttc: 150},
+    commande: 'P-E01-P01-PANIER-1-1',
+    nb_en_attente: 1,
+  };
+  const enAttente = {
+    id: 'P-E01-P01-PANIER-1-0',
+    nom: 'Table 4',
+    mis_en_attente: '2026-12-19T10:00:00.000Z',
+    operateur: 'CAISSE-1',
+    nb_lignes: 2,
+    ttc: 540,
+    regime: null,
+  };
+
+  it('affiche le prix modifié renvoyé par Rust et demande un responsable sur HABILITATION', async () => {
+    let appels = 0;
+    const {client, tilo} = transportFactice({
+      tilo: (r) => {
+        if (r.type !== 'MODIFIER_PRIX') return undefined;
+        appels += 1;
+        if (appels === 1) throw {code: 'HABILITATION', message: 'accord d’un responsable exigé'};
+        return {type: 'PANIER', donnees: panier};
+      },
+    });
+    avec(client, <Vente panier={panier} onPanier={() => {}} onAbandon={() => {}} onEncaisser={() => {}} />);
+    expect(screen.getByText(/Prix modifié/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: 'Modifier le prix de Café'}));
+    await userEvent.type(await screen.findByLabelText('Nouveau prix unitaire (€)'), '1,20');
+    await userEvent.click(screen.getByRole('button', {name: 'Appliquer'}));
+    await userEvent.type(await screen.findByLabelText('Identifiant du responsable'), 'RESP-1');
+    await userEvent.type(screen.getByLabelText('PIN du responsable'), '9876');
+    await userEvent.click(screen.getByRole('button', {name: 'Appliquer'}));
+    await waitFor(() =>
+      expect(tilo).toHaveBeenCalledWith({
+        type: 'MODIFIER_PRIX',
+        num: 1,
+        pu: 120,
+        motif: 'GESTE_COMMERCIAL',
+        responsable: {responsable_id: 'RESP-1', pin: '9876'},
+      }),
+    );
+  });
+
+  it('met le panier en attente et liste les paniers en attente renvoyés par Rust', async () => {
+    const {client, tilo} = transportFactice({
+      tilo: (r) => {
+        if (r.type === 'METTRE_EN_ATTENTE' || r.type === 'PANIERS_ATTENTE')
+          return {type: 'PANIERS_ATTENTE', donnees: [enAttente]};
+        return undefined;
+      },
+    });
+    avec(client, <Vente panier={panier} onPanier={() => {}} onAbandon={() => {}} onEncaisser={() => {}} />);
+    await userEvent.click(screen.getByRole('button', {name: 'Mettre en attente'}));
+    await userEvent.type(await screen.findByLabelText('Nom (facultatif)'), 'Table 7');
+    const dialogue = await screen.findAllByRole('button', {name: 'Mettre en attente'});
+    await userEvent.click(dialogue[dialogue.length - 1]!);
+    await waitFor(() => expect(tilo).toHaveBeenCalledWith({type: 'METTRE_EN_ATTENTE', nom: 'Table 7'}));
+    await userEvent.click(screen.getByRole('button', {name: 'Paniers en attente (1)'}));
+    expect(await screen.findByText('Table 4')).toBeInTheDocument();
+    // Panier en cours non vide : la reprise est désactivée (Rust la refuserait aussi).
+    expect(screen.getByRole('button', {name: 'Reprendre Table 4'})).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('button', {name: 'Abandonner Table 4'}));
+    await waitFor(() =>
+      expect(tilo).toHaveBeenCalledWith({type: 'ABANDONNER_ATTENTE', id: enAttente.id, motif: 'ABANDON_CLIENT'}),
+    );
   });
 });

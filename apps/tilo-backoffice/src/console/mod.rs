@@ -1,4 +1,5 @@
-//! Commandes : création d'un compte back-office (amorçage du premier administrateur) et
+//! Commandes : création d'un compte back-office (amorçage du premier administrateur), mot de
+//! passe d'un compte, jetons de service du serveur MCP d'administration (D-MCP-01) et
 //! génération des clés de signature de la chaîne serveur (PKCS#8, hors dépôt).
 
 use laravel::console::{Console, command};
@@ -6,7 +7,7 @@ use laravel::hash::PasswordHash;
 use laravel::model::create;
 
 use crate::models::{Compte, Role};
-use crate::services::mots_de_passe;
+use crate::services::{jetons, mots_de_passe};
 
 /// Crée un compte back-office (mot de passe saisi masqué, haché en Argon2id).
 #[command("compte:creer")]
@@ -15,13 +16,13 @@ pub async fn creer_compte(
     identifiant: String,
     /// Nom affiché.
     nom: String,
-    /// Rôle : ADMIN, GESTIONNAIRE ou LECTEUR.
+    /// Rôle : ADMIN, GESTIONNAIRE, COMPTABLE, CONTROLEUR ou LECTEUR.
     #[arg(long, default_value = "LECTEUR")]
     role: String,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(role) = Role::depuis_code(&role) else {
-        console.error("Rôle inconnu : ADMIN, GESTIONNAIRE ou LECTEUR.");
+        console.error("Rôle inconnu : ADMIN, GESTIONNAIRE, COMPTABLE, CONTROLEUR ou LECTEUR.");
         return Ok(1);
     };
     let mot_de_passe = console.password("Mot de passe ?").required(true).await?;
@@ -43,6 +44,119 @@ pub async fn creer_compte(
     .await?;
     console.success(format!("Compte « {identifiant} » créé ({}).", role.code()));
     Ok(0)
+}
+
+/// Définit le mot de passe d'un compte (saisi masqué, haché en Argon2id) : comptes créés par le
+/// serveur MCP (sans mot de passe utilisable) ou mot de passe perdu. Accès au serveur exigé.
+#[command("compte:mot-de-passe")]
+pub async fn mot_de_passe_compte(
+    /// Identifiant de connexion.
+    identifiant: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(mut compte) = Compte::query()
+        .filter(Compte::identifiant.eq(identifiant.as_str()))
+        .first()
+        .await?
+    else {
+        console.error("Compte inconnu.");
+        return Ok(1);
+    };
+    let mot_de_passe = console.password("Mot de passe ?").required(true).await?;
+    if mot_de_passe.chars().count() < mots_de_passe::LONGUEUR_MIN {
+        console.error(format!(
+            "Mot de passe trop court ({} caractères minimum).",
+            mots_de_passe::LONGUEUR_MIN
+        ));
+        return Ok(1);
+    }
+    let hache = mots_de_passe::hacher(&mot_de_passe).await?;
+    laravel::model::update!(compte {
+        password: PasswordHash::from(hache)
+    })
+    .await?;
+    console.success(format!("Mot de passe de « {identifiant} » défini."));
+    Ok(0)
+}
+
+/// Crée un jeton de service (serveur MCP d'administration) pour un compte existant et actif. Le
+/// jeton n'est affiché qu'une fois : le placer dans `TILO_MCP_JETON` (gestionnaire de secrets,
+/// jamais dans le dépôt). Le rôle plafond ne peut pas dépasser le rôle du compte.
+#[command("jeton:creer")]
+pub async fn creer_jeton(
+    /// Identifiant du compte dont le jeton porte l'identité.
+    identifiant: String,
+    /// Libellé (usage du jeton).
+    libelle: String,
+    /// Rôle plafond : ADMIN, GESTIONNAIRE, COMPTABLE, CONTROLEUR ou LECTEUR.
+    #[arg(long, default_value = "LECTEUR")]
+    role: String,
+    /// Durée de validité en jours (0 : sans échéance).
+    #[arg(long, default_value = "90")]
+    jours: u32,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(role) = Role::depuis_code(&role) else {
+        console.error("Rôle inconnu : ADMIN, GESTIONNAIRE, COMPTABLE, CONTROLEUR ou LECTEUR.");
+        return Ok(1);
+    };
+    let Some(compte) = Compte::query()
+        .filter(Compte::identifiant.eq(identifiant.as_str()))
+        .first()
+        .await?
+        .filter(|c| c.actif)
+    else {
+        console.error("Compte inconnu ou inactif.");
+        return Ok(1);
+    };
+    let expire_le = if jours == 0 {
+        None
+    } else {
+        use laravel::time::ToSpan as _;
+        laravel::time::Timestamp::now()
+            .checked_add(i64::from(jours).saturating_mul(24).hours())
+            .ok()
+    };
+    match jetons::creer(&compte, role, &libelle, "console", expire_le).await {
+        Ok((jeton, enregistrement)) => {
+            console.success(format!(
+                "Jeton « {} » créé pour {identifiant} (rôle plafond {}, préfixe {}).",
+                enregistrement.libelle,
+                role.code(),
+                enregistrement.prefixe
+            ));
+            console.warn("Affiché une seule fois ; à conserver hors du dépôt (TILO_MCP_JETON) :");
+            console.line(jeton);
+            Ok(0)
+        }
+        Err(e) => {
+            console.error(e.to_string());
+            Ok(1)
+        }
+    }
+}
+
+/// Révoque définitivement un jeton de service par son préfixe.
+#[command("jeton:revoquer")]
+pub async fn revoquer_jeton(
+    /// Préfixe public du jeton (16 caractères hexadécimaux).
+    prefixe: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    match jetons::revoquer(&prefixe).await {
+        Ok(true) => {
+            console.success(format!("Jeton {prefixe} révoqué."));
+            Ok(0)
+        }
+        Ok(false) => {
+            console.error("Jeton inconnu ou déjà révoqué.");
+            Ok(1)
+        }
+        Err(e) => {
+            console.error(e.to_string());
+            Ok(1)
+        }
+    }
 }
 
 /// Génère les deux clés de signature de la chaîne serveur (ML-DSA-87 et ECDSA P-384, clés

@@ -35,4 +35,13 @@ regime: string | null,
 /**
  * Régimes proposés au choix (vide : pas de choix par ticket).
  */
-regimes: Array<string>, };
+regimes: Array<string>, 
+/**
+ * Identifiant du panier, à renvoyer avec `VALIDER` (idempotence, F-ENC-16) ; absent
+ * sans panier.
+ */
+commande: string | null, 
+/**
+ * Nombre de paniers en attente dans le mode courant (F-ENC-09).
+ */
+nb_en_attente: number, };

@@ -21,7 +21,8 @@
 //!   appliqués (D-CAT-20, schema-catalogue-prix § 6.4) ;
 //! - `ACCUSE_RECEPTION` : canon, signataire, et tête acquittée égale à l'enregistrement de la
 //!   source acquittée quand elle est exportée (INV-INALT-10 : troncature prouvée par l'accusé) ;
-//! - `ARCHIVE` : couvertures recalculées et racine de Merkle de l'archive (AR § 8.2).
+//! - `ARCHIVE` : couvertures recalculées et racine de Merkle de l'archive (AR § 8.2) ;
+//!   continuité avec le segment qui suit une couverture antérieure (AR § 4.2).
 //!
 //! Chaque anomalie a une **gravité** : `Integrite` (falsification ou corruption, code 1 de
 //! `tilo-verify`) ou `Incomplet` (élément nécessaire absent de l'export, code 2).
@@ -102,6 +103,12 @@ pub struct EntreeControle<'a> {
     pub pieces: &'a [EnregistrementScelle],
     /// Jeux de référentiel exportés.
     pub jeux: &'a [JeuExporte],
+    /// Archives (SHA-512 du ZIP) dont la couverture est vérifiée **ailleurs** : l'archive
+    /// précédente d'une archive d'exercice, citée par son manifeste et vérifiée avec son propre
+    /// ZIP (AR § 8.3, `tilo-verify dossier`). Une couverture de ces archives entièrement
+    /// antérieure aux segments exportés n'est alors pas une entrée manquante ; la continuité
+    /// avec le segment qui la suit reste contrôlée.
+    pub archives_verifiees_ailleurs: &'a [Empreinte512],
 }
 
 /// Compteurs par type d'enregistrement.
@@ -545,7 +552,28 @@ fn controler_source<'a>(
     )>,
 ) {
     let enrs = chaine.enregistrements;
-    let mut clotures: Vec<ClotureScellee> = Vec::new();
+    // Pièces de contexte d'un segment repris (archive d'exercice suivante, AR § 8.3) : pièces de
+    // la même source antérieures au segment. Une clôture de contexte ne sert de précédente ou
+    // d'incluse que si une clôture du segment la cite par son hash (INV-CLO-08, INV-CLO-11) ;
+    // ses hash et signatures sont vérifiés comme ceux de toute pièce.
+    let mut contexte: Vec<&'a EnregistrementScelle> = Vec::new();
+    if !chaine.depuis_genese
+        && let Some(premier) = enrs.first().map(|e| e.en_tete.seq)
+    {
+        contexte = cx
+            .entree
+            .pieces
+            .iter()
+            .filter(|p| &p.en_tete.source_id == source && p.en_tete.seq < premier)
+            .collect();
+        contexte.sort_by_key(|p| p.en_tete.seq);
+        contexte.dedup_by_key(|p| p.en_tete.seq);
+    }
+    let mut clotures: Vec<ClotureScellee> = contexte
+        .iter()
+        .filter(|p| p.en_tete.type_enr == TypeEnr::CLOTURE)
+        .filter_map(|p| ClotureScellee::depuis_enregistrement(p).ok())
+        .collect();
     let mut remises: Remises = BTreeMap::new();
     // Dernier jeu appliqué (connu seulement depuis la genèse ; sinon, à partir du premier vu).
     let mut jeu_applique: Option<Option<Empreinte512>> = chaine.depuis_genese.then_some(None);
@@ -566,7 +594,7 @@ fn controler_source<'a>(
             match ClotureScellee::depuis_enregistrement(e) {
                 Err(err) => cx.integrite(e, "CLOTURE_ILLISIBLE", "CL-8.2", err.to_string()),
                 Ok(c) => {
-                    controler_cloture(cx, e, &c, &clotures, chaine);
+                    controler_cloture(cx, e, &c, &clotures, chaine, &contexte);
                     clotures.push(c);
                 }
             }
@@ -639,6 +667,7 @@ fn controler_cloture(
     c: &ClotureScellee,
     faites: &[ClotureScellee],
     chaine: &ChaineControlee<'_>,
+    contexte: &[&EnregistrementScelle],
 ) {
     let niveau = c.cloture.niveau;
     let precedente = faites.iter().rev().find(|x| x.cloture.niveau == niveau);
@@ -657,11 +686,20 @@ fn controler_cloture(
                 cx.integrite(e, "CLOTURE_INCOHERENTE", "INV-CLO-02", "couverture absente");
                 return;
             };
-            if chaine
-                .enregistrements
-                .first()
-                .is_none_or(|p| p.en_tete.seq > cov.seq_debut)
-            {
+            // Couverture : segment exporté, complété des pièces de contexte qui le précèdent.
+            let couverts: Vec<EnregistrementScelle> = contexte
+                .iter()
+                .copied()
+                .chain(chaine.enregistrements.iter())
+                .filter(|x| x.en_tete.seq >= cov.seq_debut && x.en_tete.seq <= cov.seq_fin)
+                .cloned()
+                .collect();
+            let attendus = cov
+                .seq_fin
+                .get()
+                .checked_sub(cov.seq_debut.get())
+                .and_then(|n| n.checked_add(1));
+            if u64::try_from(couverts.len()).ok() != attendus {
                 cx.incomplet(
                     e,
                     "CLOTURE_HORS_EXPORT",
@@ -670,12 +708,6 @@ fn controler_cloture(
                 );
                 return;
             }
-            let couverts: Vec<EnregistrementScelle> = chaine
-                .enregistrements
-                .iter()
-                .filter(|x| x.en_tete.seq >= cov.seq_debut && x.en_tete.seq <= cov.seq_fin)
-                .cloned()
-                .collect();
             verifier_z(c, &couverts, precedente)
         }
         Niveau::M | Niveau::A => {
@@ -876,8 +908,33 @@ fn controler_archive(cx: &mut Contexte<'_>, e: &EnregistrementScelle) {
     }
     let mut couvertures = Vec::new();
     let mut complete = true;
+    // Vrai tant que toute la couverture précède les segments exportés (archive antérieure).
+    let mut anterieure = true;
     for c in &a.couverture {
-        let Some(chaine) = cx.entree.chaines.get(&c.source_id) else {
+        let chaine = cx.entree.chaines.get(&c.source_id);
+        let premier = chaine.and_then(|ch| ch.enregistrements.first());
+        if premier.is_none_or(|p| c.seq_fin < p.en_tete.seq) {
+            complete = false;
+            // Continuité entre archives (AR § 4.2) : un segment qui reprend juste après la
+            // couverture doit chaîner sur son hash de sortie.
+            if let Some(p) = premier
+                && c.seq_fin.succ().ok() == Some(p.en_tete.seq)
+                && p.en_tete.prev_hash != c.hash_sortie
+            {
+                cx.integrite(
+                    e,
+                    "ARCHIVE_CONTINUITE",
+                    "AR-4.2",
+                    format!(
+                        "{} seq {} : prev_hash différent du hash de sortie de l'archive {} (rupture entre archives)",
+                        c.source_id, p.en_tete.seq, a.nom
+                    ),
+                );
+            }
+            continue;
+        }
+        anterieure = false;
+        let Some(chaine) = chaine else {
             complete = false;
             continue;
         };
@@ -912,6 +969,14 @@ fn controler_archive(cx: &mut Contexte<'_>, e: &EnregistrementScelle) {
         }
     }
     if !complete {
+        if anterieure
+            && cx
+                .entree
+                .archives_verifiees_ailleurs
+                .contains(&a.zip_sha512)
+        {
+            return;
+        }
         cx.incomplet(
             e,
             "ARCHIVE_COUVERTURE_ABSENTE",

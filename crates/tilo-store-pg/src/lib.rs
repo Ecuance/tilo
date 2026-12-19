@@ -18,6 +18,7 @@
 //! Aucune fonction de modification ni de suppression n'existe, par construction (le blocage d'une
 //! source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout).
 
+pub mod administration;
 pub mod archivage;
 pub mod catalogue;
 pub mod consultation;

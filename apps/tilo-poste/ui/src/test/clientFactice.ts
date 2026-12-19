@@ -20,6 +20,8 @@ export const panierVide: VuePanier = {
   totaux: {ht: 0, tva: 0, ttc: 0},
   regime: null,
   regimes: [],
+  commande: null,
+  nb_en_attente: 0,
 };
 
 /** Grille renvoyée par Rust (ARTICLES) : rien n'est filtré ni calculé par le front. */

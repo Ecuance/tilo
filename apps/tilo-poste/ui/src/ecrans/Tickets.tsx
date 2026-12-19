@@ -7,6 +7,7 @@ import {analyserMilliemes, formaterCentimes, formaterHorodatage, formaterQuantit
 import {useClient} from '../ipc/ClientContext';
 import {
   LIBELLES_NATURES,
+  moyensRemboursement,
   versErreur,
   type ErreurIpc,
   type VueMoyen,
@@ -278,7 +279,7 @@ function DialogueCorrection({
         <TextInput label="Motif (obligatoire)" value={motif} onChange={setMotif} hasAutoFocus />
         {nature === 'retour' && (
           <div className="liste-boutons" role="group" aria-label="Moyen de remboursement">
-            {moyens.map((m) => (
+            {moyensRemboursement(moyens).map((m) => (
               <Button
                 key={m.code}
                 label={m.libelle}

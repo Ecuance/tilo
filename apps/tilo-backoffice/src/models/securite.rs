@@ -1,10 +1,11 @@
-//! Second facteur des comptes back-office (D-REF-06) : clés WebAuthn ES384 et codes de secours.
+//! Second facteur des comptes back-office (D-REF-06) : clés WebAuthn (ES384 préférée, ES256
+//! tolérée) et codes de secours.
 //! Tables du schéma `backoffice` (aucune donnée fiscale).
 
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-/// Clé WebAuthn enrôlée (ES384 seulement).
+/// Clé WebAuthn enrôlée (ES384 ou ES256, D-REF-06).
 #[model(table = "cles_webauthn")]
 pub struct CleWebauthn {
     /// Clé.
@@ -17,9 +18,11 @@ pub struct CleWebauthn {
     /// Identifiant de la clé chez l'authentificateur.
     #[serde(skip)]
     pub identifiant: Vec<u8>,
-    /// Point public P-384 non compressé.
+    /// Point public non compressé (P-384 ou P-256 selon `alg`).
     #[serde(skip)]
     pub cle_publique: Vec<u8>,
+    /// Algorithme COSE (`-35` ES384, `-7` ES256).
+    pub alg: i32,
     /// AAGUID (informatif, non vérifié).
     #[serde(skip)]
     pub aaguid: Vec<u8>,

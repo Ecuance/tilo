@@ -1,0 +1,10 @@
+# Fronts Tilo : bun est le gestionnaire de paquets et l'environnement d'exécution des scripts.
+[install]
+# `bun add` enregistre des versions exactes (politique de versions figées, ADR 0004) ;
+# bun.lock (texte) est versionné et la CI installe avec --frozen-lockfile.
+exact = true
+
+[run]
+# Les scripts de package.json (vite, vitest, tsc, CLI Tauri) s'exécutent avec le runtime bun,
+# même si les binaires déclarent #!/usr/bin/env node : aucun Node.js requis.
+bun = true

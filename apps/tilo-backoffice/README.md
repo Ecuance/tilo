@@ -7,14 +7,17 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
 
 - Comptes back-office (schéma PostgreSQL `backoffice`, ORM Laravel) : mots de passe **Argon2id**
   (64 Mio, 3 passes, 4 voies ; jamais le bcrypt par défaut de Laravel), 5 tentatives par minute,
-  rôles `ADMIN` / `GESTIONNAIRE` / `LECTEUR`.
-- **Second facteur WebAuthn** (D-REF-06) : clés **ES384 seulement** (ES256, EdDSA, RS256 refusés),
-  attestation `none`, compteur de signatures contrôlé, 10 codes de secours hachés en Argon2id
+  rôles `ADMIN` / `GESTIONNAIRE` / `COMPTABLE` / `CONTROLEUR` / `LECTEUR`, traduits en droits du
+  référentiel (REF § 9 : `LECTURE_FISCALE`, `EXPORT_CONTROLE`, `CATALOGUE_GERER`, `PARAM_FISCAL_*`…) ;
+  le contrôleur (F-SEC-05) n'a que la lecture et les exports de contrôle.
+- **Second facteur WebAuthn** (D-REF-06, tranchée le 2026-12-19) : **ES384** acceptée et préférée,
+  **ES256** tolérée pour la seule ouverture de session (Windows Hello, Touch ID, Android ; aucune
+  valeur probante), EdDSA et RS256 refusés ; attestation `none`, compteur de signatures contrôlé, 10 codes de secours hachés en Argon2id
   (usage unique). Un compte qui a une clé la présente à la connexion. Politique
   `TILO_SECOND_FACTEUR` : `DROITS_FISCAUX` (défaut, toute écriture fiscale exige une vérification
   dans la session) ou `AUCUN` (développement). Le premier enrôlement se fait avec le seul mot de
   passe (amorçage), les suivants après vérification. Écarts au protocole : [addendum 1 à l'ADR
-  0001](../../docs/adr/0001-addendum-1-second-facteur-webauthn.md) (proposé).
+  0001](../../docs/adr/0001-addendum-1-second-facteur-webauthn.md) (accepté le 2026-12-19).
 - Catalogue : articles et prix datés relus par `tilo-store-pg` ; import d'un fichier
   (`importer_catalogue` : JET `PARAM_*`, double validation des données fiscales par un second
   gestionnaire authentifié) ; publication d'un jeu (`publier_catalogue` : JET
@@ -28,8 +31,21 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
 - **Double validation** des paramètres fiscaux (`/catalogue/propositions`) : un gestionnaire
   propose une classe fiscale ou un taux, un autre valide ; les versions figées (empreinte SHA-512)
   ne sont écrites qu'à la validation, avec les deux validateurs au JET `PARAM_FISCAL_MODIFIE`.
-- Consultation **en lecture seule** des tickets, clôtures Z/M/A et du JET synchronisés
-  (`tilo_store_pg::consultation`, empreinte recalculée à chaque lecture).
+- **Consultation et reporting fiscal en lecture seule** (droit `LECTURE_FISCALE`) : tickets filtrés
+  par source et journée (F-BO-01) ; clôtures Z / M / exercice filtrées par niveau et derniers
+  **grands totaux perpétuels** lus dans les clôtures signées (F-BO-03) ; **JET filtrable** par source,
+  journée, code du catalogue et gravité (F-FIS-04, filtrage en Rust sur le canon décodé) ;
+  **synchronisation** des postes (tête, dernière réception, blocage, quarantaines, seuil de retard)
+  et rapport « trous et anomalies » relié aux événements JET (F-ADM-07, F-BO-07) ; **état des
+  archives** (`ARCHIVE` de `SRV-A`, statut déduit du JET d'archivage). Empreinte recalculée au détail.
+- **Exports de contrôle** (`/exports`, droit `EXPORT_CONTROLE`) : `DepotPg::exporter_controle`
+  (instantané `READ ONLY`, toutes les chaînes **JET compris**, format `tilo-verify`) dans
+  `TILO_EXPORTS_REPERTOIRE` (défaut `storage/exports`), fichiers téléchargeables. Écart provisoire :
+  l'enregistrement fiscal `EXPORT` et son miroir JET (INA § 11.3) ne sont pas encore produits
+  (pas de canon `EXPORT`) ; l'export est tracé au journal technique (`backoffice.exports_controle`).
+- **Jetons de service** du serveur MCP d'administration ([`apps/tilo-mcp`](../tilo-mcp/README.md)) :
+  `jeton:creer` / `jeton:revoquer`, empreinte Argon2id, rôle plafond, échéance (D-MCP-01) ;
+  droits `UTILISATEUR_GERER` et `DROITS_GERER` (rôle `ADMIN`).
 - Tableau de bord : CA par journée et par taux, agrégé en Rust par `tilo_fiscal::cloture::Agregats`
   (formation exclue). React n'affiche que des chaînes formatées par Rust.
 
@@ -45,7 +61,7 @@ même politique `cargo deny` et mêmes lints que le reste.
 cargo fmt --all --check && cargo clippy -p tilo-backoffice --all-targets -- -D warnings
 TILO_TEST_DATABASE_URL=… cargo test -p tilo-backoffice   # bases tilo_backoffice_test* et tilo_backoffice_fiscal_test
 cargo deny check                                          # depuis la racine
-npm ci && npm run build && npm test && npm run licences
+bun install --frozen-lockfile && bun run build && bun run test && bun run licences   # front (bun)
 cargo run -p tilo-backoffice -- migrate                   # tables du schéma backoffice
 cargo run -p tilo-backoffice -- compte:creer <identifiant> "<nom>" --role ADMIN
 cargo run -p tilo-backoffice                              # http://127.0.0.1:8000

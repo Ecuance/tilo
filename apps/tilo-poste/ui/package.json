@@ -8,10 +8,10 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "test": "vitest run",
-    "licences": "node scripts/verifier-licences.mjs",
-    "licences:production": "node scripts/verifier-licences.mjs --production",
-    "audit": "npm audit --omit=dev",
-    "tauri": "node scripts/tauri.mjs"
+    "licences": "bun scripts/verifier-licences.mjs",
+    "licences:production": "bun scripts/verifier-licences.mjs --production",
+    "audit": "bun audit --prod",
+    "tauri": "bun scripts/tauri.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.29",
@@ -36,6 +36,7 @@
   },
   "description": "Front React 19 + Astryx du poste de caisse Tilo (Tauri 2, ADR 0004). Aucun calcul fiscal.",
   "engines": {
-    "node": ">=22"
-  }
+    "bun": ">=1.4.3"
+  },
+  "packageManager": "bun@1.4.3"
 }

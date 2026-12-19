@@ -121,6 +121,9 @@ pub struct JetonVerifie {
     pub politique: String,
     /// SHA-512 du certificat de la TSA inclus dans le jeton.
     pub certificat_tsa_sha512: Option<Empreinte512>,
+    /// Fin de validité (`notAfter`) du certificat de la TSA, RFC 3339 UTC : un renouvellement
+    /// RFC 4998 doit intervenir avant (archivage.md § 10).
+    pub certificat_tsa_fin: Option<String>,
     /// Signature de la TSA.
     pub signature: SignatureTsa,
 }
@@ -352,11 +355,22 @@ pub fn verifier_jeton(
     } else {
         SignatureTsa::NonVerifiee("certificat de la TSA absent du jeton".to_owned())
     };
+    let certificat_tsa_fin = cert
+        .map(|c| {
+            let fin = c.tbs_certificate().validity().not_after.to_unix_duration();
+            i64::try_from(fin.as_millis())
+                .ok()
+                .and_then(|ms| Horodatage::depuis_ms_unix(ms).ok())
+                .map(Horodatage::en_rfc3339)
+                .ok_or_else(|| invalide("notAfter du certificat de la TSA hors plage"))
+        })
+        .transpose()?;
     Ok(JetonVerifie {
         date,
         serie,
         politique,
         certificat_tsa_sha512,
+        certificat_tsa_fin,
         signature,
     })
 }

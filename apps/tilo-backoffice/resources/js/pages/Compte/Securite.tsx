@@ -11,6 +11,7 @@ interface Cle {
   enrolee: string;
   utilisee: string;
   uv: boolean;
+  algorithme: string;
 }
 
 interface Props {
@@ -22,7 +23,7 @@ interface Props {
   politique: string;
 }
 
-/** Sécurité du compte (D-REF-06) : clés ES384, codes de secours, vérification de la session. */
+/** Sécurité du compte (D-REF-06) : clés ES384 (préférées) ou ES256 (tolérées), codes de secours, vérification de la session. */
 export default function Securite({cles, verifie, options, codes_restants, codes, politique}: Props) {
   const [nom, setNom] = useState('');
   const [erreur, setErreur] = useState<string | null>(null);
@@ -84,12 +85,15 @@ export default function Securite({cles, verifie, options, codes_restants, codes,
         <VStack gap={3}>
           <Heading level={2}>Clés enrôlées</Heading>
           {cles.length === 0 ? (
-            <Text>Aucune clé : enrôlez une clé de sécurité compatible ES384 (ECDSA P-384).</Text>
+            <Text>
+              Aucune clé : enrôlez une clé de sécurité ES384 (ECDSA P-384, préférée) ou un authentificateur intégré ES256 (Windows Hello, Touch ID,
+              Android), toléré pour l'ouverture de session seulement.
+            </Text>
           ) : (
             <ul aria-label="Clés enrôlées">
               {cles.map((c) => (
                 <li key={c.id}>
-                  {c.nom} — enrôlée le {c.enrolee}, dernière utilisation {c.utilisee} {c.uv && <Badge label="UV" />}
+                  {c.nom} — enrôlée le {c.enrolee}, dernière utilisation {c.utilisee} <Badge label={c.algorithme} /> {c.uv && <Badge label="UV" />}
                 </li>
               ))}
             </ul>

@@ -1,5 +1,5 @@
 //! Second facteur WebAuthn (D-REF-06) : étape de connexion (clé ou code de secours) et page
-//! « Sécurité du compte » (enrôlement des clés ES384, codes de secours).
+//! « Sécurité du compte » (enrôlement des clés ES384 ou ES256, codes de secours).
 //!
 //! Les réponses du navigateur (`PublicKeyCredential.toJSON()`) arrivent en chaîne JSON dans le
 //! champ `reponse` et sont vérifiées en Rust (`services::webauthn`). Les défis sont à usage
@@ -156,6 +156,8 @@ pub struct VueCle {
     pub utilisee: String,
     /// Vérification de l'utilisateur à l'enrôlement.
     pub uv: bool,
+    /// Algorithme (`ES384`, `ES256`).
+    pub algorithme: String,
 }
 
 /// Page « Sécurité du compte ».
@@ -189,6 +191,8 @@ pub async fn edit(
             enrolee: c.created_at.to_string(),
             utilisee: c.updated_at.to_string(),
             uv: c.uv,
+            algorithme: webauthn::AlgorithmeCle::depuis_cose(i64::from(c.alg))
+                .map_or_else(|| format!("COSE {}", c.alg), |a| a.nom().to_owned()),
         })
         .collect();
     let codes_restants = sf::codes_restants(&compte).await?;
@@ -215,7 +219,7 @@ pub struct Enrolement {
     reponse: String,
 }
 
-/// Enrôle une clé ES384 (la première avec le seul mot de passe, les suivantes après
+/// Enrôle une clé ES384 ou ES256 (la première avec le seul mot de passe, les suivantes après
 /// vérification du second facteur dans la session).
 pub async fn enroler(
     session: Session,
@@ -249,12 +253,20 @@ pub async fn enroler(
         poignee: &poignee,
         identifiant: &cle.identifiant,
         cle_publique: &cle.point,
+        alg: i32::try_from(cle.alg.cose()).unwrap_or(-35),
         aaguid: &cle.aaguid.to_vec(),
         nom: form.nom.trim(),
         compteur: i64::from(cle.compteur),
         uv: cle.uv,
     })
     .await?;
+    if cle.alg == webauthn::AlgorithmeCle::Es256 {
+        // Toléré pour l'ouverture de session seulement (D-REF-06) : tracé, sans valeur probante.
+        tracing::info!(
+            compte = compte.id,
+            "clé WebAuthn ES256 enrôlée (tolérée, D-REF-06)"
+        );
+    }
     sf::marquer_verifie(&session, &compte);
     if sf::codes_restants(&compte).await? == 0 {
         let codes = sf::regenerer_codes(&compte).await?;

@@ -39,4 +39,8 @@ remises: Array<string>,
 /**
  * Libellé de la remise manuelle de la ligne (retirable par `RETIRER_REMISE_LIGNE`).
  */
-remise_manuelle: string | null, };
+remise_manuelle: string | null, 
+/**
+ * Prix du référentiel quand le prix a été modifié (affiché barré), centimes.
+ */
+prix_reference: number | null, };

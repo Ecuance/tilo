@@ -15,6 +15,10 @@ impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let compte: Option<Compte> = request.user().await?;
         let peut_gerer = compte.as_ref().is_some_and(Compte::peut_gerer_catalogue);
+        let droits = compte
+            .as_ref()
+            .map(Compte::codes_droits)
+            .unwrap_or_default();
         let second_facteur = match (&compte, request.session()) {
             (Some(c), Ok(session)) => second_facteur::est_verifie(session, c),
             _ => false,
@@ -23,6 +27,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             auth => json!({
                 "compte": compte,
                 "peut_gerer_catalogue": peut_gerer,
+                "droits": droits,
                 "second_facteur": second_facteur,
             }),
         })

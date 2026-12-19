@@ -79,6 +79,7 @@ describe('Vente', () => {
         taux_bp: 1000,
         remises: ['Remise 10 %'],
         remise_manuelle: null,
+        prix_reference: null,
       },
     ],
     // Valeur volontairement différente de 2 x 1,80 : le front affiche ce que Rust renvoie.

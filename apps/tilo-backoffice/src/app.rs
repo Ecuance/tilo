@@ -7,6 +7,7 @@ use crate::config::tilo::TiloConfig;
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::Compte;
 use crate::routes;
+use crate::services::exports::Exports;
 use crate::services::registre::Registre;
 use crate::services::second_facteur::SecondFacteur;
 
@@ -27,6 +28,10 @@ pub fn configure() -> ApplicationBuilder {
             app.singleton(async |app| {
                 let config = app.config().section::<TiloConfig>().clone();
                 Ok(SecondFacteur::depuis_config(&config))
+            });
+            app.singleton(async |app| {
+                let config = app.config().section::<TiloConfig>().clone();
+                Ok(Exports::depuis_config(&config))
             });
         })
         .with_routing(|routing, _| {

@@ -87,6 +87,7 @@ describe('Grille de vente', () => {
           taux_bp: 1000,
           remises: [],
           remise_manuelle: null,
+          prix_reference: null,
         },
       ],
     };

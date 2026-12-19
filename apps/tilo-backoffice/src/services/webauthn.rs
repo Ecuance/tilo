@@ -1,5 +1,8 @@
 //! Second facteur WebAuthn du back-office (D-REF-06) : partie « relying party » réduite au strict
-//! nécessaire, **ES384 seulement** (ECDSA P-384 / SHA-384, ADR 0001).
+//! nécessaire. Algorithmes acceptés (décision D-REF-06 du 2026-12-19, addendum 1 à l'ADR 0001) :
+//! **ES384** (ECDSA P-384 / SHA-384), préféré et proposé en premier, et **ES256** (ECDSA P-256 /
+//! SHA-256), toléré pour la seule ouverture de session du back-office (authentificateurs intégrés
+//! Windows Hello, Touch ID, Android). EdDSA, RS256 et tout autre algorithme sont refusés.
 //!
 //! - Décodage : CBOR et clés COSE par `coset` / `ciborium` ; JSON du navigateur
 //!   (`PublicKeyCredential.toJSON()`) par `serde`.
@@ -11,14 +14,17 @@
 //!   (aucune confiance accordée au fabricant). La confiance vient de l'enrôlement, réservé à un
 //!   compte déjà authentifié.
 //!
-//! **Contraintes du protocole à documenter (addendum ADR 0001 proposé)** : WebAuthn impose
+//! **Écarts au protocole (addendum 1 à l'ADR 0001, accepté le 2026-12-19)** : WebAuthn impose
 //! SHA-256 pour l'empreinte de l'identifiant de RP et du `clientDataJSON` ; aucun algorithme
-//! post-quantique n'est disponible chez les authentificateurs du marché. Le second facteur
-//! authentifie une session et ne produit aucune preuve fiscale conservée : il est hors du champ
-//! des signatures probantes (ML-DSA-87 + ECDSA P-384) de l'ADR 0001.
+//! post-quantique n'est disponible chez les authentificateurs du marché ; ES256 est toléré. Le
+//! second facteur authentifie une session et ne produit **aucune valeur probante** : il est hors du
+//! champ des signatures probantes (ML-DSA-87 + ECDSA P-384) de l'ADR 0001, la preuve fiscale
+//! reposant sur les signatures du registre.
 
 use aws_lc_rs::digest::{SHA256, digest};
-use aws_lc_rs::signature::{ECDSA_P384_SHA384_ASN1, UnparsedPublicKey};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1, ECDSA_P384_SHA384_ASN1, EcdsaVerificationAlgorithm, UnparsedPublicKey,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coset::cbor::value::Value;
@@ -27,14 +33,77 @@ use coset::{AsCborValue as _, CoseKey, KeyType, Label, RegisteredLabelWithPrivat
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// Identifiant COSE d'ES384 (ECDSA P-384 / SHA-384), seul algorithme accepté.
+/// Identifiant COSE d'ES384 (ECDSA P-384 / SHA-384), algorithme préféré.
 pub const ALG_ES384: i64 = -35;
+
+/// Identifiant COSE d'ES256 (ECDSA P-256 / SHA-256), toléré pour l'ouverture de session
+/// seulement (D-REF-06 tranchée le 2026-12-19) : aucune valeur probante.
+pub const ALG_ES256: i64 = -7;
 
 /// Durée de validité d'un défi (millisecondes).
 pub const DUREE_DEFI_MS: i64 = 300_000;
 
-/// Taille d'une coordonnée P-384 (octets).
-const TAILLE_COORDONNEE: usize = 48;
+/// Algorithme d'une clé WebAuthn acceptée par la politique D-REF-06.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlgorithmeCle {
+    /// ECDSA P-384 / SHA-384 (préféré, conforme à l'ADR 0001).
+    Es384,
+    /// ECDSA P-256 / SHA-256 (toléré pour la seule ouverture de session du back-office).
+    Es256,
+}
+
+impl AlgorithmeCle {
+    /// Algorithmes acceptés, par ordre de préférence (ES384 d'abord).
+    pub const ACCEPTES: [AlgorithmeCle; 2] = [AlgorithmeCle::Es384, AlgorithmeCle::Es256];
+
+    /// Identifiant COSE.
+    #[must_use]
+    pub const fn cose(self) -> i64 {
+        match self {
+            AlgorithmeCle::Es384 => ALG_ES384,
+            AlgorithmeCle::Es256 => ALG_ES256,
+        }
+    }
+
+    /// Algorithme accepté correspondant à un identifiant COSE, ou `None` (refus).
+    #[must_use]
+    pub fn depuis_cose(alg: i64) -> Option<Self> {
+        Self::ACCEPTES.into_iter().find(|a| a.cose() == alg)
+    }
+
+    /// Nom IANA (`ES384`, `ES256`).
+    #[must_use]
+    pub const fn nom(self) -> &'static str {
+        match self {
+            AlgorithmeCle::Es384 => "ES384",
+            AlgorithmeCle::Es256 => "ES256",
+        }
+    }
+
+    /// Courbe COSE attendue.
+    fn courbe(self) -> iana::EllipticCurve {
+        match self {
+            AlgorithmeCle::Es384 => iana::EllipticCurve::P_384,
+            AlgorithmeCle::Es256 => iana::EllipticCurve::P_256,
+        }
+    }
+
+    /// Taille d'une coordonnée du point public (octets).
+    const fn taille_coordonnee(self) -> usize {
+        match self {
+            AlgorithmeCle::Es384 => 48,
+            AlgorithmeCle::Es256 => 32,
+        }
+    }
+
+    /// Vérification de signature (aws-lc-rs, signature DER).
+    fn verification(self) -> &'static EcdsaVerificationAlgorithm {
+        match self {
+            AlgorithmeCle::Es384 => &ECDSA_P384_SHA384_ASN1,
+            AlgorithmeCle::Es256 => &ECDSA_P256_SHA256_ASN1,
+        }
+    }
+}
 
 /// Drapeaux des données d'authentificateur.
 const UP: u8 = 0x01;
@@ -61,8 +130,10 @@ pub enum ErreurWebauthn {
     /// Contrôle de cérémonie en échec (défi, origine, RP, drapeaux, clé non autorisée).
     #[error("cérémonie WebAuthn refusée : {0}")]
     Ceremonie(String),
-    /// Algorithme refusé par la politique (ES384 exigé, ADR 0001).
-    #[error("algorithme refusé ({0}) : seule ES384 (ECDSA P-384) est acceptée (ADR 0001)")]
+    /// Algorithme refusé par la politique (ES384 préféré, ES256 toléré : D-REF-06).
+    #[error(
+        "algorithme refusé ({0}) : seules ES384 (ECDSA P-384, préférée) et ES256 (ECDSA P-256) sont acceptées (D-REF-06)"
+    )]
     Algorithme(String),
     /// Signature invalide.
     #[error("signature WebAuthn invalide")]
@@ -122,7 +193,11 @@ pub fn options_inscription(
         "rp": { "id": rp.id, "name": rp.nom },
         "user": { "id": b64(poignee), "name": identifiant, "displayName": nom },
         "challenge": b64(defi),
-        "pubKeyCredParams": [{ "type": "public-key", "alg": ALG_ES384 }],
+        // Ordre de préférence : ES384 d'abord, ES256 toléré (D-REF-06).
+        "pubKeyCredParams": AlgorithmeCle::ACCEPTES
+            .iter()
+            .map(|a| json!({ "type": "public-key", "alg": a.cose() }))
+            .collect::<Vec<_>>(),
         "timeout": DUREE_DEFI_MS,
         "excludeCredentials": exclues
             .iter()
@@ -206,7 +281,9 @@ pub struct ReponseAuthentification {
 pub struct CleEnrolee {
     /// Identifiant de clé.
     pub identifiant: Vec<u8>,
-    /// Point public P-384 non compressé (`04 ‖ x ‖ y`, 97 octets).
+    /// Algorithme de la clé.
+    pub alg: AlgorithmeCle,
+    /// Point public non compressé (`04 ‖ x ‖ y` : 97 octets en P-384, 65 en P-256).
     pub point: Vec<u8>,
     /// Compteur de signatures initial.
     pub compteur: u32,
@@ -290,8 +367,9 @@ fn entier(v: &Value) -> Option<i128> {
     }
 }
 
-/// Point P-384 non compressé d'une clé COSE EC2 / ES384 / P-384 ; tout autre algorithme est refusé.
-fn point_es384(cle: &CoseKey) -> Result<Vec<u8>, ErreurWebauthn> {
+/// Algorithme et point non compressé d'une clé COSE EC2 ES384 / P-384 ou ES256 / P-256 ; tout
+/// autre algorithme (EdDSA, RS256…) ou toute autre courbe est refusé (D-REF-06).
+fn point_cle(cle: &CoseKey) -> Result<(AlgorithmeCle, Vec<u8>), ErreurWebauthn> {
     let alg = match &cle.alg {
         Some(RegisteredLabelWithPrivate::Assigned(a)) => a.to_i64(),
         Some(RegisteredLabelWithPrivate::PrivateUse(a)) => *a,
@@ -300,15 +378,14 @@ fn point_es384(cle: &CoseKey) -> Result<Vec<u8>, ErreurWebauthn> {
         }
         None => return Err(ErreurWebauthn::Algorithme("absent".to_owned())),
     };
-    if alg != ALG_ES384 {
+    let Some(algorithme) = AlgorithmeCle::depuis_cose(alg) else {
         let nom = match alg {
-            -7 => "ES256".to_owned(),
             -8 => "EdDSA".to_owned(),
             -257 => "RS256".to_owned(),
             autre => format!("COSE {autre}"),
         };
         return Err(ErreurWebauthn::Algorithme(nom));
-    }
+    };
     if cle.kty != KeyType::Assigned(iana::KeyType::EC2) {
         return Err(ErreurWebauthn::Algorithme("type de clé non EC2".to_owned()));
     }
@@ -319,23 +396,25 @@ fn point_es384(cle: &CoseKey) -> Result<Vec<u8>, ErreurWebauthn> {
             .map(|(_, v)| v)
     };
     if param(iana::Ec2KeyParameter::Crv.to_i64()).and_then(entier)
-        != Some(i128::from(iana::EllipticCurve::P_384.to_i64()))
+        != Some(i128::from(algorithme.courbe().to_i64()))
     {
-        return Err(ErreurWebauthn::Algorithme(
-            "courbe autre que P-384".to_owned(),
-        ));
+        return Err(ErreurWebauthn::Algorithme(format!(
+            "courbe incohérente avec {}",
+            algorithme.nom()
+        )));
     }
+    let taille = algorithme.taille_coordonnee();
     let coordonnee = |l: i64| match param(l) {
-        Some(Value::Bytes(b)) if b.len() == TAILLE_COORDONNEE => Ok(b.clone()),
-        _ => Err(format("coordonnée P-384 absente ou de mauvaise taille")),
+        Some(Value::Bytes(b)) if b.len() == taille => Ok(b.clone()),
+        _ => Err(format("coordonnée absente ou de mauvaise taille")),
     };
     let x = coordonnee(iana::Ec2KeyParameter::X.to_i64())?;
     let y = coordonnee(iana::Ec2KeyParameter::Y.to_i64())?;
-    let mut point = Vec::with_capacity(1 + 2 * TAILLE_COORDONNEE);
+    let mut point = Vec::with_capacity(1 + 2 * taille);
     point.push(0x04);
     point.extend_from_slice(&x);
     point.extend_from_slice(&y);
-    Ok(point)
+    Ok((algorithme, point))
 }
 
 /// Vérifie un enrôlement (WebAuthn § 7.1) pour le défi `defi`.
@@ -387,9 +466,10 @@ pub fn verifier_inscription(
         .map_err(|e| format(format!("clé COSE : {e}")))?;
     let cle =
         CoseKey::from_cbor_value(cle_cbor).map_err(|e| format(format!("clé COSE : {e:?}")))?;
-    let point = point_es384(&cle)?;
+    let (alg, point) = point_cle(&cle)?;
     Ok(CleEnrolee {
         identifiant: identifiant.to_vec(),
+        alg,
         point,
         compteur: donnees.compteur,
         aaguid: *aaguid,
@@ -402,7 +482,9 @@ pub fn verifier_inscription(
 pub struct CleConnue {
     /// Identifiant de clé.
     pub identifiant: Vec<u8>,
-    /// Point public P-384 non compressé.
+    /// Algorithme enregistré à l'enrôlement.
+    pub alg: AlgorithmeCle,
+    /// Point public non compressé.
     pub point: Vec<u8>,
     /// Dernier compteur connu.
     pub compteur: u32,
@@ -433,7 +515,7 @@ pub fn verifier_authentification(
     // Message signé : authenticatorData ‖ SHA-256(clientDataJSON) (SHA-256 imposé par WebAuthn).
     let mut message = auth_data.clone();
     message.extend_from_slice(digest(&SHA256, &client_data).as_ref());
-    UnparsedPublicKey::new(&ECDSA_P384_SHA384_ASN1, &cle.point)
+    UnparsedPublicKey::new(cle.alg.verification(), &cle.point)
         .verify(&message, &signature)
         .map_err(|_| ErreurWebauthn::Signature)?;
     if (cle.compteur != 0 || donnees.compteur != 0) && donnees.compteur <= cle.compteur {
@@ -443,4 +525,39 @@ pub fn verifier_authentification(
         });
     }
     Ok((indice, donnees.compteur))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rp() -> Rp {
+        Rp {
+            id: "localhost".to_owned(),
+            nom: "Tilo".to_owned(),
+            origine: "http://localhost:8000".to_owned(),
+        }
+    }
+
+    #[test]
+    fn politique_d_ref_06() {
+        assert_eq!(AlgorithmeCle::depuis_cose(-35), Some(AlgorithmeCle::Es384));
+        assert_eq!(AlgorithmeCle::depuis_cose(-7), Some(AlgorithmeCle::Es256));
+        // EdDSA, RS256, ES512 : refusés.
+        for refuse in [-8, -257, -36, 0] {
+            assert_eq!(AlgorithmeCle::depuis_cose(refuse), None);
+        }
+    }
+
+    #[test]
+    fn es384_est_propose_avant_es256() {
+        let options = options_inscription(&rp(), &[1; 32], &[2; 32], "a", "A", &[]);
+        assert_eq!(
+            options.get("pubKeyCredParams"),
+            Some(&json!([
+                { "type": "public-key", "alg": -35 },
+                { "type": "public-key", "alg": -7 }
+            ]))
+        );
+    }
 }

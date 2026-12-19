@@ -48,7 +48,7 @@ function HorsTauri() {
       <Banner
         status="warning"
         title="Application Tauri requise"
-        description="Ce front s'exécute uniquement dans l'application Tilo Poste (npm run tauri dev) : il ne calcule rien lui-même et dépend du noyau Rust."
+        description="Ce front s'exécute uniquement dans l'application Tilo Poste (bun run tauri dev) : il ne calcule rien lui-même et dépend du noyau Rust."
       />
     </VStack>
   );
@@ -94,6 +94,8 @@ const PANIER_VIDE: VuePanier = {
   totaux: {ht: 0, tva: 0, ttc: 0},
   regime: null,
   regimes: [],
+  commande: null,
+  nb_en_attente: 0,
 };
 
 function Poste({demarrage}: {demarrage: VueDemarrage}) {

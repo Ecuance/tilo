@@ -22,6 +22,7 @@ l'administration fiscale et à tout contrôleur (CLAUDE.md règle 7 ; conception
 tilo-verify export <RÉPERTOIRE> [OPTIONS]
 tilo-verify export --enregistrements <F>... --signatures <F>... --trousseau <F> --sources <F> [OPTIONS]
 tilo-verify archive <ARCHIVE.zip> [--ancre <F>] [--tsa-certificat <SHA512>]... [--sans-compagnons] [--json]
+tilo-verify dossier <RÉPERTOIRE> [--ancre <F>] [--tsa-certificat <SHA512>]... [--json]
 ```
 
 | Option | Rôle |
@@ -78,7 +79,25 @@ Lit une archive `FR-TILO-ARCHIVE/1` complète (AR § 7 à § 9, § 14) **sans l'
 6. `manifeste.tsr` (obligatoire) : jeton RFC 3161 sur le SHA-512 du manifeste, signature de la TSA
    (ECDSA P-384, SHA-384 ou SHA-512) ;
 7. les compagnons à côté du ZIP s'ils sont présents : `.sha512` (ligne exacte), `.sig` (sceau
-   `FR-TILO-SCEAU/1`, signatures du ZIP complet), `.tsr` (jeton sur le SHA-512 du ZIP).
+   `FR-TILO-SCEAU/1`, signatures du ZIP complet), `.tsr` (jeton sur le SHA-512 du ZIP) ;
+8. le chaînage des archives (AR § 8.3) : `archive_precedente` du manifeste comparée à
+   l'enregistrement `ARCHIVE` scellé dans `SRV-A`, continuité `prev_hash` = `hash_sortie` de la
+   précédente pour chaque source reprise ; une couverture reprise apporte ses **pièces de
+   contexte** (`donnees/pieces.jsonl` : clôtures antérieures citées par hash par les clôtures du
+   segment, enregistrements de la période ouverte), si bien que les clôtures d'un exercice suivant
+   se recalculent entièrement ;
+9. les totaux de contrôle du manifeste (`totaux_par_source`) recalculés depuis les Z et le grand
+   total perpétuel ;
+10. la présence de la notice (`NOTICE_FR.md`, `NOTICE_FR.html`) et des sources de l'outil
+    (`outils/sources/`), avertissement sinon ;
+11. les preuves de conservation RFC 4998 `<nom>.zip.ers.<n>` (DER `EvidenceRecord`, SHA-512) : chaque
+    horodatage vérifié sur la racine de son chemin réduit, renouvellement daté avant l'expiration
+    du certificat de la TSA précédente, chaque preuve préfixe de la suivante.
+
+`tilo-verify dossier` vérifie chaque archive d'exercice d'un répertoire puis la **série** :
+numérotation sans trou ni doublon, même SIREN et même mode, exercices successifs, chaînage
+(`archive_precedente` = SHA-512 du ZIP précédent), couvertures contiguës et continues, grand total
+perpétuel continu. Le code de sortie est le plus grave de la série.
 
 `--tsa-certificat` donne le SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors de
 l'archive : un jeton signé par un autre certificat est alors une anomalie (`HORODATAGE_TSA_INCONNUE`) ;
@@ -86,7 +105,12 @@ sans cette option, l'origine du jeton reste un avertissement (code 3). Codes d'a
 archives : `ENTREE_NON_LISTEE`, `EMPREINTE_FICHIER`, `LIGNES_FICHIER`, `FICHIER_MANQUANT` (2),
 `COUVERTURE_*`, `HORS_COUVERTURE`, `MANIFESTE_INCOHERENT`, `NOM_ARCHIVE`,
 `MANIFESTE_SIGNATURE_INVALIDE`, `HORODATAGE_ABSENT` (2), `HORODATAGE_INVALIDE`,
-`HORODATAGE_TSA_INCONNUE`, `SCEAU_EXTERNE_INVALIDE`. Un `format` ou une version de manifeste,
+`HORODATAGE_TSA_INCONNUE`, `SCEAU_EXTERNE_INVALIDE`, `ARCHIVE_PRECEDENTE_OMISE`,
+`ARCHIVE_PRECEDENTE_NON_CITEE` (2), `ARCHIVE_PRECEDENTE_INCOHERENTE`, `ARCHIVE_CONTINUITE`,
+`TOTAUX_CONTROLE_INCOHERENTS`, `PREUVE_ERS_MANQUANTE` (2), `PREUVE_ERS_INVALIDE`,
+`PREUVE_ERS_INCOHERENTE` ; pour une série : `SERIE_TROU`, `SERIE_DOUBLON`, `SERIE_HETEROGENE`,
+`SERIE_EXERCICES`, `SERIE_CHAINAGE`, `SERIE_RECOUVREMENT`, `SERIE_CONTINUITE`, `SERIE_PERPETUEL`,
+`SERIE_ARCHIVE_ILLISIBLE`. Un `format` ou une version de manifeste,
 de signature ou de sceau inconnus donnent le code 4.
 
 Les archives sont produites par la crate propriétaire `tilo-archivage`, qui réutilise ce lecteur

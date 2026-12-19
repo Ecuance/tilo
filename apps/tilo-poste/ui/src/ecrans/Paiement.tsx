@@ -6,12 +6,15 @@ import {analyserCentiemes, formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
 import {
   libelleMoyen,
+  MOYEN_AVOIR_UTILISE,
+  moyensPaiement,
   versErreur,
   type ErreurIpc,
   type ReglementDto,
   type VueEvaluationReglements,
   type VueMoyen,
   type VuePanier,
+  type VueSoldeAvoir,
   type VueTicket,
 } from '../ipc/contrat';
 
@@ -36,6 +39,10 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
   const [evaluation, setEvaluation] = useState<VueEvaluationReglements | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
   const especes = moyens.find((m) => m.rendu_autorise)?.code;
+  const boutons = moyensPaiement(moyens);
+  const bonsAcceptes = moyens.some((m) => m.code === MOYEN_AVOIR_UTILISE);
+  const [numeroBon, setNumeroBon] = useState('');
+  const [soldeBon, setSoldeBon] = useState<VueSoldeAvoir | null>(null);
 
   useEffect(() => {
     let actif = true;
@@ -49,15 +56,26 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
   }, [client, reglements]);
 
   const montantSaisi = analyserCentiemes(saisie);
-  const ajouter = (moyen: string, montant: number) => {
-    setReglements((rs) => [...rs, {moyen, montant, ref_externe: null}]);
+  const ajouter = (moyen: string, montant: number, ref_externe: string | null = null) => {
+    setReglements((rs) => [...rs, {moyen, montant, ref_externe}]);
     setSaisie('');
+  };
+
+  // Bon d'avoir : solde déduit par Rust des enregistrements scellés, contrôlé à la validation.
+  const consulterBon = async () => {
+    setErreur(null);
+    setSoldeBon(null);
+    try {
+      setSoldeBon(await client.soldeAvoir(numeroBon.trim()));
+    } catch (e) {
+      setErreur(versErreur(e));
+    }
   };
 
   const valider = async () => {
     setErreur(null);
     try {
-      onTicket(await client.valider(reglements));
+      onTicket(await client.valider(reglements, panier.commande));
     } catch (e) {
       setErreur(versErreur(e));
     }
@@ -83,7 +101,7 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
             status={saisie !== '' && montantSaisi === null ? {type: 'error', message: 'Montant invalide'} : undefined}
           />
           <div className="liste-boutons" role="group" aria-label="Moyens de paiement">
-            {moyens.map((m) => (
+            {boutons.map((m) => (
               <Button
                 key={m.code}
                 label={m.libelle}
@@ -100,6 +118,30 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
               />
             ))}
           </div>
+          {bonsAcceptes && (
+            <HStack gap={2} align="end">
+              <TextInput label="N° du bon d'avoir (ticket de retour)" value={numeroBon} onChange={setNumeroBon} />
+              <Button label="Solde du bon" variant="secondary" isDisabled={numeroBon.trim() === ''} clickAction={consulterBon} />
+              <Button
+                label="Payer avec le bon"
+                variant="secondary"
+                isDisabled={
+                  numeroBon.trim() === '' ||
+                  (saisie === '' ? !evaluation || evaluation.reste_du === 0 : montantSaisi === null || montantSaisi === 0)
+                }
+                onClick={() => {
+                  const montant = saisie === '' ? evaluation?.reste_du : montantSaisi;
+                  if (montant) ajouter(MOYEN_AVOIR_UTILISE, montant, numeroBon.trim());
+                }}
+              />
+            </HStack>
+          )}
+          {soldeBon && (
+            <Text role="status">
+              Bon {soldeBon.numero} : émis {formaterCentimes(soldeBon.emis)}, utilisé {formaterCentimes(soldeBon.utilise)}, solde{' '}
+              {formaterCentimes(soldeBon.solde)}
+            </Text>
+          )}
           {especes && (
             <div className="liste-boutons" role="group" aria-label="Billets reçus en espèces">
               {BILLETS.map((b) => (
@@ -123,7 +165,8 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
           {reglements.map((r, i) => (
             <HStack key={i} justify="between" align="center">
               <Text>
-                {libelleMoyen(moyens, r.moyen)} : {formaterCentimes(r.montant)}
+                {libelleMoyen(moyens, r.moyen)}
+                {r.ref_externe ? ` (${r.ref_externe})` : ''} : {formaterCentimes(r.montant)}
               </Text>
               <Button
                 label="Supprimer"

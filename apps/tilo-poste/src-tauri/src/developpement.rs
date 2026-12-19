@@ -121,6 +121,10 @@ const MOYENS: &[(&str, &str, FamilleMoyen, bool)] = &[
         FamilleMoyen::Titre,
         false,
     ),
+    // Bons d'avoir (F-COR-03, F-PAI-08) : émis en remboursement d'un retour, utilisés en
+    // paiement (référence : numéro du ticket de retour), solde déduit des enregistrements.
+    ("AVOIR_EMIS", "Bon d'avoir émis", FamilleMoyen::Bon, false),
+    ("AVOIR_UTILISE", "Bon d'avoir", FamilleMoyen::Bon, false),
 ];
 
 fn code(s: &str) -> Result<Code, String> {

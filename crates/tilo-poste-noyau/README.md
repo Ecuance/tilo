@@ -5,6 +5,69 @@ Service applicatif du poste de caisse Tilo, **sans IHM** : il orchestre `tilo-do
 l'application Tauri (`apps/tilo-poste`) appelle ; React n'affiche que des vues calculées par Rust
 (ADR 0004 point 1). Crate propriétaire (`LicenseRef-Tilo-Proprietaire`, ADR 0003).
 
+## Couverture des fonctionnalités MVP (poste)
+
+Référence : [docs/specifications/fonctionnalites.md](../../docs/specifications/fonctionnalites.md)
+(101 fonctionnalités MVP). Statut côté poste au 2026-12-19 : **fait**, **partiel**, **manquant**,
+ou **hors poste** (serveur, back-office, outils).
+
+| Fonctionnalité | Intitulé | Statut | Réalisation ou reste à faire |
+|---|---|---|---|
+| F-ENC-01 | Panier tactile et grille de vente | fait | `ARTICLES`, `AJOUTER_LIGNE`, panier non fiscal |
+| F-ENC-02 | Lecture de codes-barres | partiel | ajout par code article ; identifiants GTIN gérés par le référentiel, résolution EAN et clé de contrôle au poste à faire |
+| F-ENC-05 | Quantités décimales et unités | fait | millièmes, unité recopiée |
+| F-ENC-06 | Ligne libre (article divers) | manquant | articles à prix libre exclus de la grille |
+| F-ENC-07 | Prix modifié à la volée | fait | `MODIFIER_PRIX`, accord responsable, `prix_reference` + JET `PRIX_MODIFIE` dans la transaction du ticket |
+| F-ENC-08 | Remises de ligne et de ticket | partiel | calcul et ventilation au plus fort reste (`tilo-domain`) ; plafond par rôle et JET `REMISE_SEUIL` à faire |
+| F-ENC-09 | Paniers en attente et reprise | fait | `METTRE_EN_ATTENTE`, `REPRENDRE_PANIER`, `ABANDONNER_ATTENTE` ; persistant, rejoué à l'identique |
+| F-ENC-10 | Suppression de lignes tracée | fait | JET `LIGNE_SUPPRIMEE` |
+| F-ENC-11 | Validation atomique | fait | lot `BEGIN IMMEDIATE` |
+| F-ENC-12 | Justificatif à la demande | partiel | impression à la demande ; dématérialisation à faire |
+| F-ENC-14 | QR code de vérification | fait | gabarit ESC/POS |
+| F-ENC-16 | Idempotence de la validation | fait | `VALIDER.commande` ; mémoire bornée (64), non conservée au redémarrage |
+| F-PAI-01 | Espèces et rendu | fait | `calculer_rendu` |
+| F-PAI-02 | Paiement fractionné | fait |  |
+| F-PAI-03 | CB par TPE autonome | fait | moyen `CB` + référence d'autorisation |
+| F-PAI-05 | Chèque | fait | moyen `CHEQUE` |
+| F-PAI-07 | Moyens paramétrables | partiel | configuration du poste ; paramétrage par le référentiel à faire |
+| F-PAI-08 | Bons d'avoir en paiement | fait | `AVOIR_UTILISE` contrôlé contre le solde déduit de la chaîne, `SOLDE_AVOIR` ; bon d'une autre source refusé (D-FON-12 a) |
+| F-COR-01 | Annulation totale | fait |  |
+| F-COR-02 | Retour partiel | fait | `EVALUER_RETOUR`, cumul contrôlé |
+| F-COR-03 | Avoir (bon d'achat) | partiel | retour remboursé par `AVOIR_EMIS` ; mentions imprimées du bon à vérifier (V-06) |
+| F-COR-04 | Échange | manquant | deux tickets liés dans une transaction |
+| F-COR-05 | Correction de moyen de paiement | manquant | `CORRECTION_REGLEMENT` + `REEMISSION` |
+| F-COR-08 | Délai commercial de retour | manquant |  |
+| F-COR-09 | Cumul des retours entre postes | partiel | cumul local ; contrôle serveur |
+| F-COR-10 | Correction d'un mouvement d'espèces | manquant | `correction_de` non exposé |
+| F-COR-11 | Correction sur période close | fait | `origine_periode_close`, JET ALERTE |
+| F-SES-01 à 04 | Session, mouvements, tiroir, fermeture | fait |  |
+| F-SES-05 | Rapport X | fait | JET `RAPPORT_X` |
+| F-SES-06, 08 à 13 | Z, M, A, grand total, exercice, Z de secours, restitution, blocage | fait |  |
+| F-SES-07 | Clôture d'établissement | hors poste | serveur |
+| F-CAT-01 à 04, 12 | Catalogue versionné | partiel | référentiel appliqué et vérifié ; identifiants multiples non résolus au poste |
+| F-BO-* | Back-office | hors poste |  |
+| F-PER-01, 02, 09 | Imprimante, tiroir, simulateurs | fait |  |
+| F-PER-03 | Lecteur de codes-barres | manquant | voir F-ENC-02 |
+| F-PER-06 | Terminal de paiement | partiel | autonome seulement |
+| F-PER-10 | Supervision des périphériques | partiel | JET `PERIPHERIQUE_ERREUR` |
+| F-SYN-01, 02, 05, 07 | Hors ligne, synchronisation, référentiel, enrôlement | fait |  |
+| F-SYN-03 | Contrôles serveur | hors poste |  |
+| F-SYN-04, 06 | État réseau, heure fiable | partiel | seuils hors ligne et NTP à faire |
+| F-SYN-08, 09 | Remplacement de poste, rétention locale | manquant |  |
+| F-SEC-02, 04, 08 | Authentification, accord responsable, mTLS | fait |  |
+| F-SEC-01, 03, 07 | Rôles, verrouillage, clés | partiel | deux rôles ; verrouillage après échecs et clés matérielles à faire |
+| F-SEC-05, 06 | Administration, double validation | hors poste |  |
+| F-SEC-09 | Durcissement du poste | manquant |  |
+| F-FIS-01 à 03, 05, 07, 14 | Chaînage, numérotation, JET, duplicata, formation, version | fait |  |
+| F-FIS-04, 06, 13, 16, 17 | Export JET, vérification périodique, exports, mentions, paramètres figés | partiel |  |
+| F-FIS-08 à 10, 12, 15, 20 | Archives, horodatage, WORM, `tilo-verify`, ancrage, dossier | hors poste |  |
+| F-INT-04 | API caisse ↔ serveur | fait |  |
+| F-ADM-01, 03 | Mise en service, migrations | partiel |  |
+| F-ADM-02, 04, 06 | Mises à jour signées, sauvegardes, interventions | manquant | D-IHM-06 ouverte |
+| F-ADM-07 | Parc de postes | hors poste |  |
+| F-ACC-05, 06 | Français, formats | fait |  |
+| F-ACC-01 | Ergonomie tactile et clavier | partiel |  |
+
 ## Branchement (Tauri)
 
 ```rust
@@ -48,7 +111,7 @@ Erreur : `ErreurIpc { code, message }` (codes stables : `BASE_ALTEREE`, `NON_CON
 | `REMISE_LIGNE` | `num`, `remise: {type_remise: {type: POURCENT\|MONTANT\|OFFERT, ...}, libelle, motif?}` | `PANIER` | — |
 | `REMISE_TICKET` | `remise` (POURCENT ou MONTANT) | `PANIER` | — |
 | `ABANDONNER_PANIER` | `motif` | `OK` | JET `VENTE_ABANDONNEE` |
-| `VALIDER` | `reglements: [{moyen, montant, ref_externe?}]` | `TICKET` | `TICKET` scellé, stocké, en file d'envoi |
+| `VALIDER` | `reglements: [{moyen, montant, ref_externe?}]`, `commande?` (`VuePanier.commande`) | `TICKET` | `TICKET` scellé, stocké, en file d'envoi ; relance de la même `commande` : même ticket, rien de scellé (F-ENC-16) ; `AVOIR_UTILISE` contrôlé contre le solde du bon (F-PAI-08) |
 | `ANNULER` | `numero`, `motif_code`, `motif?` | `TICKET` | contre-passation totale + JET `CONTRE_PASSATION` |
 | `RETOURNER` | `numero`, `lignes: [{num, quantite_milli}]`, `remboursements`, `motif_code`, `motif?` | `TICKET` | retour partiel, cumul contrôlé + JET `CONTRE_PASSATION` |
 | `MOUVEMENT_ESPECES` | `nature: APPORT\|PRELEVEMENT\|DEPENSE`, `montant`, `motif_code`, `motif?`, `justificatif?` | `SESSION` | `MOUVEMENT_ESPECES` + JET miroir `MOUVEMENT_ESPECES` |
@@ -69,6 +132,11 @@ Erreur : `ErreurIpc { code, message }` (codes stables : `BASE_ALTEREE`, `NON_CON
 | `OUVRIR_TIROIR` | `motif: MONNAIE\|CONTROLE\|FOND\|AUTRE`, `commentaire?`, `responsable?: {responsable_id, pin}` | `TIROIR` | JET `TIROIR_SANS_VENTE` (ALERTE + responsable au-delà de 5 par session, D-INA-06), puis pilote `CommandeTiroir` ; refusé en formation (D-STO-12) |
 | `RETIRER_REMISE_LIGNE` / `RETIRER_REMISE_TICKET` | `num` / `indice` | `PANIER` | — (avant validation) |
 | `EVALUER_RETOUR` | `numero`, `lignes` | `EVALUATION_RETOUR` | — (quantités retournables, montants au prorata, cumul INV-INALT-06) |
+| `MODIFIER_PRIX` | `num`, `pu`, `motif`, `responsable?` (exigé pour un caissier, F-SEC-04) | `PANIER` (`prix_reference` affiché barré) | JET `PRIX_MODIFIE` scellé dans la transaction du ticket à la validation (ALERTE au-delà de 20 % de baisse) |
+| `METTRE_EN_ATTENTE` / `PANIERS_ATTENTE` | `nom?` / — | `PANIERS_ATTENTE` | — (fichier non fiscal `attente-<source>.json`, réel et formation séparés) |
+| `REPRENDRE_PANIER` | `id` | `PANIER` | — (rejoué par `tilo-domain`, accepté seulement à l'identique) |
+| `ABANDONNER_ATTENTE` | `id`, `motif` | `PANIERS_ATTENTE` | JET `VENTE_ABANDONNEE` (nombre de lignes, montant) |
+| `SOLDE_AVOIR` | `numero` (ticket de retour) | `SOLDE_AVOIR` | — (émis − utilisé, déduit des enregistrements) |
 
 Chaque méthode existe aussi en Rust (`connecter`, `ouvrir_session`, `ajouter_ligne`, `valider`,
 `annuler`, `retourner`, `mouvement_especes`, `fermer_session`, `cloture_z`, `duplicata`,
@@ -99,6 +167,11 @@ atomicité (signataire en panne au milieu du lot : rien d'écrit). `tests/clotur
 M différée sans Z le dernier jour, rattrapage de plusieurs mois et exercice clos au redémarrage,
 Z d'une journée en retard, écriture refusée en période close. `tests/synchronisation_pg.rs` : ventes hors ligne puis
 reprise avec un `tilo-serveur` réel (PostgreSQL, mTLS), ignoré sans `TILO_TEST_DATABASE_URL`.
+`tests/encaissement.rs` : panier en attente retrouvé après redémarrage puis validé avec un prix
+modifié (JET `PRIX_MODIFIE` contigu au ticket), idempotence de la validation, abandon tracé,
+isolation de la formation, bon d'avoir émis par un retour puis consommé sans dépasser son solde
+(annulation qui restitue le solde, ventilation au rapport X et au Z). Propriété (`proptest`,
+`attente.rs`) : tout panier mis en attente se rejoue à l'identique après aller-retour JSON.
 
 ## Écarts et reste à faire
 

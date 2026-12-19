@@ -1,5 +1,5 @@
 // Cérémonies WebAuthn côté navigateur : les options viennent de Rust (JSON WebAuthn niveau 3),
-// la réponse est renvoyée telle quelle (toJSON) et vérifiée en Rust (ES384 seulement, ADR 0001).
+// la réponse est renvoyée telle quelle (toJSON) et vérifiée en Rust (ES384 préférée, ES256 tolérée : D-REF-06).
 // Aucune décision de sécurité n'est prise ici.
 
 type JsonOptions = Record<string, unknown>;
