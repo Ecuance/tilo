@@ -1,7 +1,8 @@
 //! Binaire `tilo-verify` : vérification d'intégrité d'un export de chaînes fiscales Tilo.
 //!
-//! Codes de sortie : 0 = intègre, 1 = anomalies détectées, 2 = erreur d'usage ou de lecture
-//! (voir le README ; écart assumé avec archivage.md § 14.4, à réconcilier).
+//! Codes de sortie (archivage.md § 14.4, voir le README) : 0 conforme, 1 anomalie d'intégrité,
+//! 2 incomplet (entrée manquante), 3 conforme avec avertissements, 4 format non pris en charge,
+//! 64 erreur d'utilisation, 70 erreur interne. En cas de cumul, le plus grave l'emporte.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -54,12 +55,25 @@ struct ArgsExport {
     /// Exiger une tête attendue pour chaque source (sinon erreur, code 2).
     #[arg(long)]
     exiger_tete: bool,
+    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/1) : empreintes des clés publiques connues
+    /// hors export ; toute clé du trousseau doit y figurer.
+    #[arg(long, value_name = "FICHIER")]
+    ancre: Option<PathBuf>,
     /// Rapport au format JSON au lieu du texte français.
     #[arg(long)]
     json: bool,
 }
 
-fn executer(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
+/// Code de sortie d'une erreur interne de l'outil (archivage.md § 14.4).
+const CODE_INTERNE: u8 = 70;
+/// Code de sortie d'une erreur d'utilisation (archivage.md § 14.4).
+const CODE_USAGE: u8 = 64;
+
+fn executer(args: &ArgsExport) -> Result<(String, u8), (u8, String)> {
+    executer_export(args).map_err(|e| (e.code_sortie(), e.to_string()))
+}
+
+fn executer_export(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
     let mut fichiers = match &args.repertoire {
         Some(r) => Fichiers::depuis_repertoire(r)?,
         None => Fichiers {
@@ -83,6 +97,7 @@ fn executer(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
         fichiers.politiques.clone_from(&args.politiques);
     }
     fichiers.politiques_integrees = !args.sans_politiques_integrees;
+    fichiers.ancre.clone_from(&args.ancre);
 
     let mut options = Options {
         exiger_tete: args.exiger_tete,
@@ -100,9 +115,15 @@ fn executer(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
     let export = fichiers.lire()?;
     let rapport = verifier_export(&export, &options)?;
     let sortie = if args.json {
-        let mut json = rapport
-            .en_json()
-            .map_err(|e| ErreurLecture::Usage(format!("rapport JSON : {e}")))?;
+        let mut json = match rapport.en_json() {
+            Ok(j) => j,
+            Err(e) => {
+                return Ok((
+                    format!("erreur interne : rapport JSON : {e}\n"),
+                    CODE_INTERNE,
+                ));
+            }
+        };
         json.push('\n');
         json
     } else {
@@ -116,9 +137,9 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(e) => {
             let _ = e.print();
-            // --help et --version : succès ; erreur d'arguments : code 2.
+            // --help et --version : succès ; erreur d'arguments : code 64.
             return if e.use_stderr() {
-                ExitCode::from(2)
+                ExitCode::from(CODE_USAGE)
             } else {
                 ExitCode::SUCCESS
             };
@@ -133,13 +154,13 @@ fn main() -> ExitCode {
                 .and_then(|()| stdout.flush())
                 .is_err()
             {
-                return ExitCode::from(2);
+                return ExitCode::from(CODE_INTERNE);
             }
             ExitCode::from(code)
         }
-        Err(e) => {
+        Err((code, e)) => {
             let _ = writeln!(std::io::stderr(), "tilo-verify : erreur : {e}");
-            ExitCode::from(2)
+            ExitCode::from(code)
         }
     }
 }

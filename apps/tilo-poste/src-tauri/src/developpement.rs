@@ -13,7 +13,7 @@ use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement};
 use tilo_domain::valeurs::{BasePrix, Code, Libelle, Montant, Quantite, TauxTva};
 use tilo_poste_noyau::{AuthentificateurMemoire, CatalogueFixe, Operateur, RoleOperateur};
 
-use crate::contrat::{VueArticle, VueMoyen, VueOperateurConnu};
+use crate::contrat::{VueMoyen, VueOperateurConnu};
 
 /// Nature du référentiel branché, affichée par l'IHM.
 pub const NATURE_REFERENTIEL: &str = "DEVELOPPEMENT";
@@ -180,21 +180,6 @@ pub fn catalogue() -> Result<CatalogueFixe, String> {
     ARTICLES
         .iter()
         .try_fold(CatalogueFixe::nouveau(), |c, a| Ok(c.avec(ligne(a)?)))
-}
-
-/// Grille d'articles affichée (données du référentiel, aucun calcul).
-#[must_use]
-pub fn articles() -> Vec<VueArticle> {
-    ARTICLES
-        .iter()
-        .map(|a| VueArticle {
-            code: a.code.to_owned(),
-            libelle: a.libelle.to_owned(),
-            categorie: a.categorie.to_owned(),
-            pu: a.pu,
-            taux_bp: a.taux_bp,
-        })
-        .collect()
 }
 
 /// Authentificateur de développement (PIN en clair en mémoire).

@@ -54,8 +54,13 @@ Erreur : `ErreurIpc { code, message }` (codes stables : `BASE_ALTEREE`, `NON_CON
 | `MOUVEMENT_ESPECES` | `nature: APPORT\|PRELEVEMENT\|DEPENSE`, `montant`, `motif_code`, `motif?`, `justificatif?` | `SESSION` | `MOUVEMENT_ESPECES` + JET miroir `MOUVEMENT_ESPECES` |
 | `FERMER_SESSION` | `comptage`, `motif_ecart?` | `FERMETURE` | `SESSION_FERMETURE` + JET `SESSION_FERMEE` (motif exigé au-delà du seuil) |
 | `CLOTURE_Z` | `cascade_mensuelle?` (facultatif, compatibilité) | `CLOTURES` | un lot : fermeture d'office + `SESSION_FERMEE {forcee_par_z}`, Z (journée en retard le cas échéant), M / A en cascade, JET `CLOTURE_EFFECTUEE` ; puis M / A différées dues |
-| `DUPLICATA` | `numero`, `motif` | `TICKET` (marquage `DUPLICATA n`) | un lot : `IMPRESSION {DUPLICATA, rang, motif, gabarit}` + JET `DUPLICATA` (miroir), puis impression ; échec → `IMPRESSION {ECHEC_IMPRESSION}` + JET, erreur `PERIPHERIQUE` |
+| `DUPLICATA` | `numero`, `motif`, `responsable?: {responsable_id, pin}` (exigé dès le 2e, D-INA-06 ; sinon `HABILITATION`) | `TICKET` (marquage `DUPLICATA n`) | un lot : `IMPRESSION {DUPLICATA, rang, motif, gabarit}` + JET `DUPLICATA` (miroir), puis impression ; échec → `IMPRESSION {ECHEC_IMPRESSION}` + JET, erreur `PERIPHERIQUE` |
 | `IMPRIMER` | `numero` | `IMPRESSION` (`VueImpression` : identifiant, nature, aperçu) | original rendu depuis le canon scellé puis `IMPRESSION {ORIGINAL}` ; refusé (`INTERDIT`) si déjà remis |
+| `ARTICLES` | `categorie?`, `recherche?` | `ARTICLES` (`VueGrille` : catégories, articles, régime) | — (grille du référentiel appliqué, prix et taux résolus par `tilo-domain` dans le régime du ticket ; recherche sans casse ni accents) |
+| `CHOISIR_REGIME` | `regime` (`SUR_PLACE`, `A_EMPORTER`…) | `PANIER` | — (régime du ticket parmi `regimes_proposes`, avant la première ligne seulement) |
+| `RAPPORT_X` | `imprimer` | `RAPPORT_X` (`VueRapportX`) | JET `RAPPORT_X {seq_fin_couvert, ca_ttc, sha512_contenu}` ; même moteur que le Z (INV-CLO-16), aucune écriture fiscale ni remise à zéro ; panne d'imprimante → JET `PERIPHERIQUE_ERREUR` + `erreur_impression` |
+| `LISTE_CLOTURES` | `limite?` (20 par défaut, 200 au plus) | `CLOTURES` (`remise` : déjà imprimée) | — (clôtures scellées du mode courant, les plus récentes d'abord) |
+| `IMPRIMER_CLOTURE` | `seq`, `motif?`, `responsable?` | `IMPRESSION` | Z / M / A rendue depuis son canon (gabarit `TILO-CLOTURE-ESCPOS-80/58` versionné, mentions de conformité) : `IMPRESSION {ORIGINAL, type_document CLOTURE}`, puis duplicata (motif exigé, responsable dès le 2e) + JET `DUPLICATA` |
 | `ENTRER_FORMATION` | `responsable_id`, `pin` | `ETAT` | JET `ENTREE_ECOLE` (chaîne réelle) |
 | `SORTIR_FORMATION` | — | `ETAT` | JET `SORTIE_ECOLE` (chaîne réelle) |
 | `ARRET` | — | `OK` | JET `ARRET` |
@@ -101,8 +106,9 @@ reprise avec un `tilo-serveur` réel (PostgreSQL, mTLS), ignoré sans `TILO_TEST
   imprimante simulée par défaut ; `brancher_peripheriques` branche aussi le pilote du tiroir
   (impulsion après un encaissement ou un mouvement d'espèces **réel**, jamais en formation) ;
   impression automatique après vente si `imprimer_apres_vente` (désactivée par défaut,
-  LEG-TICKET-01). Non faits : responsable exigé dès le 2e duplicata (D-INA-06), impression des
-  Z / X, envoi électronique.
+  LEG-TICKET-01). Échec du pilote du tiroir ou de l'imprimante (rapport X) : JET
+  `PERIPHERIQUE_ERREUR` (ALERTE, `bloquant: false`), la vente continue. Non fait : envoi
+  électronique des justificatifs.
 - `SYNC_OK` agrégé (au plus un par heure + un avant chaque Z, D-INA-09) : la fenêtre d'une heure
   repart à zéro au redémarrage ; `CLE_ENROLEMENT` sans attestation matérielle
   (`empreinte_attestation = AUCUNE`, clés logicielles).
@@ -112,12 +118,13 @@ reprise avec un `tilo-serveur` réel (PostgreSQL, mTLS), ignoré sans `TILO_TEST
   appliquées hors ligne) ; `synchroniser_referentiel` / `appliquer_referentiel` vérifient la
   publication `REFERENTIEL_PUBLIE`, la racine et chaque empreinte, journalisent
   `REFERENTIEL_APPLIQUE` (ou `ANOMALIE_INTEGRITE` sur refus) ; `charger_referentiel` revérifie
-  le jeu au démarrage. Reste : vue des articles pour l'IHM depuis le jeu, menus, promotions
-  avancées ; `CatalogueFixe` reste pour les tests et le catalogue de développement.
+  le jeu au démarrage ; grille `ARTICLES` et régime par ticket (`avec_regimes`) depuis le jeu.
+  Reste : menus, promotions avancées, territoire par établissement dans le référentiel (lu dans
+  la configuration du poste) ; `CatalogueFixe` reste pour les tests et le catalogue de développement.
 - Index des tickets en mémoire (toute la chaîne relue au démarrage) ; menus non reconstruits
   pour les corrections ; remises `PRIX_MODIFIE` / `REMISE_SEUIL` non exposées.
 - Z automatique (`cloture_automatique`, `demarrer_clotures_automatiques`) : à l'heure de coupure
   si le poste tourne (fermeture forcée, `AUTO_HEURE_FIXE`), SECOURS au démarrage sans session ;
   avec une session ouverte au démarrage, attente de la confirmation de l'opérateur (CLOTURE_Z
-  manuel). Reste : rapport X, verrouillage des comptes après échecs, JET `PERIPHERIQUE_ERREUR`
-  sur échec du pilote du tiroir.
+  manuel). Reste : verrouillage des comptes après échecs ; espèces du rapport X limitées à la
+  session ouverte.

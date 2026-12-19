@@ -1,0 +1,39 @@
+{
+  "name": "tilo-backoffice",
+  "private": true,
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "type": "module",
+  "description": "Front Inertia + React 19 + Astryx du back-office Tilo (ADR 0004). Aucun calcul fiscal : les montants arrivent formatés depuis Rust.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "test": "vitest run",
+    "licences": "node scripts/verifier-licences.mjs",
+    "licences:production": "node scripts/verifier-licences.mjs --production",
+    "audit": "npm audit --omit=dev"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.29",
+    "@astryxdesign/theme-neutral": "0.7.29",
+    "@inertiajs/react": "3.12.0",
+    "@stylexjs/stylex": "0.19.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "happy-dom": "21.0.4",
+    "laravel-vite-plugin": "3.2.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

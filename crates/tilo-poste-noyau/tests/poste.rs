@@ -189,8 +189,15 @@ fn scenario_complet_hors_ligne_jusqu_au_z() {
         p.duplicata(&v1.numero, "CLIENT").unwrap().marquages,
         ["DUPLICATA 1"]
     );
+    // Dès le 2e duplicata : accord d'un responsable (D-INA-06).
+    let accord = tilo_poste_noyau::ipc::AutorisationDto {
+        responsable_id: "RESP-1".to_owned(),
+        pin: "9999".to_owned(),
+    };
     assert_eq!(
-        p.duplicata(&v1.numero, "CLIENT").unwrap().marquages,
+        p.duplicata_autorise(&v1.numero, "CLIENT", Some(accord))
+            .unwrap()
+            .marquages,
         ["DUPLICATA 2"]
     );
 

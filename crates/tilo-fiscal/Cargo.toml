@@ -14,6 +14,8 @@ aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 ml-dsa = { workspace = true, features = ["pkcs8"] }
 p384 = { workspace = true, features = ["ecdsa", "pkcs8"] }
 unicode-normalization.workspace = true
+# Export de contrôle (format d'entrée de tilo-verify) : base64 standard ; MIT OR Apache-2.0
+base64.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true

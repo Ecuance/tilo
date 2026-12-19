@@ -26,4 +26,13 @@ remises_ticket: Array<string>,
 /**
  * Totaux provisoires calculés par Rust.
  */
-totaux: MontantsDto, };
+totaux: MontantsDto, 
+/**
+ * Régime de consommation du ticket (choisi, sinon régime par défaut du poste) ; absent si
+ * le catalogue ne connaît pas les régimes.
+ */
+regime: string | null, 
+/**
+ * Régimes proposés au choix (vide : pas de choix par ticket).
+ */
+regimes: Array<string>, };

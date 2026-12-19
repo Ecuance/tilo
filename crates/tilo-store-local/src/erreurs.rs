@@ -110,6 +110,9 @@ pub enum ErreurStoreLocal {
     /// Donnée stockée illisible.
     #[error("donnée stockée illisible : {0}")]
     Donnee(String),
+    /// Écriture de l'export de contrôle impossible (fichier existant, disque…).
+    #[error("export de contrôle : {0}")]
+    Export(String),
 }
 
 pub(crate) fn donnee(detail: impl ToString) -> ErreurStoreLocal {

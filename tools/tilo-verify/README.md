@@ -32,7 +32,8 @@ tilo-verify export --enregistrements <F>... --signatures <F>... --trousseau <F> 
 | `--politique <F>` | politique de vérification supplémentaire (répétable ; remplace `politiques/`) |
 | `--sans-politiques-integrees` | n'utiliser que les politiques fournies (sans `POL-FR-2027-1` ni `POL-FR-ECOLE-2027-1`) |
 | `--tete SOURCE=SEQ:HASH` | tête attendue d'une source (répétable), prioritaire sur `sources.json` : **détecte la troncature** |
-| `--exiger-tete` | toute source sans tête attendue est une erreur (code 2) |
+| `--exiger-tete` | toute source sans tête attendue rend la vérification incomplète (code 2) |
+| `--ancre <F>` | ancre de confiance externe (`TILO-VERIFY-ANCRE/1`) : liste des `key_id` admis, transmise **hors de l'export** ; toute clé du trousseau absente de l'ancre donne `CLE_HORS_ANCRE` |
 | `--json` | rapport JSON au lieu du texte français |
 
 Exemple :
@@ -43,11 +44,19 @@ tilo-verify export ./export-2027 --tete P-E01-P03=186540:3f9a…(128 caractères
 
 ### Codes de sortie
 
-| Code | Signification |
-|---|---|
-| 0 | Intègre : aucune anomalie |
-| 1 | Anomalies détectées (falsification, corruption, suppression, troncature…) |
-| 2 | Erreur d'usage ou de lecture : argument invalide, fichier absent ou illisible, JSON mal formé, source non déclarée, tête exigée absente |
+Alignés sur archivage.md § 14.4. Si plusieurs cas s'appliquent, priorité 1 > 2 > 3 > 0.
+
+| Code | Verdict | Signification |
+|---|---|---|
+| 0 | `INTEGRE` | conforme : aucune anomalie, aucun avertissement |
+| 1 | `ANOMALIES` | anomalie d'intégrité (falsification, corruption, suppression, troncature, incohérence métier, ligne JSONL illisible) |
+| 2 | `INCOMPLET` | vérification incomplète : fichier ou répertoire absent, source sans enregistrement, tête exigée absente, original / clôture / document imprimé / jeu / couverture hors de l'export |
+| 3 | `AVEC_AVERTISSEMENTS` | conforme avec réserves : pas d'ancre externe (`--ancre`), pas de tête attendue, jeu publié non exporté… |
+| 4 | — | format non pris en charge (`format` inconnu, par ex. `TILO-VERIFY-SOURCES/2`) |
+| 64 | — | erreur d'usage (arguments, `--tete` mal formée) |
+| 70 | — | erreur interne (sérialisation du rapport, sortie standard) |
+
+Un export conforme ne rend donc 0 qu'avec `--ancre` et une tête attendue pour chaque source.
 
 ## Format d'entrée (MVP)
 
@@ -57,7 +66,10 @@ tilo-verify export ./export-2027 --tete P-E01-P03=186540:3f9a…(128 caractères
 ├── trousseau.json                     clés publiques (format propre à l'outil, ci-dessous)
 ├── donnees/
 │   ├── enregistrements.jsonl          (ou enregistrements-0001.jsonl, -0002… lus par ordre de nom)
-│   └── signatures.jsonl               (ou signatures-0001.jsonl…)
+│   ├── signatures.jsonl               (ou signatures-0001.jsonl…)
+│   ├── pieces.jsonl                   facultatif : pièces d'autres chaînes (ex. REFERENTIEL_PUBLIE du serveur)
+│   └── pieces-signatures.jsonl        signatures des pièces
+├── referentiel/jeux.jsonl             facultatif : jeux de référentiel (manifeste + canons des versions)
 └── politiques/*.json                  facultatif : politiques supplémentaires
 ```
 
@@ -71,7 +83,7 @@ remplissage). Les champs inconnus sont refusés.
 Conforme à archivage.md § 5.4 :
 
 ```json
-{"canon":{"libelle":"Café crème","montant_ttc":125,"numero":1,"t":"TICKET","v":1},"canon_v":1,"hash":"<hex>","hash_alg":1,"num_doc":1,"politique_id":"POL-FR-2027-1","prev_hash":"<hex>","prev_type_hash":"<hex>","seq":3,"source_id":"P-E01-P03","type_enr":"TICKET"}
+{"canon":{"libelle":"Essai","numero":1,"t":"ESSAI","v":1},"canon_v":1,"hash":"<hex>","hash_alg":1,"num_doc":1,"politique_id":"POL-FR-2027-1","prev_hash":"<hex>","prev_type_hash":"<hex>","seq":3,"source_id":"P-E01-P03","type_enr":"ESSAI"}
 ```
 
 - `canon` : objet canonique imbriqué. L'outil reprend **octet pour octet** la sous-chaîne `canon` de
@@ -147,6 +159,34 @@ Pour chaque source déclarée, depuis la genèse (ou la reprise) :
 | changement de version logicielle justifié, pas de recul d'horloge | `VERSION_NON_JUSTIFIEE`, `HORODATAGE_RECULE` | INV-INALT-14, INV-INALT-09 |
 | tête finale = tête attendue | `TETE_INATTENDUE` | INV-INALT-10 |
 
+### Contrôles par type d'enregistrement (`tilo_fiscal::controle`)
+
+Après la vérification cryptographique, chaque enregistrement est relu selon son type ; le rapport
+donne, par type, le nombre d'enregistrements examinés et d'anomalies.
+
+| Type | Contrôle | Code(s) d'anomalie |
+|---|---|---|
+| `TICKET` | totaux internes, ventilation TVA, cumul des corrections sur l'original (INV-INALT-06) | `TICKET_ILLISIBLE`, `TICKET_INCOHERENT`, `CORRECTION_INCOHERENTE`, `ORIGINAL_ABSENT` (2) |
+| `CLOTURE` | recalcul normatif du Z (tickets, sessions, espèces), M = somme des Z, exercice, grand total perpétuel (INV-CLO-*) | `CLOTURE_ILLISIBLE`, `CLOTURE_INCOHERENTE`, `CLOTURE_HORS_EXPORT` (2) |
+| `SESSION`, `MOUVEMENT_ESPECES`, `COMPTAGE` | validité des canons, suivi des espèces sur la période ouverte | `SESSION_INCOHERENTE` |
+| `IMPRESSION` | document imprimé existant et cohérent, rang de duplicata contigu par (document, source) | `IMPRESSION_INCOHERENTE`, `DOCUMENT_IMPRIME_INCOHERENT`, `DOCUMENT_IMPRIME_ABSENT` (2), `DUPLICATA_NON_CONTIGU` |
+| miroirs JET | chaque enregistrement métier a son événement miroir et réciproquement (INV-INALT-04) | `MIROIR_ABSENT`, `MIROIR_ORPHELIN` |
+| `REFERENTIEL_PUBLIE` / `REFERENTIEL_APPLIQUE` | hash du jeu recalculé (manifeste + versions), publication présente (D-CAT-20) | `REFERENTIEL_JEU_INCOHERENT`, `REFERENTIEL_INCOHERENT`, `REFERENTIEL_PUBLICATION_ABSENTE` (2), `REFERENTIEL_JEU_ABSENT` (2) |
+| `ACCUSE_RECEPTION` | canon valide, position accusée inférieure ou égale à la tête de la source | `ACCUSE_INCOHERENT`, `ACCUSE_AU_DELA_DE_LA_TETE` |
+| `ARCHIVE` | manifeste, racine de Merkle des couvertures | `ARCHIVE_INCOHERENTE`, `ARCHIVE_COUVERTURE_ABSENTE` (2) |
+
+(2) = anomalie de gravité « incomplet » (code 2) ; les autres sont des anomalies d'intégrité (code 1).
+Les pièces (`pieces.jsonl`) sont vérifiées isolément, chacune avec l'état de chaîne tiré de son
+en-tête.
+
+### Production de l'export
+
+- Poste : `StoreLocal::exporter_controle` (`tilo-store-local`), en lecture seule ; tête attendue =
+  dernier accusé du serveur ; les clés et jeux du référentiel appliqué sont fournis en compléments.
+- Serveur : `DepotPg::exporter_controle` (`tilo-store-pg`), instantané `REPEATABLE READ` ; tête
+  attendue = registre monotone `fiscal.tete_chaine` (ADR 0002).
+- Les deux écrivent avec `tilo_fiscal::export` et ne remplacent jamais un fichier existant.
+
 La vérification ne s'arrête pas à la première anomalie : elle se resynchronise sur l'enregistrement
 lu et continue. Aucune correction n'est jamais faite.
 
@@ -189,8 +229,9 @@ RÉSULTAT GLOBAL : ANOMALIES DÉTECTÉES (7)
 - **Sans tête attendue**, la suppression des derniers enregistrements d'une source n'est pas
   détectable : le rapport le signale en avertissement. Fournir `--tete` (ou `tete_attendue`) et
   `--exiger-tete` lors d'un contrôle.
-- Les avertissements n'affectent pas le code de sortie.
-- `--json` produit la même information : `verdict` (`INTEGRE` / `ANOMALIES`), `nb_anomalies`,
+- Les avertissements seuls donnent le code 3.
+- `--json` produit la même information : `verdict` (`INTEGRE` / `ANOMALIES` / `INCOMPLET` /
+  `AVEC_AVERTISSEMENTS`), `code_sortie`, `nb_anomalies`, `controles_par_type`, `pieces`,
   `sources[]` (`source_id`, `nb_enregistrements`, `tete`, `tete_attendue`, `anomalies[]` avec
   `code`, `invariant`, `message`, `index`, `seq`, `position`), `anomalies_generales[]`,
   `avertissements[]`.
@@ -201,16 +242,16 @@ RÉSULTAT GLOBAL : ANOMALIES DÉTECTÉES (7)
   contrôle des empreintes de fichiers, ni recoupement CSV ↔ JSONL. Extraire l'archive et pointer
   l'outil sur les fichiers JSONL.
 - **Pas d'horodatage RFC 3161** ni d'Evidence Record RFC 4998.
-- **Pas d'arbre de Merkle** (racines de source et d'archive, preuves d'inclusion).
+- Arbre de Merkle : seule la racine d'archive des enregistrements `ARCHIVE` est recalculée ; pas
+  de preuves d'inclusion.
 - **Pas de PKI** : le trousseau est une liste de clés publiques ; pas de certificats, de chaîne de
   confiance, de validité à date ni de révocation. Le rapport le signale (« origine des clés non
   établie »).
-- Pas de recalcul des clôtures ni des grands totaux, pas de contrôle des miroirs JET
-  (INV-INALT-04) ni des signatures orphelines au sens du JET (INV-INALT-13).
+- Les accusés détenus par le poste ne sont pas exportés (seuls ceux de la chaîne serveur le sont).
+- Export serveur d'une chaîne partiellement purgée (segment de reprise) non pris en charge.
 - `sources.json`, `trousseau.json` et le format des politiques sont **propres à l'outil** ; ils
   seront remplacés par la lecture du manifeste (`couverture`, `prev_hash_entree`), de `pki/` et des
   politiques signées de l'archive.
-- Codes de sortie simplifiés (0 / 1 / 2) par rapport à archivage.md § 14.4 (0, 1, 2 = incomplet, 3,
-  4, 64, 70) : à réconcilier.
+- Le format `TILO-VERIFY-ANCRE/1` est provisoire, en attendant la PKI.
 - La ligne JSONL elle-même n'est pas contrôlée comme JCS (seul le canon l'est).
 - Le rapport ne porte pas encore le hash de build de l'outil ni son propre SHA-512.

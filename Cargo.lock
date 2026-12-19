@@ -4738,6 +4738,7 @@ name = "tilo-fiscal"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.23.1",
  "hex",
  "insta",
  "ml-dsa",
@@ -4806,6 +4807,7 @@ dependencies = [
  "tilo-store-local",
  "tilo-store-pg",
  "tilo-sync",
+ "tilo-verify",
  "tokio",
  "tracing",
  "ts-rs",
@@ -4877,9 +4879,11 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tilo-fiscal",
  "tilo-referentiel",
+ "tilo-verify",
  "tokio",
  "tracing",
 ]

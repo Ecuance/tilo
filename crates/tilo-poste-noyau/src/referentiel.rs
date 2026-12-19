@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex, RwLock};
 
-use tilo_domain::catalogue::LigneResolue;
+use tilo_domain::catalogue::{DemandeLigne, LigneResolue, RegimeConsommation, SaisiePrix};
 use tilo_domain::valeurs::Quantite;
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_referentiel::{InstantaneCalcule, JeuCatalogue, ParametresVente, Selection};
@@ -25,6 +25,8 @@ struct JeuActif {
 /// Catalogue issu du référentiel publié par le serveur.
 pub struct CatalogueReferentiel {
     parametres: ParametresVente,
+    /// Régimes proposés au choix par ticket (vide : régime par défaut seulement).
+    regimes_proposes: Vec<RegimeConsommation>,
     actif: RwLock<Option<Arc<JeuActif>>>,
 }
 
@@ -46,8 +48,22 @@ impl CatalogueReferentiel {
     pub fn nouveau(parametres: ParametresVente) -> Self {
         CatalogueReferentiel {
             parametres,
+            regimes_proposes: Vec::new(),
             actif: RwLock::new(None),
         }
+    }
+
+    /// Régimes de consommation proposés au choix par ticket (F-TAR-01) ; le régime par défaut
+    /// est ajouté s'il manque.
+    #[must_use]
+    pub fn avec_regimes(mut self, regimes: Vec<RegimeConsommation>) -> Self {
+        let mut r = regimes;
+        if !r.is_empty() && !r.contains(&self.parametres.regime_defaut) {
+            r.insert(0, self.parametres.regime_defaut);
+        }
+        r.dedup();
+        self.regimes_proposes = r;
+        self
     }
 
     /// Paramètres de vente du poste (établissement, territoire, régime par défaut, canal).
@@ -103,6 +119,43 @@ impl CatalogueReferentiel {
     }
 }
 
+impl CatalogueReferentiel {
+    fn jeu_actif(&self) -> Result<Arc<JeuActif>, ErreurNoyau> {
+        self.actif
+            .read()
+            .map_err(|_| ErreurNoyau::Verrou)?
+            .clone()
+            .ok_or_else(|| {
+                ErreurNoyau::Catalogue("aucun référentiel appliqué sur ce poste".to_owned())
+            })
+    }
+
+    /// Instantané en vigueur à l'instant et contexte de vente (régime du ticket le cas échéant).
+    fn preparer(
+        &self,
+        instant: &InstantPoste,
+        regime: Option<RegimeConsommation>,
+    ) -> Result<
+        (
+            Arc<InstantaneCalcule>,
+            tilo_domain::catalogue::ContexteVente,
+            tilo_domain::temps::InstantLigne,
+        ),
+        ErreurNoyau,
+    > {
+        let actif = self.jeu_actif()?;
+        let t = instant.horodatage.ms_unix();
+        let calc = self.instantane(&actif, actif.jeu.selection(t, instant.date_metier))?;
+        let ligne =
+            tilo_referentiel::instantane::instant_ligne(t, instant.tz_min, instant.date_metier)
+                .map_err(|e| ErreurNoyau::Catalogue(e.to_string()))?;
+        let mut ctx = tilo_referentiel::instantane::contexte(&self.parametres);
+        // Régime choisi pour le ticket (CAT § 7.1 : regime_panier avant le régime par défaut).
+        ctx.regime_panier = regime;
+        Ok((calc, ctx, ligne))
+    }
+}
+
 impl Catalogue for CatalogueReferentiel {
     fn resoudre(
         &self,
@@ -110,26 +163,61 @@ impl Catalogue for CatalogueReferentiel {
         quantite: Quantite,
         instant: &InstantPoste,
     ) -> Result<LigneResolue, ErreurNoyau> {
-        let actif = self
-            .actif
-            .read()
-            .map_err(|_| ErreurNoyau::Verrou)?
-            .clone()
-            .ok_or_else(|| {
-                ErreurNoyau::Catalogue("aucun référentiel appliqué sur ce poste".to_owned())
-            })?;
-        let t = instant.horodatage.ms_unix();
-        let calc = self.instantane(&actif, actif.jeu.selection(t, instant.date_metier))?;
-        let ligne =
-            tilo_referentiel::instantane::instant_ligne(t, instant.tz_min, instant.date_metier)
-                .map_err(|e| ErreurNoyau::Catalogue(e.to_string()))?;
-        tilo_referentiel::instantane::resoudre(
-            &calc,
-            &self.parametres,
-            code_article,
-            quantite,
-            ligne,
+        self.resoudre_regime(code_article, quantite, instant, None)
+    }
+
+    fn resoudre_regime(
+        &self,
+        code_article: &str,
+        quantite: Quantite,
+        instant: &InstantPoste,
+        regime: Option<RegimeConsommation>,
+    ) -> Result<LigneResolue, ErreurNoyau> {
+        let (calc, ctx, ligne) = self.preparer(instant, regime)?;
+        let article = *calc
+            .par_code
+            .get(code_article)
+            .ok_or_else(|| ErreurNoyau::Catalogue(format!("article {code_article} inconnu")))?;
+        tilo_domain::catalogue::resoudre_ligne(
+            &calc.instantane,
+            &ctx,
+            &DemandeLigne {
+                article,
+                quantite,
+                instant: ligne,
+                regime_ligne: None,
+                saisie: SaisiePrix::Catalogue,
+            },
         )
         .map_err(|e| ErreurNoyau::Catalogue(e.to_string()))
+    }
+
+    /// Articles du jeu appliqué résolus pour une unité : les articles non vendables à l'instant
+    /// (inactifs, sans prix en vigueur, prix libre) ne sont pas proposés.
+    fn articles(
+        &self,
+        instant: &InstantPoste,
+        regime: Option<RegimeConsommation>,
+    ) -> Result<Vec<LigneResolue>, ErreurNoyau> {
+        let (calc, ctx, ligne) = self.preparer(instant, regime)?;
+        let mut lignes = Vec::with_capacity(calc.par_code.len());
+        for article in calc.par_code.values() {
+            let demande = DemandeLigne {
+                article: *article,
+                quantite: Quantite::UNE,
+                instant: ligne,
+                regime_ligne: None,
+                saisie: SaisiePrix::Catalogue,
+            };
+            if let Ok(l) = tilo_domain::catalogue::resoudre_ligne(&calc.instantane, &ctx, &demande)
+            {
+                lignes.push(l);
+            }
+        }
+        Ok(lignes)
+    }
+
+    fn regimes(&self) -> Option<(RegimeConsommation, Vec<RegimeConsommation>)> {
+        Some((self.parametres.regime_defaut, self.regimes_proposes.clone()))
     }
 }

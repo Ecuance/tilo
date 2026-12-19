@@ -282,7 +282,10 @@ async fn publication_telechargement_application_et_bascule_hors_ligne_pg() {
     // Redémarrage hors ligne le 2027-03-01 : jeu relu du cache et revérifié, bascule de prix
     // programmée appliquée par le poste lui-même.
     b.regler(d(2027, 3, 1), 9, 0);
-    let catalogue = Arc::new(CatalogueReferentiel::nouveau(parametres()));
+    let catalogue = Arc::new(
+        CatalogueReferentiel::nouveau(parametres())
+            .avec_regimes(vec![RegimeConsommation::AEmporter]),
+    );
     let p = demarrer(&b, &catalogue);
     assert_eq!(
         p.charger_referentiel(&catalogue, &trousseau).unwrap(),
@@ -290,8 +293,33 @@ async fn publication_telechargement_application_et_bascule_hors_ligne_pg() {
     );
     p.connecter("OP-1", "1234").unwrap();
     p.ouvrir_session(fond()).unwrap();
+    // Grille résolue depuis le jeu appliqué (catégories du référentiel, prix du jour).
+    let grille = p.articles(None, None).unwrap();
+    assert_eq!(grille.total, 4);
+    assert_eq!(grille.categories.len(), 3);
+    assert!(
+        grille
+            .articles
+            .iter()
+            .any(|a| a.code == "CAFE" && a.pu == 190 && a.taux_bp == Some(1000))
+    );
+    let croissant = p.articles(None, Some("croiss")).unwrap();
+    assert_eq!(croissant.articles.len(), 1);
+    assert_eq!(croissant.articles[0].code, "CROISSANT");
+    let panier = p.panier().unwrap();
+    assert_eq!(panier.regime.as_deref(), Some("SUR_PLACE"));
+    assert_eq!(panier.regimes, ["SUR_PLACE", "A_EMPORTER"]);
     assert_eq!(ligne(&p, "CAFE"), (190, Some(1000)));
+    // Régime choisi avant la première ligne seulement.
+    assert!(p.choisir_regime("A_EMPORTER").is_err());
     p.valider(&[cb(190)]).unwrap();
+    assert!(p.choisir_regime("LIVRAISON").is_err(), "régime non proposé");
+    let panier = p.choisir_regime("A_EMPORTER").unwrap();
+    assert_eq!(panier.regime.as_deref(), Some("A_EMPORTER"));
+    // Café à emporter : taux réduit (matrice du référentiel, CAT § 7.1).
+    assert_eq!(ligne(&p, "CAFE"), (190, Some(550)));
+    p.valider(&[cb(190)]).unwrap();
+    assert_eq!(p.panier().unwrap().regime.as_deref(), Some("SUR_PLACE"));
     p.arreter().unwrap();
     drop(p);
 

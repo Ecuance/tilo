@@ -2,6 +2,7 @@
 //! calcule rien, ADR 0004 point 1).
 
 use tilo_domain::calcul::{MontantsLigne, brut};
+use tilo_domain::catalogue::RegimeConsommation;
 use tilo_domain::vente::Panier;
 use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::cloture::{ClotureScellee, Niveau};
@@ -126,7 +127,32 @@ pub(crate) fn vue_cloture(c: &ClotureScellee) -> VueCloture {
         especes_attendu: cl.especes.as_ref().map(|e| e.especes.attendu),
         seq: c.reference.seq.get(),
         hash: c.reference.hash.en_hex(),
+        remise: false,
     }
+}
+
+/// Code d'un régime de consommation (contrat IPC, configuration).
+pub(crate) const fn code_regime(r: RegimeConsommation) -> &'static str {
+    match r {
+        RegimeConsommation::SurPlace => "SUR_PLACE",
+        RegimeConsommation::AEmporter => "A_EMPORTER",
+        RegimeConsommation::Livraison => "LIVRAISON",
+        RegimeConsommation::SansObjet => "SANS_OBJET",
+    }
+}
+
+/// Régime de consommation d'après son code.
+pub(crate) fn regime_depuis_code(code: &str) -> Option<RegimeConsommation> {
+    RegimeConsommation::TOUS
+        .into_iter()
+        .find(|r| code_regime(*r) == code)
+}
+
+/// Régime affiché et régimes proposés d'un panier.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RegimesPanier {
+    pub(crate) regime: Option<String>,
+    pub(crate) regimes: Vec<String>,
 }
 
 /// Vue d'une session ouverte.
@@ -143,7 +169,11 @@ pub(crate) fn vue_session(s: &SessionEnCours) -> VueSession {
 }
 
 /// Vue du panier (totaux provisoires calculés par `tilo-domain`).
-pub(crate) fn vue_panier(panier: Option<&Panier>, mode: Mode) -> Result<VuePanier, ErreurNoyau> {
+pub(crate) fn vue_panier(
+    panier: Option<&Panier>,
+    mode: Mode,
+    regimes: RegimesPanier,
+) -> Result<VuePanier, ErreurNoyau> {
     let Some(p) = panier else {
         return Ok(VuePanier {
             mode: mode_poste(mode),
@@ -151,6 +181,8 @@ pub(crate) fn vue_panier(panier: Option<&Panier>, mode: Mode) -> Result<VuePanie
             lignes: Vec::new(),
             remises_ticket: Vec::new(),
             totaux: MontantsDto::default(),
+            regime: regimes.regime,
+            regimes: regimes.regimes,
         });
     };
     let mut lignes = Vec::with_capacity(p.lignes().len());
@@ -195,5 +227,7 @@ pub(crate) fn vue_panier(panier: Option<&Panier>, mode: Mode) -> Result<VuePanie
             .map(|r| r.libelle.as_str().to_owned())
             .collect(),
         totaux,
+        regime: regimes.regime,
+        regimes: regimes.regimes,
     })
 }

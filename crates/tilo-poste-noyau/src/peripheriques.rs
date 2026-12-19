@@ -18,6 +18,7 @@ use tilo_peripheriques::codepage::PageCode;
 use tilo_peripheriques::config::{ConfigPeripheriques, ConfigTiroir};
 use tilo_peripheriques::escpos::commande_tiroir;
 use tilo_peripheriques::gabarit::Gabarit;
+use tilo_peripheriques::rendu::cloture::GabaritCloture;
 use tilo_peripheriques::transport::{CaptureSimulee, Transport, TransportSimule};
 
 use crate::erreurs::{ErreurNoyau, donnee};
@@ -28,6 +29,8 @@ pub struct Peripheriques {
     config: ConfigPeripheriques,
     gabarit: Gabarit,
     gabarit_ref: GabaritRef,
+    gabarit_cloture: GabaritCloture,
+    gabarit_cloture_ref: GabaritRef,
     transport: Box<dyn Transport>,
     capture: Option<CaptureSimulee>,
 }
@@ -59,10 +62,20 @@ impl Peripheriques {
         let gabarit_ref = gabarit
             .reference()
             .map_err(|e| ErreurNoyau::Configuration(e.to_string()))?;
+        // Gabarit des clôtures et du rapport X : même support, même mention de certification.
+        let gabarit_cloture = GabaritCloture {
+            mention_certification: gabarit.mention_certification.clone(),
+            ..GabaritCloture::livre(gabarit.support)
+        };
+        let gabarit_cloture_ref = gabarit_cloture
+            .reference()
+            .map_err(|e| ErreurNoyau::Configuration(e.to_string()))?;
         Ok(Peripheriques {
             config,
             gabarit,
             gabarit_ref,
+            gabarit_cloture,
+            gabarit_cloture_ref,
             transport,
             capture: None,
         })
@@ -94,6 +107,8 @@ impl Peripheriques {
 pub(crate) struct Reglages {
     pub(crate) gabarit: Gabarit,
     pub(crate) gabarit_ref: GabaritRef,
+    pub(crate) gabarit_cloture: GabaritCloture,
+    pub(crate) gabarit_cloture_ref: GabaritRef,
     pub(crate) page: PageCode,
     pub(crate) code: String,
     pub(crate) imprimer_apres_vente: bool,
@@ -139,6 +154,8 @@ impl PeripheriquesPoste {
         Ok(Reglages {
             gabarit: a.gabarit.clone(),
             gabarit_ref: a.gabarit_ref.clone(),
+            gabarit_cloture: a.gabarit_cloture.clone(),
+            gabarit_cloture_ref: a.gabarit_cloture_ref.clone(),
             page: a.config.imprimante.page_code,
             code: a.config.imprimante.code.clone(),
             imprimer_apres_vente: a.config.imprimer_apres_vente,
@@ -191,7 +208,8 @@ impl RegistreImpressions {
     pub(crate) fn observer(&mut self, enr: &EnregistrementScelle) -> Result<(), ErreurNoyau> {
         let i = ImpressionCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
         if i.nature.est_remise() {
-            self.remis.insert(i.document.numero);
+            self.remis
+                .insert(cle_document(&i.type_document, &i.document.numero));
         }
         Ok(())
     }
@@ -205,6 +223,28 @@ impl RegistreImpressions {
     pub(crate) fn est_remis(&self, numero: &str) -> bool {
         self.remis.contains(numero)
     }
+}
+
+/// Clé d'un document dans les registres d'une chaîne (remises, duplicatas) : le numéro pour un
+/// ticket, `<TYPE>:<numéro>` pour un autre type (les compteurs `num_doc` sont propres à chaque
+/// type : le ticket n° 3 et la clôture n° 3 ont le même numéro).
+pub(crate) fn cle_document(type_document: &str, numero: &str) -> String {
+    if type_document == "TICKET" {
+        numero.to_owned()
+    } else {
+        format!("{type_document}:{numero}")
+    }
+}
+
+/// Clé du document cité par un JET `DUPLICATA` (détails `type_document`, `TICKET` par défaut,
+/// et `document_ref`).
+pub(crate) fn cle_document_ref(details: &BTreeMap<String, ValeurCanonique>) -> Option<String> {
+    let numero = numero_document_ref(details)?;
+    let type_document = match details.get("type_document") {
+        Some(ValeurCanonique::Chaine(t)) => t.as_str(),
+        _ => "TICKET",
+    };
+    Some(cle_document(type_document, &numero))
 }
 
 /// Numéro du document cité par le détail `document_ref` d'un JET `DUPLICATA` : objet

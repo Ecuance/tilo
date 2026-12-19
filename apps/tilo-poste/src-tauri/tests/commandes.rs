@@ -464,3 +464,87 @@ fn consultation_tiroir_retour_partiel_et_z_de_secours() {
     assert_eq!(liste["donnees"][3]["corrige"], true);
     s.arreter();
 }
+
+/// Grille d'articles (ARTICLES, application et noyau), duplicatas avec accord d'un responsable
+/// (D-INA-06), rapport X non fiscal, liste et impression des clôtures scellées.
+#[test]
+fn grille_duplicata_rapport_x_et_clotures() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = Poste::demarrer(dir.path());
+    assert_eq!(
+        p.poste(json!({"type": "DEMARRAGE"}))["donnees"]["pret"],
+        true
+    );
+    p.tilo(json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}));
+    p.tilo(json!({"type": "OUVRIR_SESSION", "fond": {"coupures": []}}));
+
+    // Grille résolue en Rust : même résultat par l'application et par le noyau.
+    let g = p.poste(json!({"type": "ARTICLES"}));
+    assert_eq!(g["type"], "ARTICLES");
+    let total = g["donnees"]["total"].as_u64().unwrap();
+    assert!(total >= 2);
+    assert!(!g["donnees"]["categories"].as_array().unwrap().is_empty());
+    assert!(sans_flottant(&g));
+    let n = p.tilo(json!({"type": "ARTICLES", "categorie": null, "recherche": null}));
+    assert_eq!(n, g);
+    let cafe = p.tilo(json!({"type": "ARTICLES", "recherche": "café"}));
+    let codes: Vec<_> = cafe["donnees"]["articles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["code"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(codes.contains(&"CAFE".to_owned()), "{cafe}");
+    assert_eq!(cafe["donnees"]["total"].as_u64().unwrap(), total);
+
+    p.tilo(json!({"type": "AJOUTER_LIGNE", "code_article": "CAFE", "quantite_milli": 1000}));
+    let panier = p.tilo(json!({"type": "PANIER"}));
+    let ttc = panier["donnees"]["totaux"]["ttc"].clone();
+    let t = p.tilo(json!({"type": "VALIDER",
+        "reglements": [{"moyen": "CB", "montant": ttc, "ref_externe": null}]}));
+    let numero = t["donnees"]["numero"].as_str().unwrap().to_owned();
+
+    // Original puis duplicatas : responsable exigé dès le 2e.
+    let o = p.tilo(json!({"type": "IMPRIMER", "numero": numero}));
+    assert_eq!(o["donnees"]["nature"], "ORIGINAL");
+    let d1 = p.tilo(json!({"type": "DUPLICATA", "numero": numero, "motif": "CLIENT"}));
+    assert_eq!(d1["donnees"]["marquages"], json!(["DUPLICATA 1"]));
+    let refus = p
+        .appeler(
+            "tilo",
+            json!({"type": "DUPLICATA", "numero": numero, "motif": "CLIENT"}),
+        )
+        .unwrap_err();
+    assert_eq!(refus["code"], "HABILITATION");
+    let d2 = p.tilo(
+        json!({"type": "DUPLICATA", "numero": numero, "motif": "CLIENT",
+        "responsable": {"responsable_id": "RESP-1", "pin": "9876"}}),
+    );
+    assert_eq!(d2["donnees"]["marquages"], json!(["DUPLICATA 2"]));
+
+    // Rapport X : non fiscal, sans remise à zéro.
+    let x = p.tilo(json!({"type": "RAPPORT_X", "imprimer": false}));
+    assert_eq!(x["type"], "RAPPORT_X");
+    assert_eq!(x["donnees"]["ca"]["ttc"], ttc);
+    assert_eq!(x["donnees"]["sha512_contenu"].as_str().unwrap().len(), 128);
+    assert!(sans_flottant(&x));
+    let x = p.tilo(json!({"type": "RAPPORT_X", "imprimer": true}));
+    assert_eq!(x["donnees"]["ca"]["ttc"], ttc);
+    assert_eq!(x["donnees"]["imprime"], true, "{x}");
+
+    // Clôtures : liste puis impression de l'original, rendue depuis le canon scellé.
+    p.tilo(json!({"type": "CLOTURE_Z", "cascade_mensuelle": null}));
+    let l = p.tilo(json!({"type": "LISTE_CLOTURES", "limite": 10}));
+    assert_eq!(l["type"], "CLOTURES");
+    let z = &l["donnees"][0];
+    assert_eq!(z["niveau"], "J");
+    assert_eq!(z["remise"], false);
+    let seq = z["seq"].clone();
+    let i = p.tilo(json!({"type": "IMPRIMER_CLOTURE", "seq": seq}));
+    assert_eq!(i["donnees"]["nature"], "ORIGINAL");
+    let l = p.tilo(json!({"type": "LISTE_CLOTURES"}));
+    assert_eq!(l["donnees"][0]["remise"], true);
+    let d = p.tilo(json!({"type": "IMPRIMER_CLOTURE", "seq": seq, "motif": "CONTROLE"}));
+    assert_eq!(d["donnees"]["rang"], 1);
+    p._app.state::<ServicePoste>().arreter();
+}

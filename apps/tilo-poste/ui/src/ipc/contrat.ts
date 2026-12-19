@@ -23,17 +23,23 @@ export type {ReponsePoste} from './genere/ReponsePoste';
 export type {Requete} from './genere/Requete';
 export type {RequetePoste} from './genere/RequetePoste';
 export type {TypeRemiseDto} from './genere/TypeRemiseDto';
-export type {VueArticle} from './genere/VueArticle';
+export type {VueArticleGrille} from './genere/VueArticleGrille';
 export type {VueCloture} from './genere/VueCloture';
 export type {VueComptage} from './genere/VueComptage';
 export type {VueDemarrage} from './genere/VueDemarrage';
 export type {VueEvaluationReglements} from './genere/VueEvaluationReglements';
+export type {VueEspecesX} from './genere/VueEspecesX';
 export type {VueFermeture} from './genere/VueFermeture';
+export type {VueGrille} from './genere/VueGrille';
+export type {VueImpression} from './genere/VueImpression';
 export type {VueInfosPoste} from './genere/VueInfosPoste';
 export type {VueMoyen} from './genere/VueMoyen';
+export type {VueMoyenX} from './genere/VueMoyenX';
+export type {VueNatureX} from './genere/VueNatureX';
 export type {VueOperateur} from './genere/VueOperateur';
 export type {VueOperateurConnu} from './genere/VueOperateurConnu';
 export type {VuePanier} from './genere/VuePanier';
+export type {VueRapportX} from './genere/VueRapportX';
 export type {VueSession} from './genere/VueSession';
 export type {VueTicket} from './genere/VueTicket';
 export type {VueTicketResume} from './genere/VueTicketResume';
@@ -85,6 +91,7 @@ export const TITRES_ERREURS: Record<string, string> = {
   CONFIGURATION: 'Configuration invalide',
   BLOQUE: 'Poste bloqué : redémarrage requis',
   VERROU: 'Erreur interne',
+  PERIPHERIQUE: 'Périphérique en erreur',
   REPERTOIRE: 'Répertoire de données inaccessible',
   CLES: 'Clés de signature indisponibles',
   VERSION: 'Version logicielle indéterminée',
@@ -123,6 +130,21 @@ export const LIBELLES_NIVEAUX: Record<string, string> = {
   J: 'Clôture journalière (Z)',
   M: 'Clôture mensuelle',
   A: "Clôture d'exercice",
+};
+
+/** Régimes de consommation (codes renvoyés par Rust, CAT § 7.1). */
+export const LIBELLES_REGIMES: Record<string, string> = {
+  SUR_PLACE: 'Sur place',
+  A_EMPORTER: 'À emporter',
+  LIVRAISON: 'Livraison',
+  SANS_OBJET: 'Sans objet',
+};
+
+/** Natures d'impression (enregistrement IMPRESSION). */
+export const LIBELLES_IMPRESSIONS: Record<string, string> = {
+  ORIGINAL: 'Original imprimé',
+  DUPLICATA: 'Duplicata imprimé',
+  ECHEC_IMPRESSION: "Échec d'impression tracé",
 };
 
 /** Motifs d'ouverture du tiroir sans vente (liste fermée du JET TIROIR_SANS_VENTE). */

@@ -92,7 +92,6 @@ describe('Vente', () => {
     avec(
       client,
       <Vente
-        articles={[{code: 'CAFE', libelle: 'Café', categorie: 'BOISSONS', pu: 180, taux_bp: 1000}]}
         panier={panier}
         onPanier={() => {}}
         onAbandon={() => {}}
@@ -101,7 +100,8 @@ describe('Vente', () => {
     );
     expect(screen.getByLabelText('Total à payer')).toHaveTextContent('9,99');
     expect(screen.getByText('Remise 10 %')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: /Ajouter Café/}));
+    await userEvent.click(await screen.findByRole('button', {name: /Ajouter Café/}));
+    expect(tilo).toHaveBeenCalledWith({type: 'ARTICLES', categorie: null, recherche: null});
     expect(tilo).toHaveBeenCalledWith({type: 'AJOUTER_LIGNE', code_article: 'CAFE', quantite_milli: 1000});
   });
 });

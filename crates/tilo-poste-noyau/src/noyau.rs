@@ -83,6 +83,9 @@ pub(crate) struct Coeur {
     tiroir: Option<Arc<dyn CommandeTiroir>>,
     /// Ouvertures du tiroir sans vente de la session réelle : (`seq` de la session, nombre).
     tiroir_session: Option<(u64, u32)>,
+    /// Régime de consommation choisi pour le ticket en cours (F-TAR-01) ; `None` : régime par
+    /// défaut du poste.
+    regime_ticket: Option<tilo_domain::catalogue::RegimeConsommation>,
 }
 
 fn texte(s: &str) -> ValeurCanonique {
@@ -136,8 +139,10 @@ mod complements;
 mod consultation;
 mod impression;
 mod journal_sync;
+mod rapports;
 mod referentiel;
 mod tiroir;
+mod vente;
 
 pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
 pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
@@ -297,7 +302,11 @@ impl Coeur {
     }
 
     fn vue_panier(&self) -> Result<VuePanier, ErreurNoyau> {
-        vue_panier(self.panier.as_ref().map(|p| &p.panier), self.mode)
+        vue_panier(
+            self.panier.as_ref().map(|p| &p.panier),
+            self.mode,
+            self.regimes_panier(),
+        )
     }
 
     fn ajouter_ligne(
@@ -307,10 +316,12 @@ impl Coeur {
     ) -> Result<VuePanier, ErreurNoyau> {
         let inst = self.maintenant()?;
         let quantite = Quantite::depuis_milliemes(quantite_milli).map_err(metier)?;
-        let ligne = self
-            .services
-            .catalogue
-            .resoudre(code_article, quantite, &inst)?;
+        let ligne = self.services.catalogue.resoudre_regime(
+            code_article,
+            quantite,
+            &inst,
+            self.regime_ticket,
+        )?;
         self.panier_mut()?.panier.ajouter(ligne).map_err(metier)?;
         self.vue_panier()
     }
@@ -409,6 +420,7 @@ impl Coeur {
             ("motif", texte(motif)),
         ];
         dans_chaine!(self, c => op::jet(c, &x, CodeJet::VenteAbandonnee, details))?;
+        self.regime_ticket = None;
         Ok(())
     }
 
@@ -425,6 +437,7 @@ impl Coeur {
         let x = ctx!(self, inst);
         let vue = dans_chaine!(self, c => op::vendre(c, &x, &ticket, None))?;
         self.panier = None;
+        self.regime_ticket = None;
         if self.mode == Mode::Formation {
             self.tickets_formation = self.tickets_formation.saturating_add(1);
         }
@@ -690,6 +703,7 @@ impl PosteNoyau {
             demarre_jour: inst.date_metier,
             tiroir: None,
             tiroir_session: None,
+            regime_ticket: None,
         };
         coeur.journaliser_demarrage(inst)?;
         let (simules, _) = crate::peripheriques::Peripheriques::simules()?;
@@ -887,7 +901,7 @@ impl PosteNoyau {
     /// Duplicata d'un ticket : enregistrement `IMPRESSION {DUPLICATA}` et son miroir JET
     /// `DUPLICATA` dans une transaction, puis impression marquée « DUPLICATA n » (INA § 8).
     pub fn duplicata(&self, numero: &str, motif: &str) -> Result<VueTicket, ErreurNoyau> {
-        self.imprimer_duplicata(numero, motif)
+        self.imprimer_duplicata(numero, motif, None)
     }
 
     /// Entrée en mode formation autorisée par un responsable : JET `ENTREE_ECOLE` dans la
@@ -1001,9 +1015,15 @@ impl PosteNoyau {
             Requete::ClotureZ { cascade_mensuelle } => {
                 Reponse::Clotures(self.cloture_z(cascade_mensuelle)?)
             }
-            Requete::Duplicata { numero, motif } => {
-                Reponse::Ticket(Box::new(self.duplicata(&numero, &motif)?))
-            }
+            Requete::Duplicata {
+                numero,
+                motif,
+                responsable,
+            } => Reponse::Ticket(Box::new(self.imprimer_duplicata(
+                &numero,
+                &motif,
+                responsable,
+            )?)),
             Requete::EntrerFormation {
                 responsable_id,
                 pin,
@@ -1028,6 +1048,20 @@ impl PosteNoyau {
                 Reponse::EvaluationRetour(self.evaluer_retour(&numero, &lignes)?)
             }
             Requete::Imprimer { numero } => Reponse::Impression(self.imprimer(&numero)?),
+            Requete::Articles {
+                categorie,
+                recherche,
+            } => Reponse::Articles(self.articles(categorie.as_deref(), recherche.as_deref())?),
+            Requete::ChoisirRegime { regime } => Reponse::Panier(self.choisir_regime(&regime)?),
+            Requete::RapportX { imprimer } => {
+                Reponse::RapportX(Box::new(self.rapport_x(imprimer)?))
+            }
+            Requete::ListeClotures { limite } => Reponse::Clotures(self.clotures(limite)?),
+            Requete::ImprimerCloture {
+                seq,
+                motif,
+                responsable,
+            } => Reponse::Impression(self.imprimer_cloture(seq, motif.as_deref(), responsable)?),
         })
     }
 }

@@ -372,7 +372,7 @@ impl<M: ModeCloture> Chaine<M> {
         } else if *t == TypeEnr::JET {
             let ev = EvenementJet::depuis_canon(&enr.canon)?;
             if ev.code == CodeJet::Duplicata
-                && let Some(doc) = crate::peripheriques::numero_document_ref(&ev.details)
+                && let Some(doc) = crate::peripheriques::cle_document_ref(&ev.details)
             {
                 self.impressions.marquer_remis(&doc);
                 let n = self.duplicatas.entry(doc).or_insert(0);

@@ -1,26 +1,39 @@
 //! Orchestration de la vérification d'un export, source par source.
 //!
-//! Pour chaque source déclarée : [`verifier_chaine`] depuis la genèse (ou la reprise), avec la
-//! tête attendue si elle est fournie (INV-INALT-10, troncature), puis [`verifier_journal`] sur
-//! les événements JET (INV-INALT-09, INV-INALT-14). Aucune correction automatique : tout écart est
-//! rapporté (CLAUDE.md règle 1).
+//! 1. Pour chaque source déclarée : [`verifier_chaine`] depuis la genèse (ou la reprise), avec la
+//!    tête attendue si elle est fournie (INV-INALT-10, troncature), puis [`verifier_journal`] sur
+//!    les événements JET (INV-INALT-09, INV-INALT-14).
+//! 2. Chaque pièce isolée (enregistrement d'une autre chaîne cité par l'export) est vérifiée seule :
+//!    hash, canon, signatures et politique, à partir de son propre en-tête.
+//! 3. Contrôles métier par type ([`tilo_fiscal::controle::controler`]) : tickets, cumul des
+//!    corrections, recalcul des clôtures et du grand total perpétuel, sessions et espèces,
+//!    impressions et duplicatas, miroirs JET, référentiel, accusés, archives.
+//! 4. Ancre de confiance externe : chaque clé du trousseau doit y figurer (archivage.md § 14.1).
+//!
+//! Aucune correction automatique : tout écart est rapporté (CLAUDE.md règle 1).
 
 use std::collections::BTreeMap;
 
-use tilo_fiscal::chaine::{ContexteVerification, TeteAttendue, verifier_chaine};
+use tilo_fiscal::chaine::{
+    ContexteVerification, EnregistrementScelle, EtatChaine, TeteAttendue, verifier_chaine,
+};
+use tilo_fiscal::controle::{ChaineControlee, EntreeControle, GraviteControle, controler};
 use tilo_fiscal::jet::verifier_journal;
-use tilo_fiscal::numerotation::SourceId;
+use tilo_fiscal::numerotation::{NumDoc, Seq, SourceId};
 use tilo_fiscal::signature::{Verificateur, verificateurs_croises};
 
-use crate::lecture::{ChaineLue, ErreurLecture, Export};
-use crate::rapport::{AnomalieRapport, Rapport, RapportSource, Tete, Verdict, code_nature};
+use crate::lecture::{ChaineLue, ErreurLecture, Export, Position};
+use crate::rapport::{
+    AnomalieRapport, CompteRapport, GRAVITE_INCOMPLET, GRAVITE_INTEGRITE, Rapport, RapportPieces,
+    RapportSource, Tete, Verdict, code_nature,
+};
 
 /// Options de vérification.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     /// Têtes attendues données en ligne de commande (prioritaires sur `sources.json`).
     pub tetes: BTreeMap<SourceId, TeteAttendue>,
-    /// Exiger une tête attendue pour chaque source (sinon : erreur d'usage).
+    /// Exiger une tête attendue pour chaque source (sinon : entrée incomplète, code 2).
     pub exiger_tete: bool,
 }
 
@@ -28,8 +41,57 @@ pub struct Options {
 pub const IMPLEMENTATIONS: &str =
     "aws-lc-rs ET RustCrypto (accord des deux exigé) ; ML-DSA-87 (0x0101) et ECDSA P-384 (0x0201)";
 
-/// Vérifie un export lu. Erreur seulement pour une entrée incomplète (tête exigée absente, tête
-/// donnée pour une source inconnue).
+fn anomalie_chaine(
+    a: tilo_fiscal::chaine::Anomalie,
+    positions: &[Position],
+    type_enr: Option<String>,
+) -> AnomalieRapport {
+    AnomalieRapport {
+        code: code_nature(&a.nature),
+        invariant: a.nature.invariant(),
+        message: a.nature.to_string(),
+        index: Some(a.index),
+        seq: a.seq,
+        position: positions.get(a.index).cloned(),
+        type_enr,
+        gravite: GRAVITE_INTEGRITE,
+    }
+}
+
+/// État de départ d'une pièce isolée, déduit de son propre en-tête (`prev_hash`, `num_doc`,
+/// `prev_type_hash`) : la pièce est vérifiée comme un segment d'un seul enregistrement.
+fn depart_piece(e: &EnregistrementScelle) -> EtatChaine {
+    let h = &e.en_tete;
+    let precedent = h
+        .seq
+        .get()
+        .checked_sub(1)
+        .and_then(|s| Seq::depuis_lecture(s).ok());
+    let Some(precedent) = precedent else {
+        return EtatChaine::depuis_genese(h.source_id.clone(), h.prev_hash);
+    };
+    let mut par_type = BTreeMap::new();
+    if let (Some(hash), Some(n)) = (
+        h.prev_type_hash,
+        h.num_doc
+            .get()
+            .checked_sub(1)
+            .and_then(|n| NumDoc::depuis_lecture(n).ok()),
+    ) {
+        par_type.insert(h.type_enr.clone(), (n, hash));
+    }
+    EtatChaine::reprise(
+        h.source_id.clone(),
+        h.prev_hash,
+        (precedent, h.prev_hash),
+        par_type,
+        None,
+    )
+}
+
+/// Vérifie un export lu. Erreur seulement pour une entrée incomplète (tête exigée absente) ou
+/// un argument incohérent (tête donnée pour une source inconnue).
+#[allow(clippy::too_many_lines)]
 pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, ErreurLecture> {
     if let Some(inconnue) = options
         .tetes
@@ -60,7 +122,7 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
             .or(declaree.tete_attendue);
         if tete_attendue.is_none() {
             if options.exiger_tete {
-                return Err(ErreurLecture::Usage(format!(
+                return Err(ErreurLecture::Incomplet(format!(
                     "--exiger-tete : aucune tête attendue pour la source {source_id} (sources.json ou --tete)"
                 )));
             }
@@ -69,13 +131,20 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
             ));
         }
         let chaine = export.chaines.get(source_id).unwrap_or(&vide);
-        if chaine.enregistrements.is_empty() {
-            avertissements.push(format!(
-                "source {source_id} : déclarée mais aucun enregistrement lu"
-            ));
-        }
-
         let mut anomalies = Vec::new();
+        if chaine.enregistrements.is_empty() {
+            anomalies.push(AnomalieRapport {
+                code: "SOURCE_SANS_ENREGISTREMENT",
+                invariant: "AR-14.4",
+                message: "source déclarée mais aucun enregistrement lu (entrée incomplète)"
+                    .to_owned(),
+                index: None,
+                seq: None,
+                position: None,
+                type_enr: None,
+                gravite: GRAVITE_INCOMPLET,
+            });
+        }
         if let Some((declaree_h, recalculee)) = &declaree.genese_incoherente {
             anomalies.push(AnomalieRapport {
                 code: "GENESE_INCOHERENTE",
@@ -88,6 +157,8 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
                 index: None,
                 seq: None,
                 position: None,
+                type_enr: None,
+                gravite: GRAVITE_INTEGRITE,
             });
         }
 
@@ -109,13 +180,12 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
             brutes.extend(verifier_journal(&chaine.enregistrements, tolerance));
         }
         brutes.sort_by_key(|a| a.index);
-        anomalies.extend(brutes.into_iter().map(|a| AnomalieRapport {
-            code: code_nature(&a.nature),
-            invariant: a.nature.invariant(),
-            message: a.nature.to_string(),
-            index: Some(a.index),
-            seq: a.seq,
-            position: chaine.positions.get(a.index).cloned(),
+        anomalies.extend(brutes.into_iter().map(|a| {
+            let type_enr = chaine
+                .enregistrements
+                .get(a.index)
+                .map(|e| e.en_tete.type_enr.as_str().to_owned());
+            anomalie_chaine(a, &chaine.positions, type_enr)
         }));
 
         sources.push(RapportSource {
@@ -133,44 +203,182 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
         });
     }
 
-    let anomalies_generales: Vec<AnomalieRapport> = export
-        .signatures_orphelines
-        .iter()
-        .map(|o| AnomalieRapport {
-            code: "SIGNATURE_ORPHELINE",
-            invariant: "INV-INALT-03",
-            message: format!(
-                "signature n° {} de {} seq {} sans enregistrement correspondant (enregistrement supprimé ?)",
-                o.idx, o.source_id, o.seq
-            ),
-            index: None,
-            seq: Some(o.seq),
-            position: Some(o.position.clone()),
+    // Pièces isolées : chacune vérifiée seule (hash, canon, signatures, politique).
+    let mut pieces = RapportPieces {
+        nb_pieces: export.pieces.enregistrements.len(),
+        anomalies: Vec::new(),
+    };
+    for (i, e) in export.pieces.enregistrements.iter().enumerate() {
+        let r = verifier_chaine(&depart_piece(e), std::slice::from_ref(e), &contexte, None);
+        let position: Vec<Position> = export
+            .pieces
+            .positions
+            .get(i)
+            .cloned()
+            .into_iter()
+            .collect();
+        pieces.anomalies.extend(r.anomalies.into_iter().map(|a| {
+            let mut x = anomalie_chaine(a, &position, Some(e.en_tete.type_enr.as_str().to_owned()));
+            x.message = format!(
+                "pièce {} seq {} : {}",
+                e.en_tete.source_id, e.en_tete.seq, x.message
+            );
+            x.index = None;
+            x
+        }));
+    }
+
+    // Contrôles métier par type.
+    let entree = EntreeControle {
+        chaines: export
+            .chaines
+            .iter()
+            .map(|(s, c)| {
+                (
+                    s.clone(),
+                    ChaineControlee {
+                        enregistrements: &c.enregistrements,
+                        depuis_genese: export
+                            .sources
+                            .get(s)
+                            .is_none_or(|d| d.reprise_seq.is_none()),
+                    },
+                )
+            })
+            .collect(),
+        pieces: &export.pieces.enregistrements,
+        jeux: &export.jeux,
+    };
+    let bilan = controler(&entree);
+    let mut anomalies_generales: Vec<AnomalieRapport> = Vec::new();
+    for a in bilan.anomalies {
+        let gravite = match a.gravite {
+            GraviteControle::Integrite => GRAVITE_INTEGRITE,
+            GraviteControle::Incomplet => GRAVITE_INCOMPLET,
+        };
+        let source = SourceId::nouveau(&a.source_id).ok();
+        let chaine = source.as_ref().and_then(|s| export.chaines.get(s));
+        let index = chaine.and_then(|c| {
+            c.enregistrements
+                .iter()
+                .position(|e| Some(e.en_tete.seq.get()) == a.seq)
+        });
+        let piece = export.pieces.enregistrements.iter().position(|e| {
+            Some(&e.en_tete.source_id) == source.as_ref() && Some(e.en_tete.seq.get()) == a.seq
+        });
+        let position = match (chaine, index, piece) {
+            (Some(c), Some(i), _) => c.positions.get(i).cloned(),
+            (_, _, Some(p)) => export.pieces.positions.get(p).cloned(),
+            _ => None,
+        };
+        let rapport = AnomalieRapport {
+            code: a.code,
+            invariant: a.invariant,
+            message: a.detail,
+            index,
+            seq: a.seq,
+            position,
+            type_enr: Some(a.type_enr),
+            gravite,
+        };
+        match (
+            index,
+            sources.iter_mut().find(|s| s.source_id == a.source_id),
+        ) {
+            (Some(_), Some(s)) => s.anomalies.push(rapport),
+            _ if piece.is_some() => pieces.anomalies.push(rapport),
+            _ => anomalies_generales.push(rapport),
+        }
+    }
+    avertissements.extend(bilan.avertissements);
+    let controles_par_type = bilan
+        .par_type
+        .into_iter()
+        .map(|(t, c)| {
+            (
+                t,
+                CompteRapport {
+                    examines: c.examines,
+                    anomalies: c.anomalies,
+                },
+            )
         })
         .collect();
 
-    let nb_anomalies = sources
-        .iter()
-        .map(|s| s.anomalies.len())
-        .sum::<usize>()
-        .saturating_add(anomalies_generales.len());
-    avertissements.push(
-        "origine des clés non établie : le trousseau fourni n'est pas rattaché à une racine de confiance externe (PKI non vérifiée par cette version)"
-            .to_owned(),
-    );
+    anomalies_generales.extend(export.signatures_orphelines.iter().map(|o| AnomalieRapport {
+        code: "SIGNATURE_ORPHELINE",
+        invariant: "INV-INALT-03",
+        message: format!(
+            "signature n° {} de {} seq {} sans enregistrement correspondant (enregistrement supprimé ?)",
+            o.idx, o.source_id, o.seq
+        ),
+        index: None,
+        seq: Some(o.seq),
+        position: Some(o.position.clone()),
+        type_enr: None,
+        gravite: GRAVITE_INTEGRITE,
+    }));
+
+    // Ancre de confiance externe (archivage.md § 14.1).
+    match &export.ancre {
+        None => avertissements.push(
+            "origine des clés non établie : aucune ancre de confiance externe fournie (--ancre), cohérence interne vérifiée seulement (PKI non vérifiée par cette version)"
+                .to_owned(),
+        ),
+        Some(ancre) => {
+            for k in export.key_ids.iter().filter(|k| !ancre.contains(*k)) {
+                anomalies_generales.push(AnomalieRapport {
+                    code: "CLE_HORS_ANCRE",
+                    invariant: "LEG-SECU (AR § 14.1)",
+                    message: format!(
+                        "clé {} du trousseau absente de l'ancre de confiance externe",
+                        k.court()
+                    ),
+                    index: None,
+                    seq: None,
+                    position: None,
+                    type_enr: None,
+                    gravite: GRAVITE_INTEGRITE,
+                });
+            }
+        }
+    }
+
+    for s in &mut sources {
+        s.anomalies.sort_by_key(|a| a.index);
+    }
+    let toutes = || {
+        sources
+            .iter()
+            .flat_map(|s| s.anomalies.iter())
+            .chain(pieces.anomalies.iter())
+            .chain(anomalies_generales.iter())
+    };
+    let nb_anomalies = toutes().count();
+    let nb_integrite = toutes().filter(|a| a.gravite == GRAVITE_INTEGRITE).count();
+    let verdict = if nb_integrite > 0 {
+        Verdict::Anomalies
+    } else if nb_anomalies > 0 {
+        Verdict::Incomplet
+    } else if avertissements.is_empty() {
+        Verdict::Integre
+    } else {
+        Verdict::AvecAvertissements
+    };
     Ok(Rapport {
         outil: env!("CARGO_PKG_NAME"),
         version: env!("CARGO_PKG_VERSION"),
-        verdict: if nb_anomalies == 0 {
-            Verdict::Integre
-        } else {
-            Verdict::Anomalies
-        },
+        verdict,
+        code_sortie: verdict.code_sortie(),
         nb_anomalies,
         implementations: IMPLEMENTATIONS,
         politiques: export.ids_politiques.clone(),
         nb_cles: export.nb_cles,
+        ancre_fournie: export.ancre.is_some(),
+        nb_jeux: export.jeux.len(),
+        controles_par_type,
         sources,
+        pieces,
         anomalies_generales,
         avertissements,
     })

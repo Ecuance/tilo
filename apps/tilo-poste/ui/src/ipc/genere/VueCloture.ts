@@ -44,4 +44,8 @@ seq: number,
 /**
  * Empreinte (hex).
  */
-hash: string, };
+hash: string, 
+/**
+ * Déjà remise (imprimée) : une nouvelle impression est un duplicata.
+ */
+remise: boolean, };

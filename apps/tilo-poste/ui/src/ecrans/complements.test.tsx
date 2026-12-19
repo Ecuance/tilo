@@ -149,7 +149,7 @@ describe('Vente (compléments)', () => {
   const vente = (client: ClientPoste, p: VuePanier = panier) =>
     avec(
       client,
-      <Vente articles={[]} panier={p} onPanier={() => {}} onAbandon={() => {}} onEncaisser={() => {}} />,
+      <Vente panier={p} onPanier={() => {}} onAbandon={() => {}} onEncaisser={() => {}} />,
     );
 
   it('retire la remise manuelle d’une ligne et une remise ticket (avant validation)', async () => {

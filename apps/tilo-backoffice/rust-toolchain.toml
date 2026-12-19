@@ -1,0 +1,5 @@
+# Laravel Rust 0.4 exige Rust >= 1.99 ; le workspace racine reste en 1.98.1 (voir README).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

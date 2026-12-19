@@ -236,12 +236,16 @@ pub enum Requete {
         #[serde(default)]
         cascade_mensuelle: Option<bool>,
     },
-    /// Duplicata d'un ticket (JET `DUPLICATA`).
+    /// Duplicata d'un ticket (JET `DUPLICATA`) ; accord d'un responsable exigé dès le 2ᵉ
+    /// duplicata d'un même ticket (D-INA-06).
     Duplicata {
         /// Numéro du ticket.
         numero: String,
         /// Motif.
         motif: String,
+        /// Accord d'un responsable (identifiant et PIN, jamais journalisé), dès le 2ᵉ duplicata.
+        #[serde(default)]
+        responsable: Option<AutorisationDto>,
     },
     /// Entrée en mode formation, autorisée par un responsable (JET `ENTREE_ECOLE`).
     EntrerFormation {
@@ -302,6 +306,49 @@ pub enum Requete {
         /// Numéro du ticket.
         numero: String,
     },
+    /// Grille d'articles du jeu de catalogue appliqué : prix et taux résolus par `tilo-domain`
+    /// à l'instant, dans le régime du ticket en cours ; filtre de catégorie et recherche faits
+    /// en Rust (ADR 0004 point 1).
+    Articles {
+        /// Catégorie (code) ; toutes si absente.
+        #[serde(default)]
+        categorie: Option<String>,
+        /// Texte recherché dans le code ou le libellé (casse et accents ignorés).
+        #[serde(default)]
+        recherche: Option<String>,
+    },
+    /// Choix du régime de consommation du ticket en cours (`SUR_PLACE`, `A_EMPORTER`,
+    /// `LIVRAISON`…), avant sa première ligne (F-TAR-01, CAT § 7.1 `regime_panier`).
+    ChoisirRegime {
+        /// Code du régime.
+        regime: String,
+    },
+    /// Rapport X (non fiscal, sans remise à zéro) : calcul sur l'intervalle ouvert depuis le
+    /// dernier Z par le moteur des clôtures, JET `RAPPORT_X` à chaque affichage ou impression
+    /// (CL § 10.3, INV-CLO-16).
+    RapportX {
+        /// Imprimer le rapport (sinon affichage seul).
+        #[serde(default)]
+        imprimer: bool,
+    },
+    /// Clôtures scellées (Z, M, A) du mode courant, de la plus récente à la plus ancienne.
+    ListeClotures {
+        /// Nombre maximal (20 par défaut, 200 au plus).
+        #[serde(default)]
+        limite: Option<u32>,
+    },
+    /// Impression d'une clôture scellée, rendue depuis son canon (CL § 10.1) : original à la
+    /// première remise, ensuite duplicata (motif obligatoire, responsable dès le 2ᵉ, D-INA-06).
+    ImprimerCloture {
+        /// Position de l'enregistrement `CLOTURE` dans la chaîne du mode courant.
+        seq: u64,
+        /// Motif d'un duplicata (liste fermée ou texte libre).
+        #[serde(default)]
+        motif: Option<String>,
+        /// Accord d'un responsable, dès le 2ᵉ duplicata.
+        #[serde(default)]
+        responsable: Option<AutorisationDto>,
+    },
 }
 
 /// Opérateur connecté.
@@ -355,6 +402,13 @@ pub struct VuePanier {
     pub remises_ticket: Vec<String>,
     /// Totaux provisoires calculés par Rust.
     pub totaux: MontantsDto,
+    /// Régime de consommation du ticket (choisi, sinon régime par défaut du poste) ; absent si
+    /// le catalogue ne connaît pas les régimes.
+    #[serde(default)]
+    pub regime: Option<String>,
+    /// Régimes proposés au choix (vide : pas de choix par ticket).
+    #[serde(default)]
+    pub regimes: Vec<String>,
 }
 
 /// Ligne d'un ticket scellé.
@@ -499,6 +553,9 @@ pub struct VueCloture {
     pub seq: u64,
     /// Empreinte (hex).
     pub hash: String,
+    /// Déjà remise (imprimée) : une nouvelle impression est un duplicata.
+    #[serde(default)]
+    pub remise: bool,
 }
 
 /// Tête d'une chaîne.
@@ -593,6 +650,10 @@ pub enum Reponse {
     EvaluationRetour(VueEvaluationRetour),
     /// Remise d'un justificatif (impression de l'original).
     Impression(VueImpression),
+    /// Grille d'articles.
+    Articles(VueGrille),
+    /// Rapport X (non fiscal).
+    RapportX(Box<VueRapportX>),
 }
 
 /// Filtre de consultation des tickets (tous les champs sont facultatifs).
@@ -752,5 +813,130 @@ pub struct VueImpression {
     /// Erreur du périphérique, en français (échec tracé dans la chaîne).
     pub erreur: Option<String>,
     /// Aperçu texte du justificatif rendu depuis le canon scellé.
+    pub apercu: Vec<String>,
+}
+
+/// Article de la grille de vente (prix et taux résolus par `tilo-domain`, jamais par l'IHM).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueArticleGrille {
+    /// Code article transmis à `AJOUTER_LIGNE`.
+    pub code: String,
+    /// Libellé.
+    pub libelle: String,
+    /// Catégorie (code, onglet de la grille).
+    pub categorie: String,
+    /// Prix unitaire résolu pour une unité, centimes (base du ticket).
+    pub pu: i64,
+    /// Taux de TVA résolu, en points de base.
+    pub taux_bp: Option<u16>,
+    /// Promotion automatique en vigueur (remise appliquée à l'ajout).
+    pub promotion: bool,
+}
+
+/// Grille d'articles filtrée.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueGrille {
+    /// Catégories de tous les articles vendables, triées.
+    pub categories: Vec<String>,
+    /// Articles retenus par le filtre, par catégorie puis libellé.
+    pub articles: Vec<VueArticleGrille>,
+    /// Régime dans lequel les prix et taux ont été résolus.
+    pub regime: Option<String>,
+    /// Nombre d'articles vendables avant filtre.
+    pub total: u32,
+}
+
+/// Totaux d'une nature de ticket (rapport X).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueNatureX {
+    /// Nature (`VENTE`, `ANNULATION`, `RETOUR`).
+    pub nature: String,
+    /// Nombre de tickets.
+    pub nb: i64,
+    /// TTC signé, centimes.
+    pub ttc: i64,
+}
+
+/// Totaux d'un moyen de paiement (rapport X).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueMoyenX {
+    /// Code du moyen.
+    pub moyen: String,
+    /// Nombre de règlements.
+    pub nb: i64,
+    /// Encaissé.
+    pub encaisse: i64,
+    /// Rendu.
+    pub rendu: i64,
+    /// Net (encaissé − rendu).
+    pub net: i64,
+}
+
+/// Espèces de la session ouverte (rapport X).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueEspecesX {
+    /// Fond d'ouverture.
+    pub fond: i64,
+    /// Encaissé net en espèces.
+    pub encaisse_net: i64,
+    /// Apports.
+    pub apports: i64,
+    /// Prélèvements.
+    pub prelevements: i64,
+    /// Dépenses.
+    pub depenses: i64,
+    /// Attendu dans le tiroir.
+    pub attendu: i64,
+}
+
+/// Rapport X : situation **non fiscale** de l'intervalle ouvert depuis le dernier Z, sans remise
+/// à zéro ni enregistrement fiscal ; sa consultation est tracée (JET `RAPPORT_X`, CL § 10.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueRapportX {
+    /// Mode.
+    pub mode: ModePoste,
+    /// Marquages (`FORMATION`).
+    pub marquages: Vec<String>,
+    /// Heure du calcul (RFC 3339).
+    pub horodatage: String,
+    /// Journée commerciale.
+    pub date_metier: String,
+    /// Première position couverte (absente : aucune activité depuis le dernier Z).
+    pub seq_debut: Option<u64>,
+    /// Tête de chaîne couverte.
+    pub seq_fin_couvert: u64,
+    /// Enregistrements couverts.
+    pub nb_enregistrements: u64,
+    /// Chiffre d'affaires.
+    pub ca: MontantsDto,
+    /// Ventilation par taux.
+    pub tva: Vec<VueTva>,
+    /// Totaux par nature.
+    pub natures: Vec<VueNatureX>,
+    /// Totaux par moyen de paiement.
+    pub moyens: Vec<VueMoyenX>,
+    /// Remises de ligne (déjà incluses dans le CA).
+    pub remises_lignes: i64,
+    /// Remises de ticket TTC (déjà incluses dans le CA).
+    pub remises_ticket: i64,
+    /// Tickets émis hors ligne.
+    pub tickets_hors_ligne: i64,
+    /// Espèces de la session ouverte.
+    pub especes: Option<VueEspecesX>,
+    /// SHA-512 (hex) du contenu rendu, recopié dans le JET `RAPPORT_X`.
+    pub sha512_contenu: String,
+    /// `seq` du JET `RAPPORT_X`.
+    pub jet_seq: u64,
+    /// Envoyé à l'imprimante avec succès.
+    pub imprime: bool,
+    /// Erreur de l'imprimante (JET `PERIPHERIQUE_ERREUR`), en français.
+    pub erreur_impression: Option<String>,
+    /// Aperçu texte du rapport.
     pub apercu: Vec<String>,
 }

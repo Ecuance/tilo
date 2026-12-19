@@ -19,6 +19,8 @@
 //! source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout).
 
 pub mod catalogue;
+pub mod consultation;
+pub mod export;
 
 use std::collections::BTreeMap;
 
@@ -79,6 +81,9 @@ pub enum ErreurDepot {
     /// Catalogue : import ou publication refusé (réécriture, jeu incohérent, validation).
     #[error("référentiel : {0}")]
     Referentiel(String),
+    /// Export de contrôle impossible (fichier existant, disque, chaîne purgée).
+    #[error("export de contrôle : {0}")]
+    Export(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {

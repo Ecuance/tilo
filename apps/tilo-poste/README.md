@@ -71,8 +71,16 @@ Règle centrale (ADR 0004, décision 1) : **tout calcul est fait en Rust**. Le r
 - `invoke('tilo', {requete})` : `Requete` → `Reponse` du noyau (voir
   [crates/tilo-poste-noyau/README.md](../../crates/tilo-poste-noyau/README.md)) ; `ARRET` refusé
   (`INTERDIT`) : l'arrêt propre (JET `ARRET`) est fait à la fermeture de l'application.
-- `invoke('poste', {requete})` : `DEMARRAGE`, `OPERATEURS`, `ARTICLES`, `EVALUER_REGLEMENTS`,
-  `EVALUER_COMPTAGE`, `EVALUER_RETOUR`, `TICKETS`, `TICKET` (aucune écriture fiscale).
+- `invoke('poste', {requete})` : `DEMARRAGE`, `OPERATEURS`, `ARTICLES` (même `VueGrille` que la
+  requête du noyau), `EVALUER_REGLEMENTS`, `EVALUER_COMPTAGE`, `EVALUER_RETOUR`, `TICKETS`,
+  `TICKET` (aucune écriture fiscale).
+- Section `vente` de `tilo-poste.json` (CAT § 7.1) : `territoire` (`METROPOLE`, `CORSE`,
+  `DOM_GMR`, `DOM_GM`), `regime_defaut`, `regimes_proposes` (choix par ticket à l'écran ; vide :
+  aucun choix). Le catalogue de développement (`catalogue_developpement`) ne propose pas de
+  régimes : ils ne s'appliquent qu'au référentiel du serveur.
+- Écrans : grille (onglets de catégories, recherche, régime), ticket (« Imprimer le ticket »,
+  « Duplicata » avec accord d'un responsable sur `HABILITATION`), « Rapports » (X affiché et
+  imprimable, clôtures imprimées ou dupliquées depuis leur canon).
 - Erreurs : `ErreurIpc {code, message}` (codes stables du noyau, plus `CONFIGURATION`, `CLES`,
   `VERSION`, `REPERTOIRE`) ; titre français par code dans `ui/src/ipc/contrat.ts`.
 - Synchronisation : section `synchronisation` de `tilo-poste.json` (`active`, `url_serveur`,

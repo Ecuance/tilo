@@ -132,7 +132,11 @@ numero: string,
 /**
  * Motif.
  */
-motif: string, } | { "type": "ENTRER_FORMATION", 
+motif: string, 
+/**
+ * Accord d'un responsable (identifiant et PIN, jamais journalisé), dès le 2ᵉ duplicata.
+ */
+responsable: AutorisationDto | null, } | { "type": "ENTRER_FORMATION", 
 /**
  * Identifiant du responsable.
  */
@@ -180,4 +184,36 @@ lignes: Array<LigneRetourDto>, } | { "type": "IMPRIMER",
 /**
  * Numéro du ticket.
  */
-numero: string, };
+numero: string, } | { "type": "ARTICLES", 
+/**
+ * Catégorie (code) ; toutes si absente.
+ */
+categorie: string | null, 
+/**
+ * Texte recherché dans le code ou le libellé (casse et accents ignorés).
+ */
+recherche: string | null, } | { "type": "CHOISIR_REGIME", 
+/**
+ * Code du régime.
+ */
+regime: string, } | { "type": "RAPPORT_X", 
+/**
+ * Imprimer le rapport (sinon affichage seul).
+ */
+imprimer: boolean, } | { "type": "LISTE_CLOTURES", 
+/**
+ * Nombre maximal (20 par défaut, 200 au plus).
+ */
+limite: number | null, } | { "type": "IMPRIMER_CLOTURE", 
+/**
+ * Position de l'enregistrement `CLOTURE` dans la chaîne du mode courant.
+ */
+seq: number, 
+/**
+ * Motif d'un duplicata (liste fermée ou texte libre).
+ */
+motif: string | null, 
+/**
+ * Accord d'un responsable, dès le 2ᵉ duplicata.
+ */
+responsable: AutorisationDto | null, };

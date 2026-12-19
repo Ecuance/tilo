@@ -17,12 +17,12 @@
 use std::sync::Arc;
 
 use tilo_fiscal::canon::ValeurCanonique;
-use tilo_fiscal::chaine::EnregistrementScelle;
+use tilo_fiscal::chaine::{EnregistrementScelle, RefEnregistrement};
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::impression::{
-    CanalImpression, ImpressionCanonV1, NatureImpression, identifiant_impression,
+    CanalImpression, GabaritRef, ImpressionCanonV1, NatureImpression, identifiant_impression,
 };
-use tilo_fiscal::jet::{CodeJet, RoleRef};
+use tilo_fiscal::jet::{CodeJet, RefOperateur, RoleRef};
 use tilo_fiscal::session::MOYEN_ESPECES;
 use tilo_fiscal::ticket::RefDocument;
 use tilo_peripheriques::rendu::{ContexteRendu, MentionDuplicata, rendre_ticket};
@@ -32,20 +32,20 @@ use tilo_scellement::moteur::ModeCloture;
 use super::PosteNoyau;
 use crate::chaine::{Chaine, EntreeTicket, Lot};
 use crate::erreurs::{ErreurNoyau, donnee};
-use crate::ipc::{ModePoste, VueImpression, VueTicket};
+use crate::ipc::{AutorisationDto, ModePoste, VueImpression, VueTicket};
 use crate::operations::{Ctx, entier};
-use crate::peripheriques::{Peripheriques, PiloteTiroirEscpos, Reglages};
+use crate::peripheriques::{Peripheriques, PiloteTiroirEscpos, Reglages, cle_document};
 use crate::services::Operateur;
 use crate::vues::vue_ticket;
 
-/// Type du document remis (seuls les tickets sont imprimés pour l'instant).
-const TYPE_DOCUMENT: &str = "TICKET";
+/// Type d'un ticket remis (`IMPRESSION.type_document`).
+pub(crate) const TYPE_DOCUMENT: &str = "TICKET";
 
 /// Longueur maximale d'un texte recopié (erreur, motif libre).
 const LONGUEUR_TEXTE: usize = 200;
 
 /// Texte recopié : sans caractère de contrôle, espaces réduits, borné (MS § 4.1).
-fn nettoyer(texte: &str) -> String {
+pub(crate) fn nettoyer(texte: &str) -> String {
     let sans_controle: String = texte
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -110,7 +110,7 @@ fn objet_impression(imp: &EnregistrementScelle) -> ValeurCanonique {
     ])
 }
 
-fn peripherique(e: impl core::fmt::Display) -> ErreurNoyau {
+pub(crate) fn peripherique(e: impl core::fmt::Display) -> ErreurNoyau {
     ErreurNoyau::Peripherique(e.to_string())
 }
 
@@ -121,14 +121,53 @@ struct Remise {
     motif_code: Option<String>,
     motif: Option<String>,
     erreur: Option<String>,
+    /// Responsable ayant autorisé (duplicata à partir du 2ᵉ, D-INA-06).
+    responsable: Option<RefOperateur>,
+}
+
+impl Remise {
+    fn simple(nature: NatureImpression, erreur: Option<String>) -> Self {
+        Remise {
+            nature,
+            rang: None,
+            motif_code: None,
+            motif: None,
+            erreur,
+            responsable: None,
+        }
+    }
+}
+
+/// Document remis (ticket ou clôture) : référence cryptographique, type et clé des registres de
+/// la chaîne (les compteurs `num_doc` sont propres à chaque type).
+#[derive(Clone, Debug)]
+pub(crate) struct DocRemis {
+    pub(crate) reference: RefDocument,
+    pub(crate) enr: RefEnregistrement,
+    pub(crate) type_document: &'static str,
+    pub(crate) cle: String,
+}
+
+impl DocRemis {
+    pub(crate) fn depuis(enr: &EnregistrementScelle, type_document: &'static str) -> Self {
+        let reference = RefDocument::depuis_enregistrement(enr);
+        let cle = cle_document(type_document, &reference.numero);
+        DocRemis {
+            reference,
+            enr: enr.reference(),
+            type_document,
+            cle,
+        }
+    }
 }
 
 /// Scelle un enregistrement `IMPRESSION` dans le lot (gabarit cité, D-MET-14).
 fn sceller_impression<M: ModeCloture>(
     lot: &mut Lot<'_, M>,
     x: &Ctx<'_>,
-    entree: &EntreeTicket,
-    r: &Reglages,
+    doc: &DocRemis,
+    gabarit: &GabaritRef,
+    peripherique: &str,
     remise: Remise,
 ) -> Result<EnregistrementScelle, ErreurNoyau> {
     let op = x.operateur.ok_or(ErreurNoyau::NonConnecte)?;
@@ -138,20 +177,20 @@ fn sceller_impression<M: ModeCloture>(
         poste: lot.source.clone(),
         libelle_poste: x.cfg.libelle_poste.clone(),
         operateur: op.reference(),
-        responsable: None,
+        responsable: remise.responsable,
         horodatage: x.inst.horodatage,
         tz_min: x.inst.tz_min,
         date_metier: x.inst.date_metier,
-        document: RefDocument::depuis_enregistrement(&entree.enr),
-        type_document: TYPE_DOCUMENT.to_owned(),
+        document: doc.reference.clone(),
+        type_document: doc.type_document.to_owned(),
         nature: remise.nature,
         rang_duplicata: remise.rang,
         canal: CanalImpression::Imprimante,
-        peripherique: Some(r.code.clone()),
+        peripherique: Some(peripherique.to_owned()),
         motif_code: remise.motif_code,
         motif: remise.motif,
         erreur: remise.erreur,
-        gabarit: r.gabarit_ref.clone(),
+        gabarit: gabarit.clone(),
         version_logicielle: x.cfg.version.clone(),
     };
     lot.ajouter(&x.meta(), |_, etat, p, s| {
@@ -159,17 +198,19 @@ fn sceller_impression<M: ModeCloture>(
     })
 }
 
-/// Miroir JET `DUPLICATA` de l'enregistrement `IMPRESSION` (INA § 6.4.5, D-INA-02).
+/// Miroir JET `DUPLICATA` de l'enregistrement `IMPRESSION` (INA § 6.4.5, D-INA-02), avec le
+/// responsable qui l'a autorisé (D-INA-06).
 fn miroir_duplicata<M: ModeCloture>(
     lot: &mut Lot<'_, M>,
     x: &Ctx<'_>,
     imp: &EnregistrementScelle,
-    entree: &EntreeTicket,
+    doc: &DocRemis,
     rang: u32,
     motif: &str,
+    responsable: Option<RefOperateur>,
 ) -> Result<EnregistrementScelle, ErreurNoyau> {
     let session = lot.moteur()?.session_ouverte().map(|s| s.reference.clone());
-    let ev = lot
+    let mut ev = lot
         .evenement(
             CodeJet::Duplicata,
             &x.inst,
@@ -178,19 +219,17 @@ fn miroir_duplicata<M: ModeCloture>(
             session,
         )
         .avec_ref(imp.reference(), RoleRef::MiroirDe)
-        .avec_ref(entree.enr.reference(), RoleRef::Document)
+        .avec_ref(doc.enr.clone(), RoleRef::Document)
         .avec_detail("impression_ref", objet_impression(imp))
-        .avec_detail(
-            "document_ref",
-            objet_document(&RefDocument::depuis_enregistrement(&entree.enr)),
-        )
-        .avec_detail("type_document", ValeurCanonique::chaine(TYPE_DOCUMENT))
+        .avec_detail("document_ref", objet_document(&doc.reference))
+        .avec_detail("type_document", ValeurCanonique::chaine(doc.type_document))
         .avec_detail("rang", entier(u64::from(rang)))
         .avec_detail("motif", ValeurCanonique::chaine(motif))
         .avec_detail(
             "canal",
             ValeurCanonique::chaine(CanalImpression::Imprimante.code()),
         );
+    ev.responsable = responsable;
     lot.ecrire_jet(&ev, &x.meta())
 }
 
@@ -199,7 +238,7 @@ fn miroir_echec<M: ModeCloture>(
     lot: &mut Lot<'_, M>,
     x: &Ctx<'_>,
     imp: &EnregistrementScelle,
-    entree: &EntreeTicket,
+    doc: &DocRemis,
     erreur: &str,
 ) -> Result<EnregistrementScelle, ErreurNoyau> {
     let session = lot.moteur()?.session_ouverte().map(|s| s.reference.clone());
@@ -212,11 +251,8 @@ fn miroir_echec<M: ModeCloture>(
             session,
         )
         .avec_ref(imp.reference(), RoleRef::MiroirDe)
-        .avec_ref(entree.enr.reference(), RoleRef::Document)
-        .avec_detail(
-            "document_ref",
-            objet_document(&RefDocument::depuis_enregistrement(&entree.enr)),
-        )
+        .avec_ref(doc.enr.clone(), RoleRef::Document)
+        .avec_detail("document_ref", objet_document(&doc.reference))
         .avec_detail(
             "nature",
             ValeurCanonique::chaine(NatureImpression::EchecImpression.code()),
@@ -253,83 +289,99 @@ fn rendre(
     Ok((octets, doc.lignes_texte()))
 }
 
-/// Duplicata : `IMPRESSION {DUPLICATA}` + JET `DUPLICATA` en un lot, puis rendu marqué.
-fn dupliquer<M: ModeCloture>(
+/// Duplicata à sceller : `IMPRESSION {DUPLICATA}` + JET `DUPLICATA` en un lot ; rend la mention
+/// de duplicata à imprimer (INA § 8.2 règles 2 et 3).
+pub(crate) fn sceller_duplicata<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
-    numero: &str,
+    doc: &DocRemis,
     motif: &str,
-    r: &Reglages,
-) -> Result<(VueTicket, Vec<u8>, Vec<String>), ErreurNoyau> {
+    gabarit: &GabaritRef,
+    peripherique: &str,
+    responsable: Option<RefOperateur>,
+) -> Result<MentionDuplicata, ErreurNoyau> {
     let op = x.operateur.ok_or(ErreurNoyau::NonConnecte)?;
-    let entree = ticket(c, numero)?;
     let (motif_code, motif_texte) = motif_duplicata(motif)?;
     // Rang contigu par (document, source émettrice), sous le verrou de la source (INA § 8.2 r. 3).
-    let rang = c
-        .duplicatas
-        .get(numero)
-        .copied()
-        .unwrap_or(0)
-        .saturating_add(1);
+    let rang = rang_duplicata(c, &doc.cle);
     let motif_jet = nettoyer(motif);
     let imp = c.lot(|lot| {
         let imp = sceller_impression(
             lot,
             x,
-            &entree,
-            r,
+            doc,
+            gabarit,
+            peripherique,
             Remise {
                 nature: NatureImpression::Duplicata,
                 rang: Some(rang),
                 motif_code: Some(motif_code),
                 motif: motif_texte,
                 erreur: None,
+                responsable: responsable.clone(),
             },
         )?;
-        miroir_duplicata(lot, x, &imp, &entree, rang, &motif_jet)?;
+        miroir_duplicata(lot, x, &imp, doc, rang, &motif_jet, responsable)?;
         Ok(imp)
     })?;
-    let ctx = ContexteRendu {
-        duplicata: Some(MentionDuplicata {
-            rang,
-            horodatage: x.inst.horodatage,
-            tz_min: x.inst.tz_min,
-            operateur: op.nom_affiche.clone(),
-            poste: c.source.as_str().to_owned(),
-            identifiant_impression: identifiant_impression(
-                &imp.en_tete.source_id,
-                imp.en_tete.num_doc,
-            ),
-        }),
-    };
-    let (octets, apercu) = rendre(&entree, r, &ctx)?;
-    let vue = vue_ticket(&entree.enr, &entree.canon, &[format!("DUPLICATA {rang}")]);
-    Ok((vue, octets, apercu))
+    Ok(MentionDuplicata {
+        rang,
+        horodatage: x.inst.horodatage,
+        tz_min: x.inst.tz_min,
+        operateur: op.nom_affiche.clone(),
+        poste: c.source.as_str().to_owned(),
+        identifiant_impression: identifiant_impression(&imp.en_tete.source_id, imp.en_tete.num_doc),
+    })
 }
 
-/// Issue d'un envoi : `IMPRESSION {ORIGINAL}`, ou `IMPRESSION {ECHEC_IMPRESSION}` + miroir.
-fn consigner_remise<M: ModeCloture>(
+/// Rang du prochain duplicata d'un document de la chaîne.
+pub(crate) fn rang_duplicata<M: ModeCloture>(c: &Chaine<M>, cle: &str) -> u32 {
+    c.duplicatas
+        .get(cle)
+        .copied()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+/// Duplicata d'un ticket : scellement puis rendu marqué.
+fn dupliquer<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
     numero: &str,
+    motif: &str,
     r: &Reglages,
+    responsable: Option<RefOperateur>,
+) -> Result<(VueTicket, DocRemis, Vec<u8>, Vec<String>), ErreurNoyau> {
+    let entree = ticket(c, numero)?;
+    let doc = DocRemis::depuis(&entree.enr, TYPE_DOCUMENT);
+    let mention = sceller_duplicata(c, x, &doc, motif, &r.gabarit_ref, &r.code, responsable)?;
+    let rang = mention.rang;
+    let ctx = ContexteRendu {
+        duplicata: Some(mention),
+    };
+    let (octets, apercu) = rendre(&entree, r, &ctx)?;
+    let vue = vue_ticket(&entree.enr, &entree.canon, &[format!("DUPLICATA {rang}")]);
+    Ok((vue, doc, octets, apercu))
+}
+
+/// Issue d'un envoi : `IMPRESSION {ORIGINAL}`, ou `IMPRESSION {ECHEC_IMPRESSION}` + miroir.
+pub(crate) fn consigner_remise<M: ModeCloture>(
+    c: &mut Chaine<M>,
+    x: &Ctx<'_>,
+    doc: &DocRemis,
+    gabarit: &GabaritRef,
+    peripherique: &str,
     original: bool,
     erreur: Option<&str>,
 ) -> Result<EnregistrementScelle, ErreurNoyau> {
-    let entree = ticket(c, numero)?;
     c.lot(|lot| match erreur {
         None if original => sceller_impression(
             lot,
             x,
-            &entree,
-            r,
-            Remise {
-                nature: NatureImpression::Original,
-                rang: None,
-                motif_code: None,
-                motif: None,
-                erreur: None,
-            },
+            doc,
+            gabarit,
+            peripherique,
+            Remise::simple(NatureImpression::Original, None),
         ),
         None => Err(donnee("issue d'impression sans enregistrement à sceller")),
         Some(e) => {
@@ -337,29 +389,25 @@ fn consigner_remise<M: ModeCloture>(
             let imp = sceller_impression(
                 lot,
                 x,
-                &entree,
-                r,
-                Remise {
-                    nature: NatureImpression::EchecImpression,
-                    rang: None,
-                    motif_code: None,
-                    motif: None,
-                    erreur: Some(e.clone()),
-                },
+                doc,
+                gabarit,
+                peripherique,
+                Remise::simple(NatureImpression::EchecImpression, Some(e.clone())),
             )?;
-            miroir_echec(lot, x, &imp, &entree, &e)?;
+            miroir_echec(lot, x, &imp, doc, &e)?;
             Ok(imp)
         }
     })
 }
 
 /// Travail d'impression préparé sous le verrou du cœur, envoyé hors de ce verrou.
-struct Travail {
-    mode: Mode,
-    numero: String,
-    operateur: Operateur,
-    octets: Vec<u8>,
-    apercu: Vec<String>,
+pub(crate) struct Travail {
+    pub(crate) mode: Mode,
+    pub(crate) doc: DocRemis,
+    pub(crate) gabarit: GabaritRef,
+    pub(crate) operateur: Operateur,
+    pub(crate) octets: Vec<u8>,
+    pub(crate) apercu: Vec<String>,
 }
 
 impl PosteNoyau {
@@ -422,7 +470,8 @@ impl PosteNoyau {
             let (octets, apercu) = rendre(&entree, &r, &ContexteRendu::default())?;
             Travail {
                 mode,
-                numero: numero.to_owned(),
+                doc: DocRemis::depuis(&entree.enr, TYPE_DOCUMENT),
+                gabarit: r.gabarit_ref.clone(),
                 operateur,
                 octets,
                 apercu,
@@ -430,7 +479,7 @@ impl PosteNoyau {
         };
         let issue = self.peripheriques.envoyer(&travail.octets)?;
         let erreur = issue.err();
-        let enr = self.consigner(&travail, &r, true, erreur.as_deref())?;
+        let enr = self.consigner(&travail, &r.code, true, erreur.as_deref())?;
         let nature = if erreur.is_some() {
             NatureImpression::EchecImpression
         } else {
@@ -438,7 +487,7 @@ impl PosteNoyau {
         };
         Ok(VueImpression {
             identifiant: identifiant_impression(&enr.en_tete.source_id, enr.en_tete.num_doc),
-            document: travail.numero,
+            document: travail.doc.reference.numero.clone(),
             nature: nature.code().to_owned(),
             rang: None,
             imprime: erreur.is_none(),
@@ -449,10 +498,10 @@ impl PosteNoyau {
 
     /// Consigne l'issue d'un envoi dans la chaîne du travail (qui peut ne plus être celle du mode
     /// courant).
-    fn consigner(
+    pub(crate) fn consigner(
         &self,
         t: &Travail,
-        r: &Reglages,
+        peripherique: &str,
         original: bool,
         erreur: Option<&str>,
     ) -> Result<EnregistrementScelle, ErreurNoyau> {
@@ -466,19 +515,36 @@ impl PosteNoyau {
             hors_ligne: !coeur.sync.en_ligne,
         };
         match t.mode {
-            Mode::Reel => consigner_remise(&mut coeur.reel, &x, &t.numero, r, original, erreur),
-            Mode::Formation => {
-                consigner_remise(&mut coeur.formation, &x, &t.numero, r, original, erreur)
-            }
+            Mode::Reel => consigner_remise(
+                &mut coeur.reel,
+                &x,
+                &t.doc,
+                &t.gabarit,
+                peripherique,
+                original,
+                erreur,
+            ),
+            Mode::Formation => consigner_remise(
+                &mut coeur.formation,
+                &x,
+                &t.doc,
+                &t.gabarit,
+                peripherique,
+                original,
+                erreur,
+            ),
         }
     }
 
     /// Duplicata (opération `DUPLICATA`) : enregistrement et miroir scellés **avant** l'envoi ;
     /// un échec d'envoi est tracé puis signalé (`PERIPHERIQUE`), le duplicata restant compté.
+    /// Dès le 2ᵉ duplicata d'un même ticket, l'accord d'un responsable est exigé (D-INA-06) ;
+    /// il est cité dans l'`IMPRESSION` et le JET `DUPLICATA`.
     pub(crate) fn imprimer_duplicata(
         &self,
         numero: &str,
         motif: &str,
+        responsable: Option<AutorisationDto>,
     ) -> Result<VueTicket, ErreurNoyau> {
         let _file = self
             .peripheriques
@@ -490,6 +556,13 @@ impl PosteNoyau {
             let mut g = self.verrou()?;
             let inst = g.maintenant()?;
             let operateur = g.exiger_operateur()?.clone();
+            let rang = match g.mode {
+                Mode::Reel => rang_duplicata(&g.reel, numero),
+                Mode::Formation => rang_duplicata(&g.formation, numero),
+            };
+            let autorisant = g
+                .autoriser_duplicata(&operateur, rang, responsable)?
+                .map(|o| o.reference());
             let coeur = &mut *g;
             let mode = coeur.mode;
             let x = Ctx {
@@ -498,13 +571,16 @@ impl PosteNoyau {
                 operateur: Some(&operateur),
                 hors_ligne: !coeur.sync.en_ligne,
             };
-            let (vue, octets, apercu) = match mode {
-                Mode::Reel => dupliquer(&mut coeur.reel, &x, numero, motif, &r)?,
-                Mode::Formation => dupliquer(&mut coeur.formation, &x, numero, motif, &r)?,
+            let (vue, doc, octets, apercu) = match mode {
+                Mode::Reel => dupliquer(&mut coeur.reel, &x, numero, motif, &r, autorisant)?,
+                Mode::Formation => {
+                    dupliquer(&mut coeur.formation, &x, numero, motif, &r, autorisant)?
+                }
             };
             let travail = Travail {
                 mode,
-                numero: numero.to_owned(),
+                doc,
+                gabarit: r.gabarit_ref.clone(),
                 operateur: operateur.clone(),
                 octets,
                 apercu,
@@ -512,7 +588,7 @@ impl PosteNoyau {
             (vue, travail)
         };
         if let Err(e) = self.peripheriques.envoyer(&travail.octets)? {
-            self.consigner(&travail, &r, false, Some(&e))?;
+            self.consigner(&travail, &r.code, false, Some(&e))?;
             return Err(ErreurNoyau::Peripherique(e));
         }
         tracing::debug!(lignes = travail.apercu.len(), "duplicata imprimé");
@@ -563,10 +639,16 @@ impl PosteNoyau {
         if !actif {
             return;
         }
-        match self.peripheriques.impulsion_tiroir() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => tracing::warn!(erreur = %e, "ouverture du tiroir en échec"),
-            Err(e) => tracing::warn!(erreur = %e, "ouverture du tiroir impossible"),
+        let erreur = match self.peripheriques.impulsion_tiroir() {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => e,
+            Err(e) => e.to_string(),
+        };
+        tracing::warn!(erreur = %erreur, "ouverture du tiroir en échec");
+        // Tracé au JET sans bloquer la vente déjà scellée (TECH-JET-01).
+        match self.verrou() {
+            Ok(mut g) => g.journaliser_peripherique(Mode::Reel, "TIROIR", &erreur),
+            Err(e) => tracing::warn!(erreur = %e, "PERIPHERIQUE_ERREUR non journalisé"),
         }
     }
 }

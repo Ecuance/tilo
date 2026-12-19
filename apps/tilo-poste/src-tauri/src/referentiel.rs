@@ -19,16 +19,56 @@ use crate::config::ConfigFichier;
 /// Nature du référentiel affichée par l'IHM.
 pub const NATURE_REFERENTIEL: &str = "SERVEUR";
 
-/// Paramètres de vente du poste. PROVISOIRE : territoire métropolitain et régime « sur place »
-/// par défaut, en attendant leur configuration par établissement (CAT § 5).
-#[must_use]
-pub fn parametres_vente(fichier: &ConfigFichier) -> ParametresVente {
-    ParametresVente {
+/// Territoire de TVA d'après son code de configuration (D-CAT-04 b).
+fn territoire(code: &str) -> Result<TerritoireTva, String> {
+    Ok(match code {
+        "METROPOLE" => TerritoireTva::Metropole,
+        "CORSE" => TerritoireTva::Corse,
+        "DOM_GMR" => TerritoireTva::DomGmr,
+        "DOM_GM" => TerritoireTva::DomGm,
+        autre => {
+            return Err(format!(
+                "vente.territoire : {autre} inconnu (METROPOLE, CORSE, DOM_GMR, DOM_GM)"
+            ));
+        }
+    })
+}
+
+/// Régime de consommation d'après son code de configuration (MET § 2.4.3).
+fn regime(champ: &str, code: &str) -> Result<RegimeConsommation, String> {
+    Ok(match code {
+        "SUR_PLACE" => RegimeConsommation::SurPlace,
+        "A_EMPORTER" => RegimeConsommation::AEmporter,
+        "LIVRAISON" => RegimeConsommation::Livraison,
+        "SANS_OBJET" => RegimeConsommation::SansObjet,
+        autre => {
+            return Err(format!(
+                "{champ} : {autre} inconnu (SUR_PLACE, A_EMPORTER, LIVRAISON, SANS_OBJET)"
+            ));
+        }
+    })
+}
+
+/// Paramètres de vente du poste : territoire de TVA et régime par défaut lus dans la section
+/// `vente` de la configuration de l'établissement / du poste (CAT § 7.1), plus codés en dur.
+pub fn parametres_vente(fichier: &ConfigFichier) -> Result<ParametresVente, String> {
+    Ok(ParametresVente {
         etablissement: fichier.etab_id.clone(),
-        territoire: TerritoireTva::Metropole,
-        regime_defaut: RegimeConsommation::SurPlace,
+        territoire: territoire(&fichier.vente.territoire)?,
+        regime_defaut: regime("vente.regime_defaut", &fichier.vente.regime_defaut)?,
         canal: Canal::Caisse,
-    }
+    })
+}
+
+/// Régimes proposés au choix par ticket (`vente.regimes_proposes`, F-TAR-01) ; vide : pas de
+/// choix, régime par défaut seulement.
+pub fn regimes_proposes(fichier: &ConfigFichier) -> Result<Vec<RegimeConsommation>, String> {
+    fichier
+        .vente
+        .regimes_proposes
+        .iter()
+        .map(|c| regime("vente.regimes_proposes", c))
+        .collect()
 }
 
 /// Recharge le dernier jeu appliqué puis, si la synchronisation est configurée et demandée,
@@ -75,4 +115,62 @@ pub fn brancher(
             tokio::time::sleep(periode).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use tilo_fiscal::temps::DateMetier;
+
+    fn fichier() -> ConfigFichier {
+        ConfigFichier::developpement(DateMetier::nouvelle(2027, 1, 4).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn parametres_de_vente_lus_dans_la_configuration() {
+        // Configuration de développement : métropole, sur place, choix sur place / à emporter.
+        let f = fichier();
+        let p = parametres_vente(&f).unwrap();
+        assert_eq!(p.territoire, TerritoireTva::Metropole);
+        assert_eq!(p.regime_defaut, RegimeConsommation::SurPlace);
+        assert_eq!(p.etablissement, "E01");
+        assert_eq!(
+            regimes_proposes(&f).unwrap(),
+            vec![RegimeConsommation::SurPlace, RegimeConsommation::AEmporter]
+        );
+
+        // Établissement en Corse, vente à emporter par défaut, sans choix à l'écran.
+        let mut f = fichier();
+        f.vente.territoire = "CORSE".to_owned();
+        f.vente.regime_defaut = "A_EMPORTER".to_owned();
+        f.vente.regimes_proposes.clear();
+        let p = parametres_vente(&f).unwrap();
+        assert_eq!(p.territoire, TerritoireTva::Corse);
+        assert_eq!(p.regime_defaut, RegimeConsommation::AEmporter);
+        assert!(regimes_proposes(&f).unwrap().is_empty());
+    }
+
+    #[test]
+    fn codes_de_vente_inconnus_refuses() {
+        let mut f = fichier();
+        f.vente.territoire = "MARS".to_owned();
+        assert!(
+            parametres_vente(&f)
+                .unwrap_err()
+                .contains("vente.territoire")
+        );
+        let mut f = fichier();
+        f.vente.regimes_proposes = vec!["DRIVE".to_owned()];
+        assert!(
+            regimes_proposes(&f)
+                .unwrap_err()
+                .contains("vente.regimes_proposes")
+        );
+        // Section absente du fichier : valeurs par défaut (métropole, sur place, sans choix).
+        let v: crate::config::ConfigVenteFichier = serde_json::from_str("{}").unwrap();
+        assert_eq!(v.territoire, "METROPOLE");
+        assert_eq!(v.regime_defaut, "SUR_PLACE");
+        assert!(v.regimes_proposes.is_empty());
+    }
 }

@@ -6,14 +6,15 @@ import {BandeauDeveloppement} from './composants/BandeauDeveloppement';
 import {BandeauFormation} from './composants/BandeauFormation';
 import {Erreur} from './composants/Erreur';
 import {IndicateurSynchro} from './composants/IndicateurSynchro';
-import {TicketImprime} from './composants/TicketImprime';
 import {ClotureZ} from './ecrans/ClotureZ';
 import {Connexion} from './ecrans/Connexion';
 import {Especes} from './ecrans/Especes';
 import {Fermeture} from './ecrans/Fermeture';
 import {OuvertureSession} from './ecrans/OuvertureSession';
 import {Paiement} from './ecrans/Paiement';
+import {Rapports} from './ecrans/Rapports';
 import {RefusDemarrage} from './ecrans/RefusDemarrage';
+import {TicketRemis} from './ecrans/TicketRemis';
 import {Tickets} from './ecrans/Tickets';
 import {Vente} from './ecrans/Vente';
 import {formaterDateMetier} from './format/montant';
@@ -24,14 +25,13 @@ import {
   versErreur,
   type ErreurIpc,
   type EtatPoste,
-  type VueArticle,
   type VueDemarrage,
   type VueOperateurConnu,
   type VuePanier,
   type VueTicket,
 } from './ipc/contrat';
 
-type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'especes' | 'fermeture' | 'z';
+type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'especes' | 'fermeture' | 'rapports' | 'z';
 
 /** Racine du poste de caisse : l'état affiché est toujours celui renvoyé par Rust. */
 export function App({horsTauriAutorise = false}: {horsTauriAutorise?: boolean}) {
@@ -86,7 +86,15 @@ function Demarrage() {
   return <Poste demarrage={demarrage} />;
 }
 
-const PANIER_VIDE: VuePanier = {mode: 'REEL', marquages: [], lignes: [], remises_ticket: [], totaux: {ht: 0, tva: 0, ttc: 0}};
+const PANIER_VIDE: VuePanier = {
+  mode: 'REEL',
+  marquages: [],
+  lignes: [],
+  remises_ticket: [],
+  totaux: {ht: 0, tva: 0, ttc: 0},
+  regime: null,
+  regimes: [],
+};
 
 function Poste({demarrage}: {demarrage: VueDemarrage}) {
   const client = useClient();
@@ -94,7 +102,6 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
   const moyens = infos?.moyens ?? [];
   const [etat, setEtat] = useState<EtatPoste | null>(null);
   const [panier, setPanier] = useState<VuePanier>(PANIER_VIDE);
-  const [articles, setArticles] = useState<VueArticle[]>([]);
   const [operateurs, setOperateurs] = useState<VueOperateurConnu[]>([]);
   const [ecran, setEcran] = useState<Ecran>('vente');
   const [ticket, setTicket] = useState<VueTicket | null>(null);
@@ -114,11 +121,9 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
 
   useEffect(() => {
     void rafraichir();
-    Promise.all([client.articles(), client.operateurs()])
-      .then(([a, o]) => {
-        setArticles(a);
-        setOperateurs(o);
-      })
+    client
+      .operateurs()
+      .then(setOperateurs)
       .catch((e: unknown) => setErreur(versErreur(e)));
   }, [client, rafraichir]);
 
@@ -157,6 +162,8 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
     contenu = <Connexion operateurs={operateurs} onConnecte={() => void rafraichir()} />;
   } else if (ecran === 'z') {
     contenu = <ClotureZ onCloture={() => void rafraichir()} />;
+  } else if (ecran === 'rapports') {
+    contenu = <Rapports moyens={moyens} />;
   } else if (!session) {
     contenu = <OuvertureSession onOuverte={() => aller('vente')} />;
   } else if (ecran === 'paiement') {
@@ -173,17 +180,13 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
     );
   } else if (ecran === 'ticket' && ticket) {
     contenu = (
-      <VStack gap={3}>
-        <TicketImprime ticket={ticket} etablissement={etablissement} moyens={moyens} />
-        <div className="liste-boutons">
-          <Button
-            label="Duplicata"
-            className="tactile"
-            clickAction={() => action(async () => setTicket(await client.duplicata(ticket.numero, 'DEMANDE_CLIENT')))}
-          />
-          <Button label="Nouvelle vente" className="tactile" variant="primary" onClick={() => aller('vente')} />
-        </div>
-      </VStack>
+      <TicketRemis
+        ticket={ticket}
+        etablissement={etablissement}
+        moyens={moyens}
+        onTicket={setTicket}
+        onNouvelleVente={() => aller('vente')}
+      />
     );
   } else if (ecran === 'tickets') {
     contenu = <Tickets etablissement={etablissement} moyens={moyens} sessionSeq={session?.seq ?? null} />;
@@ -194,7 +197,6 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
   } else {
     contenu = (
       <Vente
-        articles={articles}
         panier={panier}
         onPanier={setPanier}
         onAbandon={() => void rafraichir()}
@@ -231,6 +233,7 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
             {onglet('tickets', 'Tickets', session !== null)}
             {onglet('especes', 'Espèces', session !== null)}
             {onglet('fermeture', 'Fermeture', session !== null)}
+            {onglet('rapports', 'Rapports')}
             {onglet('z', 'Clôture Z')}
           </nav>
         )}

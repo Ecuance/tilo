@@ -395,7 +395,7 @@ impl DepotPg {
 }
 
 /// Relit une version de la vue `version_canon` : canon strict, empreinte et clé revérifiées.
-fn lire_version(l: &sqlx::postgres::PgRow) -> Result<VersionScellee, ErreurDepot> {
+pub(crate) fn lire_version(l: &sqlx::postgres::PgRow) -> Result<VersionScellee, ErreurDepot> {
     let domaine: String = l.try_get("domaine")?;
     let objet_id: String = l.try_get("objet_id")?;
     let version: i32 = l.try_get("version")?;

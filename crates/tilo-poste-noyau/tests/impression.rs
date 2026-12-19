@@ -17,12 +17,20 @@ use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::impression::{ImpressionCanonV1, NatureImpression};
 use tilo_fiscal::jet::{EvenementJet, Gravite, RoleRef, verifier_journal};
 use tilo_fiscal::numerotation::TypeEnr;
-use tilo_poste_noyau::ipc::{NatureMouvementDto, ReglementDto, Reponse, Requete};
+use tilo_poste_noyau::ipc::{AutorisationDto, NatureMouvementDto, ReglementDto, Reponse, Requete};
 use tilo_poste_noyau::pilotes::config::ConfigPeripheriques;
 use tilo_poste_noyau::pilotes::transport::{CaptureSimulee, TransportSimule};
 use tilo_poste_noyau::{ErreurNoyau, Peripheriques, PosteNoyau};
 
 const TIROIR: [u8; 2] = [0x1B, b'p'];
+
+/// Accord du responsable du banc (D-INA-06).
+fn resp() -> Option<AutorisationDto> {
+    Some(AutorisationDto {
+        responsable_id: "RESP-1".to_owned(),
+        pin: "9999".to_owned(),
+    })
+}
 
 /// « FORMATION - NE PAS ENCAISSER » en double largeur, coupé sur deux lignes (58 / 80 mm).
 fn formation(octets: &[u8]) -> bool {
@@ -108,8 +116,31 @@ fn original_puis_duplicatas_chaines_avec_leur_miroir() {
         p.duplicata(&n, "CLIENT").unwrap().marquages,
         vec!["DUPLICATA 1"]
     );
+    // D-INA-06 : dès le 2e duplicata, accord d'un responsable (PIN) exigé.
+    let e = p.duplicata(&n, "perte du ticket").unwrap_err();
+    assert_eq!(e.code(), "HABILITATION", "{e}");
+    let mauvais = Some(AutorisationDto {
+        responsable_id: "RESP-1".to_owned(),
+        pin: "0000".to_owned(),
+    });
+    assert!(
+        p.duplicata_autorise(&n, "perte du ticket", mauvais)
+            .is_err()
+    );
+    let caissier = Some(AutorisationDto {
+        responsable_id: "OP-1".to_owned(),
+        pin: "1234".to_owned(),
+    });
     assert_eq!(
-        p.duplicata(&n, "perte du ticket").unwrap().marquages,
+        p.duplicata_autorise(&n, "perte du ticket", caissier)
+            .unwrap_err()
+            .code(),
+        "HABILITATION"
+    );
+    assert_eq!(
+        p.duplicata_autorise(&n, "perte du ticket", resp())
+            .unwrap()
+            .marquages,
         vec!["DUPLICATA 2"]
     );
     let liste = envois(&capture);
@@ -126,7 +157,9 @@ fn original_puis_duplicatas_chaines_avec_leur_miroir() {
     let p = b.demarrer();
     p.connecter("OP-1", "1234").unwrap();
     assert_eq!(
-        p.duplicata(&n, "CLIENT").unwrap().marquages,
+        p.duplicata_autorise(&n, "CLIENT", resp())
+            .unwrap()
+            .marquages,
         vec!["DUPLICATA 3"]
     );
     assert!(matches!(p.imprimer(&n), Err(ErreurNoyau::Interdit(_))));
@@ -159,6 +192,10 @@ fn original_puis_duplicatas_chaines_avec_leur_miroir() {
             let ev = miroir(&enrs, *i);
             assert_eq!(ev.code.nom(), "DUPLICATA");
             assert!(ev.refs.iter().any(|r| r.role == RoleRef::Document));
+            // Responsable tracé dans IMPRESSION et dans le miroir JET dès le rang 2.
+            let attendu = (c.rang_duplicata >= Some(2)).then_some("RESP-1");
+            assert_eq!(c.responsable.as_ref().map(|r| r.id.as_str()), attendu);
+            assert_eq!(ev.responsable.as_ref().map(|r| r.id.as_str()), attendu);
         }
     }
     let (_, d2) = &imps[2];
@@ -191,9 +228,16 @@ fn echec_d_impression_trace_et_duplicata_compte() {
     let e = p.duplicata(&n, "CLIENT").unwrap_err();
     assert_eq!(e.code(), "PERIPHERIQUE");
     capture.panne(None).unwrap();
-    // Le duplicata en échec reste compté : la nouvelle tentative prend le rang 2 (D-INA-07).
+    // Le duplicata en échec reste compté : la nouvelle tentative prend le rang 2 (D-INA-07),
+    // donc l'accord d'un responsable (D-INA-06).
     assert_eq!(
-        p.duplicata(&n, "CLIENT").unwrap().marquages,
+        p.duplicata(&n, "CLIENT").unwrap_err().code(),
+        "HABILITATION"
+    );
+    assert_eq!(
+        p.duplicata_autorise(&n, "CLIENT", resp())
+            .unwrap()
+            .marquages,
         vec!["DUPLICATA 2"]
     );
     p.arreter().unwrap();

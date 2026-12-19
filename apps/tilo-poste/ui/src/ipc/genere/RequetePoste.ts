@@ -6,7 +6,15 @@ import type { ReglementDto } from "./ReglementDto";
 /**
  * Requête de l'application (aucune écriture fiscale). Sérialisée `{"type": "...", ...}`.
  */
-export type RequetePoste = { "type": "DEMARRAGE" } | { "type": "OPERATEURS" } | { "type": "ARTICLES" } | { "type": "EVALUER_REGLEMENTS", 
+export type RequetePoste = { "type": "DEMARRAGE" } | { "type": "OPERATEURS" } | { "type": "ARTICLES", 
+/**
+ * Catégorie (code) ; toutes si absente.
+ */
+categorie: string | null, 
+/**
+ * Texte recherché (code ou libellé, casse et accents ignorés).
+ */
+recherche: string | null, } | { "type": "EVALUER_REGLEMENTS", 
 /**
  * Règlements saisis.
  */

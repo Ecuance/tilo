@@ -169,6 +169,10 @@ impl Coeur {
                 }
             },
         };
+        if let Some(e) = &erreur_commande {
+            // Panne tracée au JET sans annuler l'ouverture journalisée (TECH-JET-01).
+            self.journaliser_peripherique(Mode::Reel, "TIROIR", e);
+        }
         Ok(VueTiroir {
             seq: enr.en_tete.seq.get(),
             hash: enr.hash.en_hex(),

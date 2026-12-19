@@ -8,6 +8,7 @@ import type {
   Requete,
   RequetePoste,
   VueDemarrage,
+  VueGrille,
   VuePanier,
 } from '../ipc/contrat';
 
@@ -17,6 +18,19 @@ export const panierVide: VuePanier = {
   lignes: [],
   remises_ticket: [],
   totaux: {ht: 0, tva: 0, ttc: 0},
+  regime: null,
+  regimes: [],
+};
+
+/** Grille renvoyée par Rust (ARTICLES) : rien n'est filtré ni calculé par le front. */
+export const grille: VueGrille = {
+  categories: ['BOISSONS', 'BOUTIQUE'],
+  articles: [
+    {code: 'CAFE', libelle: 'Café', categorie: 'BOISSONS', pu: 180, taux_bp: 1000, promotion: false},
+    {code: 'MUG', libelle: 'Mug Tilo', categorie: 'BOUTIQUE', pu: 1200, taux_bp: 2000, promotion: false},
+  ],
+  regime: 'SUR_PLACE',
+  total: 2,
 };
 
 const chaine = (source: string) => ({
@@ -103,6 +117,10 @@ export function transportFactice(options: {
         return {type: 'PANIER', donnees: panierVide};
       case 'TICKETS':
         return {type: 'TICKETS', donnees: {mode: 'REEL', marquages: [], tickets: [], suivant: null}};
+      case 'ARTICLES':
+        return {type: 'ARTICLES', donnees: grille};
+      case 'LISTE_CLOTURES':
+        return {type: 'CLOTURES', donnees: []};
       default:
         return {type: 'OK'};
     }
@@ -114,13 +132,7 @@ export function transportFactice(options: {
       case 'DEMARRAGE':
         return {type: 'DEMARRAGE', donnees: options.demarrage ?? demarrage()};
       case 'ARTICLES':
-        return {
-          type: 'ARTICLES',
-          donnees: [
-            {code: 'CAFE', libelle: 'Café', categorie: 'BOISSONS', pu: 180, taux_bp: 1000},
-            {code: 'MUG', libelle: 'Mug Tilo', categorie: 'BOUTIQUE', pu: 1200, taux_bp: 2000},
-          ],
-        };
+        return {type: 'ARTICLES', donnees: grille};
       case 'OPERATEURS':
         return {
           type: 'OPERATEURS',

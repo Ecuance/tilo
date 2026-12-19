@@ -2,6 +2,7 @@
 //! français (archivage.md § 14.3). Chaque anomalie porte un code stable, l'invariant ou
 //! l'exigence concerné (INV-INALT-*, LEG-SECU) et sa localisation (fichier, ligne, `seq`).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::Serialize;
@@ -11,14 +12,54 @@ use tilo_fiscal::numerotation::Seq;
 
 use crate::lecture::Position;
 
-/// Verdict global.
+/// Gravité d'une anomalie : falsification ou corruption (code de sortie 1).
+pub const GRAVITE_INTEGRITE: &str = "INTEGRITE";
+/// Gravité d'une anomalie : élément nécessaire absent de l'export (code de sortie 2).
+pub const GRAVITE_INCOMPLET: &str = "INCOMPLET";
+
+/// Verdict global (archivage.md § 14.4 ; le plus grave l'emporte : 1 > 2 > 3 > 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Verdict {
-    /// Aucune anomalie (code de sortie 0).
+    /// Conforme : aucune anomalie ni avertissement (code de sortie 0).
     Integre,
-    /// Au moins une anomalie (code de sortie 1).
+    /// Au moins une anomalie d'intégrité (code de sortie 1).
     Anomalies,
+    /// Incomplet ou discontinu : élément nécessaire absent, sans anomalie d'intégrité (code 2).
+    Incomplet,
+    /// Conforme avec avertissements : ancre externe ou tête attendue non fournie… (code 3).
+    AvecAvertissements,
+}
+
+impl Verdict {
+    /// Code de sortie du verdict (archivage.md § 14.4).
+    #[must_use]
+    pub const fn code_sortie(self) -> u8 {
+        match self {
+            Verdict::Integre => 0,
+            Verdict::Anomalies => 1,
+            Verdict::Incomplet => 2,
+            Verdict::AvecAvertissements => 3,
+        }
+    }
+}
+
+/// Compteurs des contrôles d'un type d'enregistrement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CompteRapport {
+    /// Enregistrements examinés.
+    pub examines: u64,
+    /// Anomalies métier rattachées au type.
+    pub anomalies: u64,
+}
+
+/// Pièces isolées (enregistrements d'autres chaînes cités par l'export).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RapportPieces {
+    /// Nombre de pièces lues.
+    pub nb_pieces: usize,
+    /// Anomalies des pièces (vérification individuelle et contrôles métier).
+    pub anomalies: Vec<AnomalieRapport>,
 }
 
 /// Tête de chaîne (position et hash hexadécimal).
@@ -56,6 +97,10 @@ pub struct AnomalieRapport {
     pub seq: Option<u64>,
     /// Fichier et ligne, si l'anomalie porte sur une ligne précise.
     pub position: Option<Position>,
+    /// Type de l'enregistrement en cause, s'il est connu.
+    pub type_enr: Option<String>,
+    /// Gravité : `INTEGRITE` (code 1) ou `INCOMPLET` (code 2).
+    pub gravite: &'static str,
 }
 
 /// Rapport d'une source.
@@ -86,6 +131,8 @@ pub struct Rapport {
     pub version: &'static str,
     /// Verdict global.
     pub verdict: Verdict,
+    /// Code de sortie correspondant (archivage.md § 14.4).
+    pub code_sortie: u8,
     /// Nombre total d'anomalies.
     pub nb_anomalies: usize,
     /// Implémentations cryptographiques utilisées.
@@ -94,22 +141,27 @@ pub struct Rapport {
     pub politiques: Vec<String>,
     /// Nombre de clés publiques du trousseau.
     pub nb_cles: usize,
+    /// Ancre de confiance externe fournie (`--ancre`).
+    pub ancre_fournie: bool,
+    /// Nombre de jeux de référentiel lus.
+    pub nb_jeux: usize,
+    /// Contrôles métier par type d'enregistrement.
+    pub controles_par_type: BTreeMap<String, CompteRapport>,
     /// Rapports par source (triés par identifiant).
     pub sources: Vec<RapportSource>,
-    /// Anomalies hors chaîne (signatures sans enregistrement…).
+    /// Pièces isolées.
+    pub pieces: RapportPieces,
+    /// Anomalies hors chaîne (signatures sans enregistrement, clés hors ancre, jeux…).
     pub anomalies_generales: Vec<AnomalieRapport>,
     /// Avertissements (n'affectent pas le verdict).
     pub avertissements: Vec<String>,
 }
 
 impl Rapport {
-    /// Code de sortie : 0 intègre, 1 anomalies.
+    /// Code de sortie : 0 conforme, 1 anomalie d'intégrité, 2 incomplet, 3 avec avertissements.
     #[must_use]
     pub const fn code_sortie(&self) -> u8 {
-        match self.verdict {
-            Verdict::Integre => 0,
-            Verdict::Anomalies => 1,
-        }
+        self.code_sortie
     }
 
     /// Rendu JSON (indenté).
@@ -129,7 +181,27 @@ impl Rapport {
         );
         let _ = writeln!(t, "Signatures vérifiées par : {}", self.implementations);
         let _ = writeln!(t, "Politiques connues : {}", self.politiques.join(", "));
-        let _ = writeln!(t, "Clés publiques du trousseau : {}", self.nb_cles);
+        let _ = writeln!(
+            t,
+            "Clés publiques du trousseau : {} (ancre de confiance externe : {})",
+            self.nb_cles,
+            if self.ancre_fournie {
+                "fournie"
+            } else {
+                "non fournie"
+            }
+        );
+        if !self.controles_par_type.is_empty() {
+            let _ = writeln!(t);
+            let _ = writeln!(t, "Contrôles par type d'enregistrement :");
+            for (type_enr, c) in &self.controles_par_type {
+                let _ = writeln!(
+                    t,
+                    "  {type_enr:<20} examinés : {:>6}   anomalies : {}",
+                    c.examines, c.anomalies
+                );
+            }
+        }
         for s in &self.sources {
             let _ = writeln!(t);
             let depart = match s.reprise_seq {
@@ -170,6 +242,20 @@ impl Rapport {
                 }
             }
         }
+        if self.pieces.nb_pieces > 0 {
+            let _ = writeln!(t);
+            let _ = writeln!(
+                t,
+                "Pièces isolées : {} (enregistrements d'autres chaînes cités par l'export)",
+                self.pieces.nb_pieces
+            );
+            if self.pieces.anomalies.is_empty() {
+                let _ = writeln!(t, "  Résultat : INTÈGRES");
+            }
+            for a in &self.pieces.anomalies {
+                let _ = writeln!(t, "  - {}", ligne_anomalie(a, usize::MAX));
+            }
+        }
         if !self.anomalies_generales.is_empty() {
             let _ = writeln!(t);
             let _ = writeln!(
@@ -193,6 +279,20 @@ impl Rapport {
             Verdict::Integre => {
                 let _ = writeln!(t, "RÉSULTAT GLOBAL : CHAÎNES INTÈGRES (aucune anomalie)");
             }
+            Verdict::AvecAvertissements => {
+                let _ = writeln!(
+                    t,
+                    "RÉSULTAT GLOBAL : CHAÎNES INTÈGRES, AVEC AVERTISSEMENTS ({})",
+                    self.avertissements.len()
+                );
+            }
+            Verdict::Incomplet => {
+                let _ = writeln!(
+                    t,
+                    "RÉSULTAT GLOBAL : EXPORT INCOMPLET ({} élément(s) manquant(s), aucune anomalie d'intégrité)",
+                    self.nb_anomalies
+                );
+            }
             Verdict::Anomalies => {
                 let _ = writeln!(
                     t,
@@ -201,6 +301,7 @@ impl Rapport {
                 );
             }
         }
+        let _ = writeln!(t, "Code de sortie : {}", self.code_sortie);
         t
     }
 }
@@ -213,7 +314,19 @@ fn ligne_anomalie(a: &AnomalieRapport, longueur: usize) -> String {
         (None, Some(seq), _) => format!("seq {seq}"),
         (None, None, _) => "source".to_owned(),
     };
-    format!("{lieu} [{}] {} : {}", a.invariant, a.code, a.message)
+    let type_enr = a
+        .type_enr
+        .as_deref()
+        .map_or_else(String::new, |t| format!(" {t}"));
+    let gravite = if a.gravite == GRAVITE_INCOMPLET {
+        " (INCOMPLET)"
+    } else {
+        ""
+    };
+    format!(
+        "{lieu}{type_enr} [{}] {}{gravite} : {}",
+        a.invariant, a.code, a.message
+    )
 }
 
 /// Code stable d'une nature d'anomalie de `tilo-fiscal`.

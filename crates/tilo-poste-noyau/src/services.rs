@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use tilo_domain::catalogue::LigneResolue;
+use tilo_domain::catalogue::{LigneResolue, RegimeConsommation};
 use tilo_domain::reglement::MoyensPaiement;
 use tilo_domain::valeurs::Quantite;
 use tilo_fiscal::cloture::{Exercice, ParametresCloture};
@@ -230,6 +230,37 @@ pub trait Catalogue: Send + Sync {
         quantite: Quantite,
         instant: &InstantPoste,
     ) -> Result<LigneResolue, ErreurNoyau>;
+
+    /// Ligne résolue dans le régime de consommation choisi pour le ticket (sur place, à
+    /// emporter… : `regime_panier` de CAT § 7.1, F-TAR-01) ; `None` : régime par défaut du poste.
+    /// Par défaut, le régime est ignoré (catalogue sans matrice de régimes).
+    fn resoudre_regime(
+        &self,
+        code_article: &str,
+        quantite: Quantite,
+        instant: &InstantPoste,
+        regime: Option<RegimeConsommation>,
+    ) -> Result<LigneResolue, ErreurNoyau> {
+        let _ = regime;
+        self.resoudre(code_article, quantite, instant)
+    }
+
+    /// Articles vendables à l'instant donné, prix et taux **résolus par `tilo-domain`** pour une
+    /// unité dans le régime donné (grille de vente de l'IHM, ADR 0004 point 1). Par défaut : aucun.
+    fn articles(
+        &self,
+        instant: &InstantPoste,
+        regime: Option<RegimeConsommation>,
+    ) -> Result<Vec<LigneResolue>, ErreurNoyau> {
+        let _ = (instant, regime);
+        Ok(Vec::new())
+    }
+
+    /// Régime par défaut du poste et régimes proposés au choix par ticket (configuration de
+    /// l'établissement / du poste) ; `None` si le catalogue ne connaît pas les régimes.
+    fn regimes(&self) -> Option<(RegimeConsommation, Vec<RegimeConsommation>)> {
+        None
+    }
 }
 
 /// Catalogue statique : lignes résolues préparées, la quantité seule varie (démonstrations,
@@ -270,6 +301,14 @@ impl Catalogue for CatalogueFixe {
             .ok_or_else(|| ErreurNoyau::Catalogue(format!("article {code_article} inconnu")))?;
         l.quantite = quantite;
         Ok(l)
+    }
+
+    fn articles(
+        &self,
+        _instant: &InstantPoste,
+        _regime: Option<RegimeConsommation>,
+    ) -> Result<Vec<LigneResolue>, ErreurNoyau> {
+        Ok(self.lignes.values().cloned().collect())
     }
 }
 

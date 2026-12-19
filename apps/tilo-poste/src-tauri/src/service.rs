@@ -24,8 +24,8 @@ const PERIODE_CLOTURES_AUTO: Duration = Duration::from_secs(60);
 
 use crate::config::ConfigFichier;
 use crate::contrat::{
-    ReponsePoste, RequetePoste, VERSION_CONTRAT, VueArticle, VueComptage, VueConfigSync,
-    VueDemarrage, VueEvaluationReglements, VueInfosPoste, VueOperateurConnu, VueTicketResume,
+    ReponsePoste, RequetePoste, VERSION_CONTRAT, VueComptage, VueConfigSync, VueDemarrage,
+    VueEvaluationReglements, VueInfosPoste, VueOperateurConnu, VueTicketResume,
 };
 use crate::erreurs::{ErreurDemarrage, erreur};
 use crate::{cles, developpement, synchro};
@@ -69,7 +69,6 @@ impl OptionsDemarrage {
 struct Poste {
     noyau: PosteNoyau,
     moyens: MoyensPaiement,
-    articles: Vec<VueArticle>,
     operateurs: Vec<VueOperateurConnu>,
     sync: Mutex<Option<TacheSync>>,
     /// Contrôle périodique du Z automatique (CL § 5.2).
@@ -219,10 +218,15 @@ impl ServicePoste {
             seuil_ecart: fichier.seuil_ecart,
         };
         // Référentiel signé du serveur ; catalogue de développement sur demande explicite.
+        // Territoire, régime par défaut et régimes proposés : section `vente` de la
+        // configuration de l'établissement / du poste (CAT § 7.1, F-TAR-01).
+        let parametres_vente = cf(&chemin_cfg, crate::referentiel::parametres_vente(&fichier))?;
+        let regimes = cf(&chemin_cfg, crate::referentiel::regimes_proposes(&fichier))?;
         let referentiel = (!fichier.utilise_catalogue_developpement()).then(|| {
-            Arc::new(tilo_poste_noyau::CatalogueReferentiel::nouveau(
-                crate::referentiel::parametres_vente(&fichier),
-            ))
+            Arc::new(
+                tilo_poste_noyau::CatalogueReferentiel::nouveau(parametres_vente)
+                    .avec_regimes(regimes),
+            )
         });
         let catalogue: Arc<dyn tilo_poste_noyau::Catalogue> = match &referentiel {
             Some(c) => c.clone(),
@@ -288,7 +292,6 @@ impl ServicePoste {
         Ok(Poste {
             noyau,
             moyens,
-            articles: developpement::articles(),
             operateurs: developpement::operateurs(),
             sync: Mutex::new(tache),
             clotures_auto: Mutex::new(clotures_auto),
@@ -329,7 +332,14 @@ impl ServicePoste {
         Ok(match requete {
             RequetePoste::Demarrage => ReponsePoste::Demarrage(Box::new(self.demarrage())),
             RequetePoste::Operateurs => ReponsePoste::Operateurs(p.operateurs.clone()),
-            RequetePoste::Articles => ReponsePoste::Articles(p.articles.clone()),
+            RequetePoste::Articles {
+                categorie,
+                recherche,
+            } => ReponsePoste::Articles(
+                p.noyau
+                    .articles(categorie.as_deref(), recherche.as_deref())
+                    .map_err(ErreurIpc::from)?,
+            ),
             RequetePoste::EvaluerReglements { reglements } => {
                 ReponsePoste::EvaluationReglements(p.evaluer_reglements(&reglements)?)
             }

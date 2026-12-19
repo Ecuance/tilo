@@ -72,6 +72,29 @@ pub struct ConfigSyncFichier {
     pub cle_serveur_ecdsa_p384: String,
 }
 
+/// Paramètres de vente de l'établissement et du poste (CAT § 7.1, F-TAR-01) : territoire de
+/// TVA, régime de consommation par défaut et régimes proposés au choix par ticket.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ConfigVenteFichier {
+    /// Territoire de TVA de l'établissement (`METROPOLE`, `CORSE`, `DOM_GMR`, `DOM_GM`).
+    pub territoire: String,
+    /// Régime par défaut du poste (`SUR_PLACE`, `A_EMPORTER`, `LIVRAISON`, `SANS_OBJET`).
+    pub regime_defaut: String,
+    /// Régimes proposés à l'écran pour chaque ticket (vide : pas de choix).
+    pub regimes_proposes: Vec<String>,
+}
+
+impl Default for ConfigVenteFichier {
+    fn default() -> Self {
+        ConfigVenteFichier {
+            territoire: "METROPOLE".to_owned(),
+            regime_defaut: "SUR_PLACE".to_owned(),
+            regimes_proposes: Vec::new(),
+        }
+    }
+}
+
 /// Contenu de `tilo-poste.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +141,9 @@ pub struct ConfigFichier {
     /// publié par le serveur (schema-catalogue-prix § 6.4). Absent : suit `developpement`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalogue_developpement: Option<bool>,
+    /// Paramètres de vente (territoire, régimes) ; absents : métropole, sur place, sans choix.
+    #[serde(default)]
+    pub vente: ConfigVenteFichier,
 }
 
 fn z_automatique_par_defaut() -> bool {
@@ -188,6 +214,10 @@ impl ConfigFichier {
             },
             peripheriques: tilo_poste_noyau::pilotes::config::ConfigPeripheriques::default(),
             catalogue_developpement: Some(true),
+            vente: ConfigVenteFichier {
+                regimes_proposes: vec!["SUR_PLACE".to_owned(), "A_EMPORTER".to_owned()],
+                ..ConfigVenteFichier::default()
+            },
         })
     }
 

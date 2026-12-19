@@ -10,14 +10,15 @@
 
 mod commun;
 
-use commun::{JeuEssai, SourceEssai, chemin, codes, rapport_json, tilo_verify};
+use commun::{JeuEssai, SourceEssai, ancre, chemin, codes, rapport_json, tilo_verify};
 
 #[test]
 fn chaine_integre_code_0_rapport_texte_et_json() {
     let jeu = JeuEssai::simple(3);
     let dir = jeu.ecrire();
     let tete = jeu.sources[0].tete_cli();
-    let s = tilo_verify(&["export", &chemin(dir.path()), "--tete", &tete]);
+    let [a, f] = ancre(dir.path());
+    let s = tilo_verify(&["export", &chemin(dir.path()), "--tete", &tete, &a, &f]);
     assert_eq!(s.code, 0, "{}\n{}", s.stdout, s.stderr);
     assert!(
         s.stdout.contains("Source P-E01-P03 (départ : genèse)"),
@@ -28,13 +29,22 @@ fn chaine_integre_code_0_rapport_texte_et_json() {
     assert!(s.stdout.contains("Résultat : INTÈGRE"));
     assert!(s.stdout.contains("RÉSULTAT GLOBAL : CHAÎNES INTÈGRES"));
 
-    let (code, r) = rapport_json(dir.path(), &["--tete", &tete]);
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
     assert_eq!(code, 0);
     assert_eq!(r["verdict"], "INTEGRE");
+    assert_eq!(r["code_sortie"], 0);
+    assert_eq!(r["controles_par_type"]["ESSAI"]["examines"], 3);
+    assert_eq!(r["controles_par_type"]["JET"]["examines"], 2);
     assert_eq!(r["nb_anomalies"], 0);
     assert_eq!(r["sources"][0]["nb_enregistrements"], 5);
     assert_eq!(r["sources"][0]["tete"]["seq"], 5);
     assert_eq!(r["sources"][0]["tete"], r["sources"][0]["tete_attendue"]);
+
+    // Sans ancre ni tête : intègre avec avertissements (code 3, archivage.md § 14.4).
+    let (code, r) = rapport_json(dir.path(), &[]);
+    assert_eq!(code, 3);
+    assert_eq!(r["verdict"], "AVEC_AVERTISSEMENTS");
+    assert_eq!(r["nb_anomalies"], 0);
 }
 
 #[test]
@@ -148,9 +158,9 @@ fn troncature_detectee_seulement_avec_tete_attendue() {
     jeu.signatures.retain(|l| !l.contains("\"seq\":5,"));
     let dir = jeu.ecrire();
 
-    // Sans tête attendue : la chaîne tronquée paraît intègre, avec un avertissement.
+    // Sans tête attendue : la chaîne tronquée paraît intègre, avec un avertissement (code 3).
     let s = tilo_verify(&["export", &chemin(dir.path())]);
-    assert_eq!(s.code, 0, "{}", s.stdout);
+    assert_eq!(s.code, 3, "{}", s.stdout);
     assert!(
         s.stdout
             .contains("troncature de fin de chaîne ne peut pas être détectée")
@@ -180,14 +190,15 @@ fn troncature_detectee_seulement_avec_tete_attendue() {
 }
 
 #[test]
-fn exiger_tete_sans_tete_est_une_erreur_d_usage() {
+fn exiger_tete_sans_tete_est_une_entree_incomplete() {
     let jeu = JeuEssai::simple(1);
     let dir = jeu.ecrire();
     let s = tilo_verify(&["export", &chemin(dir.path()), "--exiger-tete"]);
     assert_eq!(s.code, 2);
     assert!(s.stderr.contains("--exiger-tete"), "{}", s.stderr);
     let dir = jeu.ecrire_avec(true);
-    let s = tilo_verify(&["export", &chemin(dir.path()), "--exiger-tete"]);
+    let [a, f] = ancre(dir.path());
+    let s = tilo_verify(&["export", &chemin(dir.path()), "--exiger-tete", &a, &f]);
     assert_eq!(s.code, 0, "{}", s.stdout);
 }
 
@@ -201,7 +212,8 @@ fn plusieurs_sources_entrelacees() {
         true,
     );
     let dir = jeu.ecrire_avec(true);
-    let (code, r) = rapport_json(dir.path(), &["--exiger-tete"]);
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--exiger-tete", &a, &f]);
     assert_eq!(code, 0, "{r:#}");
     assert_eq!(r["sources"].as_array().unwrap().len(), 2);
     assert_eq!(r["sources"][1]["source_id"], "P-E01-P04");
@@ -246,18 +258,18 @@ fn cle_d_une_autre_source_refusee() {
 }
 
 #[test]
-fn erreurs_de_lecture_code_2() {
+fn erreurs_de_lecture_codes_1_2_4_64() {
     // Répertoire inexistant.
     let s = tilo_verify(&["export", "repertoire-inexistant-tilo"]);
     assert_eq!(s.code, 2);
     assert!(s.stderr.contains("erreur"), "{}", s.stderr);
 
-    // Ligne JSON mal formée.
+    // Ligne de données mal formée : corruption (code 1).
     let mut jeu = JeuEssai::simple(1);
     jeu.enregistrements[1] = "{pas du json".to_owned();
     let dir = jeu.ecrire();
     let s = tilo_verify(&["export", &chemin(dir.path())]);
-    assert_eq!(s.code, 2);
+    assert_eq!(s.code, 1);
     assert!(s.stderr.contains("ligne 2"), "{}", s.stderr);
 
     // Trousseau absent.
@@ -268,14 +280,42 @@ fn erreurs_de_lecture_code_2() {
     assert_eq!(s.code, 2);
     assert!(s.stderr.contains("trousseau"), "{}", s.stderr);
 
-    // Tête mal formée.
+    // Tête mal formée : erreur d'utilisation (code 64).
     let dir = jeu.ecrire();
     let s = tilo_verify(&["export", &chemin(dir.path()), "--tete", "P-E01-P03=x"]);
-    assert_eq!(s.code, 2);
+    assert_eq!(s.code, 64);
 
-    // Argument inconnu (clap).
+    // Argument inconnu (clap) : code 64.
     let s = tilo_verify(&["export", "--option-inconnue"]);
-    assert_eq!(s.code, 2);
+    assert_eq!(s.code, 64);
+
+    // Format non pris en charge (version future) : code 4.
+    let sources = std::fs::read_to_string(dir.path().join("sources.json")).unwrap();
+    std::fs::write(
+        dir.path().join("sources.json"),
+        sources.replace("TILO-VERIFY-SOURCES/1", "TILO-VERIFY-SOURCES/2"),
+    )
+    .unwrap();
+    let s = tilo_verify(&["export", &chemin(dir.path())]);
+    assert_eq!(s.code, 4, "{}", s.stderr);
+
+    // Source déclarée sans aucun enregistrement : incomplet (code 2).
+    let deux = JeuEssai::depuis(
+        vec![
+            SourceEssai::nouvelle("P-E01-P03", 1),
+            SourceEssai::nouvelle("P-E01-P04", 1),
+        ],
+        false,
+    );
+    let mut seule = JeuEssai::depuis(deux.sources, false);
+    seule.enregistrements.retain(|l| !l.contains("P-E01-P04"));
+    seule.signatures.retain(|l| !l.contains("P-E01-P04"));
+    let dir = seule.ecrire();
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &[&a, &f]);
+    assert_eq!(code, 2, "{r:#}");
+    assert_eq!(r["verdict"], "INCOMPLET");
+    assert_eq!(codes(&r), ["SOURCE_SANS_ENREGISTREMENT"]);
 }
 
 #[test]
@@ -293,8 +333,11 @@ fn fichiers_explicites_sans_repertoire() {
         &p("trousseau.json"),
         "--sources",
         &p("sources.json"),
+        "--ancre",
+        &p(commun::ANCRE),
     ]);
-    assert_eq!(s.code, 0, "{}\n{}", s.stdout, s.stderr);
+    // Sans tête attendue : avertissement (code 3).
+    assert_eq!(s.code, 3, "{}\n{}", s.stdout, s.stderr);
 }
 
 #[test]
@@ -338,4 +381,18 @@ fn politique_supplementaire_et_politique_inconnue() {
     .unwrap();
     let s = tilo_verify(&["export", &chemin(dir.path())]);
     assert_eq!(s.code, 2, "{}", s.stderr);
+}
+
+#[test]
+fn ancre_externe_refuse_une_cle_substituee() {
+    // Le trousseau de l'export est cohérent avec ses signatures, mais une clé n'est pas celle
+    // connue hors export : la substitution est détectée grâce à l'ancre (archivage.md § 14.1).
+    let jeu = JeuEssai::simple(1);
+    let dir = jeu.ecrire_avec(true);
+    let autre = JeuEssai::simple(1);
+    std::fs::write(dir.path().join("ancre-autre.json"), autre.ancre_json()).unwrap();
+    let f = chemin(&dir.path().join("ancre-autre.json"));
+    let (code, r) = rapport_json(dir.path(), &["--ancre", &f]);
+    assert_eq!(code, 1);
+    assert_eq!(codes(&r), ["CLE_HORS_ANCRE", "CLE_HORS_ANCRE"]);
 }

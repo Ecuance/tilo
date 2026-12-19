@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tilo_poste_noyau::ErreurIpc;
 use tilo_poste_noyau::ipc::{
-    ComptageDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueTicket,
+    ComptageDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueGrille, VueTicket,
 };
 
 use crate::service::ServicePoste;
@@ -39,8 +39,16 @@ pub enum RequetePoste {
     Demarrage,
     /// Opérateurs proposés à la connexion.
     Operateurs,
-    /// Grille d'articles du référentiel.
-    Articles,
+    /// Grille d'articles du jeu de catalogue appliqué (prix et taux résolus par le noyau,
+    /// filtre et recherche en Rust) : même résultat que la requête `ARTICLES` du noyau.
+    Articles {
+        /// Catégorie (code) ; toutes si absente.
+        #[serde(default)]
+        categorie: Option<String>,
+        /// Texte recherché (code ou libellé, casse et accents ignorés).
+        #[serde(default)]
+        recherche: Option<String>,
+    },
     /// Reste dû, rendu et validité des règlements saisis pour le panier en cours.
     EvaluerReglements {
         /// Règlements saisis.
@@ -150,22 +158,6 @@ pub struct VueOperateurConnu {
     pub role: String,
 }
 
-/// Article de la grille de vente.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct VueArticle {
-    /// Code article transmis à `AJOUTER_LIGNE`.
-    pub code: String,
-    /// Libellé.
-    pub libelle: String,
-    /// Catégorie (onglet de la grille).
-    pub categorie: String,
-    /// Prix unitaire TTC affiché, centimes.
-    pub pu: i64,
-    /// Taux de TVA en points de base.
-    pub taux_bp: u16,
-}
-
 /// Évaluation des règlements (calculée par `tilo_domain::reglement::calculer_rendu`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -221,8 +213,8 @@ pub enum ReponsePoste {
     Demarrage(Box<VueDemarrage>),
     /// Opérateurs.
     Operateurs(Vec<VueOperateurConnu>),
-    /// Articles.
-    Articles(Vec<VueArticle>),
+    /// Grille d'articles.
+    Articles(VueGrille),
     /// Évaluation des règlements.
     EvaluationReglements(VueEvaluationReglements),
     /// Total d'un comptage.

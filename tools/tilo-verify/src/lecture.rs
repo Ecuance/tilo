@@ -22,6 +22,7 @@ use serde_json::value::RawValue;
 use tilo_fiscal::chaine::{
     EnTete, EnregistrementScelle, EtatChaine, ParametresGenese, TeteAttendue, genese,
 };
+use tilo_fiscal::export::{FORMAT_ANCRE, JeuExporte};
 use tilo_fiscal::hachage::{AlgoHachage, Empreinte512};
 use tilo_fiscal::numerotation::{NumDoc, PolitiqueId, Seq, Siren, SourceId, TypeEnr};
 use tilo_fiscal::politique::{PolitiqueVerification, RegistrePolitiques};
@@ -35,7 +36,8 @@ pub const FORMAT_TROUSSEAU: &str = "TILO-VERIFY-TROUSSEAU/1";
 /// Identifiant de format d'un fichier de politique.
 pub const FORMAT_POLITIQUE: &str = "TILO-VERIFY-POLITIQUE/1";
 
-/// Erreur de lecture ou d'usage (code de sortie 2).
+/// Erreur de lecture ou d'usage. Le code de sortie dépend de la nature de l'erreur
+/// ([`ErreurLecture::code_sortie`], archivage.md § 14.4).
 #[derive(Debug, thiserror::Error)]
 pub enum ErreurLecture {
     /// Fichier ou répertoire illisible.
@@ -64,9 +66,37 @@ pub enum ErreurLecture {
         /// Détail.
         detail: String,
     },
-    /// Entrée incomplète ou arguments incohérents.
+    /// Arguments invalides ou incohérents (code 64).
     #[error("{0}")]
     Usage(String),
+    /// Entrée manquante : fichier ou répertoire absent, tête exigée absente (code 2).
+    #[error("{0}")]
+    Incomplet(String),
+    /// Format ou version non pris en charge par cette version de l'outil (code 4).
+    #[error("{chemin} : format non pris en charge : {detail}")]
+    FormatNonPrisEnCharge {
+        /// Fichier.
+        chemin: String,
+        /// Détail.
+        detail: String,
+    },
+}
+
+impl ErreurLecture {
+    /// Code de sortie (archivage.md § 14.4) : 1 pour une ligne de données illisible (corruption
+    /// d'un fichier d'enregistrements ou de signatures), 2 pour une entrée absente ou un fichier
+    /// de déclaration illisible, 4 pour un format non pris en charge, 64 pour un argument invalide.
+    #[must_use]
+    pub const fn code_sortie(&self) -> u8 {
+        match self {
+            ErreurLecture::Ligne { .. } => 1,
+            ErreurLecture::Io { .. }
+            | ErreurLecture::Fichier { .. }
+            | ErreurLecture::Incomplet(_) => 2,
+            ErreurLecture::FormatNonPrisEnCharge { .. } => 4,
+            ErreurLecture::Usage(_) => 64,
+        }
+    }
 }
 
 /// Position d'un enregistrement dans l'export (pour localiser les anomalies).
@@ -114,6 +144,15 @@ pub struct SignatureOrpheline {
     pub position: Position,
 }
 
+/// Pièces isolées (enregistrements d'autres chaînes cités par l'export), avec leur position.
+#[derive(Debug, Clone, Default)]
+pub struct PiecesLues {
+    /// Enregistrements (signatures rattachées).
+    pub enregistrements: Vec<EnregistrementScelle>,
+    /// Position de chaque pièce (même indice).
+    pub positions: Vec<Position>,
+}
+
 /// Export entièrement lu, prêt à vérifier.
 #[derive(Debug)]
 pub struct Export {
@@ -131,6 +170,14 @@ pub struct Export {
     pub politiques: RegistrePolitiques,
     /// Identifiants des politiques connues (pour le rapport).
     pub ids_politiques: Vec<String>,
+    /// Identifiants des clés du trousseau (recoupement avec l'ancre).
+    pub key_ids: Vec<KeyId>,
+    /// Pièces isolées.
+    pub pieces: PiecesLues,
+    /// Jeux de référentiel.
+    pub jeux: Vec<JeuExporte>,
+    /// Ancre de confiance externe (empreintes de clés connues hors export), si fournie.
+    pub ancre: Option<BTreeSet<KeyId>>,
 }
 
 /// Fichiers à lire.
@@ -148,6 +195,14 @@ pub struct Fichiers {
     pub politiques: Vec<PathBuf>,
     /// Inclure les politiques intégrées (`POL-FR-2027-1`, `POL-FR-ECOLE-2027-1`).
     pub politiques_integrees: bool,
+    /// Pièces isolées (`donnees/pieces*.jsonl`), facultatives.
+    pub pieces: Vec<PathBuf>,
+    /// Signatures des pièces (`donnees/pieces-signatures*.jsonl`).
+    pub pieces_signatures: Vec<PathBuf>,
+    /// Jeux de référentiel (`referentiel/jeux*.jsonl`), facultatifs.
+    pub jeux: Vec<PathBuf>,
+    /// Ancre de confiance externe (`TILO-VERIFY-ANCRE/1`), fournie hors export.
+    pub ancre: Option<PathBuf>,
 }
 
 fn affichage(chemin: &Path) -> String {
@@ -192,7 +247,7 @@ impl Fichiers {
     /// `donnees/signatures*.jsonl`, `politiques/*.json`.
     pub fn depuis_repertoire(repertoire: &Path) -> Result<Self, ErreurLecture> {
         if !repertoire.is_dir() {
-            return Err(ErreurLecture::Usage(format!(
+            return Err(ErreurLecture::Incomplet(format!(
                 "{} n'est pas un répertoire lisible",
                 affichage(repertoire)
             )));
@@ -202,6 +257,9 @@ impl Fichiers {
             let chemin = repertoire.join(nom);
             chemin.is_file().then_some(chemin)
         };
+        let mut pieces = lister(&donnees, "pieces", ".jsonl")?;
+        let pieces_signatures = lister(&donnees, "pieces-signatures", ".jsonl")?;
+        pieces.retain(|p| !pieces_signatures.contains(p));
         Ok(Fichiers {
             enregistrements: lister(&donnees, "enregistrements", ".jsonl")?,
             signatures: lister(&donnees, "signatures", ".jsonl")?,
@@ -209,37 +267,42 @@ impl Fichiers {
             sources: existe("sources.json"),
             politiques: lister(&repertoire.join("politiques"), "", ".json")?,
             politiques_integrees: true,
+            pieces,
+            pieces_signatures,
+            jeux: lister(&repertoire.join("referentiel"), "jeux", ".jsonl")?,
+            ancre: None,
         })
     }
 
     /// Lit et contrôle la forme de tous les fichiers.
     pub fn lire(&self) -> Result<Export, ErreurLecture> {
         if self.enregistrements.is_empty() {
-            return Err(ErreurLecture::Usage(
+            return Err(ErreurLecture::Incomplet(
                 "aucun fichier d'enregistrements (donnees/enregistrements*.jsonl ou --enregistrements)"
                     .to_owned(),
             ));
         }
         if self.signatures.is_empty() {
-            return Err(ErreurLecture::Usage(
+            return Err(ErreurLecture::Incomplet(
                 "aucun fichier de signatures (donnees/signatures*.jsonl ou --signatures)"
                     .to_owned(),
             ));
         }
         let chemin_trousseau = self.trousseau.as_deref().ok_or_else(|| {
-            ErreurLecture::Usage(
+            ErreurLecture::Incomplet(
                 "trousseau de clés publiques absent (trousseau.json ou --trousseau)".to_owned(),
             )
         })?;
         let chemin_sources = self.sources.as_deref().ok_or_else(|| {
-            ErreurLecture::Usage(
+            ErreurLecture::Incomplet(
                 "déclaration des sources absente (sources.json ou --sources)".to_owned(),
             )
         })?;
 
         let (politiques, ids_politiques) =
             lire_politiques(&self.politiques, self.politiques_integrees)?;
-        let (trousseau, nb_cles) = lire_trousseau(chemin_trousseau)?;
+        let (trousseau, key_ids) = lire_trousseau(chemin_trousseau)?;
+        let nb_cles = key_ids.len();
         let sources = lire_sources(chemin_sources)?;
 
         let mut chaines: BTreeMap<SourceId, ChaineLue> = BTreeMap::new();
@@ -263,28 +326,7 @@ impl Fichiers {
         }
 
         // Signatures, rangées par (source, seq) puis par rang.
-        type Rangees = BTreeMap<usize, (SignatureEnregistrement, Position)>;
-        let mut signatures: BTreeMap<(String, u64), Rangees> = BTreeMap::new();
-        for chemin in &self.signatures {
-            for (ligne, texte) in lignes(chemin)? {
-                let erreur = |detail: String| ErreurLecture::Ligne {
-                    chemin: affichage(chemin),
-                    ligne,
-                    detail,
-                };
-                let (source_id, seq, idx, signature) = lire_signature(&texte).map_err(erreur)?;
-                let position = Position {
-                    fichier: affichage(chemin),
-                    ligne,
-                };
-                let rangees = signatures.entry((source_id.clone(), seq)).or_default();
-                if rangees.insert(idx, (signature, position)).is_some() {
-                    return Err(erreur(format!(
-                        "signature n° {idx} de {source_id} seq {seq} en double"
-                    )));
-                }
-            }
-        }
+        let signatures = lire_signatures(&self.signatures)?;
 
         let mut rattachees: BTreeSet<(String, u64)> = BTreeSet::new();
         for (source_id, chaine) in &mut chaines {
@@ -324,6 +366,21 @@ impl Fichiers {
             ));
         }
 
+        let (pieces, orphelines_pieces) = lire_pieces(&self.pieces, &self.pieces_signatures)?;
+        let mut signatures_orphelines: Vec<SignatureOrpheline> = signatures_orphelines;
+        signatures_orphelines.extend(orphelines_pieces);
+        let mut jeux = Vec::new();
+        for chemin in &self.jeux {
+            for (ligne, texte) in lignes(chemin)? {
+                jeux.push(lire_jeu(&texte).map_err(|detail| ErreurLecture::Ligne {
+                    chemin: affichage(chemin),
+                    ligne,
+                    detail,
+                })?);
+            }
+        }
+        let ancre = self.ancre.as_deref().map(lire_ancre).transpose()?;
+
         Ok(Export {
             sources,
             chaines,
@@ -332,6 +389,10 @@ impl Fichiers {
             nb_cles,
             politiques,
             ids_politiques,
+            key_ids,
+            pieces,
+            jeux,
+            ancre,
         })
     }
 }
@@ -478,15 +539,13 @@ struct CleJson {
     key_id: Option<String>,
 }
 
-fn lire_trousseau(chemin: &Path) -> Result<(Trousseau, usize), ErreurLecture> {
+fn lire_trousseau(chemin: &Path) -> Result<(Trousseau, Vec<KeyId>), ErreurLecture> {
     let f: FichierTrousseau = lire_json(chemin)?;
     if f.format != FORMAT_TROUSSEAU {
-        return Err(fichier(
-            chemin,
-            format!("format {:?} au lieu de {FORMAT_TROUSSEAU:?}", f.format),
-        ));
+        return Err(format_non_pris(chemin, &f.format, FORMAT_TROUSSEAU));
     }
     let mut trousseau = Trousseau::new();
+    let mut key_ids = Vec::with_capacity(f.cles.len());
     for (i, c) in f.cles.iter().enumerate() {
         let erreur =
             |detail: String| fichier(chemin, format!("clé n° {} : {detail}", i.saturating_add(1)));
@@ -508,9 +567,10 @@ fn lire_trousseau(chemin: &Path) -> Result<(Trousseau, usize), ErreurLecture> {
                 "key_id déclaré différent de SHA-512(spki_der)".to_owned(),
             ));
         }
+        key_ids.push(*cle.key_id());
         trousseau.ajouter(cle).map_err(|e| erreur(e.to_string()))?;
     }
-    Ok((trousseau, f.cles.len()))
+    Ok((trousseau, key_ids))
 }
 
 // --- sources.json (format propre à l'outil) -------------------------------------------------
@@ -655,10 +715,7 @@ fn source_declaree(s: &SourceJson) -> Result<(SourceId, SourceDeclaree), String>
 fn lire_sources(chemin: &Path) -> Result<BTreeMap<SourceId, SourceDeclaree>, ErreurLecture> {
     let f: FichierSources = lire_json(chemin)?;
     if f.format != FORMAT_SOURCES {
-        return Err(fichier(
-            chemin,
-            format!("format {:?} au lieu de {FORMAT_SOURCES:?}", f.format),
-        ));
+        return Err(format_non_pris(chemin, &f.format, FORMAT_SOURCES));
     }
     let mut sources = BTreeMap::new();
     for s in &f.sources {
@@ -713,10 +770,7 @@ fn lire_politiques(
     for chemin in chemins {
         let p: PolitiqueJson = lire_json(chemin)?;
         if p.format != FORMAT_POLITIQUE {
-            return Err(fichier(
-                chemin,
-                format!("format {:?} au lieu de {FORMAT_POLITIQUE:?}", p.format),
-            ));
+            return Err(format_non_pris(chemin, &p.format, FORMAT_POLITIQUE));
         }
         let algs = |v: &[u16]| v.iter().map(|c| AlgId::depuis_code(*c)).collect::<Vec<_>>();
         // Validation par tilo-fiscal : classique seul refusé (ADR 0001), algorithmes connus.
@@ -742,6 +796,149 @@ fn lire_politiques(
         ));
     }
     Ok((registre, ids))
+}
+
+fn format_non_pris(chemin: &Path, trouve: &str, attendu: &str) -> ErreurLecture {
+    ErreurLecture::FormatNonPrisEnCharge {
+        chemin: affichage(chemin),
+        detail: format!("{trouve:?} au lieu de {attendu:?}"),
+    }
+}
+
+// --- pieces*.jsonl : enregistrements isolés d'autres chaînes ----------------------------------
+
+type SignaturesRangees =
+    BTreeMap<(String, u64), BTreeMap<usize, (SignatureEnregistrement, Position)>>;
+
+fn lire_signatures(chemins: &[PathBuf]) -> Result<SignaturesRangees, ErreurLecture> {
+    let mut signatures: SignaturesRangees = BTreeMap::new();
+    for chemin in chemins {
+        for (ligne, texte) in lignes(chemin)? {
+            let erreur = |detail: String| ErreurLecture::Ligne {
+                chemin: affichage(chemin),
+                ligne,
+                detail,
+            };
+            let (source_id, seq, idx, signature) = lire_signature(&texte).map_err(erreur)?;
+            let position = Position {
+                fichier: affichage(chemin),
+                ligne,
+            };
+            let rangees = signatures.entry((source_id.clone(), seq)).or_default();
+            if rangees.insert(idx, (signature, position)).is_some() {
+                return Err(erreur(format!(
+                    "signature n° {idx} de {source_id} seq {seq} en double"
+                )));
+            }
+        }
+    }
+    Ok(signatures)
+}
+
+fn lire_pieces(
+    chemins: &[PathBuf],
+    chemins_signatures: &[PathBuf],
+) -> Result<(PiecesLues, Vec<SignatureOrpheline>), ErreurLecture> {
+    let mut pieces = PiecesLues::default();
+    for chemin in chemins {
+        for (ligne, texte) in lignes(chemin)? {
+            let e = lire_enregistrement(&texte).map_err(|detail| ErreurLecture::Ligne {
+                chemin: affichage(chemin),
+                ligne,
+                detail,
+            })?;
+            pieces.enregistrements.push(e);
+            pieces.positions.push(Position {
+                fichier: affichage(chemin),
+                ligne,
+            });
+        }
+    }
+    let mut signatures = lire_signatures(chemins_signatures)?;
+    for e in &mut pieces.enregistrements {
+        let cle = (e.en_tete.source_id.as_str().to_owned(), e.en_tete.seq.get());
+        if let Some(rangees) = signatures.remove(&cle) {
+            e.signatures = rangees.into_values().map(|(s, _)| s).collect();
+        }
+    }
+    let orphelines = signatures
+        .into_iter()
+        .flat_map(|((source_id, seq), rangees)| {
+            rangees
+                .into_iter()
+                .map(move |(idx, (_, position))| SignatureOrpheline {
+                    source_id: source_id.clone(),
+                    seq,
+                    idx,
+                    position,
+                })
+        })
+        .collect();
+    Ok((pieces, orphelines))
+}
+
+// --- referentiel/jeux*.jsonl --------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LigneJeu {
+    jeu_hash: String,
+    manifeste: String,
+    versions: Vec<VersionJson>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VersionJson {
+    domaine: String,
+    objet_id: String,
+    version: u32,
+    canon: String,
+}
+
+fn lire_jeu(texte: &str) -> Result<JeuExporte, String> {
+    let l: LigneJeu =
+        serde_json::from_str(texte).map_err(|e| format!("ligne de jeu invalide : {e}"))?;
+    let b64 = |champ: &str, v: &str| {
+        STANDARD
+            .decode(v.as_bytes())
+            .map_err(|e| format!("champ « {champ} » : base64 invalide ({e})"))
+    };
+    let mut versions = BTreeMap::new();
+    for v in &l.versions {
+        let cle = (v.domaine.clone(), v.objet_id.clone(), v.version);
+        if versions.insert(cle, b64("canon", &v.canon)?).is_some() {
+            return Err(format!(
+                "version {} {} {} en double",
+                v.domaine, v.objet_id, v.version
+            ));
+        }
+    }
+    Ok(JeuExporte {
+        jeu_hash: empreinte("jeu_hash", &l.jeu_hash)?,
+        manifeste: b64("manifeste", &l.manifeste)?,
+        versions,
+    })
+}
+
+// --- ancre (format propre à l'outil, fournie hors export) -------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FichierAncre {
+    format: String,
+    key_ids: Vec<String>,
+}
+
+fn lire_ancre(chemin: &Path) -> Result<BTreeSet<KeyId>, ErreurLecture> {
+    let f: FichierAncre = lire_json(chemin)?;
+    if f.format != FORMAT_ANCRE {
+        return Err(format_non_pris(chemin, &f.format, FORMAT_ANCRE));
+    }
+    f.key_ids
+        .iter()
+        .map(|k| key_id(k).map_err(|e| fichier(chemin, e)))
+        .collect()
 }
 
 /// Analyse une tête attendue donnée en ligne de commande : `SOURCE=SEQ:HASH`.

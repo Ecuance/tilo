@@ -36,9 +36,13 @@ fn version(semver: &str) -> VersionLogicielle {
     VersionLogicielle::nouvelle(&format!("{semver}+{}", "ab".repeat(64))).unwrap()
 }
 
-fn ticket(n: i64) -> Vec<u8> {
+/// Type d'essai sans règle métier (les contrôles par type sont testés sur un scénario réel de
+/// poste, dans `tilo-poste-noyau`).
+pub const TYPE_ESSAI: &str = "ESSAI";
+
+fn essai(n: i64) -> Vec<u8> {
     canon::encoder(&ValeurCanonique::objet([
-        ("t", ValeurCanonique::chaine("TICKET")),
+        ("t", ValeurCanonique::chaine(TYPE_ESSAI)),
         ("v", ValeurCanonique::Entier(1)),
         ("numero", ValeurCanonique::Entier(n)),
         ("montant_ttc", ValeurCanonique::Entier(n * 125)),
@@ -57,7 +61,7 @@ pub struct SourceEssai {
 }
 
 impl SourceEssai {
-    /// DEMARRAGE, CONNEXION (JET) puis `nb_tickets` tickets.
+    /// DEMARRAGE, CONNEXION (JET) puis `nb_tickets` enregistrements d'essai.
     pub fn nouvelle(source: &str, nb_tickets: i64) -> Self {
         let source = SourceId::nouveau(source).unwrap();
         let pq = SignataireMlDsa87::generer().unwrap();
@@ -117,7 +121,12 @@ impl SourceEssai {
         }
         for n in 1..=nb_tickets {
             let enr = etat
-                .sceller(TypeEnr::TICKET, ticket(n), &politique, &signataires)
+                .sceller(
+                    TypeEnr::nouveau(TYPE_ESSAI).unwrap(),
+                    essai(n),
+                    &politique,
+                    &signataires,
+                )
                 .unwrap();
             etat.avancer(&enr, &politique).unwrap();
             chaine.push(enr);
@@ -302,8 +311,33 @@ impl JeuEssai {
         )
         .unwrap();
         std::fs::write(racine.join("trousseau.json"), self.trousseau_json()).unwrap();
+        // Ancre de confiance « externe » : non lue automatiquement, passée par --ancre.
+        std::fs::write(racine.join(ANCRE), self.ancre_json()).unwrap();
         dir
     }
+
+    /// Ancre de confiance (TILO-VERIFY-ANCRE/1) : empreintes des clés des sources.
+    pub fn ancre_json(&self) -> String {
+        let mut ids: Vec<String> = self
+            .sources
+            .iter()
+            .flat_map(|s| [hex_key(&s.pq.key_id()), hex_key(&s.cl.key_id())])
+            .map(|k| format!("\"{k}\""))
+            .collect();
+        ids.sort();
+        format!(
+            "{{\"format\":\"TILO-VERIFY-ANCRE/1\",\"key_ids\":[{}]}}\n",
+            ids.join(",")
+        )
+    }
+}
+
+/// Nom du fichier d'ancre écrit à côté de l'export (jamais lu sans `--ancre`).
+pub const ANCRE: &str = "ancre-externe.json";
+
+/// Arguments `--ancre <fichier>` pour un répertoire écrit par [`JeuEssai::ecrire`].
+pub fn ancre(dir: &Path) -> [String; 2] {
+    ["--ancre".to_owned(), chemin(&dir.join(ANCRE))]
 }
 
 /// Résultat d'une exécution du binaire.
@@ -351,6 +385,9 @@ pub fn codes(rapport: &serde_json::Value) -> Vec<String> {
         for a in s["anomalies"].as_array().unwrap() {
             codes.push(a["code"].as_str().unwrap().to_owned());
         }
+    }
+    for a in rapport["pieces"]["anomalies"].as_array().unwrap() {
+        codes.push(a["code"].as_str().unwrap().to_owned());
     }
     for a in rapport["anomalies_generales"].as_array().unwrap() {
         codes.push(a["code"].as_str().unwrap().to_owned());

@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Button, Card, Dialog, Heading, HStack, Text, TextInput, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
@@ -6,11 +6,12 @@ import {analyserCentiemes, formaterCentimes, formaterQuantite} from '../format/m
 import {useClient} from '../ipc/ClientContext';
 import {
   LIBELLES_MOTIFS_TIROIR,
+  LIBELLES_REGIMES,
   versErreur,
   type ErreurIpc,
   type MotifTiroirDto,
   type RemiseDto,
-  type VueArticle,
+  type VueGrille,
   type VuePanier,
   type VueTiroir,
 } from '../ipc/contrat';
@@ -19,25 +20,45 @@ import {
 type CibleRemise = {type: 'ticket'} | {type: 'ligne'; num: number};
 
 interface Props {
-  articles: VueArticle[];
   panier: VuePanier;
   onPanier: (panier: VuePanier) => void;
   onAbandon: () => void;
   onEncaisser: () => void;
 }
 
-/** Écran de vente : grille d'articles, panier, remises. Tous les montants viennent de Rust. */
-export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Props) {
+/**
+ * Écran de vente : grille d'articles (référentiel appliqué : catégories, recherche, prix et taux
+ * résolus par Rust dans le régime du ticket), régime de consommation, panier, remises. Tous les
+ * montants viennent de Rust.
+ */
+export function Vente({panier, onPanier, onAbandon, onEncaisser}: Props) {
   const client = useClient();
   const [categorie, setCategorie] = useState<string | null>(null);
+  const [recherche, setRecherche] = useState('');
+  const [grille, setGrille] = useState<VueGrille | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
   const [remise, setRemise] = useState<CibleRemise | null>(null);
   const [tiroir, setTiroir] = useState(false);
   const [tiroirOuvert, setTiroirOuvert] = useState<VueTiroir | null>(null);
 
-  const categories = useMemo(() => [...new Set(articles.map((a) => a.categorie))], [articles]);
-  const visibles = categorie ? articles.filter((a) => a.categorie === categorie) : articles;
   const vide = panier.lignes.length === 0;
+  const regime = panier.regime;
+
+  // Grille filtrée par Rust ; rechargée quand le filtre ou le régime du ticket change.
+  useEffect(() => {
+    let actif = true;
+    client
+      .articles(categorie, recherche.trim() || null)
+      .then((g) => {
+        if (actif) setGrille(g);
+      })
+      .catch((e: unknown) => {
+        if (actif) setErreur(versErreur(e));
+      });
+    return () => {
+      actif = false;
+    };
+  }, [client, categorie, recherche, regime]);
 
   const executer = async (action: () => Promise<VuePanier>) => {
     setErreur(null);
@@ -69,7 +90,7 @@ export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Prop
             aria-pressed={categorie === null}
             onClick={() => setCategorie(null)}
           />
-          {categories.map((c) => (
+          {(grille?.categories ?? []).map((c) => (
             <Button
               key={c}
               label={c}
@@ -80,8 +101,25 @@ export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Prop
             />
           ))}
         </div>
+        <TextInput label="Rechercher un article" value={recherche} onChange={setRecherche} />
+        {panier.regimes.length > 1 && (
+          <div className="liste-boutons" role="group" aria-label="Régime de consommation">
+            {panier.regimes.map((r) => (
+              <Button
+                key={r}
+                label={LIBELLES_REGIMES[r] ?? r}
+                className="tactile"
+                variant={regime === r ? 'primary' : 'secondary'}
+                aria-pressed={regime === r}
+                isDisabled={!vide && regime !== r}
+                onClick={() => void executer(() => client.choisirRegime(r))}
+              />
+            ))}
+          </div>
+        )}
         <div className="grille-articles">
-          {visibles.map((a) => (
+          {grille && grille.articles.length === 0 && <Text color="secondary">Aucun article ne correspond.</Text>}
+          {(grille?.articles ?? []).map((a) => (
             <button
               key={a.code}
               type="button"

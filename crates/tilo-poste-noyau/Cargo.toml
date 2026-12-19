@@ -38,6 +38,8 @@ rcgen.workspace = true
 rustls.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 rusqlite.workspace = true
+# Vérification de bout en bout de l'export de contrôle (outil Apache-2.0 OR MIT).
+tilo-verify = { path = "../../tools/tilo-verify" }
 
 [lints]
 workspace = true

@@ -1,0 +1,63 @@
+[package]
+name = "tilo-backoffice"
+description = "Back-office web Tilo : Laravel Rust + Inertia + React 19 + Astryx (ADR 0004). Aucune écriture fiscale hors des services Rust communs."
+version = "0.1.0"
+edition = "2024"
+# Laravel Rust 0.4 exige Rust 1.99 : toolchain propre (rust-toolchain.toml), hors du workspace racine.
+rust-version = "1.99"
+authors = ["Projet Tilo"]
+publish = false
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+# Laravel exige que la bibliothèque de l'application s'appelle `app` (tests : `use app::…`).
+[lib]
+name = "app"
+
+[dependencies]
+# Bêta (ADR 0004, risque de maturité) : version figée.
+laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
+# Mots de passe des comptes back-office : Argon2id (RustCrypto, MIT OR Apache-2.0).
+argon2 = "0.6.0"
+tilo-fiscal = { path = "../../crates/tilo-fiscal" }
+tilo-referentiel = { path = "../../crates/tilo-referentiel" }
+tilo-store-pg = { path = "../../crates/tilo-store-pg" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["fs", "io-util", "macros"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1.54.2", features = ["rt", "macros"] }
+
+# Isolé du workspace racine (toolchain 1.98) : voir README.
+[workspace]
+
+# Mêmes règles que [workspace.lints] de la racine.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+float_arithmetic = "deny"
+indexing_slicing = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Argon2id (64 Mio, 3 passes) est trop lent sans optimisation, y compris dans les tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+overflow-checks = true

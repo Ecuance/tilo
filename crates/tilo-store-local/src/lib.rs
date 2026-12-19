@@ -20,11 +20,14 @@
 //! - mode formation : fichier distinct, `application_id` et mode inscrits dans la base, sources
 //!   `F-*` seulement (INV-10, CLAUDE.md règle 4).
 //!
+//! - export de contrôle ([`StoreLocal::exporter_controle`]) au format d'entrée de `tilo-verify`.
+//!
 //! Aucune fonction de modification ni de suppression n'existe, par construction.
 
 mod consultation;
 mod depot;
 mod erreurs;
+mod export;
 mod lot;
 mod outbox;
 mod referentiel;
@@ -35,6 +38,7 @@ pub use depot::{
     Enrolement, Metadonnees, OptionsOuverture, SourcePrecedente, StoreLocal, nom_fichier,
 };
 pub use erreurs::{Alteration, ErreurStoreLocal};
+pub use export::{ComplementsExport, ResumeExport};
 pub use lot::LotEcriture;
 pub use outbox::{AccuseReception, BornesLot, FileEnvoi, LotSortant, ResultatAccuse};
 pub use referentiel::{

@@ -24,7 +24,9 @@
 //! - [`session`] : canons des sessions de caisse et des espèces, suivi pur des espèces (INV-CLO-14) ;
 //! - [`cumul`] : cumul des corrections sur l'original (INV-INALT-06) ;
 //! - [`archive`] : manifeste d'archive et canon `ARCHIVE` (sans écriture du ZIP) ;
-//! - [`impression`] : canon `IMPRESSION` (original, duplicata, échecs ; gabarit scellé, D-MET-14).
+//! - [`impression`] : canon `IMPRESSION` (original, duplicata, échecs ; gabarit scellé, D-MET-14) ;
+//! - [`controle`] : contrôles métier par type d'enregistrement (moteur de `tilo-verify`) ;
+//! - [`export`] : mise en forme du format d'entrée de `tilo-verify` (export de contrôle).
 //!
 //! Licence Apache-2.0 OR MIT (ADR 0003) : aucune dépendance vers une crate propriétaire
 //! (`tilo-domain` notamment) ; la conversion du modèle métier vit dans `tilo-scellement`.
@@ -36,8 +38,10 @@ pub mod archive;
 pub mod canon;
 pub mod chaine;
 pub mod cloture;
+pub mod controle;
 pub mod cumul;
 pub mod domaine;
+pub mod export;
 pub mod hachage;
 mod hex;
 pub mod impression;

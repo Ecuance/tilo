@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "apps/*", "apps/tilo-poste/src-tauri", "tools/*"]
 # references/ (sources tierces, clean room) n'est JAMAIS membre du workspace.
-exclude = ["references", "apps/tilo-poste"]
+exclude = ["references", "apps/tilo-poste", "apps/tilo-backoffice"]
 
 [workspace.package]
 version = "0.1.0"

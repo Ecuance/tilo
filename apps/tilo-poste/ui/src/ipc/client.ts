@@ -44,7 +44,6 @@ export function creerClient(t: Transport) {
   return {
     demarrage: async () => extraire(await poste({type: 'DEMARRAGE'}), 'DEMARRAGE'),
     operateurs: async () => extraire(await poste({type: 'OPERATEURS'}), 'OPERATEURS'),
-    articles: async () => extraire(await poste({type: 'ARTICLES'}), 'ARTICLES'),
     evaluerReglements: async (reglements: ReglementDto[]) =>
       extraire(await poste({type: 'EVALUER_REGLEMENTS', reglements}), 'EVALUATION_REGLEMENTS'),
     evaluerComptage: async (comptage: ComptageDto) =>
@@ -93,8 +92,23 @@ export function creerClient(t: Transport) {
       extraire(await tilo({type: 'FERMER_SESSION', comptage, motif_ecart}), 'FERMETURE'),
     clotureZ: async (cascade_mensuelle: boolean | null) =>
       extraire(await tilo({type: 'CLOTURE_Z', cascade_mensuelle}), 'CLOTURES'),
-    duplicata: async (numero: string, motif: string) =>
-      extraire(await tilo({type: 'DUPLICATA', numero, motif}), 'TICKET'),
+    // Duplicata : motif obligatoire ; accord d'un responsable dès le 2e (D-INA-06, JET DUPLICATA).
+    duplicata: async (numero: string, motif: string, responsable: AutorisationDto | null = null) =>
+      extraire(await tilo({type: 'DUPLICATA', numero, motif, responsable}), 'TICKET'),
+    // Original du ticket (IMPRESSION ORIGINAL, une seule remise).
+    imprimer: async (numero: string) => extraire(await tilo({type: 'IMPRIMER', numero}), 'IMPRESSION'),
+    // Grille d'articles du référentiel appliqué : prix, taux, catégories et recherche en Rust.
+    articles: async (categorie: string | null = null, recherche: string | null = null) =>
+      extraire(await tilo({type: 'ARTICLES', categorie, recherche}), 'ARTICLES'),
+    // Régime de consommation du ticket (sur place / à emporter), avant la première ligne.
+    choisirRegime: async (regime: string) => extraire(await tilo({type: 'CHOISIR_REGIME', regime}), 'PANIER'),
+    // Rapport X : lecture intermédiaire non fiscale, sans remise à zéro (JET RAPPORT_X).
+    rapportX: async (imprimer: boolean) => extraire(await tilo({type: 'RAPPORT_X', imprimer}), 'RAPPORT_X'),
+    // Clôtures scellées du mode courant, puis impression depuis leur canon (original, duplicatas).
+    listeClotures: async (limite: number | null = null) =>
+      extraire(await tilo({type: 'LISTE_CLOTURES', limite}), 'CLOTURES'),
+    imprimerCloture: async (seq: number, motif: string | null = null, responsable: AutorisationDto | null = null) =>
+      extraire(await tilo({type: 'IMPRIMER_CLOTURE', seq, motif, responsable}), 'IMPRESSION'),
     entrerFormation: async (responsable_id: string, pin: string) =>
       extraire(await tilo({type: 'ENTRER_FORMATION', responsable_id, pin}), 'ETAT'),
     sortirFormation: async () => extraire(await tilo({type: 'SORTIR_FORMATION'}), 'ETAT'),

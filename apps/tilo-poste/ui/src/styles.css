@@ -217,3 +217,15 @@ table.tableau .nombre {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Aperçu texte d'un justificatif rendu par Rust (clôtures, rapport X). */
+.apercu {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  background: #fff;
+  color: #000;
+  max-width: 30rem;
+  padding: 1rem;
+  border: 1px dashed #999;
+  white-space: pre;
+  overflow-x: auto;
+  font-size: 0.8rem;
+}
