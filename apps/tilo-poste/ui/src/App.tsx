@@ -1,7 +1,8 @@
 import {useCallback, useEffect, useState} from 'react';
-import {Badge, Banner, Button, Text, Theme, VStack} from '@astryxdesign/core';
+import {Badge, Banner, Button, Dialog, Heading, HStack, Text, TextInput, Theme, VStack} from '@astryxdesign/core';
 import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 
+import {BandeauDeveloppement} from './composants/BandeauDeveloppement';
 import {BandeauFormation} from './composants/BandeauFormation';
 import {Erreur} from './composants/Erreur';
 import {IndicateurSynchro} from './composants/IndicateurSynchro';
@@ -12,11 +13,22 @@ import {Especes} from './ecrans/Especes';
 import {Fermeture} from './ecrans/Fermeture';
 import {OuvertureSession} from './ecrans/OuvertureSession';
 import {Paiement} from './ecrans/Paiement';
+import {RefusDemarrage} from './ecrans/RefusDemarrage';
 import {Tickets} from './ecrans/Tickets';
 import {Vente} from './ecrans/Vente';
 import {dansTauri} from './ipc/client';
 import {useClient} from './ipc/ClientContext';
-import {messageErreur, type ArticleVue, type EtatPosteVue, type TicketVue} from './ipc/contrat';
+import {
+  MARQUAGE_FORMATION,
+  versErreur,
+  type ErreurIpc,
+  type EtatPoste,
+  type VueArticle,
+  type VueDemarrage,
+  type VueOperateurConnu,
+  type VuePanier,
+  type VueTicket,
+} from './ipc/contrat';
 
 type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'especes' | 'fermeture' | 'z';
 
@@ -24,7 +36,7 @@ type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'especes' | 'fermetur
 export function App({horsTauriAutorise = false}: {horsTauriAutorise?: boolean}) {
   return (
     <Theme theme={neutralTheme} mode="light">
-      {horsTauriAutorise || dansTauri() ? <Poste /> : <HorsTauri />}
+      {horsTauriAutorise || dansTauri() ? <Demarrage /> : <HorsTauri />}
     </Theme>
   );
 }
@@ -35,54 +47,101 @@ function HorsTauri() {
       <Banner
         status="warning"
         title="Application Tauri requise"
-        description="Ce front s'exécute uniquement dans l'application Tilo Poste (npm run tauri dev) : il ne calcule rien lui-même et dépend du service Rust."
+        description="Ce front s'exécute uniquement dans l'application Tilo Poste (npm run tauri dev) : il ne calcule rien lui-même et dépend du noyau Rust."
       />
     </VStack>
   );
 }
 
-function Poste() {
+/** Lit l'état de démarrage : refus affiché (poste bloqué) ou poste prêt. */
+function Demarrage() {
   const client = useClient();
-  const [etat, setEtat] = useState<EtatPosteVue | null>(null);
-  const [articles, setArticles] = useState<ArticleVue[]>([]);
+  const [demarrage, setDemarrage] = useState<VueDemarrage | null>(null);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+
+  useEffect(() => {
+    client
+      .demarrage()
+      .then(setDemarrage)
+      .catch((e: unknown) => setErreur(versErreur(e)));
+  }, [client]);
+
+  if (!demarrage) {
+    return (
+      <VStack padding={6}>
+        <Erreur erreur={erreur} />
+        {!erreur && <Text>Démarrage du poste…</Text>}
+      </VStack>
+    );
+  }
+  if (!demarrage.pret || demarrage.refus) {
+    return (
+      <RefusDemarrage
+        refus={demarrage.refus ?? {code: 'INATTENDUE', message: 'Poste non démarré.'}}
+        repertoire={demarrage.repertoire}
+      />
+    );
+  }
+  return <Poste demarrage={demarrage} />;
+}
+
+const PANIER_VIDE: VuePanier = {mode: 'REEL', marquages: [], lignes: [], remises_ticket: [], totaux: {ht: 0, tva: 0, ttc: 0}};
+
+function Poste({demarrage}: {demarrage: VueDemarrage}) {
+  const client = useClient();
+  const infos = demarrage.infos;
+  const moyens = infos?.moyens ?? [];
+  const [etat, setEtat] = useState<EtatPoste | null>(null);
+  const [panier, setPanier] = useState<VuePanier>(PANIER_VIDE);
+  const [articles, setArticles] = useState<VueArticle[]>([]);
+  const [operateurs, setOperateurs] = useState<VueOperateurConnu[]>([]);
   const [ecran, setEcran] = useState<Ecran>('vente');
-  const [ticket, setTicket] = useState<TicketVue | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const [ticket, setTicket] = useState<VueTicket | null>(null);
+  const [formation, setFormation] = useState(false);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
 
   const rafraichir = useCallback(async () => {
     try {
-      setEtat(await client.etat());
+      const e = await client.etat();
+      setEtat(e);
+      const chaine = e.mode === 'FORMATION' ? e.formation : e.reel;
+      setPanier(e.operateur && chaine.session ? await client.panier() : PANIER_VIDE);
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
   }, [client]);
 
   useEffect(() => {
     void rafraichir();
-    client
-      .articles()
-      .then(setArticles)
-      .catch((e: unknown) => setErreur(messageErreur(e)));
+    Promise.all([client.articles(), client.operateurs()])
+      .then(([a, o]) => {
+        setArticles(a);
+        setOperateurs(o);
+      })
+      .catch((e: unknown) => setErreur(versErreur(e)));
   }, [client, rafraichir]);
 
   if (!etat) {
     return (
       <VStack padding={6}>
-        <Erreur message={erreur} />
+        <Erreur erreur={erreur} />
         {!erreur && <Text>Chargement…</Text>}
       </VStack>
     );
   }
 
-  const formation = etat.mode === 'formation';
-  const responsable = etat.operateur?.role === 'responsable';
+  const enFormation = etat.marquages.includes(MARQUAGE_FORMATION);
+  const chaine = etat.mode === 'FORMATION' ? etat.formation : etat.reel;
+  const session = chaine.session;
+  const responsable = etat.operateur?.role === 'RESPONSABLE';
+  const etablissement = infos?.etablissement ?? '';
 
   const action = async (f: () => Promise<unknown>) => {
     setErreur(null);
     try {
       await f();
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
     await rafraichir();
   };
@@ -94,15 +153,16 @@ function Poste() {
 
   let contenu;
   if (!etat.operateur) {
-    contenu = <Connexion onConnecte={() => void rafraichir()} />;
+    contenu = <Connexion operateurs={operateurs} onConnecte={() => void rafraichir()} />;
   } else if (ecran === 'z') {
-    contenu = <ClotureZ />;
-  } else if (!etat.session) {
+    contenu = <ClotureZ onCloture={() => void rafraichir()} />;
+  } else if (!session) {
     contenu = <OuvertureSession onOuverte={() => aller('vente')} />;
   } else if (ecran === 'paiement') {
     contenu = (
       <Paiement
-        panier={etat.panier}
+        panier={panier}
+        moyens={moyens}
         onRetour={() => setEcran('vente')}
         onTicket={(t) => {
           setTicket(t);
@@ -113,29 +173,30 @@ function Poste() {
   } else if (ecran === 'ticket' && ticket) {
     contenu = (
       <VStack gap={3}>
-        <TicketImprime ticket={ticket} etablissement={etat.etablissement} />
+        <TicketImprime ticket={ticket} etablissement={etablissement} moyens={moyens} />
         <div className="liste-boutons">
           <Button
             label="Duplicata"
             className="tactile"
-            clickAction={() => action(async () => setTicket(await client.duplicata(ticket.numero)))}
+            clickAction={() => action(async () => setTicket(await client.duplicata(ticket.numero, 'DEMANDE_CLIENT')))}
           />
           <Button label="Nouvelle vente" className="tactile" variant="primary" onClick={() => aller('vente')} />
         </div>
       </VStack>
     );
   } else if (ecran === 'tickets') {
-    contenu = <Tickets etablissement={etat.etablissement} />;
+    contenu = <Tickets etablissement={etablissement} moyens={moyens} />;
   } else if (ecran === 'especes') {
     contenu = <Especes />;
   } else if (ecran === 'fermeture') {
-    contenu = <Fermeture onFermee={() => aller('vente')} />;
+    contenu = <Fermeture seuilEcart={infos?.seuil_ecart ?? 0} onFermee={() => aller('vente')} />;
   } else {
     contenu = (
       <Vente
         articles={articles}
-        panier={etat.panier}
-        onPanier={(panier) => setEtat({...etat, panier})}
+        panier={panier}
+        onPanier={setPanier}
+        onAbandon={() => void rafraichir()}
         onEncaisser={() => setEcran('paiement')}
       />
     );
@@ -154,37 +215,40 @@ function Poste() {
 
   return (
     <div className="poste">
-      {formation && <BandeauFormation />}
-      {etat.provisoire && (
-        <div className="bandeau-provisoire">
-          Adaptateur provisoire en mémoire : rien n'est enregistré, chaîné ni signé.
-        </div>
+      {enFormation && <BandeauFormation />}
+      {infos && (infos.developpement || infos.signataires === 'LOGICIELS_DEVELOPPEMENT') && (
+        <BandeauDeveloppement signataires={infos.signataires} referentiel={infos.referentiel} />
       )}
       <header className="entete">
         <strong>Tilo</strong>
         <Text color="secondary">
-          {etat.etablissement} / {etat.poste}
+          {etablissement} / {infos?.libelle_poste} ({infos?.source})
         </Text>
         {etat.operateur && (
           <nav aria-label="Navigation du poste">
-            {onglet('vente', 'Vente', etat.session !== null)}
-            {onglet('tickets', 'Tickets', etat.session !== null)}
-            {onglet('especes', 'Espèces', etat.session !== null)}
-            {onglet('fermeture', 'Fermeture', etat.session !== null)}
-            {responsable && onglet('z', 'Clôture Z')}
+            {onglet('vente', 'Vente', session !== null)}
+            {onglet('tickets', 'Tickets', session !== null)}
+            {onglet('especes', 'Espèces', session !== null)}
+            {onglet('fermeture', 'Fermeture', session !== null)}
+            {onglet('z', 'Clôture Z')}
           </nav>
         )}
         <span className="espace" />
-        <IndicateurSynchro synchro={etat.synchro} />
-        {etat.operateur && <Badge variant={responsable ? 'purple' : 'neutral'} label={etat.operateur.nom} />}
-        {responsable && (
-          <Button
-            label={formation ? 'Quitter la formation' : 'Mode formation'}
-            className="tactile"
-            variant={formation ? 'destructive' : 'secondary'}
-            clickAction={() => action(() => client.definirModeFormation(!formation))}
-          />
+        <IndicateurSynchro etat={etat} infos={infos} />
+        {etat.operateur && (
+          <Badge variant={responsable ? 'purple' : 'neutral'} label={etat.operateur.nom_affiche} />
         )}
+        {etat.operateur &&
+          (enFormation ? (
+            <Button
+              label="Quitter la formation"
+              className="tactile"
+              variant="destructive"
+              clickAction={() => action(() => client.sortirFormation())}
+            />
+          ) : (
+            <Button label="Mode formation" className="tactile" variant="secondary" onClick={() => setFormation(true)} />
+          ))}
         {etat.operateur && (
           <Button
             label="Déconnexion"
@@ -195,9 +259,92 @@ function Poste() {
         )}
       </header>
       <main className="poste-contenu">
-        <Erreur message={erreur} onFermer={() => setErreur(null)} />
+        {etat.bloque && (
+          <Banner status="error" title="Poste bloqué : redémarrage requis" description={etat.bloque} />
+        )}
+        <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
         {contenu}
       </main>
+      {formation && (
+        <DialogueFormation
+          responsables={operateurs.filter((o) => o.role === 'RESPONSABLE')}
+          onFermer={() => setFormation(false)}
+          onEntree={() => {
+            setFormation(false);
+            aller('vente');
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** Entrée en mode formation : autorisation d'un responsable (JET ENTREE_ECOLE sur la chaîne réelle). */
+function DialogueFormation({
+  responsables,
+  onFermer,
+  onEntree,
+}: {
+  responsables: VueOperateurConnu[];
+  onFermer: () => void;
+  onEntree: () => void;
+}) {
+  const client = useClient();
+  const [responsable, setResponsable] = useState<string | null>(responsables[0]?.id ?? null);
+  const [pin, setPin] = useState('');
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+
+  const entrer = async () => {
+    if (!responsable) return;
+    setErreur(null);
+    try {
+      await client.entrerFormation(responsable, pin);
+      onEntree();
+    } catch (e) {
+      setPin('');
+      setErreur(versErreur(e));
+    }
+  };
+
+  return (
+    <Dialog isOpen onOpenChange={(o) => !o && onFermer()} purpose="form" width={440}>
+      <VStack gap={3}>
+        <Heading level={2}>Mode formation</Heading>
+        <Text color="secondary">
+          Base séparée, tickets marqués « FORMATION », aucun effet sur les totaux réels. Autorisation
+          d'un responsable requise.
+        </Text>
+        <div className="liste-boutons" role="group" aria-label="Responsable">
+          {responsables.map((o) => (
+            <Button
+              key={o.id}
+              label={o.nom_affiche}
+              variant={responsable === o.id ? 'primary' : 'secondary'}
+              aria-pressed={responsable === o.id}
+              onClick={() => setResponsable(o.id)}
+            />
+          ))}
+        </div>
+        <TextInput
+          label="Code PIN du responsable"
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          value={pin}
+          onChange={(v) => setPin(v.replace(/\D/g, '').slice(0, 8))}
+          hasAutoFocus
+        />
+        <Erreur erreur={erreur} />
+        <HStack gap={2} justify="end">
+          <Button label="Annuler" variant="secondary" onClick={onFermer} />
+          <Button
+            label="Entrer en formation"
+            variant="primary"
+            isDisabled={pin.length < 4 || responsable === null}
+            clickAction={entrer}
+          />
+        </HStack>
+      </VStack>
+    </Dialog>
   );
 }

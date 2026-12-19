@@ -141,10 +141,11 @@ impl Coeur {
     /// de la chaîne, `VERSION_LOGICIEL` (INV-INALT-14, CLAUDE.md règles 3 et 10).
     fn journaliser_demarrage(&mut self, inst: InstantPoste) -> Result<(), ErreurNoyau> {
         let ancienne = self.reel.derniere_version_jet.clone();
+        // Premier démarrage : seul le JET d'enrôlement précède (ce n'est pas un arrêt anormal).
         let arret_anormal = self
             .reel
             .dernier_code_jet
-            .is_some_and(|c| c != CodeJet::Arret);
+            .is_some_and(|c| c != CodeJet::Arret && c != CodeJet::CleEnrolement);
         let tete = self.reel.tete()?;
         let build = self
             .cfg
@@ -182,6 +183,9 @@ impl Coeur {
         if let Some(a) = ancienne.filter(|a| *a != self.cfg.version) {
             op::justifier_version(&mut self.reel, &x, &a)?;
         }
+        // Clôtures M / A différées restées en attente (poste éteint en fin de mois, CL § 4.4 :
+        // « en cascade au redémarrage »).
+        op::rattraper(&mut self.reel, &x, inst.date_metier)?;
         Ok(())
     }
 
@@ -634,17 +638,12 @@ impl PosteNoyau {
             ));
         }
         let inst = services.horloge.maintenant()?;
-        let reel = Chaine::<Reel>::ouvrir(
-            &cfg,
-            &cfg.source,
-            services.signataires.clone(),
-            inst.horodatage,
-        )?;
+        let reel = Chaine::<Reel>::ouvrir(&cfg, &cfg.source, services.signataires.clone(), &inst)?;
         let formation = Chaine::<Formation>::ouvrir(
             &cfg,
             &cfg.source_formation,
             services.signataires_formation.clone(),
-            inst.horodatage,
+            &inst,
         )?;
         let source = cfg.source.clone();
         let mut coeur = Coeur {

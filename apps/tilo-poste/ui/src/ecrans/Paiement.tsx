@@ -5,58 +5,61 @@ import {Erreur} from '../composants/Erreur';
 import {analyserCentiemes, formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
 import {
-  LIBELLES_MOYENS,
-  MOYENS,
-  messageErreur,
-  type DemandeReglement,
-  type EvaluationReglementsVue,
-  type PanierVue,
-  type TicketVue,
+  libelleMoyen,
+  versErreur,
+  type ErreurIpc,
+  type ReglementDto,
+  type VueEvaluationReglements,
+  type VueMoyen,
+  type VuePanier,
+  type VueTicket,
 } from '../ipc/contrat';
 
 /** Valeurs faciales proposées en raccourci (saisie, pas calcul). */
 const BILLETS = [500, 1000, 2000, 5000];
 
 interface Props {
-  panier: PanierVue;
-  onTicket: (ticket: TicketVue) => void;
+  panier: VuePanier;
+  moyens: VueMoyen[];
+  onTicket: (ticket: VueTicket) => void;
   onRetour: () => void;
 }
 
 /**
  * Paiement multi-moyens. Le reste dû, le rendu et la validité sont calculés par Rust
- * (commande evaluer_reglements) à chaque modification.
+ * (EVALUER_REGLEMENTS, même fonction que la validation) à chaque modification.
  */
-export function Paiement({panier, onTicket, onRetour}: Props) {
+export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
   const client = useClient();
-  const [reglements, setReglements] = useState<DemandeReglement[]>([]);
+  const [reglements, setReglements] = useState<ReglementDto[]>([]);
   const [saisie, setSaisie] = useState('');
-  const [evaluation, setEvaluation] = useState<EvaluationReglementsVue | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const [evaluation, setEvaluation] = useState<VueEvaluationReglements | null>(null);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+  const especes = moyens.find((m) => m.rendu_autorise)?.code;
 
   useEffect(() => {
     let actif = true;
     client
       .evaluerReglements(reglements)
       .then((e) => actif && setEvaluation(e))
-      .catch((e: unknown) => actif && setErreur(messageErreur(e)));
+      .catch((e: unknown) => actif && setErreur(versErreur(e)));
     return () => {
       actif = false;
     };
   }, [client, reglements]);
 
   const montantSaisi = analyserCentiemes(saisie);
-  const ajouter = (r: DemandeReglement) => {
-    setReglements((rs) => [...rs, r]);
+  const ajouter = (moyen: string, montant: number) => {
+    setReglements((rs) => [...rs, {moyen, montant, ref_externe: null}]);
     setSaisie('');
   };
 
   const valider = async () => {
     setErreur(null);
     try {
-      onTicket(await client.validerVente(reglements));
+      onTicket(await client.valider(reglements));
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
   };
 
@@ -66,7 +69,7 @@ export function Paiement({panier, onTicket, onRetour}: Props) {
       <Card padding={4}>
         <HStack justify="between" align="center">
           <Text>Total à payer</Text>
-          <span className="total-principal">{formaterCentimes(panier.totalTtcCentimes)}</span>
+          <span className="total-principal">{formaterCentimes(panier.totaux.ttc)}</span>
         </HStack>
       </Card>
 
@@ -80,36 +83,36 @@ export function Paiement({panier, onTicket, onRetour}: Props) {
             status={saisie !== '' && montantSaisi === null ? {type: 'error', message: 'Montant invalide'} : undefined}
           />
           <div className="liste-boutons" role="group" aria-label="Moyens de paiement">
-            {MOYENS.map((m) => (
+            {moyens.map((m) => (
               <Button
-                key={m}
-                label={LIBELLES_MOYENS[m]}
+                key={m.code}
+                label={m.libelle}
                 className="tactile"
                 variant="secondary"
                 isDisabled={
-                  saisie === ''
-                    ? !evaluation || evaluation.resteDuCentimes === 0
-                    : montantSaisi === null || montantSaisi === 0
+                  saisie === '' ? !evaluation || evaluation.reste_du === 0 : montantSaisi === null || montantSaisi === 0
                 }
                 onClick={() => {
                   // Vide = « montant exact » : le reste dû renvoyé par Rust, repris tel quel.
-                  const montant = saisie === '' ? evaluation?.resteDuCentimes : montantSaisi;
-                  if (montant) ajouter({moyen: m, montantCentimes: montant});
+                  const montant = saisie === '' ? evaluation?.reste_du : montantSaisi;
+                  if (montant) ajouter(m.code, montant);
                 }}
               />
             ))}
           </div>
-          <div className="liste-boutons" role="group" aria-label="Billets reçus en espèces">
-            {BILLETS.map((b) => (
-              <Button
-                key={b}
-                label={`Espèces ${formaterCentimes(b)}`}
-                className="tactile"
-                variant="ghost"
-                onClick={() => ajouter({moyen: 'especes', montantCentimes: b})}
-              />
-            ))}
-          </div>
+          {especes && (
+            <div className="liste-boutons" role="group" aria-label="Billets reçus en espèces">
+              {BILLETS.map((b) => (
+                <Button
+                  key={b}
+                  label={`Espèces ${formaterCentimes(b)}`}
+                  className="tactile"
+                  variant="ghost"
+                  onClick={() => ajouter(especes, b)}
+                />
+              ))}
+            </div>
+          )}
         </VStack>
       </Card>
 
@@ -120,31 +123,29 @@ export function Paiement({panier, onTicket, onRetour}: Props) {
           {reglements.map((r, i) => (
             <HStack key={i} justify="between" align="center">
               <Text>
-                {LIBELLES_MOYENS[r.moyen]} : {formaterCentimes(r.montantCentimes)}
+                {libelleMoyen(moyens, r.moyen)} : {formaterCentimes(r.montant)}
               </Text>
               <Button
                 label="Supprimer"
                 size="sm"
                 variant="ghost"
-                aria-label={`Supprimer le règlement ${LIBELLES_MOYENS[r.moyen]}`}
+                aria-label={`Supprimer le règlement ${libelleMoyen(moyens, r.moyen)}`}
                 onClick={() => setReglements((rs) => rs.filter((_, j) => j !== i))}
               />
             </HStack>
           ))}
           {evaluation && (
             <VStack gap={1}>
-              <Text>Réglé : {formaterCentimes(evaluation.totalRegleCentimes)}</Text>
-              <Text weight="bold">Reste dû : {formaterCentimes(evaluation.resteDuCentimes)}</Text>
-              <Text weight="bold">Rendu : {formaterCentimes(evaluation.renduCentimes)}</Text>
-              {evaluation.message && reglements.length > 0 && (
-                <Text color="secondary">{evaluation.message}</Text>
-              )}
+              <Text>Réglé : {formaterCentimes(evaluation.regle)}</Text>
+              <Text weight="bold">Reste dû : {formaterCentimes(evaluation.reste_du)}</Text>
+              <Text weight="bold">Rendu : {formaterCentimes(evaluation.rendu)}</Text>
+              {evaluation.message && reglements.length > 0 && <Text color="secondary">{evaluation.message}</Text>}
             </VStack>
           )}
         </VStack>
       </Card>
 
-      <Erreur message={erreur} onFermer={() => setErreur(null)} />
+      <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
       <HStack gap={2}>
         <Button label="Retour au panier" className="tactile" variant="secondary" onClick={onRetour} />
         <Button

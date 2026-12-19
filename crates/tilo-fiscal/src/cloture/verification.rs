@@ -148,7 +148,9 @@ fn controles_communs(
 }
 
 /// Recalcule un Z de source à partir des enregistrements scellés de sa couverture
-/// (dans l'ordre des `seq`) et de la clôture J précédente de la même source.
+/// (dans l'ordre des `seq`) et de la clôture J précédente de la même source. La couverture est
+/// l'intervalle contigu qui suit le Z précédent ; elle peut contenir des clôtures M / A (et leurs
+/// miroirs JET) émises après ce Z, jamais un autre Z (INV-CLO-02, CL § 6.3).
 #[must_use]
 pub fn verifier_z(
     z: &ClotureScellee,
@@ -235,11 +237,16 @@ pub fn verifier_z(
     // INV-CLO-01 : recalcul des agrégats à partir des tickets scellés.
     let mut tickets: Vec<TicketCanonV1> = Vec::new();
     for e in couverts {
-        if e.en_tete.type_enr == TypeEnr::CLOTURE {
+        // INV-CLO-02 : les clôtures M / A émises après le Z précédent (cascade immédiate ou
+        // clôture différée) appartiennent à l'intervalle du Z suivant (CL § 6.3) ; un Z, jamais.
+        if e.en_tete.type_enr == TypeEnr::CLOTURE
+            && !ClotureScellee::depuis_enregistrement(e)
+                .is_ok_and(|x| matches!(x.cloture.niveau, Niveau::M | Niveau::A))
+        {
             ecart(
                 &mut sortie,
                 "INV-CLO-02",
-                "clôture à l'intérieur d'une couverture",
+                "clôture J (ou illisible) à l'intérieur d'une couverture",
             );
         }
         if e.en_tete.type_enr != TypeEnr::TICKET {

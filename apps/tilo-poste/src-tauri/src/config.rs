@@ -1,0 +1,312 @@
+//! Configuration du poste, lue dans le répertoire de données de l'application Tauri
+//! (`<données>/tilo-poste.json`). Au premier lancement, une configuration de **développement**
+//! est écrite : établissement fictif, mise en service à la date du jour (stable ensuite),
+//! synchronisation **désactivée** (MS § 7). Le fichier est ensuite relu tel quel ; une erreur de
+//! lecture empêche le démarrage (pas de valeur par défaut silencieuse).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tilo_fiscal::cloture::{Exercice, ParametresCloture};
+use tilo_fiscal::numerotation::{Siren, SourceId};
+use tilo_fiscal::temps::DateMetier;
+use tilo_fiscal::ticket::Etablissement;
+use tilo_poste_noyau::HorlogeSysteme;
+
+use crate::erreurs::ErreurDemarrage;
+
+/// Nom du fichier de configuration dans le répertoire de données.
+pub const NOM_FICHIER: &str = "tilo-poste.json";
+
+/// Nombre d'exercices suivants générés par la configuration de développement.
+const EXERCICES_SUIVANTS_DEV: u16 = 9;
+
+/// Établissement recopié dans les tickets et clôtures.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EtablissementFichier {
+    /// SIREN (9 chiffres).
+    pub siren: String,
+    /// SIRET (14 chiffres).
+    pub siret: String,
+    /// Raison sociale ou enseigne.
+    pub nom: String,
+    /// Adresse imprimée.
+    pub adresse: String,
+}
+
+/// Exercice comptable (dates `AAAA-MM-JJ`, fin au dernier jour d'un mois, D-CLO-08).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExerciceFichier {
+    /// Identifiant (`2027`, `2027-2028`…).
+    pub id: String,
+    /// Premier jour.
+    pub debut: String,
+    /// Dernier jour.
+    pub fin: String,
+}
+
+/// Synchronisation avec le serveur (TLS 1.3 + mTLS, MS § 7.1-7.2). Chemins absolus ou relatifs
+/// au répertoire de données.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigSyncFichier {
+    /// Synchronisation active (désactivée par défaut, notamment en développement).
+    pub active: bool,
+    /// URL de base du serveur (`https://…`).
+    pub url_serveur: String,
+    /// Source du serveur, signataire des accusés (`SRV-…`).
+    pub serveur_id: String,
+    /// Période entre deux synchronisations, en secondes.
+    pub periode_secondes: u64,
+    /// Autorité de certification du serveur (PEM).
+    pub ca_serveur: String,
+    /// Certificat client P-384 du poste et sa chaîne (PEM).
+    pub certificat_poste: String,
+    /// Clé privée PKCS#8 du certificat client (PEM).
+    pub cle_poste: String,
+    /// Clé publique ML-DSA-87 du serveur (SPKI DER), pour vérifier les accusés.
+    pub cle_serveur_ml_dsa_87: String,
+    /// Clé publique ECDSA P-384 du serveur (SPKI DER).
+    pub cle_serveur_ecdsa_p384: String,
+}
+
+/// Contenu de `tilo-poste.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigFichier {
+    /// Vrai pour une configuration de développement (établissement fictif, référentiel et clés
+    /// de développement) : affiché en permanence par l'IHM.
+    pub developpement: bool,
+    /// Identifiant de l'établissement (`E01`).
+    pub etab_id: String,
+    /// Identifiant du poste dans l'établissement (`P01`) : sources `P-<etab>-<poste>` et
+    /// `F-<etab>-<poste>` (CLAUDE.md règle 8).
+    pub poste: String,
+    /// Libellé du poste.
+    pub libelle_poste: String,
+    /// Établissement.
+    pub etablissement: EtablissementFichier,
+    /// Date de mise en service (genèse), **stable** d'un démarrage à l'autre.
+    pub mise_en_service: String,
+    /// Exercice de la mise en service.
+    pub exercice: ExerciceFichier,
+    /// Exercices suivants, dans l'ordre.
+    pub exercices_suivants: Vec<ExerciceFichier>,
+    /// Fuseau recopié dans les Z (`Europe/Paris`).
+    pub fuseau: String,
+    /// Décalage local fixe en minutes (limite connue de `HorlogeSysteme` : pas d'heure d'été).
+    pub decalage_minutes: i16,
+    /// Heure de coupure de la journée commerciale (`HH:MM`).
+    pub heure_coupure: String,
+    /// Seuil d'écart de caisse exigeant un motif, en centimes (D-INA-06).
+    pub seuil_ecart: i64,
+    /// Référence de la justification fiscale de la version (JET `VERSION_LOGICIEL`).
+    pub justification_version: Option<String>,
+    /// Synchronisation.
+    pub synchronisation: ConfigSyncFichier,
+}
+
+fn date(texte: &str, champ: &str) -> Result<DateMetier, String> {
+    DateMetier::depuis_texte(texte).map_err(|e| format!("{champ} : {e}"))
+}
+
+fn exercice(e: &ExerciceFichier) -> Result<Exercice, String> {
+    Ok(Exercice {
+        id: e.id.clone(),
+        debut: date(&e.debut, "exercice.debut")?,
+        fin: date(&e.fin, "exercice.fin")?,
+    })
+}
+
+fn exercice_civil(annee: u16) -> Result<ExerciceFichier, String> {
+    let debut = DateMetier::nouvelle(annee, 1, 1).map_err(|e| e.to_string())?;
+    let fin = DateMetier::nouvelle(annee, 12, 31).map_err(|e| e.to_string())?;
+    Ok(ExerciceFichier {
+        id: annee.to_string(),
+        debut: debut.en_texte(),
+        fin: fin.en_texte(),
+    })
+}
+
+impl ConfigFichier {
+    /// Configuration de **développement** : établissement fictif « Tilo développement »,
+    /// exercices civils à partir de l'année de mise en service, synchronisation désactivée.
+    pub fn developpement(mise_en_service: DateMetier) -> Result<Self, String> {
+        let texte = mise_en_service.en_texte();
+        let annee: u16 = texte
+            .get(0..4)
+            .and_then(|a| a.parse().ok())
+            .ok_or_else(|| format!("date de mise en service invalide : {texte}"))?;
+        let mut exercices_suivants = Vec::new();
+        for i in 1..=EXERCICES_SUIVANTS_DEV {
+            let a = annee
+                .checked_add(i)
+                .ok_or_else(|| "année hors plage".to_owned())?;
+            exercices_suivants.push(exercice_civil(a)?);
+        }
+        Ok(ConfigFichier {
+            developpement: true,
+            etab_id: "E01".to_owned(),
+            poste: "P01".to_owned(),
+            libelle_poste: "Caisse 1 (développement)".to_owned(),
+            etablissement: EtablissementFichier {
+                siren: "123456789".to_owned(),
+                siret: "12345678900017".to_owned(),
+                nom: "Tilo développement (établissement fictif)".to_owned(),
+                adresse: "1 rue de l'Exemple, 75000 Paris".to_owned(),
+            },
+            mise_en_service: texte,
+            exercice: exercice_civil(annee)?,
+            exercices_suivants,
+            fuseau: "Europe/Paris".to_owned(),
+            decalage_minutes: 60,
+            heure_coupure: "04:00".to_owned(),
+            seuil_ecart: 1_000,
+            justification_version: None,
+            synchronisation: ConfigSyncFichier {
+                periode_secondes: 30,
+                ..ConfigSyncFichier::default()
+            },
+        })
+    }
+
+    /// Lit `<repertoire>/tilo-poste.json`, ou l'écrit au premier lancement avec la
+    /// configuration de développement (mise en service = `aujourd_hui`).
+    pub fn charger_ou_creer(
+        repertoire: &Path,
+        aujourd_hui: DateMetier,
+    ) -> Result<Self, ErreurDemarrage> {
+        let chemin = repertoire.join(NOM_FICHIER);
+        let erreur = |detail: String| ErreurDemarrage::Configuration {
+            chemin: chemin.display().to_string(),
+            detail,
+        };
+        match std::fs::read(&chemin) {
+            Ok(octets) => serde_json::from_slice(&octets).map_err(|e| erreur(e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let config = ConfigFichier::developpement(aujourd_hui).map_err(erreur)?;
+                let json = serde_json::to_vec_pretty(&config).map_err(|e| erreur(e.to_string()))?;
+                std::fs::write(&chemin, json).map_err(|e| erreur(e.to_string()))?;
+                tracing::warn!(chemin = %chemin.display(), "configuration de développement créée");
+                Ok(config)
+            }
+            Err(e) => Err(erreur(e.to_string())),
+        }
+    }
+
+    /// Source réelle `P-<etab>-<poste>`.
+    pub fn source(&self) -> Result<SourceId, String> {
+        SourceId::nouveau(&format!("P-{}-{}", self.etab_id, self.poste)).map_err(|e| e.to_string())
+    }
+
+    /// Source de formation `F-<etab>-<poste>` (base séparée, CLAUDE.md règle 4).
+    pub fn source_formation(&self) -> Result<SourceId, String> {
+        SourceId::nouveau(&format!("F-{}-{}", self.etab_id, self.poste)).map_err(|e| e.to_string())
+    }
+
+    /// Minutes après minuit de l'heure de coupure.
+    pub fn coupure_minutes(&self) -> Result<u16, String> {
+        let invalide = || format!("heure de coupure invalide : {}", self.heure_coupure);
+        let (h, m) = self.heure_coupure.split_once(':').ok_or_else(invalide)?;
+        let h: u16 = h.parse().map_err(|_| invalide())?;
+        let m: u16 = m.parse().map_err(|_| invalide())?;
+        if h > 23 || m > 59 {
+            return Err(invalide());
+        }
+        Ok(h * 60 + m)
+    }
+
+    /// Horloge système selon le décalage et la coupure configurés.
+    pub fn horloge(&self) -> Result<HorlogeSysteme, String> {
+        Ok(HorlogeSysteme {
+            tz_min: self.decalage_minutes,
+            coupure_min: self.coupure_minutes()?,
+        })
+    }
+
+    /// Établissement fiscal.
+    pub fn etablissement(&self) -> Result<Etablissement, String> {
+        Ok(Etablissement {
+            siren: Siren::nouveau(&self.etablissement.siren).map_err(|e| e.to_string())?,
+            siret: self.etablissement.siret.clone(),
+            nom: self.etablissement.nom.clone(),
+            adresse: self.etablissement.adresse.clone(),
+        })
+    }
+
+    /// Date de mise en service.
+    pub fn date_mise_en_service(&self) -> Result<DateMetier, String> {
+        date(&self.mise_en_service, "mise_en_service")
+    }
+
+    /// Exercice courant.
+    pub fn exercice(&self) -> Result<Exercice, String> {
+        exercice(&self.exercice)
+    }
+
+    /// Exercices suivants.
+    pub fn exercices_suivants(&self) -> Result<Vec<Exercice>, String> {
+        self.exercices_suivants.iter().map(exercice).collect()
+    }
+
+    /// Paramètres recopiés dans les Z.
+    pub fn parametres_cloture(&self) -> ParametresCloture {
+        ParametresCloture {
+            fuseau: self.fuseau.clone(),
+            heure_coupure: self.heure_coupure.clone(),
+            version_param: 1,
+        }
+    }
+}
+
+/// Résout un chemin de la configuration : absolu tel quel, sinon relatif au répertoire de
+/// données.
+#[must_use]
+pub fn resoudre(repertoire: &Path, chemin: &str) -> PathBuf {
+    let p = Path::new(chemin);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        repertoire.join(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn configuration_de_developpement_creee_puis_relue() {
+        let dir = tempfile::tempdir().unwrap();
+        let jour = DateMetier::nouvelle(2026, 12, 19).unwrap();
+        let c = ConfigFichier::charger_ou_creer(dir.path(), jour).unwrap();
+        assert!(c.developpement);
+        assert!(
+            !c.synchronisation.active,
+            "synchronisation désactivée par défaut"
+        );
+        assert_eq!(c.source().unwrap().as_str(), "P-E01-P01");
+        assert_eq!(c.source_formation().unwrap().as_str(), "F-E01-P01");
+        assert_eq!(c.coupure_minutes().unwrap(), 240);
+        assert_eq!(c.exercice().unwrap().fin.en_texte(), "2026-12-31");
+        assert_eq!(c.exercices_suivants().unwrap().len(), 9);
+        // Relu à l'identique un autre jour : la mise en service reste stable.
+        let autre = DateMetier::nouvelle(2027, 3, 1).unwrap();
+        assert_eq!(
+            ConfigFichier::charger_ou_creer(dir.path(), autre).unwrap(),
+            c
+        );
+    }
+
+    #[test]
+    fn configuration_invalide_refusee() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(NOM_FICHIER), b"{\"inconnu\": 1}").unwrap();
+        let jour = DateMetier::nouvelle(2026, 12, 19).unwrap();
+        let e = ConfigFichier::charger_ou_creer(dir.path(), jour).unwrap_err();
+        assert_eq!(e.code(), "CONFIGURATION");
+    }
+}

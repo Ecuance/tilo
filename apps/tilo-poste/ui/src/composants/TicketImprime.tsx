@@ -1,66 +1,63 @@
 import {formaterCentimes, formaterHorodatage, formaterQuantite, formaterTaux} from '../format/montant';
-import {LIBELLES_MOYENS, LIBELLES_NATURES, type TicketVue} from '../ipc/contrat';
+import {LIBELLES_NATURES, MARQUAGE_FORMATION, libelleMoyen, type VueMoyen, type VueTicket} from '../ipc/contrat';
+import {TableauTva} from './TableauTva';
 
 interface Props {
-  ticket: TicketVue;
+  ticket: VueTicket;
   etablissement: string;
+  moyens: VueMoyen[];
 }
 
-/** Aperçu du ticket tel qu'il sera imprimé (l'impression ESC/POS se fera côté Rust). */
-export function TicketImprime({ticket, etablissement}: Props) {
+/** Aperçu du ticket scellé tel que renvoyé par Rust (l'impression ESC/POS se fera côté Rust). */
+export function TicketImprime({ticket, etablissement, moyens}: Props) {
+  const formation = ticket.marquages.includes(MARQUAGE_FORMATION);
   return (
     <article className="ticket" aria-label={`Ticket ${ticket.numero}`}>
-      {ticket.formation && <div className="mention">FORMATION - NE PAS ENCAISSER</div>}
-      {ticket.mentionDuplicata && <div className="mention">{ticket.mentionDuplicata}</div>}
-      <div>Établissement {etablissement}</div>
+      {formation && <div className="mention">FORMATION - NE PAS ENCAISSER</div>}
+      {ticket.marquages
+        .filter((m) => m !== MARQUAGE_FORMATION)
+        .map((m) => (
+          <div key={m} className="mention">
+            {m}
+          </div>
+        ))}
+      <div>{etablissement}</div>
       <div>
-        {LIBELLES_NATURES[ticket.nature]} n° {ticket.numero}
+        {LIBELLES_NATURES[ticket.nature] ?? ticket.nature} n° {ticket.numero}
       </div>
       <div>{formaterHorodatage(ticket.horodatage)}</div>
-      <div>Opérateur : {ticket.operateur}</div>
-      {ticket.referenceOrigine && <div>Ticket d'origine : {ticket.referenceOrigine}</div>}
-      {ticket.motif && <div>Motif : {ticket.motif}</div>}
+      {ticket.operateur && <div>Opérateur : {ticket.operateur}</div>}
+      {ticket.origine && <div>Ticket d'origine : {ticket.origine}</div>}
+      {ticket.hors_ligne && <div>Émis hors ligne</div>}
       <hr />
       <table>
         <tbody>
           {ticket.lignes.map((l) => (
-            <tr key={l.id}>
+            <tr key={l.num}>
               <td>
-                {formaterQuantite(l.quantiteMilliemes)} x {l.libelle}
-                {l.remiseCentimes !== 0 && <> (remise {formaterCentimes(l.remiseCentimes)})</>}
+                {formaterQuantite(l.quantite_milli)} x {l.libelle}
+                {l.taux_bp !== null && <> ({formaterTaux(l.taux_bp)})</>}
               </td>
-              <td className="nombre">{formaterCentimes(l.montantTtcCentimes)}</td>
+              <td className="nombre">{formaterCentimes(l.net.ttc)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <hr />
-      {ticket.remiseTicketCentimes !== 0 && (
-        <div>Remise ticket : {formaterCentimes(ticket.remiseTicketCentimes)}</div>
-      )}
-      <div>Total HT : {formaterCentimes(ticket.totalHtCentimes)}</div>
-      {ticket.ventilationTva.map((v) => (
-        <div key={v.tauxTvaPb}>
-          TVA {formaterTaux(v.tauxTvaPb)} : {formaterCentimes(v.tvaCentimes)} (base{' '}
-          {formaterCentimes(v.htCentimes)})
-        </div>
-      ))}
+      <div>Total HT : {formaterCentimes(ticket.totaux.ht)}</div>
+      <TableauTva ventilation={ticket.tva} />
       <div>
-        <strong>Total TTC : {formaterCentimes(ticket.totalTtcCentimes)}</strong>
+        <strong>Total TTC : {formaterCentimes(ticket.totaux.ttc)}</strong>
       </div>
       <hr />
       {ticket.reglements.map((r, i) => (
         <div key={i}>
-          {LIBELLES_MOYENS[r.moyen]} : {formaterCentimes(r.montantCentimes)}
+          {libelleMoyen(moyens, r.moyen)} : {formaterCentimes(r.montant)}
+          {r.rendu !== 0 && <> - Rendu : {formaterCentimes(r.rendu)}</>}
         </div>
       ))}
-      {ticket.renduCentimes !== 0 && <div>Rendu : {formaterCentimes(ticket.renduCentimes)}</div>}
       <hr />
-      {ticket.empreinteCourte ? (
-        <div>Empreinte : {ticket.empreinteCourte}</div>
-      ) : (
-        <div>PROVISOIRE - non scellé, sans valeur fiscale</div>
-      )}
+      <div className="empreinte">Empreinte SHA-512 : {ticket.hash.slice(0, 16)}…</div>
     </article>
   );
 }

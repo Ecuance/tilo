@@ -1,6 +1,6 @@
 [package]
 name = "tilo-poste"
-description = "Application Tauri 2 du poste de caisse Tilo : contrat IPC typé, écrans React + Astryx (ADR 0004)"
+description = "Application Tauri 2 du poste de caisse Tilo : branchement de tilo-poste-noyau, contrat IPC typé, écrans React + Astryx (ADR 0004)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,13 +21,27 @@ tauri-build.workspace = true
 [dependencies]
 # Pas de tauri-plugin-updater : signature Ed25519 seule interdite (ADR 0001), D-IHM-06 ouverte.
 tauri.workspace = true
+tilo-poste-noyau.workspace = true
 tilo-domain.workspace = true
+tilo-fiscal.workspace = true
+tilo-sync.workspace = true
+tilo-api-types.workspace = true
+rustls.workspace = true
+# Génération des clés logicielles de développement (ADR 0001 : ML-DSA-87, ECDSA P-384).
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
-time = { workspace = true, features = ["formatting"] }
+tracing.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+# Types TypeScript générés depuis Rust (test types_typescript_a_jour) : noyau avec « ts ».
+tilo-poste-noyau = { workspace = true, features = ["ts"] }
+ts-rs.workspace = true
+# Exécution des commandes Tauri réelles sur un runtime simulé (tests d'intégration).
+tauri = { workspace = true, features = ["test"] }
+tempfile.workspace = true
+rusqlite.workspace = true
 
 [lints]
 workspace = true

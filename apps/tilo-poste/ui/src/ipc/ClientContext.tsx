@@ -1,9 +1,9 @@
 import {createContext, useContext} from 'react';
 
-import {poste, type ClientPoste} from './client';
+import {clientTauri, type ClientPoste} from './client';
 
-/** Client IPC injectable : le vrai client Tauri par défaut, un client factice dans les tests. */
-export const ClientContext = createContext<ClientPoste>(poste);
+/** Client IPC injectable : le vrai client Tauri par défaut, un transport simulé dans les tests. */
+export const ClientContext = createContext<ClientPoste>(clientTauri);
 
 export function useClient(): ClientPoste {
   return useContext(ClientContext);

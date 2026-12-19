@@ -12,7 +12,12 @@ Pont entre le modèle métier (`tilo-domain`) et le noyau fiscal (`tilo-fiscal`)
 | `moteur` | `MoteurCloture<Reel>` / `MoteurCloture<Formation>` (mode = paramètre de type) : scellement des ventes, refus d'une vente datée d'une période close, Z journalière, M mensuelle, clôture d'exercice, grand total perpétuel jamais remis à zéro, auto-vérification de chaque clôture par le recalcul normatif de `tilo-fiscal` | CL § 2–8, LEG-CLOT-*, INV-CLO-* |
 | `erreurs` | `Erreur` typée (`thiserror`) | |
 
-Hypothèses : la cascade M / A suit immédiatement le dernier Z de la période ; l'appelant fait
+Clôture différée (CL § 4.4, § 6.3) : une M (ou une A) peut être émise après coup, même si le
+dernier jour de la période n'a pas de Z, tant qu'aucune opération ne reste hors Z ; seuls des
+JET, impressions ou clôtures peuvent la précéder. `MoteurCloture::cloture_due(date)` indique la
+clôture à émettre avant une écriture datée (rattrapage de plusieurs mois, M « vides », exercice
+clos tard) ; `journee_a_clore` donne la journée d'un Z en retard. Les M / A sont couvertes par le
+Z suivant (INV-CLO-02 : couverture contiguë depuis le Z précédent). L'appelant fait
 `EtatChaine::avancer` puis `MoteurCloture::observer` après la validation durable.
 
 ## Tests
@@ -21,11 +26,13 @@ Hypothèses : la cascade M / A suit immédiatement le dernier Z de la période ;
   retour partiel, correction de règlement (annulation + ré-émission), règles de cascade,
   falsification détectée (INV-CLO-01/02/03/04), isolation du mode formation (INV-CLO-13),
   instantané `insta` d'un ticket converti.
+- `tests/cloture_differee.rs` : M différée sans Z le dernier jour, rattrapage de plusieurs mois,
+  exercice clôturé tard, vente refusée en période close, recalcul normatif de chaque clôture.
 - `tests/proprietes.rs` (`proptest`) : perpétuel monotone en valeur absolue cumulée et égal à
   la somme des Z, somme des taux = total, additivité, aller-retour du canon.
 
 ## Reste à faire
 
 - Sessions, mouvements d'espèces, notes et tickets hors ligne dans les compteurs des clôtures.
-- Déclenchement automatique (heure de coupure, fuseau) et clôture d'exercice décalée.
+- Déclenchement automatique (heure de coupure, fuseau) ; exercice terminé en milieu de mois (D-CLO-08).
 - Persistance de l'état du moteur (reconstruction depuis la chaîne au démarrage).

@@ -2,37 +2,46 @@ import {useState} from 'react';
 import {Button, Card, Heading, Text, TextInput, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
-import {analyserCentiemes, formaterCentimes, formaterHorodatage} from '../format/montant';
+import {analyserCentiemes, formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
-import {messageErreur, type MouvementVue, type NatureMouvement} from '../ipc/contrat';
+import {versErreur, type ErreurIpc, type NatureMouvementDto, type VueSession} from '../ipc/contrat';
 
-const NATURES: {nature: NatureMouvement; libelle: string}[] = [
-  {nature: 'apport', libelle: 'Apport'},
-  {nature: 'retrait', libelle: 'Retrait'},
-  {nature: 'ouverture_tiroir', libelle: 'Ouverture du tiroir sans vente'},
+const NATURES: {nature: NatureMouvementDto; libelle: string; code: string}[] = [
+  {nature: 'APPORT', libelle: 'Apport', code: 'APPORT_FOND'},
+  {nature: 'PRELEVEMENT', libelle: 'Prélèvement (coffre)', code: 'PRELEVEMENT_COFFRE'},
+  {nature: 'DEPENSE', libelle: 'Dépense en espèces', code: 'DEPENSE'},
 ];
 
-/** Mouvements d'espèces hors vente (l'ouverture du tiroir sans vente est tracée au JET). */
+/** Mouvements d'espèces de la session ouverte (enregistrement MOUVEMENT_ESPECES scellé). */
 export function Especes() {
   const client = useClient();
-  const [nature, setNature] = useState<NatureMouvement>('apport');
+  const [nature, setNature] = useState<NatureMouvementDto>('APPORT');
   const [montant, setMontant] = useState('');
   const [motif, setMotif] = useState('');
-  const [mouvements, setMouvements] = useState<MouvementVue[]>([]);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const sansMontant = nature === 'ouverture_tiroir';
-  const centimes = sansMontant ? 0 : analyserCentiemes(montant);
+  const [justificatif, setJustificatif] = useState('');
+  const [session, setSession] = useState<VueSession | null>(null);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+  const centimes = analyserCentiemes(montant);
+  const choisie = NATURES.find((n) => n.nature === nature);
 
   const enregistrer = async () => {
-    if (centimes === null) return;
+    if (centimes === null || !choisie) return;
     setErreur(null);
     try {
-      const m = await client.mouvementEspeces({nature, montantCentimes: centimes, motif});
-      setMouvements((ms) => [m, ...ms]);
+      setSession(
+        await client.mouvementEspeces(
+          nature,
+          centimes,
+          choisie.code,
+          motif.trim() || null,
+          justificatif.trim() || null,
+        ),
+      );
       setMontant('');
       setMotif('');
+      setJustificatif('');
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
   };
 
@@ -53,31 +62,26 @@ export function Especes() {
               />
             ))}
           </div>
-          {!sansMontant && (
-            <TextInput label="Montant (€)" inputMode="decimal" value={montant} onChange={setMontant} />
+          <TextInput label="Montant (€)" inputMode="decimal" value={montant} onChange={setMontant} />
+          <TextInput label="Motif" value={motif} onChange={setMotif} />
+          {nature === 'DEPENSE' && (
+            <TextInput label="Référence du justificatif" value={justificatif} onChange={setJustificatif} />
           )}
-          <TextInput label="Motif (obligatoire)" value={motif} onChange={setMotif} />
           <Button
             label="Enregistrer"
             className="tactile"
             variant="primary"
-            isDisabled={centimes === null || motif.trim() === ''}
+            isDisabled={centimes === null || centimes === 0}
             clickAction={enregistrer}
           />
-          <Erreur message={erreur} onFermer={() => setErreur(null)} />
+          <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
         </VStack>
       </Card>
-      {mouvements.length > 0 && (
+      {session && (
         <Card padding={4}>
-          <VStack gap={1}>
-            <Heading level={2}>Enregistrés</Heading>
-            {mouvements.map((m) => (
-              <Text key={m.id}>
-                {formaterHorodatage(m.horodatage)} - {NATURES.find((n) => n.nature === m.nature)?.libelle} -{' '}
-                {formaterCentimes(m.montantCentimes)} - {m.motif}
-              </Text>
-            ))}
-          </VStack>
+          <Text>
+            Mouvement enregistré. Espèces attendues dans le tiroir : {formaterCentimes(session.attendu_especes)}
+          </Text>
         </Card>
       )}
     </VStack>

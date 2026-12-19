@@ -10,8 +10,14 @@
 //! - LEG-CLOT-05, INV-CLO-12 : aucune vente datée d'une journée ou d'un mois clos ;
 //! - LEG-CLOT-01 : clôtures cumulatives et impératives (Z avant la journée suivante, M de chaque
 //!   mois civil depuis la mise en service, M « vides » comprises, A après la M du dernier mois) ;
-//! - INV-CLO-02 : un Z couvre les enregistrements depuis la dernière clôture ; hypothèse : la
-//!   cascade M / A suit **immédiatement** le Z (aucun enregistrement intercalé) ;
+//! - INV-CLO-02 : un Z couvre **tous** les enregistrements depuis le Z précédent, y compris les
+//!   clôtures M / A et leurs miroirs JET émis après lui (CL § 6.3 : « ils appartiennent à
+//!   l'intervalle du Z suivant ») ;
+//! - clôture différée (CL § 4.4, § 6.3) : la M d'un mois (et la A d'un exercice) peut être émise
+//!   **plus tard** que le dernier Z de la période, même si son dernier jour n'a pas de Z (jour
+//!   sans activité), pourvu qu'aucune opération ne reste hors Z ; seuls des événements JET ou des
+//!   impressions peuvent la précéder. [`MoteurCloture::cloture_due`] dit au déclencheur ce qui
+//!   reste à clore avant une écriture datée (rattrapage de plusieurs mois, exercice clos tard) ;
 //! - CLAUDE.md règle 4, INV-CLO-13 : le mode est un paramètre de type ; un moteur réel refuse une
 //!   source `F-*` et réciproquement ;
 //! - INV-CLO-14, CL § 3.4 : sessions de caisse et espèces suivies par le suivi pur de
@@ -125,6 +131,33 @@ pub struct MoteurCloture<M: ModeCloture> {
     _mode: PhantomData<M>,
 }
 
+// Copie de travail (lot d'écriture en cours) : sans borne `M: Clone` sur le marqueur de mode.
+impl<M: ModeCloture> Clone for MoteurCloture<M> {
+    fn clone(&self) -> Self {
+        MoteurCloture {
+            source_id: self.source_id.clone(),
+            params: self.params.clone(),
+            dernier_seq: self.dernier_seq,
+            en_cours: self.en_cours.clone(),
+            dernier_z: self.dernier_z.clone(),
+            derniere_m: self.derniere_m.clone(),
+            derniere_a: self.derniere_a.clone(),
+            z_non_inclus: self.z_non_inclus.clone(),
+            m_non_incluses: self.m_non_incluses.clone(),
+            date_close: self.date_close,
+            especes: self.especes.clone(),
+            corrections: self.corrections.clone(),
+            _mode: PhantomData,
+        }
+    }
+}
+
+/// Types d'enregistrement qui ne sont pas une « activité » au sens de CL § 4.2 : ils peuvent
+/// précéder une clôture M / A différée et sont couverts par le Z suivant.
+fn hors_activite(t: &TypeEnr) -> bool {
+    *t == TypeEnr::JET || *t == TypeEnr::CLOTURE || *t == TypeEnr::IMPRESSION
+}
+
 impl<M: ModeCloture> MoteurCloture<M> {
     /// Moteur d'une source mise en service (aucune clôture antérieure).
     pub fn nouveau(source_id: SourceId, params: ParametresMoteur) -> Result<Self, Erreur> {
@@ -220,6 +253,82 @@ impl<M: ModeCloture> MoteurCloture<M> {
         }
     }
 
+    /// Période (premier et dernier jour) de la prochaine clôture mensuelle à émettre.
+    pub fn mois_a_clore(&self) -> Result<(DateMetier, DateMetier), Erreur> {
+        let debut = self.prochain_mois()?;
+        Ok((debut, debut.dernier_du_mois()))
+    }
+
+    /// Vrai si des opérations (tickets, sessions, mouvements, comptages…) postérieures au dernier
+    /// Z ne sont encore couvertes par aucun Z : aucune M / A ne peut alors être émise.
+    #[must_use]
+    pub fn activite_non_couverte(&self) -> bool {
+        self.en_cours
+            .iter()
+            .any(|e| !hors_activite(&e.en_tete.type_enr))
+    }
+
+    /// Journée commerciale de la plus ancienne opération non encore couverte par un Z (journée
+    /// « en retard » si elle précède la journée courante, CL § 6.1), s'il y en a une.
+    pub fn journee_a_clore(&self) -> Result<Option<DateMetier>, Erreur> {
+        let mut plus_ancienne: Option<DateMetier> = None;
+        for e in &self.en_cours {
+            let t = &e.en_tete.type_enr;
+            let date = if *t == TypeEnr::TICKET {
+                TicketCanonV1::depuis_enregistrement(e)?.date_metier
+            } else if *t == TypeEnr::SESSION_OUVERTURE {
+                SessionOuvertureCanonV1::depuis_enregistrement(e)?
+                    .contexte
+                    .date_metier
+            } else if *t == TypeEnr::SESSION_FERMETURE {
+                SessionFermetureCanonV1::depuis_enregistrement(e)?
+                    .contexte
+                    .date_metier
+            } else if *t == TypeEnr::MOUVEMENT_ESPECES {
+                MouvementEspecesCanonV1::depuis_enregistrement(e)?
+                    .contexte
+                    .date_metier
+            } else if *t == TypeEnr::COMPTAGE {
+                ComptageCanonV1::depuis_enregistrement(e)?
+                    .contexte
+                    .date_metier
+            } else {
+                continue;
+            };
+            plus_ancienne = Some(plus_ancienne.map_or(date, |p| p.min(date)));
+        }
+        Ok(plus_ancienne)
+    }
+
+    /// Clôture due **avant** une écriture datée de `date` (clôture différée, CL § 4.4 et § 6.3) :
+    /// - `Some(Niveau::M)` si le prochain mois à clore est entièrement écoulé (son dernier jour
+    ///   précède `date`), même si ce dernier jour n'a pas de Z (jour sans activité) ;
+    /// - `Some(Niveau::A)` si toutes les M de l'exercice sont émises, que l'exercice n'est pas
+    ///   clos et que `date` lui est postérieure (exercice clôturé tard) ;
+    /// - `None` sinon, ou si des opérations restent hors Z (le Z de leur journée d'abord).
+    ///
+    /// Le déclencheur émet la clôture rendue, la fait observer, puis rappelle cette fonction
+    /// jusqu'à `None` (rattrapage de plusieurs mois, sans limite).
+    pub fn cloture_due(&self, date: DateMetier) -> Result<Option<Niveau>, Erreur> {
+        if self.activite_non_couverte() {
+            return Ok(None);
+        }
+        let ex = &self.params.exercice;
+        let dernier_mois_clos = self
+            .derniere_m
+            .as_ref()
+            .is_some_and(|m| m.cloture.date_fin == ex.fin);
+        if dernier_mois_clos {
+            let exercice_clos = self
+                .derniere_a
+                .as_ref()
+                .is_some_and(|a| a.cloture.exercice.id == ex.id);
+            return Ok((!exercice_clos && date > ex.fin).then_some(Niveau::A));
+        }
+        let (_, fin) = self.mois_a_clore()?;
+        Ok((fin < date && fin <= ex.fin).then_some(Niveau::M))
+    }
+
     /// Prend en compte un enregistrement de la source, **après** sa validation durable.
     pub fn observer(&mut self, enr: &EnregistrementScelle) -> Result<(), Erreur> {
         let h = &enr.en_tete;
@@ -247,19 +356,22 @@ impl<M: ModeCloture> MoteurCloture<M> {
                     self.dernier_z = Some(c);
                 }
                 Niveau::M => {
-                    if !self.en_cours.is_empty() {
+                    if self.activite_non_couverte() {
                         return Err(Erreur::CascadeNonImmediate);
                     }
                     self.z_non_inclus.retain(|z| z.cloture.date_fin > fin);
                     self.m_non_incluses.push(c.clone());
                     self.derniere_m = Some(c);
+                    // Couverte par le Z suivant (INV-CLO-02, CL § 6.3).
+                    self.en_cours.push(enr.clone());
                 }
                 Niveau::A => {
-                    if !self.en_cours.is_empty() {
+                    if self.activite_non_couverte() {
                         return Err(Erreur::CascadeNonImmediate);
                     }
                     self.m_non_incluses.clear();
                     self.derniere_a = Some(c);
+                    self.en_cours.push(enr.clone());
                 }
             }
             self.date_close = Some(self.date_close.map_or(fin, |d| d.max(fin)));
@@ -562,7 +674,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
         ctx: &ContexteCloture,
     ) -> Result<ClotureCanonV1, Erreur> {
         self.verifier_tete(etat)?;
-        if !self.en_cours.is_empty() {
+        if self.activite_non_couverte() {
             return Err(Erreur::CascadeNonImmediate);
         }
         let debut = self.prochain_mois()?;
@@ -603,7 +715,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
         ctx: &ContexteCloture,
     ) -> Result<ClotureCanonV1, Erreur> {
         self.verifier_tete(etat)?;
-        if !self.en_cours.is_empty() {
+        if self.activite_non_couverte() {
             return Err(Erreur::CascadeNonImmediate);
         }
         let ex = &self.params.exercice;

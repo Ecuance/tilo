@@ -1,0 +1,325 @@
+//! Commandes Tauri réelles (`tilo`, `poste`) sur un noyau réel dans un répertoire temporaire :
+//! session → vente → retour → Z, formation isolée, redémarrage, base altérée refusée
+//! (LEG-INALT-01, LEG-INALT-02, CLAUDE.md règles 1, 4 et 8).
+#![allow(
+    missing_docs,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
+use tauri::webview::InvokeRequest;
+use tauri::{Manager, WebviewWindow, WebviewWindowBuilder};
+use tilo_poste::service::{OptionsDemarrage, ServicePoste};
+use tilo_poste_noyau::ipc::{Reponse, Requete};
+
+fn options() -> OptionsDemarrage {
+    OptionsDemarrage {
+        synchronisation: false,
+        ..OptionsDemarrage::default()
+    }
+}
+
+struct Poste {
+    _app: tauri::App<MockRuntime>,
+    fenetre: WebviewWindow<MockRuntime>,
+}
+
+impl Poste {
+    fn demarrer(dir: &Path) -> Self {
+        let app = mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                tilo_poste::contrat::tilo,
+                tilo_poste::contrat::poste
+            ])
+            .build(tauri::generate_context!())
+            .unwrap();
+        app.manage(ServicePoste::demarrer(dir, options()));
+        let fenetre = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        Poste { _app: app, fenetre }
+    }
+
+    /// Appelle une commande comme le front : `invoke(cmd, {requete})`.
+    fn appeler(&self, cmd: &str, requete: Value) -> Result<Value, Value> {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        get_ipc_response(
+            &self.fenetre,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: InvokeBody::Json(json!({ "requete": requete })),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|b| b.deserialize::<Value>().unwrap())
+    }
+
+    fn tilo(&self, requete: Value) -> Value {
+        let r = self.appeler("tilo", requete.clone());
+        r.unwrap_or_else(|e| panic!("{requete} refusée : {e}"))
+    }
+
+    fn poste(&self, requete: Value) -> Value {
+        let r = self.appeler("poste", requete.clone());
+        r.unwrap_or_else(|e| panic!("{requete} refusée : {e}"))
+    }
+}
+
+/// Aucun nombre flottant dans les réponses (CLAUDE.md règle 9).
+fn sans_flottant(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => n.is_i64() || n.is_u64(),
+        Value::Array(a) => a.iter().all(sans_flottant),
+        Value::Object(o) => o.values().all(sans_flottant),
+        _ => true,
+    }
+}
+
+#[test]
+fn commandes_session_vente_retour_z() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = Poste::demarrer(dir.path());
+
+    let d = p.poste(json!({"type": "DEMARRAGE"}));
+    assert_eq!(d["type"], "DEMARRAGE");
+    assert_eq!(d["donnees"]["pret"], true, "{d}");
+    assert_eq!(d["donnees"]["version_contrat"], 2);
+    let infos = &d["donnees"]["infos"];
+    assert_eq!(infos["source"], "P-E01-P01");
+    assert_eq!(infos["signataires"], "LOGICIELS_DEVELOPPEMENT");
+    assert_eq!(infos["developpement"], true);
+    assert_eq!(infos["synchronisation"]["active"], false);
+    assert!(dir.path().join("tilo-poste.json").exists());
+    assert!(dir.path().join("cles-developpement").exists());
+
+    let ops = p.poste(json!({"type": "OPERATEURS"}));
+    assert_eq!(ops["donnees"][1]["id"], "RESP-1");
+    let refus = p
+        .appeler(
+            "tilo",
+            json!({"type": "CONNEXION", "operateur_id": "RESP-1", "pin": "0000"}),
+        )
+        .unwrap_err();
+    assert_eq!(refus["code"], "AUTHENTIFICATION_REFUSEE");
+    let op = p.tilo(json!({"type": "CONNEXION", "operateur_id": "RESP-1", "pin": "9876"}));
+    assert_eq!(op["type"], "OPERATEUR");
+
+    let sans_session = p
+        .appeler(
+            "tilo",
+            json!({"type": "AJOUTER_LIGNE", "code_article": "CAFE", "quantite_milli": 1000}),
+        )
+        .unwrap_err();
+    assert_eq!(sans_session["code"], "SESSION_REQUISE");
+    assert!(
+        sans_session["message"]
+            .as_str()
+            .unwrap()
+            .contains("session")
+    );
+
+    let s = p.tilo(json!({"type": "OUVRIR_SESSION",
+        "fond": {"coupures": [{"valeur": 2000, "nombre": 5}], "autres": {}}}));
+    assert_eq!(
+        (s["type"].clone(), s["donnees"]["fond"].clone()),
+        (json!("SESSION"), json!(10000))
+    );
+
+    p.tilo(json!({"type": "AJOUTER_LIGNE", "code_article": "CAFE", "quantite_milli": 2000}));
+    let panier =
+        p.tilo(json!({"type": "AJOUTER_LIGNE", "code_article": "MUG", "quantite_milli": 1000}));
+    assert_eq!(panier["donnees"]["totaux"]["ttc"], 1560);
+
+    // Évaluations calculées par Rust (le front n'additionne rien).
+    let e = p.poste(json!({"type": "EVALUER_REGLEMENTS",
+        "reglements": [{"moyen": "ESPECES", "montant": 2000, "ref_externe": null}]}));
+    let e = &e["donnees"];
+    assert_eq!(
+        (
+            e["validable"].clone(),
+            e["rendu"].clone(),
+            e["reste_du"].clone()
+        ),
+        (json!(true), json!(440), json!(0))
+    );
+    let e = p.poste(json!({"type": "EVALUER_REGLEMENTS",
+        "reglements": [{"moyen": "CB", "montant": 2000, "ref_externe": null}]}));
+    assert_eq!(e["donnees"]["validable"], false);
+    assert!(e["donnees"]["message"].is_string());
+    let e = p.poste(json!({"type": "EVALUER_REGLEMENTS",
+        "reglements": [{"moyen": "CB", "montant": 1000, "ref_externe": null}]}));
+    assert_eq!(e["donnees"]["reste_du"], 560);
+
+    let t = p.tilo(json!({"type": "VALIDER",
+        "reglements": [{"moyen": "ESPECES", "montant": 2000, "ref_externe": null}]}));
+    assert_eq!(t["type"], "TICKET");
+    assert!(sans_flottant(&t), "{t}");
+    let ticket = &t["donnees"];
+    let numero = ticket["numero"].as_str().unwrap().to_owned();
+    assert_eq!(ticket["totaux"]["ttc"], 1560);
+    assert_eq!(ticket["reglements"][0]["rendu"], 440);
+    assert_eq!(ticket["hash"].as_str().unwrap().len(), 128, "SHA-512 hex");
+
+    let liste = p.poste(json!({"type": "TICKETS"}));
+    assert_eq!(liste["donnees"][0]["numero"], numero.as_str());
+    let relu = p.poste(json!({"type": "TICKET", "numero": numero}));
+    assert_eq!(relu["donnees"]["hash"], ticket["hash"]);
+
+    // Retour de la ligne MUG : remboursement exact évalué par Rust, accepté par le noyau.
+    let num_mug = ticket["lignes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["code_article"] == "MUG")
+        .unwrap()["num"]
+        .clone();
+    let lignes = json!([{"num": num_mug, "quantite_milli": 1000}]);
+    let m = p.poste(json!({"type": "EVALUER_RETOUR", "numero": numero, "lignes": lignes}));
+    assert_eq!(m, json!({"type": "MONTANT", "donnees": -1200}));
+    let r = p.tilo(
+        json!({"type": "RETOURNER", "numero": numero, "lignes": lignes,
+        "remboursements": [{"moyen": "ESPECES", "montant": -1200, "ref_externe": null}],
+        "motif_code": "RETOUR", "motif": "article défectueux"}),
+    );
+    assert_eq!(r["donnees"]["nature"], "RETOUR");
+    assert_eq!(r["donnees"]["origine"], numero.as_str());
+    let liste = p.poste(json!({"type": "TICKETS"}));
+    assert_eq!(liste["donnees"].as_array().unwrap().len(), 2);
+    assert_eq!(liste["donnees"][1]["corrige"], true);
+
+    // ARRET réservé à l'application.
+    assert_eq!(
+        p.appeler("tilo", json!({"type": "ARRET"})).unwrap_err()["code"],
+        "INTERDIT"
+    );
+
+    // Formation : base séparée, marquage, journal distinct.
+    let f = p.tilo(json!({"type": "ENTRER_FORMATION", "responsable_id": "RESP-1", "pin": "9876"}));
+    assert_eq!(f["donnees"]["marquages"], json!(["FORMATION"]));
+    assert_eq!(p.poste(json!({"type": "TICKETS"}))["donnees"], json!([]));
+    assert_eq!(
+        p.appeler("poste", json!({"type": "TICKET", "numero": numero}))
+            .unwrap_err()["code"],
+        "DOCUMENT_INCONNU"
+    );
+    p.tilo(json!({"type": "SORTIR_FORMATION"}));
+
+    let c = p.poste(json!({"type": "EVALUER_COMPTAGE",
+        "comptage": {"coupures": [{"valeur": 2000, "nombre": 5}, {"valeur": 200, "nombre": 2}], "autres": {"CB": 0}}}));
+    assert_eq!(c["donnees"], json!({"especes": 10400, "total": 10400}));
+    let mauvais = p
+        .appeler(
+            "poste",
+            json!({"type": "EVALUER_COMPTAGE",
+            "comptage": {"coupures": [{"valeur": 300, "nombre": 1}], "autres": {}}}),
+        )
+        .unwrap_err();
+    assert_eq!(mauvais["code"], "REFUS_METIER");
+
+    // Z : fermeture d'office de la session puis clôture scellée.
+    let z = p.tilo(json!({"type": "CLOTURE_Z", "cascade_mensuelle": null}));
+    assert_eq!(z["type"], "CLOTURES");
+    assert_eq!(z["donnees"][0]["niveau"], "J");
+    assert!(sans_flottant(&z), "{z}");
+    let etat = p.tilo(json!({"type": "ETAT"}));
+    assert_eq!(etat["donnees"]["reel"]["nb_tickets"], 2);
+    assert_eq!(etat["donnees"]["formation"]["nb_tickets"], 0);
+    assert!(etat["donnees"]["reel"]["session"].is_null());
+    p._app.state::<ServicePoste>().arreter();
+}
+
+fn requete(s: &ServicePoste, r: Value) -> Reponse {
+    s.traiter(serde_json::from_value::<Requete>(r).unwrap())
+        .unwrap()
+}
+
+#[test]
+fn redemarrage_puis_base_alteree_refusee() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let s = ServicePoste::demarrer(dir.path(), options());
+        requete(
+            &s,
+            json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}),
+        );
+        requete(
+            &s,
+            json!({"type": "OUVRIR_SESSION", "fond": {"coupures": []}}),
+        );
+        for article in ["CAFE", "THE"] {
+            requete(
+                &s,
+                json!({"type": "AJOUTER_LIGNE", "code_article": article, "quantite_milli": 1000}),
+            );
+            let total = match requete(&s, json!({"type": "PANIER"})) {
+                Reponse::Panier(p) => p.totaux.ttc,
+                autre => panic!("{autre:?}"),
+            };
+            requete(
+                &s,
+                json!({"type": "VALIDER", "reglements": [{"moyen": "CB", "montant": total}]}),
+            );
+        }
+        s.arreter();
+    }
+    {
+        // Redémarrage : même configuration, mêmes clés, état reconstruit.
+        let s = ServicePoste::demarrer(dir.path(), options());
+        assert!(s.demarrage().pret, "{:?}", s.demarrage().refus);
+        let Reponse::Etat(e) = requete(&s, json!({"type": "ETAT"})) else {
+            panic!("état attendu")
+        };
+        assert_eq!(e.reel.nb_tickets, 2);
+        assert!(e.reel.session.is_some(), "session ouverte reconstruite");
+        s.arreter();
+    }
+
+    // Un administrateur contourne les triggers et remplace le canon d'une vente.
+    let base = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("fiscal-") && n.ends_with(".db"))
+        })
+        .expect("base fiscale réelle");
+    let conn = rusqlite::Connection::open(&base).unwrap();
+    for t in ["enregistrement_no_upd", "enregistrement_no_del"] {
+        conn.execute_batch(&format!("DROP TRIGGER IF EXISTS {t}"))
+            .unwrap();
+    }
+    let n = conn
+        .execute(
+            "UPDATE enregistrement SET canon = (SELECT canon FROM enregistrement WHERE seq = \
+             (SELECT MAX(seq) FROM enregistrement) - 1) WHERE seq = (SELECT MAX(seq) FROM enregistrement)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+    drop(conn);
+
+    let s = ServicePoste::demarrer(dir.path(), options());
+    let d = s.demarrage();
+    assert!(!d.pret);
+    assert_eq!(d.refus.as_ref().unwrap().code, "BASE_ALTEREE", "{d:?}");
+    assert!(d.infos.is_some(), "configuration affichée malgré le refus");
+    let e = s.traiter(Requete::Etat).unwrap_err();
+    assert_eq!(e.code, "BASE_ALTEREE");
+    assert!(e.message.contains("altérée"), "{}", e.message);
+}

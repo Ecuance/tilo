@@ -73,6 +73,8 @@ signature = "3.0.0"
 # Poste de caisse (ADR 0004) : Tauri 2, sans plugin (ni shell, ni fs, ni updater)
 tauri = { version = "2.13.1", default-features = false, features = ["wry", "compression", "common-controls-v6"] }
 tauri-build = { version = "2.8.1", default-features = false, features = ["config-json"] }
+# Types TypeScript de l'IPC du poste générés depuis Rust (ADR 0004, « Typage partagé ») ; MIT
+ts-rs = "12.0.1"
 
 # Tests
 proptest = "1.12.0"

@@ -1,68 +1,43 @@
-import {useEffect, useState} from 'react';
-import {Button, Card, Heading, HStack, Text, VStack} from '@astryxdesign/core';
+import {useState} from 'react';
+import {Button, Card, Heading, TextInput, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
+import {SaisieComptage} from '../composants/SaisieComptage';
 import {formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
-import {LIBELLES_MOYENS, messageErreur, type LigneComptage, type RapportFermetureVue} from '../ipc/contrat';
+import {versErreur, type ComptageDto, type ErreurIpc, type VueFermeture} from '../ipc/contrat';
 
-/** Valeurs faciales de l'euro, en centimes. */
-const VALEURS = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
-
-/** Fermeture de session : comptage du tiroir (total et écart calculés par Rust). */
-export function Fermeture({onFermee}: {onFermee: () => void}) {
+/** Fermeture de session : comptage du tiroir ; attendu et écart calculés et scellés par Rust. */
+export function Fermeture({seuilEcart, onFermee}: {seuilEcart: number; onFermee: () => void}) {
   const client = useClient();
-  const [quantites, setQuantites] = useState<Record<number, number>>({});
-  const [total, setTotal] = useState<number | null>(null);
-  const [rapport, setRapport] = useState<RapportFermetureVue | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
-
-  const lignes: LigneComptage[] = VALEURS.filter((v) => (quantites[v] ?? 0) > 0).map((v) => ({
-    valeurCentimes: v,
-    quantite: quantites[v] ?? 0,
-  }));
-  const cle = JSON.stringify(lignes);
-
-  useEffect(() => {
-    let actif = true;
-    client
-      .evaluerComptage(JSON.parse(cle) as LigneComptage[])
-      .then((t) => actif && setTotal(t))
-      .catch((e: unknown) => actif && setErreur(messageErreur(e)));
-    return () => {
-      actif = false;
-    };
-  }, [client, cle]);
-
-  const changer = (valeur: number, quantite: number) =>
-    setQuantites((q) => ({...q, [valeur]: Math.max(0, quantite)}));
+  const [comptage, setComptage] = useState<ComptageDto>({coupures: [], autres: {}});
+  const [motif, setMotif] = useState('');
+  const [rapport, setRapport] = useState<VueFermeture | null>(null);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
 
   const fermer = async () => {
     setErreur(null);
     try {
-      setRapport(await client.fermerSession(lignes));
+      setRapport(await client.fermerSession(comptage, motif.trim() || null));
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
   };
 
   if (rapport) {
     return (
       <VStack gap={3} maxWidth={560}>
-        <Heading level={1}>Session {rapport.sessionId} fermée</Heading>
+        <Heading level={1}>Session fermée</Heading>
         <Card padding={4}>
           <table className="tableau">
             <tbody>
-              <Ligne libelle="Fond de caisse" centimes={rapport.fondCentimes} />
-              <Ligne libelle="Espèces des ventes" centimes={rapport.especesVentesCentimes} />
-              <Ligne libelle="Apports" centimes={rapport.apportsCentimes} />
-              <Ligne libelle="Retraits" centimes={rapport.retraitsCentimes} />
-              <Ligne libelle="Attendu" centimes={rapport.attenduCentimes} />
-              <Ligne libelle="Compté" centimes={rapport.compteCentimes} />
-              <Ligne libelle="Écart" centimes={rapport.ecartCentimes} />
-              {rapport.parMoyen.map((m) => (
-                <Ligne key={m.moyen} libelle={LIBELLES_MOYENS[m.moyen]} centimes={m.montantCentimes} />
-              ))}
+              <Ligne libelle="Espèces attendues" centimes={rapport.attendu} />
+              {rapport.compte !== null && <Ligne libelle="Espèces comptées" centimes={rapport.compte} />}
+              {rapport.ecart !== null && <Ligne libelle="Écart" centimes={rapport.ecart} />}
+              <tr>
+                <th scope="row">Tickets de la session</th>
+                <td className="nombre">{rapport.nb_tickets}</td>
+              </tr>
             </tbody>
           </table>
         </Card>
@@ -75,53 +50,14 @@ export function Fermeture({onFermee}: {onFermee: () => void}) {
     <VStack gap={3} maxWidth={720}>
       <Heading level={1}>Fermeture et comptage</Heading>
       <Card padding={4}>
-        <table className="tableau">
-          <thead>
-            <tr>
-              <th scope="col">Valeur</th>
-              <th scope="col">Nombre</th>
-            </tr>
-          </thead>
-          <tbody>
-            {VALEURS.map((v) => (
-              <tr key={v}>
-                <td>{formaterCentimes(v)}</td>
-                <td>
-                  <HStack gap={1} align="center">
-                    <Button
-                      label="-"
-                      className="tactile"
-                      aria-label={`Retirer un ${formaterCentimes(v)}`}
-                      onClick={() => changer(v, (quantites[v] ?? 0) - 1)}
-                    />
-                    <input
-                      className="tactile"
-                      style={{width: '5rem', textAlign: 'center'}}
-                      inputMode="numeric"
-                      aria-label={`Nombre de ${formaterCentimes(v)}`}
-                      value={String(quantites[v] ?? 0)}
-                      onChange={(e) => changer(v, Number.parseInt(e.target.value.replace(/\D/g, '') || '0', 10))}
-                    />
-                    <Button
-                      label="+"
-                      className="tactile"
-                      aria-label={`Ajouter un ${formaterCentimes(v)}`}
-                      onClick={() => changer(v, (quantites[v] ?? 0) + 1)}
-                    />
-                  </HStack>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SaisieComptage onChange={setComptage} onErreur={setErreur} />
       </Card>
-      <HStack justify="between" align="center">
-        <Text>Total compté</Text>
-        <span className="total-principal" aria-live="polite">
-          {total === null ? '…' : formaterCentimes(total)}
-        </span>
-      </HStack>
-      <Erreur message={erreur} onFermer={() => setErreur(null)} />
+      <TextInput
+        label={`Motif d'écart (exigé au-delà de ${formaterCentimes(seuilEcart)})`}
+        value={motif}
+        onChange={setMotif}
+      />
+      <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
       <Button label="Fermer la session" className="tactile" variant="primary" clickAction={fermer} />
     </VStack>
   );

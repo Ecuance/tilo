@@ -119,6 +119,7 @@ pub(crate) fn donnee(e: impl core::fmt::Display) -> ErreurNoyau {
 
 /// Erreur transmise à l'IHM : code stable + message français.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ErreurIpc {
     /// Code stable (`BASE_ALTEREE`, `REFUS_FISCAL`, `SESSION_REQUISE`…).
     pub code: String,

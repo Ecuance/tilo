@@ -9,8 +9,8 @@ import {App} from '../App';
 import {TicketImprime} from '../composants/TicketImprime';
 import {ClientContext} from '../ipc/ClientContext';
 import type {ClientPoste} from '../ipc/client';
-import type {PanierVue, TicketVue} from '../ipc/contrat';
-import {clientFactice, etatPoste, panierVide} from '../test/clientFactice';
+import type {VuePanier, VueTicket} from '../ipc/contrat';
+import {demarrage, etatPoste, panierVide, session, transportFactice} from '../test/clientFactice';
 import {Connexion} from './Connexion';
 import {Vente} from './Vente';
 
@@ -24,103 +24,163 @@ function avec(client: ClientPoste, enfant: ReactNode) {
   );
 }
 
-const operateur = {id: 'op-2', nom: 'Dominique', role: 'responsable' as const};
-const session = {id: 'P01-S0001', ouverteLe: '2026-12-19T10:00:00Z', fondCentimes: 10000, nbTickets: 0, totalTtcCentimes: 0};
+const operateur = {id: 'RESP-1', nom_affiche: 'Dominique', role: 'RESPONSABLE'};
+const operateurs = [
+  {id: 'CAISSE-1', nom_affiche: 'Camille', role: 'CAISSIER'},
+  {id: 'RESP-1', nom_affiche: 'Dominique', role: 'RESPONSABLE'},
+];
 
 describe('Connexion', () => {
-  it('transmet le PIN saisi au pavé tactile à Rust', async () => {
-    const client = clientFactice(etatPoste());
+  it("transmet l'opérateur choisi et le PIN saisi au pavé tactile à Rust", async () => {
+    const {client, tilo} = transportFactice({
+      tilo: (r) => (r.type === 'CONNEXION' ? {type: 'OPERATEUR', donnees: operateur} : undefined),
+    });
     let connecte = false;
-    avec(client, <Connexion onConnecte={() => (connecte = true)} />);
+    avec(client, <Connexion operateurs={operateurs} onConnecte={() => (connecte = true)} />);
+    await userEvent.click(screen.getByRole('button', {name: 'Dominique'}));
     const pave = screen.getByRole('group', {name: 'Pavé du code PIN'});
-    for (const c of ['1', '2', '3', '4']) {
+    for (const c of ['9', '8', '7', '6']) {
       await userEvent.click(within(pave).getByRole('button', {name: c}));
     }
     await userEvent.click(screen.getByRole('button', {name: 'Valider'}));
-    expect(client.connexion).toHaveBeenCalledWith('1234');
+    expect(tilo).toHaveBeenCalledWith({type: 'CONNEXION', operateur_id: 'RESP-1', pin: '9876'});
     expect(connecte).toBe(true);
+  });
+
+  it('affiche en français l’erreur typée {code, message} renvoyée par Rust', async () => {
+    const {client} = transportFactice({
+      tilo: (r) => {
+        if (r.type === 'CONNEXION') throw {code: 'AUTHENTIFICATION_REFUSEE', message: 'authentification refusée'};
+        return undefined;
+      },
+    });
+    avec(client, <Connexion operateurs={operateurs} onConnecte={() => {}} />);
+    const pave = screen.getByRole('group', {name: 'Pavé du code PIN'});
+    for (const c of ['0', '0', '0', '0']) {
+      await userEvent.click(within(pave).getByRole('button', {name: c}));
+    }
+    await userEvent.click(screen.getByRole('button', {name: 'Valider'}));
+    expect(await screen.findByText('Identifiant ou code PIN refusé')).toBeInTheDocument();
+    expect(screen.getByText('authentification refusée')).toBeInTheDocument();
   });
 });
 
 describe('Vente', () => {
-  const panier: PanierVue = {
+  const panier: VuePanier = {
     ...panierVide,
     lignes: [
       {
-        id: 1,
-        articleId: 'cafe',
+        num: 1,
+        code_article: 'CAFE',
         libelle: 'Café',
-        quantiteMilliemes: 2000,
-        prixUnitaireCentimes: 180,
-        brutCentimes: 360,
-        remiseCentimes: 0,
-        montantTtcCentimes: 360,
-        tauxTvaPb: 1000,
+        quantite_milli: 2000,
+        pu: 180,
+        brut: 360,
+        taux_bp: 1000,
+        remises: ['Remise 10 %'],
       },
     ],
-    totalHtCentimes: 327,
-    totalTvaCentimes: 33,
     // Valeur volontairement différente de 2 x 1,80 : le front affiche ce que Rust renvoie.
-    totalTtcCentimes: 999,
-    ventilationTva: [{tauxTvaPb: 1000, htCentimes: 327, tvaCentimes: 33, ttcCentimes: 360}],
+    totaux: {ht: 327, tva: 33, ttc: 999},
   };
 
-  it('affiche les montants renvoyés par Rust et envoie une intention à la touche', async () => {
-    const client = clientFactice(etatPoste());
-    avec(client, <Vente articles={[{id: 'cafe', libelle: 'Café', categorie: 'Boissons', prixTtcCentimes: 180, tauxTvaPb: 1000}]} panier={panier} onPanier={() => {}} onEncaisser={() => {}} />);
+  it('affiche les montants renvoyés par Rust et envoie une intention AJOUTER_LIGNE', async () => {
+    const {client, tilo} = transportFactice({
+      tilo: (r) => (r.type === 'AJOUTER_LIGNE' ? {type: 'PANIER', donnees: panier} : undefined),
+    });
+    avec(
+      client,
+      <Vente
+        articles={[{code: 'CAFE', libelle: 'Café', categorie: 'BOISSONS', pu: 180, taux_bp: 1000}]}
+        panier={panier}
+        onPanier={() => {}}
+        onAbandon={() => {}}
+        onEncaisser={() => {}}
+      />,
+    );
     expect(screen.getByLabelText('Total à payer')).toHaveTextContent('9,99');
-    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByText('Remise 10 %')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: /Ajouter Café/}));
-    expect(client.ajouterLigne).toHaveBeenCalledWith('cafe', 1000);
+    expect(tilo).toHaveBeenCalledWith({type: 'AJOUTER_LIGNE', code_article: 'CAFE', quantite_milli: 1000});
+  });
+});
+
+describe('Démarrage', () => {
+  it('refus de démarrer affiché proprement si la base est altérée, sans aucune opération', async () => {
+    const {client, tilo} = transportFactice({
+      demarrage: demarrage({
+        pret: false,
+        refus: {code: 'BASE_ALTEREE', message: 'base fiscale altérée, démarrage refusé : chaînage rompu'},
+      }),
+    });
+    avec(client, <App horsTauriAutorise />);
+    expect(await screen.findByRole('heading', {name: 'Démarrage refusé'})).toBeInTheDocument();
+    expect(screen.getByText('Base fiscale altérée')).toBeInTheDocument();
+    expect(screen.getByText(/chaînage rompu/)).toBeInTheDocument();
+    expect(tilo).not.toHaveBeenCalled();
+  });
+
+  it('demande la connexion quand aucun opérateur et signale les clés de développement', async () => {
+    const {client} = transportFactice({});
+    avec(client, <App horsTauriAutorise />);
+    expect(await screen.findByRole('heading', {name: 'Connexion'})).toBeInTheDocument();
+    expect(screen.getByText(/signataires logiciels de développement/)).toBeInTheDocument();
+    expect(screen.getByText(/Synchronisation désactivée \(3 en attente\)/)).toBeInTheDocument();
   });
 });
 
 describe('Mode formation', () => {
   it('affiche le bandeau permanent FORMATION - NE PAS ENCAISSER', async () => {
-    const client = clientFactice(etatPoste({mode: 'formation', poste: 'F01', operateur, session}));
+    const etat = etatPoste({
+      mode: 'FORMATION',
+      marquages: ['FORMATION'],
+      operateur,
+      formation: {...etatPoste().formation, session: {...session, source_id: 'F-E01-P01'}},
+    });
+    const {client} = transportFactice({etat});
     avec(client, <App horsTauriAutorise />);
     expect(await screen.findByText('FORMATION - NE PAS ENCAISSER')).toBeInTheDocument();
-    expect(screen.getByText(/Hors ligne \(3 en attente\)/)).toBeInTheDocument();
   });
 
   it("n'affiche pas le bandeau en mode réel", async () => {
-    const client = clientFactice(etatPoste({operateur, session}));
+    const etat = etatPoste({operateur, reel: {...etatPoste().reel, session}});
+    const {client} = transportFactice({etat});
     avec(client, <App horsTauriAutorise />);
     expect(await screen.findByRole('button', {name: /Ajouter Café/})).toBeInTheDocument();
     expect(screen.queryByText('FORMATION - NE PAS ENCAISSER')).not.toBeInTheDocument();
   });
-
-  it('demande la connexion quand aucun opérateur', async () => {
-    const client = clientFactice(etatPoste());
-    avec(client, <App horsTauriAutorise />);
-    expect(await screen.findByRole('heading', {name: 'Connexion'})).toBeInTheDocument();
-  });
 });
 
 describe('TicketImprime', () => {
-  it('porte les mentions DUPLICATA et FORMATION', () => {
-    const ticket: TicketVue = {
-      numero: 'E001-F01-000001',
-      nature: 'vente',
-      horodatage: '2026-12-19T10:00:00Z',
+  it('porte les marquages DUPLICATA et FORMATION renvoyés par Rust', () => {
+    const ticket: VueTicket = {
+      numero: 'F-E01-P01-000001',
+      source_id: 'F-E01-P01',
+      seq: 4,
+      hash: 'ab'.repeat(64),
+      nature: 'VENTE',
+      mode: 'FORMATION',
+      marquages: ['FORMATION', 'DUPLICATA 2'],
+      date_metier: '2026-12-19',
+      horodatage: '2026-12-19T10:00:00.000Z',
       operateur: 'Camille',
+      origine: null,
       lignes: [],
-      remiseTicketCentimes: 0,
-      totalHtCentimes: 0,
-      totalTvaCentimes: 0,
-      totalTtcCentimes: 1380,
-      ventilationTva: [],
-      reglements: [{moyen: 'especes', montantCentimes: 2000}],
-      renduCentimes: 620,
-      referenceOrigine: null,
-      motif: null,
-      mentionDuplicata: 'DUPLICATA n° 2',
-      formation: true,
-      empreinteCourte: null,
+      tva: [],
+      totaux: {ht: 1150, tva: 230, ttc: 1380},
+      reglements: [{moyen: 'ESPECES', montant: 2000, rendu: 620}],
+      hors_ligne: true,
     };
-    render(<TicketImprime ticket={ticket} etablissement="E001" />);
-    expect(screen.getByText('DUPLICATA n° 2')).toBeInTheDocument();
+    render(
+      <TicketImprime
+        ticket={ticket}
+        etablissement="Tilo développement"
+        moyens={[{code: 'ESPECES', libelle: 'Espèces', rendu_autorise: true}]}
+      />,
+    );
+    expect(screen.getByText('DUPLICATA 2')).toBeInTheDocument();
     expect(screen.getByText('FORMATION - NE PAS ENCAISSER')).toBeInTheDocument();
     expect(screen.getByText(/Rendu : 6,20/)).toBeInTheDocument();
+    expect(screen.getByText(/Espèces : 20,00/)).toBeInTheDocument();
   });
 });

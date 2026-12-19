@@ -104,6 +104,9 @@ pub enum ErreurStoreLocal {
     /// Accusé de réception refusé (divergence, au-delà de la tête, conflit).
     #[error("accusé refusé : {0}")]
     AccuseRefuse(String),
+    /// Lot d'écriture empoisonné par une erreur antérieure : il ne peut plus qu'être abandonné.
+    #[error("lot d'écriture abandonné après une erreur : aucune écriture ne sera validée")]
+    LotAbandonne,
     /// Donnée stockée illisible.
     #[error("donnée stockée illisible : {0}")]
     Donnee(String),

@@ -2,68 +2,67 @@ import {useState} from 'react';
 import {Button, Card, Heading, Text, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
-import {TableauTva} from '../composants/TableauTva';
-import {formaterCentimes, formaterHorodatage} from '../format/montant';
+import {formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
-import {LIBELLES_MOYENS, messageErreur, type ClotureZVue} from '../ipc/contrat';
+import {LIBELLES_NIVEAUX, versErreur, type ErreurIpc, type VueCloture} from '../ipc/contrat';
 
-/** Clôture journalière Z (responsable, session fermée) : totaux et grand total perpétuel. */
-export function ClotureZ() {
+/**
+ * Clôture Z : la session ouverte est fermée d'office, puis Z (et M / A en cascade) scellées
+ * par Rust, avec grand total perpétuel (LEG-CLOT-01 à 05).
+ */
+export function ClotureZ({onCloture}: {onCloture: () => void}) {
   const client = useClient();
-  const [z, setZ] = useState<ClotureZVue | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const [clotures, setClotures] = useState<VueCloture[] | null>(null);
+  const [forcerMensuelle, setForcerMensuelle] = useState(false);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
 
   const cloturer = async () => {
     setErreur(null);
     try {
-      setZ(await client.clotureZ());
+      setClotures(await client.clotureZ(forcerMensuelle ? true : null));
+      onCloture();
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
   };
 
   return (
     <VStack gap={3} maxWidth={640}>
       <Heading level={1}>Clôture Z</Heading>
-      {!z && (
+      {!clotures && (
         <>
           <Text color="secondary">
-            La clôture est définitive : elle arrête les totaux de la période et cumule le grand
-            total perpétuel. Toutes les sessions doivent être fermées.
+            La clôture est définitive : la session ouverte est fermée d'office, les totaux de la
+            journée sont arrêtés et le grand total perpétuel est cumulé. La clôture mensuelle suit
+            automatiquement le dernier jour du mois.
           </Text>
+          <label>
+            <input type="checkbox" checked={forcerMensuelle} onChange={(e) => setForcerMensuelle(e.target.checked)} />{' '}
+            Clôturer aussi le mois (dernier Z du mois)
+          </label>
           <Button label="Effectuer la clôture Z" className="tactile" variant="primary" clickAction={cloturer} />
         </>
       )}
-      <Erreur message={erreur} onFermer={() => setErreur(null)} />
-      {z && (
-        <Card padding={4}>
+      <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
+      {clotures?.map((z) => (
+        <Card key={`${z.niveau}-${String(z.numero_niveau)}`} padding={4}>
           <VStack gap={2}>
             <Heading level={2}>
-              Z n° {z.numero}
-              {z.formation ? ' - FORMATION' : ''}
+              {LIBELLES_NIVEAUX[z.niveau] ?? z.niveau} n° {z.numero_niveau}
             </Heading>
-            <Text>{formaterHorodatage(z.horodatage)}</Text>
             <Text>
-              {z.nbVentes} vente(s), {z.nbCorrections} annulation(s) ou retour(s)
+              Période : {z.date_debut} au {z.date_fin}
             </Text>
-            <Text>Total HT : {formaterCentimes(z.totalHtCentimes)}</Text>
-            <Text>Total TVA : {formaterCentimes(z.totalTvaCentimes)}</Text>
-            <Text weight="bold">Total TTC : {formaterCentimes(z.totalTtcCentimes)}</Text>
-            <TableauTva ventilation={z.ventilationTva} />
-            {z.parMoyen.map((m) => (
-              <Text key={m.moyen}>
-                {LIBELLES_MOYENS[m.moyen]} : {formaterCentimes(m.montantCentimes)}
-              </Text>
-            ))}
-            <Text weight="bold">
-              Grand total perpétuel : {formaterCentimes(z.grandTotalPerpetuelCentimes)}
-            </Text>
-            <Text color="secondary">
-              {z.empreinteCourte ? `Empreinte : ${z.empreinteCourte}` : 'PROVISOIRE - clôture non scellée'}
-            </Text>
+            <Text>Chiffre d'affaires HT : {formaterCentimes(z.ca.ht)}</Text>
+            <Text>TVA : {formaterCentimes(z.ca.tva)}</Text>
+            <Text weight="bold">Chiffre d'affaires TTC : {formaterCentimes(z.ca.ttc)}</Text>
+            {z.especes_attendu !== null && <Text>Espèces attendues : {formaterCentimes(z.especes_attendu)}</Text>}
+            <Text weight="bold">Grand total perpétuel : {formaterCentimes(z.perpetuel_ttc)}</Text>
+            <Text>Grand total perpétuel (valeur absolue) : {formaterCentimes(z.perpetuel_abs_ttc)}</Text>
+            <Text color="secondary">Empreinte SHA-512 : {z.hash.slice(0, 16)}…</Text>
           </VStack>
         </Card>
-      )}
+      ))}
     </VStack>
   );
 }

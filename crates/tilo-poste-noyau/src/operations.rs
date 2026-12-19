@@ -5,23 +5,27 @@ use tilo_domain::reglement::ReglementSaisi;
 use tilo_domain::valeurs::{Code, Quantite};
 use tilo_domain::vente::{DemandeRetour, ReferenceDocument, TicketValide};
 use tilo_fiscal::canon::ValeurCanonique;
-use tilo_fiscal::chaine::EnregistrementScelle;
-use tilo_fiscal::cloture::{ClotureScellee, Declenchement};
+use tilo_fiscal::chaine::{EnregistrementScelle, RefEnregistrement};
+use tilo_fiscal::cloture::{ClotureScellee, Declenchement, Niveau};
 use tilo_fiscal::jet::{CodeJet, Gravite, RefSession, RoleRef, VersionLogicielle};
 use tilo_fiscal::session::{
     Comptage, ContexteSession, MotifFermeture, MouvementEspecesCanonV1, NatureMouvement,
-    SessionOuvertureCanonV1,
+    SessionFermetureCanonV1, SessionOuvertureCanonV1,
 };
-use tilo_fiscal::ticket::{Correction, FormeTicket, RefDocument, TypeCorrection};
+use tilo_fiscal::temps::DateMetier;
+use tilo_fiscal::ticket::{Correction, FormeTicket, RefDocument, TicketCanonV1, TypeCorrection};
 use tilo_scellement::conversion::ContexteTicket;
 use tilo_scellement::moteur::{ContexteCloture, ModeCloture};
 use tilo_store_local::Metadonnees;
 
-use crate::chaine::{Chaine, meta};
+use crate::chaine::{Chaine, Lot, meta};
 use crate::erreurs::{ErreurNoyau, donnee, metier};
 use crate::ipc::{VueFermeture, VueSession, VueTicket};
 use crate::reconstruction::{cumul_retours, reconstruire_vente};
 use crate::services::{ConfigPoste, InstantPoste, Operateur};
+
+/// Borne de sécurité du rattrapage en un lot (M de plusieurs exercices et leurs A).
+const RATTRAPAGE_MAX: usize = 600;
 use crate::vues::{code_niveau, vue_ticket};
 
 /// Contexte d'une opération : configuration, instant, opérateur, état réseau.
@@ -33,6 +37,19 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Même contexte, rattaché à la journée commerciale `jour` (Z d'une journée en retard).
+    fn pour_journee(&self, jour: DateMetier) -> Ctx<'_> {
+        Ctx {
+            cfg: self.cfg,
+            inst: InstantPoste {
+                date_metier: jour,
+                ..self.inst
+            },
+            operateur: self.operateur,
+            hors_ligne: self.hors_ligne,
+        }
+    }
+
     pub(crate) fn meta(&self) -> Metadonnees {
         meta(&self.inst, &self.cfg.version)
     }
@@ -93,6 +110,160 @@ impl Ctx<'_> {
 /// Entier canonique depuis un compteur non signé (borné).
 pub(crate) fn entier(n: u64) -> ValeurCanonique {
     ValeurCanonique::Entier(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+fn texte(s: &str) -> ValeurCanonique {
+    ValeurCanonique::chaine(s)
+}
+
+/// Référence d'un document (avec son numéro imprimé et son hash, INA § 4.2).
+fn objet_document(r: &RefDocument) -> ValeurCanonique {
+    ValeurCanonique::objet([
+        ("source_id", texte(r.source_id.as_str())),
+        ("seq", entier(r.seq.get())),
+        ("numero", texte(&r.numero)),
+        ("hash", texte(&r.hash.en_hex())),
+    ])
+}
+
+/// Montants par moyen `[{moyen, montant}]`.
+fn par_moyen(lignes: &[(String, i64)]) -> ValeurCanonique {
+    ValeurCanonique::Tableau(
+        lignes
+            .iter()
+            .map(|(moyen, montant)| {
+                ValeurCanonique::objet([
+                    ("moyen", texte(moyen)),
+                    ("montant", ValeurCanonique::Entier(*montant)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// Miroir JET `SESSION_FERMEE` d'une fermeture de session, dans le lot de la fermeture
+/// (D-INA-02, INA § 6.4.3) ; `forcee_par_z` pour la fermeture d'office qui précède le Z
+/// (CL § 6.3 étape 3). Gravité ALERTE si fermeture forcée ou écart d'espèces au-delà du seuil.
+fn miroir_fermeture<M: ModeCloture>(
+    lot: &mut Lot<'_, M>,
+    x: &Ctx<'_>,
+    f: &SessionFermetureCanonV1,
+    enr: &EnregistrementScelle,
+    forcee_par_z: bool,
+) -> Result<EnregistrementScelle, ErreurNoyau> {
+    let mut attendu = vec![("ESPECES".to_owned(), f.especes.attendu)];
+    let mut compte = Vec::new();
+    let mut ecart = Vec::new();
+    if let Some(c) = f.especes.compte {
+        compte.push(("ESPECES".to_owned(), c));
+    }
+    if let Some(e) = f.especes.ecart {
+        ecart.push(("ESPECES".to_owned(), e));
+    }
+    for l in &f.autres_moyens {
+        attendu.push((l.moyen.clone(), l.attendu));
+        if let Some(c) = l.compte {
+            compte.push((l.moyen.clone(), c));
+        }
+        if let Some(e) = l.ecart {
+            ecart.push((l.moyen.clone(), e));
+        }
+    }
+    let depasse = f
+        .especes
+        .ecart
+        .is_some_and(|e| e.unsigned_abs() > f.seuil_ecart.unsigned_abs());
+    let mut ev = lot
+        .evenement(
+            CodeJet::SessionFermee,
+            &x.inst,
+            &x.cfg.version,
+            x.operateur.map(Operateur::reference),
+            Some(f.session.clone()),
+        )
+        .avec_ref(enr.reference(), RoleRef::MiroirDe)
+        .avec_detail("numero_session", entier(f.session.seq.get()))
+        .avec_detail("attendu", par_moyen(&attendu))
+        .avec_detail("compte", par_moyen(&compte))
+        .avec_detail("ecart", par_moyen(&ecart))
+        .avec_detail(
+            "comptage_effectue",
+            ValeurCanonique::Booleen(f.comptage_effectue()),
+        )
+        .avec_detail("forcee_par_z", ValeurCanonique::Booleen(forcee_par_z));
+    if forcee_par_z || depasse {
+        ev.gravite = Gravite::Alerte;
+    }
+    lot.ecrire_jet(&ev, &x.meta())
+}
+
+/// Miroir unique `CLOTURE_EFFECTUEE` des clôtures scellées dans le lot (INA § 6.3, CL § 6.3
+/// étape 9).
+fn miroir_clotures<M: ModeCloture>(
+    lot: &mut Lot<'_, M>,
+    x: &Ctx<'_>,
+    clotures: &[ClotureScellee],
+    declenchement: &str,
+) -> Result<EnregistrementScelle, ErreurNoyau> {
+    let liste = clotures
+        .iter()
+        .map(|cl| {
+            texte(&format!(
+                "{}-{}",
+                code_niveau(cl.cloture.niveau),
+                cl.cloture.numero_niveau
+            ))
+        })
+        .collect();
+    let mut ev = lot
+        .evenement(
+            CodeJet::ClotureEffectuee,
+            &x.inst,
+            &x.cfg.version,
+            x.operateur.map(Operateur::reference),
+            None,
+        )
+        .avec_detail("clotures", ValeurCanonique::Tableau(liste))
+        .avec_detail("declenchement", texte(declenchement));
+    for cl in clotures {
+        ev = ev.avec_ref(cl.reference.clone(), RoleRef::MiroirDe);
+    }
+    lot.ecrire_jet(&ev, &x.meta())
+}
+
+/// **Clôtures différées** (CL § 4.4, § 6.3) : émet, dans un seul lot, toutes les clôtures dues
+/// avant une écriture datée de `date` (M des mois écoulés, même sans Z le dernier jour, M
+/// « vides » ; A d'un exercice écoulé, puis ouverture de l'exercice suivant configuré), suivies
+/// de leur miroir `CLOTURE_EFFECTUEE` (déclenchement `CASCADE`). Rien si rien n'est dû, ou si
+/// des opérations restent hors Z (le Z de leur journée d'abord, LEG-CLOT-01).
+pub(crate) fn rattraper<M: ModeCloture>(
+    c: &mut Chaine<M>,
+    x: &Ctx<'_>,
+    date: DateMetier,
+) -> Result<Vec<ClotureScellee>, ErreurNoyau> {
+    if c.moteur.cloture_due(date)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let ctx = x.cloture(Declenchement::Cascade);
+    c.lot(|lot| {
+        let mut clotures = Vec::new();
+        for _ in 0..RATTRAPAGE_MAX {
+            let Some(niveau) = lot.moteur()?.cloture_due(date)? else {
+                break;
+            };
+            let enr = lot.ajouter(&x.meta(), |m, e, p, s| {
+                let cl = match niveau {
+                    Niveau::M => m.preparer_m(e, &ctx)?,
+                    Niveau::A => m.preparer_a(e, &ctx)?,
+                    Niveau::J => return Err(donnee("un Z n'est jamais émis en rattrapage")),
+                };
+                Ok(m.sceller(e, &cl, p, s)?)
+            })?;
+            clotures.push(ClotureScellee::depuis_enregistrement(&enr).map_err(donnee)?);
+        }
+        miroir_clotures(lot, x, &clotures, "CASCADE")?;
+        Ok(clotures)
+    })
 }
 
 /// Écrit un événement JET de la chaîne avec ses détails (INV-INALT-08 vérifié au scellement).
@@ -174,16 +345,91 @@ pub(crate) fn ouvrir_session<M: ModeCloture>(
             "une session de caisse est déjà ouverte".to_owned(),
         ));
     }
+    // Première action d'une nouvelle période : clôtures M / A différées d'abord (CL § 4.4).
+    rattraper(c, x, x.inst.date_metier)?;
     let o = SessionOuvertureCanonV1 {
         contexte: x.session(c),
         fond,
         ntp_synchronise: false,
         referentiel_hash: None,
     };
-    c.ajouter(
-        &x.meta(),
-        |m, e, p, s| Ok(m.sceller_ouverture(e, &o, p, s)?),
-    )?;
+    let especes = o.fond.especes().map_err(donnee)?;
+    let autres = o
+        .fond
+        .autres
+        .values()
+        .try_fold(0i64, |acc, v| acc.checked_add(*v))
+        .ok_or_else(|| donnee("fond hors plage"))?;
+    let fond_total = especes
+        .checked_add(autres)
+        .ok_or_else(|| donnee("fond hors plage"))?;
+    let ecart = c
+        .dernier_compte_especes
+        .map(|precedent| especes.checked_sub(precedent))
+        .map(|e| e.ok_or_else(|| donnee("écart de fond hors plage")))
+        .transpose()?;
+    let denominations = ValeurCanonique::objet([
+        (
+            "coupures",
+            ValeurCanonique::Tableau(
+                o.fond
+                    .coupures
+                    .iter()
+                    .map(|(valeur, nombre)| {
+                        ValeurCanonique::objet([
+                            ("valeur", entier(u64::from(*valeur))),
+                            ("nombre", entier(u64::from(*nombre))),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "autres",
+            par_moyen(
+                &o.fond
+                    .autres
+                    .iter()
+                    .map(|(k, v)| (k.clone(), *v))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+    ]);
+    let referentiel = o
+        .referentiel_hash
+        .map_or_else(|| "AUCUN".to_owned(), |h| h.en_hex());
+    c.lot(|lot| {
+        let enr = lot.ajouter(
+            &x.meta(),
+            |m, e, p, s| Ok(m.sceller_ouverture(e, &o, p, s)?),
+        )?;
+        // Miroir JET SESSION_OUVERTE dans la même transaction (D-INA-02, INA § 6.4.3).
+        let session = RefSession {
+            source_id: enr.en_tete.source_id.clone(),
+            seq: enr.en_tete.seq,
+        };
+        let mut ev = lot
+            .evenement(
+                CodeJet::SessionOuverte,
+                &x.inst,
+                &x.cfg.version,
+                x.operateur.map(Operateur::reference),
+                Some(session),
+            )
+            .avec_ref(enr.reference(), RoleRef::MiroirDe)
+            .avec_detail("numero_session", entier(enr.en_tete.seq.get()))
+            .avec_detail("fond_total", ValeurCanonique::Entier(fond_total))
+            .avec_detail("fond_par_denomination", denominations)
+            .avec_detail(
+                "ecart_avec_fermeture_precedente",
+                ecart.map_or_else(|| texte("SANS_COMPTAGE_PRECEDENT"), ValeurCanonique::Entier),
+            )
+            .avec_detail("referentiel_hash", texte(&referentiel));
+        if ecart.is_some_and(|e| e != 0) {
+            ev.gravite = Gravite::Alerte;
+        }
+        lot.ecrire_jet(&ev, &x.meta())
+    })?;
     c.session().ok_or(ErreurNoyau::SessionRequise)
 }
 
@@ -201,7 +447,7 @@ pub(crate) fn mouvement<M: ModeCloture>(
     let session = session_ouverte(c)?;
     let canon = MouvementEspecesCanonV1 {
         contexte: x.session(c),
-        session,
+        session: session.clone(),
         nature,
         sens: None,
         montant,
@@ -212,8 +458,32 @@ pub(crate) fn mouvement<M: ModeCloture>(
         correction_de: None,
         responsable: None,
     };
-    c.ajouter(&x.meta(), |m, e, p, s| {
-        Ok(m.sceller_mouvement(e, &canon, p, s)?)
+    c.lot(|lot| {
+        let enr = lot.ajouter(&x.meta(), |m, e, p, s| {
+            Ok(m.sceller_mouvement(e, &canon, p, s)?)
+        })?;
+        // Miroir JET MOUVEMENT_ESPECES dans la même transaction (D-INA-02, INA § 6.4.3).
+        let mut motif = vec![("code", texte(&canon.motif_code))];
+        if let Some(t) = &canon.motif {
+            motif.push(("texte", texte(t)));
+        }
+        let ev = lot
+            .evenement(
+                CodeJet::MouvementEspeces,
+                &x.inst,
+                &x.cfg.version,
+                x.operateur.map(Operateur::reference),
+                Some(session),
+            )
+            .avec_ref(enr.reference(), RoleRef::MiroirDe)
+            .avec_detail("nature", texte(canon.nature.code()))
+            .avec_detail("montant", ValeurCanonique::Entier(canon.montant))
+            .avec_detail("motif", ValeurCanonique::objet(motif))
+            .avec_detail(
+                "justificatif_ref",
+                texte(canon.justificatif.as_deref().unwrap_or("AUCUN")),
+            );
+        lot.ecrire_jet(&ev, &x.meta())
     })?;
     c.session().ok_or(ErreurNoyau::SessionRequise)
 }
@@ -235,10 +505,14 @@ pub(crate) fn fermer_session<M: ModeCloture>(
         x.cfg.seuil_ecart,
         motif_ecart,
     )?;
-    let enr = c.ajouter(
-        &x.meta(),
-        |m, e, p, s| Ok(m.sceller_fermeture(e, &f, p, s)?),
-    )?;
+    let enr = c.lot(|lot| {
+        let enr = lot.ajouter(
+            &x.meta(),
+            |m, e, p, s| Ok(m.sceller_fermeture(e, &f, p, s)?),
+        )?;
+        miroir_fermeture(lot, x, &f, &enr, false)?;
+        Ok(enr)
+    })?;
     Ok(VueFermeture {
         attendu: f.especes.attendu,
         compte: f.especes.compte,
@@ -258,9 +532,16 @@ pub(crate) fn vendre<M: ModeCloture>(
 ) -> Result<VueTicket, ErreurNoyau> {
     x.operateur()?;
     session_ouverte(c)?;
+    let session = c.moteur.session_ouverte().map(|s| s.reference.clone());
     let ctx = x.ticket(c, correction);
-    let enr = c.ajouter(&x.meta(), |m, e, p, s| {
-        Ok(m.sceller_vente(e, ticket, &ctx, p, s)?.1)
+    let enr = c.lot(|lot| {
+        let enr = lot.ajouter(&x.meta(), |m, e, p, s| {
+            Ok(m.sceller_vente(e, ticket, &ctx, p, s)?.1)
+        })?;
+        if let Some(corr) = &ctx.correction {
+            miroir_contre_passation(lot, x, &enr, corr, session)?;
+        }
+        Ok(enr)
     })?;
     let numero = RefDocument::depuis_enregistrement(&enr).numero;
     let entree = c
@@ -268,6 +549,52 @@ pub(crate) fn vendre<M: ModeCloture>(
         .get(&numero)
         .ok_or_else(|| donnee(format!("ticket {numero} non indexé")))?;
     Ok(vue_ticket(&entree.enr, &entree.canon, &[]))
+}
+
+/// Miroir JET `CONTRE_PASSATION` d'une annulation ou d'un retour, dans la transaction du ticket
+/// correctif (D-INA-02, INA § 6.4.4, LEG-INALT-05). Gravité ALERTE pour un original de période
+/// close.
+fn miroir_contre_passation<M: ModeCloture>(
+    lot: &mut Lot<'_, M>,
+    x: &Ctx<'_>,
+    enr: &EnregistrementScelle,
+    corr: &Correction,
+    session: Option<RefSession>,
+) -> Result<EnregistrementScelle, ErreurNoyau> {
+    let t = TicketCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
+    let origine = RefEnregistrement {
+        source_id: corr.origine.source_id.clone(),
+        seq: corr.origine.seq,
+        hash: corr.origine.hash,
+    };
+    let mut ev = lot
+        .evenement(
+            CodeJet::ContrePassation,
+            &x.inst,
+            &x.cfg.version,
+            x.operateur.map(Operateur::reference),
+            session,
+        )
+        .avec_ref(enr.reference(), RoleRef::MiroirDe)
+        .avec_ref(origine, RoleRef::Origine)
+        .avec_detail(
+            "correction_ref",
+            objet_document(&RefDocument::depuis_enregistrement(enr)),
+        )
+        .avec_detail("origine_ref", objet_document(&corr.origine))
+        .avec_detail("nature", texte(t.nature.code()))
+        .avec_detail("type_correction", texte(corr.type_correction.code()))
+        .avec_detail("montant_ttc", ValeurCanonique::Entier(t.totaux.ttc))
+        .avec_detail("motif_code", texte(&corr.motif_code))
+        .avec_detail("motif", texte(corr.motif.as_deref().unwrap_or("AUCUN")))
+        .avec_detail(
+            "origine_periode_close",
+            ValeurCanonique::Booleen(corr.origine_periode_close),
+        );
+    if corr.origine_periode_close {
+        ev.gravite = Gravite::Alerte;
+    }
+    lot.ecrire_jet(&ev, &x.meta())
 }
 
 fn correction<M: ModeCloture>(
@@ -372,79 +699,81 @@ pub(crate) fn demande_retour(num: u32, quantite_milli: i64) -> Result<DemandeRet
     })
 }
 
-/// Clôture Z de la journée courante, précédée de la fermeture d'office de la session ouverte
-/// (motif `Z`, sans comptage, CL § 4.2), puis M et A en cascade **immédiate** (hypothèse de
-/// `tilo-scellement` : aucun enregistrement intercalé, garanti par le verrou du noyau), puis
-/// miroir JET `CLOTURE_EFFECTUEE` (LEG-CLOT-01 à 05).
+/// Clôture Z, en **un seul lot** (CL § 6.3) : fermeture d'office de la session ouverte (motif
+/// `Z`, sans comptage, CL § 4.2) et son miroir `SESSION_FERMEE {forcee_par_z}`, Z, puis M et A en
+/// cascade, puis miroir unique `CLOTURE_EFFECTUEE` (LEG-CLOT-01 à 05). Tout ou rien.
+///
+/// - Journée en retard (CL § 6.1) : le Z porte la journée de la plus ancienne opération non
+///   clôturée ; les clôtures M / A devenues dues sont émises ensuite (lot de rattrapage).
+/// - M en cascade le dernier jour du mois ; sinon la M est **différée** et émise par le
+///   rattrapage à la première action du mois suivant, même si le dernier jour n'a pas de Z.
+///   `cascade_mensuelle` (compatibilité IPC) force (`true`) ou interdit (`false`) la M immédiate.
 pub(crate) fn cloture_z<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
     cascade_mensuelle: Option<bool>,
 ) -> Result<Vec<ClotureScellee>, ErreurNoyau> {
     x.operateur()?;
-    let date = x.inst.date_metier;
-    if c.moteur.session_ouverte().is_some() {
-        let f = c.moteur.preparer_fermeture(
-            x.session(c),
-            MotifFermeture::Z,
-            None,
-            x.cfg.seuil_ecart,
-            None,
-        )?;
-        c.ajouter(
-            &x.meta(),
-            |m, e, p, s| Ok(m.sceller_fermeture(e, &f, p, s)?),
-        )?;
-    }
-    let mut clotures = Vec::new();
-    let ctx_z = x.cloture(Declenchement::Manuel);
-    let z = c.ajouter(&x.meta(), |m, e, p, s| {
-        let cl = m.preparer_z(e, date, &ctx_z)?;
-        Ok(m.sceller(e, &cl, p, s)?)
-    })?;
-    clotures.push(ClotureScellee::depuis_enregistrement(&z).map_err(donnee)?);
-    if cascade_mensuelle.unwrap_or(date == date.dernier_du_mois()) {
-        let ctx_c = x.cloture(Declenchement::Cascade);
-        let fin_exercice = c.moteur.exercice().fin;
-        let em = c.ajouter(&x.meta(), |m, e, p, s| {
-            let cl = m.preparer_m(e, &ctx_c)?;
+    let aujourd_hui = x.inst.date_metier;
+    let jour = c
+        .moteur
+        .journee_a_clore()?
+        .filter(|j| *j < aujourd_hui)
+        .unwrap_or(aujourd_hui);
+    let xj = x.pour_journee(jour);
+    let mut clotures = rattraper(c, &xj, jour)?;
+    let ctx_session = xj.session(c);
+    let ctx_z = xj.cloture(Declenchement::Manuel);
+    let ctx_cascade = xj.cloture(Declenchement::Cascade);
+    let seuil = x.cfg.seuil_ecart;
+    let du_lot = c.lot(|lot| {
+        let fermeture = match lot.moteur()?.session_ouverte() {
+            Some(_) => Some(lot.moteur()?.preparer_fermeture(
+                ctx_session.clone(),
+                MotifFermeture::Z,
+                None,
+                seuil,
+                None,
+            )?),
+            None => None,
+        };
+        if let Some(f) = fermeture {
+            let enr = lot.ajouter(&xj.meta(), |m, e, p, s| {
+                Ok(m.sceller_fermeture(e, &f, p, s)?)
+            })?;
+            miroir_fermeture(lot, &xj, &f, &enr, true)?;
+        }
+        let mut faites = Vec::new();
+        let z = lot.ajouter(&xj.meta(), |m, e, p, s| {
+            let cl = m.preparer_z(e, jour, &ctx_z)?;
             Ok(m.sceller(e, &cl, p, s)?)
         })?;
-        let mensuelle = ClotureScellee::depuis_enregistrement(&em).map_err(donnee)?;
-        let fin_atteinte = mensuelle.cloture.date_fin == fin_exercice;
-        clotures.push(mensuelle);
-        if fin_atteinte {
-            // L'exercice suivant (s'il est configuré) est ouvert à l'observation de la A.
-            let ea = c.ajouter(&x.meta(), |m, e, p, s| {
-                let cl = m.preparer_a(e, &ctx_c)?;
+        faites.push(ClotureScellee::depuis_enregistrement(&z).map_err(donnee)?);
+        if cascade_mensuelle.unwrap_or(jour == jour.dernier_du_mois()) {
+            let fin_exercice = lot.moteur()?.exercice().fin;
+            let em = lot.ajouter(&xj.meta(), |m, e, p, s| {
+                let cl = m.preparer_m(e, &ctx_cascade)?;
                 Ok(m.sceller(e, &cl, p, s)?)
             })?;
-            clotures.push(ClotureScellee::depuis_enregistrement(&ea).map_err(donnee)?);
+            let mensuelle = ClotureScellee::depuis_enregistrement(&em).map_err(donnee)?;
+            let fin_atteinte = mensuelle.cloture.date_fin == fin_exercice;
+            faites.push(mensuelle);
+            if fin_atteinte {
+                // L'exercice suivant (s'il est configuré) est ouvert à l'observation de la A.
+                let ea = lot.ajouter(&xj.meta(), |m, e, p, s| {
+                    let cl = m.preparer_a(e, &ctx_cascade)?;
+                    Ok(m.sceller(e, &cl, p, s)?)
+                })?;
+                faites.push(ClotureScellee::depuis_enregistrement(&ea).map_err(donnee)?);
+            }
         }
+        miroir_clotures(lot, &xj, &faites, "MANUEL")?;
+        Ok(faites)
+    })?;
+    clotures.extend(du_lot);
+    if jour < aujourd_hui {
+        clotures.extend(rattraper(c, x, aujourd_hui)?);
     }
-    let liste = clotures
-        .iter()
-        .map(|cl| {
-            ValeurCanonique::chaine(&format!(
-                "{}-{}",
-                code_niveau(cl.cloture.niveau),
-                cl.cloture.numero_niveau
-            ))
-        })
-        .collect();
-    let mut ev = c
-        .evenement(
-            CodeJet::ClotureEffectuee,
-            &x.inst,
-            &x.cfg.version,
-            x.operateur.map(Operateur::reference),
-        )
-        .avec_detail("clotures", ValeurCanonique::Tableau(liste))
-        .avec_detail("declenchement", ValeurCanonique::chaine("MANUEL"));
-    for cl in &clotures {
-        ev = ev.avec_ref(cl.reference.clone(), RoleRef::MiroirDe);
-    }
-    c.ecrire_jet(&ev, &x.meta())?;
     Ok(clotures)
 }
 

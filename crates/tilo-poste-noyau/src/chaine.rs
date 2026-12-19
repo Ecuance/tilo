@@ -8,15 +8,18 @@ use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
 use tilo_fiscal::cloture::{ClotureScellee, Exercice, Niveau};
 use tilo_fiscal::domaine::Mode;
-use tilo_fiscal::jet::{CodeJet, EvenementJet, RefOperateur, VersionLogicielle, sceller_evenement};
+use tilo_fiscal::jet::{
+    CodeJet, EvenementJet, RefOperateur, RefSession, VersionLogicielle, sceller_evenement,
+};
 use tilo_fiscal::numerotation::{Seq, SourceId, TypeEnr};
 use tilo_fiscal::politique::PolitiqueVerification;
+use tilo_fiscal::session::SessionFermetureCanonV1;
 use tilo_fiscal::signature::Signataire;
 use tilo_fiscal::ticket::{RefDocument, TicketCanonV1};
 use tilo_fiscal::trousseau::CleVerification;
 use tilo_scellement::moteur::{ModeCloture, MoteurCloture, ParametresMoteur};
 use tilo_store_local::{
-    Enrolement, FileEnvoi as _, Metadonnees, OptionsOuverture, StoreLocal, nom_fichier,
+    Enrolement, FileEnvoi as _, LotEcriture, Metadonnees, OptionsOuverture, StoreLocal, nom_fichier,
 };
 
 use crate::erreurs::{ErreurNoyau, donnee};
@@ -66,6 +69,152 @@ pub(crate) struct Chaine<M: ModeCloture> {
     pub(crate) nb_enregistrements: u64,
     /// Blocage après une désynchronisation base / mémoire.
     pub(crate) bloque: Option<String>,
+    /// Espèces comptées à la dernière fermeture avec comptage (écart de fond, JET
+    /// `SESSION_OUVERTE`).
+    pub(crate) dernier_compte_especes: Option<i64>,
+}
+
+/// Hexadécimal minuscule (identifiants de clés dans le JET).
+fn hex(octets: &[u8]) -> String {
+    use core::fmt::Write as _;
+    octets.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Prend en compte un enregistrement dans le moteur de clôture, puis ouvre l'exercice suivant
+/// configuré après une clôture d'exercice (D-CLO-08).
+fn observer_moteur<M: ModeCloture>(
+    moteur: &mut MoteurCloture<M>,
+    exercices_suivants: &[Exercice],
+    enr: &EnregistrementScelle,
+) -> Result<(), ErreurNoyau> {
+    moteur.observer(enr)?;
+    if enr.en_tete.type_enr == TypeEnr::CLOTURE {
+        let c = ClotureScellee::depuis_enregistrement(enr).map_err(donnee)?;
+        if c.cloture.niveau == Niveau::A {
+            let lendemain = c.cloture.exercice.fin.lendemain().map_err(donnee)?;
+            if let Some(suivant) = exercices_suivants
+                .iter()
+                .find(|e| e.debut == lendemain)
+                .cloned()
+            {
+                moteur.ouvrir_exercice(suivant)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Lot d'écriture atomique sur la chaîne d'une source (D-INA-02, INA § 6.3 règle 1, CL § 6.3) :
+/// une opération, ses miroirs JET, une cascade de clôtures… sont scellés et insérés dans **une
+/// seule transaction** `BEGIN IMMEDIATE` de `tilo-store-local`, tout ou rien.
+///
+/// Chaque étape est scellée contre l'état de la chaîne **et** du moteur de clôture après les
+/// étapes précédentes : le moteur est copié (copie de travail) à la première étape qui en a
+/// besoin ; il n'est jamais modifié avant la validation du lot.
+pub(crate) struct Lot<'c, M: ModeCloture> {
+    ecriture: LotEcriture<'c>,
+    base: &'c MoteurCloture<M>,
+    travail: Option<MoteurCloture<M>>,
+    /// Enregistrements du lot pas encore observés par la copie de travail.
+    en_attente: Vec<EnregistrementScelle>,
+    pub(crate) source: &'c SourceId,
+    libelle: &'c str,
+    politique: &'c PolitiqueVerification,
+    signataires: [&'c dyn Signataire; 2],
+    exercices_suivants: &'c [Exercice],
+}
+
+impl<M: ModeCloture> Lot<'_, M> {
+    /// Moteur de clôture tel qu'il sera après les étapes déjà ajoutées au lot.
+    pub(crate) fn moteur(&mut self) -> Result<&MoteurCloture<M>, ErreurNoyau> {
+        if !self.en_attente.is_empty() {
+            let base = self.base;
+            let travail = self.travail.get_or_insert_with(|| base.clone());
+            for e in self.en_attente.drain(..) {
+                observer_moteur(travail, self.exercices_suivants, &e)?;
+            }
+        }
+        Ok(self.travail.as_ref().unwrap_or(self.base))
+    }
+
+    /// Scelle et ajoute un enregistrement au lot ; `sceller` reçoit le moteur (à jour des étapes
+    /// précédentes), la tête de chaîne vue par le lot, la politique et les deux signataires.
+    pub(crate) fn ajouter<F>(
+        &mut self,
+        meta: &Metadonnees,
+        sceller: F,
+    ) -> Result<EnregistrementScelle, ErreurNoyau>
+    where
+        F: FnOnce(
+            &MoteurCloture<M>,
+            &EtatChaine,
+            &PolitiqueVerification,
+            &[&dyn Signataire],
+        ) -> Result<EnregistrementScelle, ErreurNoyau>,
+    {
+        self.moteur()?;
+        let moteur = self.travail.as_ref().unwrap_or(self.base);
+        let (politique, signataires) = (self.politique, &self.signataires);
+        let enr = self
+            .ecriture
+            .sceller_et_ajouter(self.source, meta, |etat| {
+                sceller(moteur, etat, politique, signataires)
+            })
+            .map_err(ErreurNoyau::depuis_store)?;
+        self.en_attente.push(enr.clone());
+        Ok(enr)
+    }
+
+    /// Valide, scelle et ajoute un événement JET au lot (même chaîne que les ventes, TECH-JET-01).
+    pub(crate) fn ecrire_jet(
+        &mut self,
+        ev: &EvenementJet,
+        meta: &Metadonnees,
+    ) -> Result<EnregistrementScelle, ErreurNoyau> {
+        let (politique, signataires) = (self.politique, &self.signataires);
+        let enr = self
+            .ecriture
+            .sceller_et_ajouter(self.source, meta, |etat| {
+                sceller_evenement(etat, ev, politique, signataires).map_err(ErreurNoyau::from)
+            })
+            .map_err(ErreurNoyau::depuis_store)?;
+        self.en_attente.push(enr.clone());
+        Ok(enr)
+    }
+
+    /// Événement JET de la source, avec la session donnée (celle que l'événement concerne).
+    pub(crate) fn evenement(
+        &self,
+        code: CodeJet,
+        inst: &InstantPoste,
+        version: &VersionLogicielle,
+        operateur: Option<RefOperateur>,
+        session: Option<RefSession>,
+    ) -> EvenementJet {
+        let mut ev = EvenementJet::nouveau(
+            code,
+            inst.horodatage,
+            inst.date_metier,
+            self.source.clone(),
+            self.libelle,
+            version.clone(),
+        );
+        ev.tz_min = inst.tz_min;
+        ev.operateur = operateur;
+        ev.session = session;
+        ev
+    }
+
+    /// Enrôle la source dans le lot (genèse et clés) ; `true` si elle vient d'être créée.
+    pub(crate) fn enroler(&mut self, demande: &Enrolement) -> Result<bool, ErreurNoyau> {
+        self.ecriture
+            .enroler_source(demande)
+            .map(|(_, nouvelle)| nouvelle)
+            .map_err(ErreurNoyau::depuis_store)
+    }
 }
 
 impl<M: ModeCloture> Chaine<M> {
@@ -77,7 +226,7 @@ impl<M: ModeCloture> Chaine<M> {
         cfg: &ConfigPoste,
         source: &SourceId,
         signataires: Arc<dyn JeuSignataires>,
-        enrole_le: tilo_fiscal::temps::Horodatage,
+        inst: &InstantPoste,
     ) -> Result<Self, ErreurNoyau> {
         if source.mode() != M::MODE {
             return Err(ErreurNoyau::Configuration(format!(
@@ -88,19 +237,26 @@ impl<M: ModeCloture> Chaine<M> {
         let chemin = cfg.repertoire.join(nom_fichier(source));
         let mut store = StoreLocal::ouvrir(&chemin, M::MODE, OptionsOuverture::default())
             .map_err(ErreurNoyau::depuis_store)?;
-        // Idempotent pour les mêmes clés ; refusé si la source existe avec une autre genèse.
-        store
-            .enroler_source(&Enrolement {
-                source_id: source.clone(),
-                siren: cfg.etablissement.siren.clone(),
-                etab_id: cfg.etab_id.clone(),
-                libelle: cfg.libelle_poste.clone(),
-                cle_pq: CleVerification::depuis_signataire(signataires.pq(), Some(source.clone())),
-                cle_cl: CleVerification::depuis_signataire(signataires.cl(), Some(source.clone())),
-                precedente: None,
-                enrole_le,
-            })
-            .map_err(ErreurNoyau::depuis_store)?;
+        let demande = Enrolement {
+            source_id: source.clone(),
+            siren: cfg.etablissement.siren.clone(),
+            etab_id: cfg.etab_id.clone(),
+            libelle: cfg.libelle_poste.clone(),
+            cle_pq: CleVerification::depuis_signataire(signataires.pq(), Some(source.clone())),
+            cle_cl: CleVerification::depuis_signataire(signataires.cl(), Some(source.clone())),
+            precedente: None,
+            enrole_le: inst.horodatage,
+        };
+        let enrolee = store
+            .sources()
+            .map_err(ErreurNoyau::depuis_store)?
+            .contains(source);
+        if enrolee {
+            // Idempotent pour les mêmes clés ; refusé si la source existe avec une autre genèse.
+            store
+                .enroler_source(&demande)
+                .map_err(ErreurNoyau::depuis_store)?;
+        }
         let politique = match M::MODE {
             Mode::Reel => PolitiqueVerification::pol_fr_2027_1(),
             Mode::Formation => PolitiqueVerification::pol_fr_ecole_2027_1(),
@@ -129,6 +285,7 @@ impl<M: ModeCloture> Chaine<M> {
             dernier_code_jet: None,
             nb_enregistrements: 0,
             bloque: None,
+            dernier_compte_especes: None,
         };
         let premier = Seq::depuis_lecture(1).map_err(donnee)?;
         let enregistrements = chaine
@@ -138,13 +295,55 @@ impl<M: ModeCloture> Chaine<M> {
         for e in &enregistrements {
             chaine.observer(e)?;
         }
+        if !enrolee {
+            chaine.enroler(&demande, inst, &cfg.version)?;
+        }
         Ok(chaine)
+    }
+
+    /// Premier démarrage : enrôlement de la source et JET `CLE_ENROLEMENT` (premier
+    /// enregistrement de la chaîne) dans **un seul lot** : jamais de source enrôlée sans trace
+    /// (INA § 6.4.12, TECH-JET-01).
+    fn enroler(
+        &mut self,
+        demande: &Enrolement,
+        inst: &InstantPoste,
+        version: &VersionLogicielle,
+    ) -> Result<(), ErreurNoyau> {
+        let key_ids = ValeurCanonique::Tableau(
+            [&demande.cle_pq, &demande.cle_cl]
+                .iter()
+                .map(|c| {
+                    ValeurCanonique::objet([
+                        (
+                            "alg_id",
+                            ValeurCanonique::Entier(i64::from(c.alg_id().code())),
+                        ),
+                        ("key_id", ValeurCanonique::chaine(&hex(c.key_id().octets()))),
+                    ])
+                })
+                .collect(),
+        );
+        self.lot(|lot| {
+            lot.enroler(demande)?;
+            // Hypothèse : clés logicielles sans attestation matérielle (TPM/HSM à venir).
+            let ev = lot
+                .evenement(CodeJet::CleEnrolement, inst, version, None, None)
+                .avec_detail(
+                    "source",
+                    ValeurCanonique::chaine(demande.source_id.as_str()),
+                )
+                .avec_detail("key_ids", key_ids)
+                .avec_detail("empreinte_attestation", ValeurCanonique::chaine("AUCUNE"));
+            lot.ecrire_jet(&ev, &meta(inst, version))
+        })?;
+        Ok(())
     }
 
     /// Prend en compte un enregistrement validé durablement : moteur de clôture (contrôle de
     /// séquence, sessions, espèces, cumul des corrections), puis index.
     fn observer(&mut self, enr: &EnregistrementScelle) -> Result<(), ErreurNoyau> {
-        self.moteur.observer(enr)?;
+        observer_moteur(&mut self.moteur, &self.exercices_suivants, enr)?;
         self.nb_enregistrements = self.nb_enregistrements.saturating_add(1);
         let t = &enr.en_tete.type_enr;
         if *t == TypeEnr::TICKET {
@@ -177,69 +376,69 @@ impl<M: ModeCloture> Chaine<M> {
             }
             self.derniere_version_jet = Some(ev.version_logicielle);
             self.dernier_code_jet = Some(ev.code);
-        } else if *t == TypeEnr::CLOTURE {
-            let c = ClotureScellee::depuis_enregistrement(enr).map_err(donnee)?;
-            if c.cloture.niveau == Niveau::A {
-                let lendemain = c.cloture.exercice.fin.lendemain().map_err(donnee)?;
-                if let Some(suivant) = self
-                    .exercices_suivants
-                    .iter()
-                    .find(|e| e.debut == lendemain)
-                    .cloned()
-                {
-                    self.moteur.ouvrir_exercice(suivant)?;
-                }
+        } else if *t == TypeEnr::SESSION_FERMETURE {
+            let f = SessionFermetureCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
+            if let Some(compte) = f.especes.compte {
+                self.dernier_compte_especes = Some(compte);
             }
         }
         Ok(())
     }
 
-    /// Scelle et ajoute **atomiquement** un enregistrement (`BEGIN IMMEDIATE`, tête relue sous
-    /// verrou, ADR 0002), puis le fait observer. La fonction `sceller` reçoit le moteur, l'état
-    /// de la chaîne lu sous verrou, la politique et les deux signataires. Un échec avant la
-    /// validation ne consomme aucun numéro (CLAUDE.md règle 8).
-    pub(crate) fn ajouter<F>(
+    /// Exécute `f` dans un **lot atomique** (une transaction `BEGIN IMMEDIATE`, tête relue sous
+    /// verrou, ADR 0002), valide, puis fait observer chaque enregistrement écrit, dans l'ordre.
+    /// Un échec avant la validation n'écrit rien et ne consomme aucun numéro (CLAUDE.md
+    /// règle 8) ; une désynchronisation après la validation bloque le noyau.
+    pub(crate) fn lot<T>(
         &mut self,
-        meta: &Metadonnees,
-        sceller: F,
-    ) -> Result<EnregistrementScelle, ErreurNoyau>
-    where
-        F: FnOnce(
-            &MoteurCloture<M>,
-            &EtatChaine,
-            &PolitiqueVerification,
-            &[&dyn Signataire],
-        ) -> Result<EnregistrementScelle, ErreurNoyau>,
-    {
+        f: impl FnOnce(&mut Lot<'_, M>) -> Result<T, ErreurNoyau>,
+    ) -> Result<T, ErreurNoyau> {
         if let Some(b) = &self.bloque {
             return Err(ErreurNoyau::Bloque(b.clone()));
         }
-        let enr = {
+        let (resultat, ecrits) = {
             let Chaine {
                 store,
                 moteur,
                 source,
+                libelle,
                 signataires,
                 politique,
+                exercices_suivants,
                 ..
             } = &mut *self;
-            let signataires: [&dyn Signataire; 2] = [signataires.pq(), signataires.cl()];
-            store
-                .sceller_et_ajouter(source, meta, |etat| {
-                    sceller(moteur, etat, politique, &signataires)
-                })
-                .map_err(ErreurNoyau::depuis_store)?
+            let ecriture = store.lot().map_err(ErreurNoyau::depuis_store)?;
+            let mut lot = Lot {
+                ecriture,
+                base: moteur,
+                travail: None,
+                en_attente: Vec::new(),
+                source,
+                libelle,
+                politique,
+                signataires: [signataires.pq(), signataires.cl()],
+                exercices_suivants,
+            };
+            let resultat = f(&mut lot)?;
+            if lot.travail.is_some() {
+                // Copie de travail déjà faite : contrôle complet avant la validation.
+                lot.moteur()?;
+            }
+            let ecrits = lot.ecriture.valider().map_err(ErreurNoyau::depuis_store)?;
+            (resultat, ecrits)
         };
-        if let Err(e) = self.observer(&enr) {
-            let motif = format!(
-                "seq {} écrit mais non pris en compte : {e}",
-                enr.en_tete.seq
-            );
-            tracing::error!(source = %self.source, %motif, "désynchronisation du noyau");
-            self.bloque = Some(motif.clone());
-            return Err(ErreurNoyau::Bloque(motif));
+        for enr in &ecrits {
+            if let Err(e) = self.observer(enr) {
+                let motif = format!(
+                    "seq {} écrit mais non pris en compte : {e}",
+                    enr.en_tete.seq
+                );
+                tracing::error!(source = %self.source, %motif, "désynchronisation du noyau");
+                self.bloque = Some(motif.clone());
+                return Err(ErreurNoyau::Bloque(motif));
+            }
         }
-        Ok(enr)
+        Ok(resultat)
     }
 
     /// Événement JET de la source, avec l'instant, l'opérateur et la session en cours.
@@ -270,9 +469,7 @@ impl<M: ModeCloture> Chaine<M> {
         ev: &EvenementJet,
         meta: &Metadonnees,
     ) -> Result<EnregistrementScelle, ErreurNoyau> {
-        self.ajouter(meta, |_, etat, politique, signataires| {
-            Ok(sceller_evenement(etat, ev, politique, signataires)?)
-        })
+        self.lot(|lot| lot.ecrire_jet(ev, meta))
     }
 
     /// Tête de la chaîne (genèse si vide).

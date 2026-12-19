@@ -1,36 +1,40 @@
 import {HStack, StatusDot, Text} from '@astryxdesign/core';
 
-import type {SynchroVue} from '../ipc/contrat';
+import type {EtatPoste, VueInfosPoste} from '../ipc/contrat';
 
-const LIBELLES: Record<SynchroVue['etat'], string> = {
+type Etat = 'desactivee' | 'en_ligne' | 'hors_ligne' | 'erreur';
+
+const LIBELLES: Record<Etat, string> = {
+  desactivee: 'Synchronisation désactivée',
   en_ligne: 'En ligne',
-  synchronisation: 'Synchronisation…',
   hors_ligne: 'Hors ligne',
   erreur: 'Erreur de synchronisation',
 };
 
 const VARIANTES = {
+  desactivee: 'neutral',
   en_ligne: 'success',
-  synchronisation: 'accent',
   hors_ligne: 'warning',
   erreur: 'error',
 } as const;
 
 /**
- * Indicateur hors ligne / synchronisation : état et nombre d'enregistrements en attente,
- * en texte visible (l'information ne repose pas sur la seule couleur).
+ * Indicateur hors ligne / synchronisation, d'après l'état renvoyé par le noyau et la
+ * configuration : état et nombre d'enregistrements en attente, en texte visible.
  */
-export function IndicateurSynchro({synchro}: {synchro: SynchroVue}) {
-  const libelle = `${LIBELLES[synchro.etat]} (${String(synchro.enAttente)} en attente)`;
+export function IndicateurSynchro({etat, infos}: {etat: EtatPoste; infos: VueInfosPoste | null}) {
+  const sync = infos?.synchronisation;
+  let e: Etat;
+  if (!sync?.demarree) e = sync?.erreur ? 'erreur' : 'desactivee';
+  else if (etat.derniere_erreur_sync) e = 'erreur';
+  else e = etat.en_ligne ? 'en_ligne' : 'hors_ligne';
+  const detail = sync?.erreur ?? etat.derniere_erreur_sync ?? sync?.url_serveur ?? 'Poste autonome (hors ligne)';
   return (
     <HStack gap={1} align="center">
-      <StatusDot
-        variant={VARIANTES[synchro.etat]}
-        label={LIBELLES[synchro.etat]}
-        tooltip={synchro.message}
-        isPulsing={synchro.etat === 'synchronisation'}
-      />
-      <Text size="sm">{libelle}</Text>
+      <StatusDot variant={VARIANTES[e]} label={LIBELLES[e]} tooltip={detail} />
+      <Text size="sm">
+        {LIBELLES[e]} ({String(etat.en_attente_sync)} en attente)
+      </Text>
     </HStack>
   );
 }

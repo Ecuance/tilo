@@ -20,12 +20,14 @@ use tilo_domain::identifiants::ArticleId;
 use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement};
 use tilo_domain::valeurs::{BasePrix, Code, Libelle, Montant, Quantite, TauxTva};
 use tilo_fiscal::chaine::EnregistrementScelle;
-use tilo_fiscal::cloture::{Exercice, ParametresCloture};
+use tilo_fiscal::cloture::{
+    ClotureScellee, Exercice, Niveau, ParametresCloture, verifier_cloture_superieure, verifier_z,
+};
 use tilo_fiscal::domaine::Mode;
-use tilo_fiscal::jet::{EvenementJet, VersionLogicielle};
+use tilo_fiscal::jet::{EvenementJet, RoleRef, VersionLogicielle};
 use tilo_fiscal::numerotation::{Seq, Siren, SourceId, TypeEnr};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
-use tilo_fiscal::ticket::Etablissement;
+use tilo_fiscal::ticket::{Etablissement, NatureTicket, TicketCanonV1};
 use tilo_poste_noyau::ipc::{ComptageDto, CoupureDto, ReglementDto};
 use tilo_poste_noyau::{
     AuthentificateurMemoire, CatalogueFixe, ConfigPoste, HorlogeManuelle, InstantPoste, Operateur,
@@ -267,6 +269,115 @@ impl Banc {
             .lire_chaine(&id, Seq::depuis_lecture(1).unwrap(), usize::MAX)
             .unwrap()
     }
+}
+
+/// Code du JET miroir attendu pour un enregistrement métier (INA § 6.3, D-INA-02).
+fn miroir_attendu(e: &EnregistrementScelle) -> Option<&'static str> {
+    let t = &e.en_tete.type_enr;
+    if *t == TypeEnr::SESSION_OUVERTURE {
+        Some("SESSION_OUVERTE")
+    } else if *t == TypeEnr::SESSION_FERMETURE {
+        Some("SESSION_FERMEE")
+    } else if *t == TypeEnr::MOUVEMENT_ESPECES {
+        Some("MOUVEMENT_ESPECES")
+    } else if *t == TypeEnr::CLOTURE {
+        Some("CLOTURE_EFFECTUEE")
+    } else if *t == TypeEnr::TICKET {
+        let n = TicketCanonV1::depuis_enregistrement(e).unwrap().nature;
+        matches!(n, NatureTicket::Annulation | NatureTicket::Retour).then_some("CONTRE_PASSATION")
+    } else {
+        None
+    }
+}
+
+fn reflete(ev: &EvenementJet, e: &EnregistrementScelle) -> bool {
+    ev.refs.iter().any(|r| {
+        r.role == RoleRef::MiroirDe
+            && r.reference.seq == e.en_tete.seq
+            && r.reference.hash == e.hash
+    })
+}
+
+/// INV-INALT-04 : chaque enregistrement à miroir est suivi **immédiatement** de son miroir JET
+/// (pour une clôture : après la cascade de clôtures qu'il résume), qui le cite `MIROIR_DE`.
+pub fn verifier_miroirs(enrs: &[EnregistrementScelle]) {
+    for (i, e) in enrs.iter().enumerate() {
+        let Some(code) = miroir_attendu(e) else {
+            continue;
+        };
+        let suivant = enrs[i + 1..]
+            .iter()
+            .find(|x| {
+                x.en_tete.type_enr != TypeEnr::CLOTURE || e.en_tete.type_enr != TypeEnr::CLOTURE
+            })
+            .unwrap_or_else(|| panic!("miroir {code} absent après seq {}", e.en_tete.seq));
+        if e.en_tete.type_enr != TypeEnr::CLOTURE {
+            assert_eq!(suivant.en_tete.seq.get(), e.en_tete.seq.get() + 1);
+        }
+        assert_eq!(
+            suivant.en_tete.type_enr,
+            TypeEnr::JET,
+            "seq {}",
+            e.en_tete.seq
+        );
+        let ev = EvenementJet::depuis_canon(&suivant.canon).unwrap();
+        assert_eq!(ev.code.nom(), code, "miroir de seq {}", e.en_tete.seq);
+        assert!(reflete(&ev, e), "{code} ne cite pas seq {}", e.en_tete.seq);
+    }
+}
+
+/// Recalcule chaque clôture avec le code normatif de `tilo-fiscal` (celui de `tilo-verify`) :
+/// Z depuis sa couverture, M depuis ses Z, A depuis ses M.
+pub fn verifier_clotures(enrs: &[EnregistrementScelle]) -> Vec<ClotureScellee> {
+    let mut faites: Vec<ClotureScellee> = Vec::new();
+    for e in enrs
+        .iter()
+        .filter(|e| e.en_tete.type_enr == TypeEnr::CLOTURE)
+    {
+        let c = ClotureScellee::depuis_enregistrement(e).unwrap();
+        let niveau = c.cloture.niveau;
+        let precedente = faites.iter().rev().find(|x| x.cloture.niveau == niveau);
+        let ecarts = match niveau {
+            Niveau::J => {
+                let cov = c.cloture.couverture.as_ref().unwrap();
+                let couverts: Vec<EnregistrementScelle> = enrs
+                    .iter()
+                    .filter(|x| x.en_tete.seq >= cov.seq_debut && x.en_tete.seq <= cov.seq_fin)
+                    .cloned()
+                    .collect();
+                if let Some(p) = precedente {
+                    assert_eq!(
+                        cov.seq_debut.get(),
+                        p.reference.seq.get() + 1,
+                        "INV-CLO-02 : couverture contiguë depuis le Z précédent"
+                    );
+                }
+                verifier_z(&c, &couverts, precedente)
+            }
+            Niveau::M | Niveau::A => {
+                let inferieur = if niveau == Niveau::M {
+                    Niveau::J
+                } else {
+                    Niveau::M
+                };
+                let liste = &c.cloture.inclusions.as_ref().unwrap().0;
+                let inclus: Vec<ClotureScellee> = faites
+                    .iter()
+                    .filter(|x| x.cloture.niveau == inferieur && liste.contains(&x.inclusion()))
+                    .cloned()
+                    .collect();
+                verifier_cloture_superieure(&c, &inclus, precedente)
+            }
+        };
+        assert_eq!(
+            ecarts,
+            vec![],
+            "clôture {niveau:?} n° {}",
+            c.cloture.numero_niveau
+        );
+        faites.push(c);
+    }
+    faites
 }
 
 /// Codes des événements JET d'une suite d'enregistrements.

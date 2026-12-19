@@ -2,40 +2,48 @@ import {useMemo, useState} from 'react';
 import {Button, Card, Dialog, Heading, HStack, Text, TextInput, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
-import {TableauTva} from '../composants/TableauTva';
 import {analyserCentiemes, formaterCentimes, formaterQuantite} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
-import {
-  messageErreur,
-  type ArticleVue,
-  type CibleRemise,
-  type NatureRemise,
-  type PanierVue,
-} from '../ipc/contrat';
+import {versErreur, type ErreurIpc, type RemiseDto, type VueArticle, type VuePanier} from '../ipc/contrat';
+
+/** Cible d'une remise : ligne du panier (numéro) ou ticket entier. */
+type CibleRemise = {type: 'ticket'} | {type: 'ligne'; num: number};
 
 interface Props {
-  articles: ArticleVue[];
-  panier: PanierVue;
-  onPanier: (panier: PanierVue) => void;
+  articles: VueArticle[];
+  panier: VuePanier;
+  onPanier: (panier: VuePanier) => void;
+  onAbandon: () => void;
   onEncaisser: () => void;
 }
 
 /** Écran de vente : grille d'articles, panier, remises. Tous les montants viennent de Rust. */
-export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
+export function Vente({articles, panier, onPanier, onAbandon, onEncaisser}: Props) {
   const client = useClient();
   const [categorie, setCategorie] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
   const [remise, setRemise] = useState<CibleRemise | null>(null);
 
   const categories = useMemo(() => [...new Set(articles.map((a) => a.categorie))], [articles]);
   const visibles = categorie ? articles.filter((a) => a.categorie === categorie) : articles;
+  const vide = panier.lignes.length === 0;
 
-  const executer = async (action: () => Promise<PanierVue>) => {
+  const executer = async (action: () => Promise<VuePanier>) => {
     setErreur(null);
     try {
       onPanier(await action());
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
+    }
+  };
+
+  const abandonner = async () => {
+    setErreur(null);
+    try {
+      await client.abandonnerPanier('ABANDON_CLIENT');
+      onAbandon();
+    } catch (e) {
+      setErreur(versErreur(e));
     }
   };
 
@@ -64,13 +72,13 @@ export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
         <div className="grille-articles">
           {visibles.map((a) => (
             <button
-              key={a.id}
+              key={a.code}
               type="button"
               className="tuile-article"
-              aria-label={`Ajouter ${a.libelle}, ${formaterCentimes(a.prixTtcCentimes)}`}
-              onClick={() => void executer(() => client.ajouterLigne(a.id, 1000))}>
+              aria-label={`Ajouter ${a.libelle}, ${formaterCentimes(a.pu)}`}
+              onClick={() => void executer(() => client.ajouterLigne(a.code, 1000))}>
               <span>{a.libelle}</span>
-              <span>{formaterCentimes(a.prixTtcCentimes)}</span>
+              <span>{formaterCentimes(a.pu)}</span>
             </button>
           ))}
         </div>
@@ -79,8 +87,8 @@ export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
       <Card padding={4}>
         <VStack gap={3}>
           <Heading level={2}>Panier</Heading>
-          <Erreur message={erreur} onFermer={() => setErreur(null)} />
-          {panier.lignes.length === 0 ? (
+          <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
+          {vide ? (
             <Text color="secondary">Touchez un article pour l'ajouter.</Text>
           ) : (
             <table className="tableau">
@@ -96,17 +104,17 @@ export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
               </thead>
               <tbody>
                 {panier.lignes.map((l) => (
-                  <tr key={l.id}>
+                  <tr key={l.num}>
                     <td>
                       {l.libelle}
-                      {l.remiseCentimes !== 0 && (
-                        <Text size="sm" color="secondary" display="block">
-                          Remise {formaterCentimes(l.remiseCentimes)}
+                      {l.remises.map((r) => (
+                        <Text key={r} size="sm" color="secondary" display="block">
+                          {r}
                         </Text>
-                      )}
+                      ))}
                     </td>
-                    <td className="nombre">{formaterQuantite(l.quantiteMilliemes)}</td>
-                    <td className="nombre">{formaterCentimes(l.montantTtcCentimes)}</td>
+                    <td className="nombre">{formaterQuantite(l.quantite_milli)}</td>
+                    <td className="nombre">{formaterCentimes(l.brut)}</td>
                     <td>
                       <HStack gap={1}>
                         <Button
@@ -114,14 +122,14 @@ export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
                           size="sm"
                           variant="ghost"
                           aria-label={`Remise sur ${l.libelle}`}
-                          onClick={() => setRemise({type: 'ligne', ligneId: l.id})}
+                          onClick={() => setRemise({type: 'ligne', num: l.num})}
                         />
                         <Button
                           label="Retirer"
                           size="sm"
                           variant="ghost"
                           aria-label={`Retirer ${l.libelle}`}
-                          onClick={() => void executer(() => client.retirerLigne(l.id))}
+                          onClick={() => void executer(() => client.retirerLigne(l.num, null))}
                         />
                       </HStack>
                     </td>
@@ -130,38 +138,23 @@ export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
               </tbody>
             </table>
           )}
-          {panier.remiseTicketCentimes !== 0 && (
-            <Text>Remise ticket : {formaterCentimes(panier.remiseTicketCentimes)}</Text>
-          )}
-          <TableauTva ventilation={panier.ventilationTva} />
+          {panier.remises_ticket.map((r) => (
+            <Text key={r}>{r}</Text>
+          ))}
+          <HStack justify="between">
+            <Text color="secondary">Total HT : {formaterCentimes(panier.totaux.ht)}</Text>
+            <Text color="secondary">TVA : {formaterCentimes(panier.totaux.tva)}</Text>
+          </HStack>
           <HStack justify="between" align="center">
             <Text>Total TTC</Text>
             <span className="total-principal" aria-live="polite" aria-label="Total à payer">
-              {formaterCentimes(panier.totalTtcCentimes)}
+              {formaterCentimes(panier.totaux.ttc)}
             </span>
           </HStack>
           <div className="liste-boutons">
-            <Button
-              label="Remise ticket"
-              className="tactile"
-              isDisabled={panier.lignes.length === 0}
-              onClick={() => setRemise({type: 'ticket'})}
-            />
-            <Button
-              label="Abandonner"
-              className="tactile"
-              variant="destructive"
-              isDisabled={panier.lignes.length === 0}
-              onClick={() => void executer(() => client.viderPanier())}
-            />
-            <Button
-              label="Encaisser"
-              className="tactile"
-              variant="primary"
-              size="lg"
-              isDisabled={panier.lignes.length === 0}
-              onClick={onEncaisser}
-            />
+            <Button label="Remise ticket" className="tactile" isDisabled={vide} onClick={() => setRemise({type: 'ticket'})} />
+            <Button label="Abandonner" className="tactile" variant="destructive" isDisabled={vide} clickAction={abandonner} />
+            <Button label="Encaisser" className="tactile" variant="primary" size="lg" isDisabled={vide} onClick={onEncaisser} />
           </div>
         </VStack>
       </Card>
@@ -170,9 +163,8 @@ export function Vente({articles, panier, onPanier, onEncaisser}: Props) {
         <DialogueRemise
           cible={remise}
           onFermer={() => setRemise(null)}
-          onAppliquer={async (nature) => {
-            const p = await client.appliquerRemise({cible: remise, nature});
-            onPanier(p);
+          onAppliquer={async (r) => {
+            onPanier(remise.type === 'ticket' ? await client.remiseTicket(r) : await client.remiseLigne(remise.num, r));
             setRemise(null);
           }}
         />
@@ -188,21 +180,24 @@ function DialogueRemise({
 }: {
   cible: CibleRemise;
   onFermer: () => void;
-  onAppliquer: (nature: NatureRemise) => Promise<void>;
+  onAppliquer: (remise: RemiseDto) => Promise<void>;
 }) {
-  const [type, setType] = useState<'pourcentage' | 'montant'>('pourcentage');
+  const [type, setType] = useState<'POURCENT' | 'MONTANT'>('POURCENT');
   const [saisie, setSaisie] = useState('');
-  const [erreur, setErreur] = useState<string | null>(null);
+  const [erreur, setErreur] = useState<ErreurIpc | null>(null);
   const valeur = analyserCentiemes(saisie);
 
-  const appliquer = async (nature: NatureRemise) => {
+  const appliquer = async (remise: RemiseDto) => {
     setErreur(null);
     try {
-      await onAppliquer(nature);
+      await onAppliquer(remise);
     } catch (e) {
-      setErreur(messageErreur(e));
+      setErreur(versErreur(e));
     }
   };
+
+  // Libellé imprimé : texte saisi, sans calcul (Rust calcule le montant de la remise).
+  const libelle = `Remise ${saisie.trim()}${type === 'POURCENT' ? ' %' : ' €'}`;
 
   return (
     <Dialog isOpen onOpenChange={(ouvert) => !ouvert && onFermer()} purpose="form" width={420}>
@@ -211,27 +206,33 @@ function DialogueRemise({
         <HStack gap={2}>
           <Button
             label="Pourcentage"
-            variant={type === 'pourcentage' ? 'primary' : 'secondary'}
-            aria-pressed={type === 'pourcentage'}
-            onClick={() => setType('pourcentage')}
+            variant={type === 'POURCENT' ? 'primary' : 'secondary'}
+            aria-pressed={type === 'POURCENT'}
+            onClick={() => setType('POURCENT')}
           />
           <Button
             label="Montant"
-            variant={type === 'montant' ? 'primary' : 'secondary'}
-            aria-pressed={type === 'montant'}
-            onClick={() => setType('montant')}
+            variant={type === 'MONTANT' ? 'primary' : 'secondary'}
+            aria-pressed={type === 'MONTANT'}
+            onClick={() => setType('MONTANT')}
           />
         </HStack>
         <TextInput
-          label={type === 'pourcentage' ? 'Remise (%)' : 'Remise (€)'}
+          label={type === 'POURCENT' ? 'Remise (%)' : 'Remise (€)'}
           inputMode="decimal"
           value={saisie}
           onChange={setSaisie}
           hasAutoFocus
         />
-        <Erreur message={erreur} />
+        <Erreur erreur={erreur} />
         <HStack gap={2} justify="end">
-          <Button label="Supprimer la remise" variant="ghost" clickAction={() => appliquer({type: 'aucune'})} />
+          {cible.type === 'ligne' && (
+            <Button
+              label="Offert"
+              variant="ghost"
+              clickAction={() => appliquer({type_remise: {type: 'OFFERT'}, libelle: 'Offert', motif: null})}
+            />
+          )}
           <Button label="Annuler" variant="secondary" onClick={onFermer} />
           <Button
             label="Appliquer"
@@ -240,11 +241,12 @@ function DialogueRemise({
             clickAction={() =>
               valeur === null
                 ? Promise.resolve()
-                : appliquer(
-                    type === 'pourcentage'
-                      ? {type: 'pourcentage', pointsDeBase: valeur}
-                      : {type: 'montant', centimes: valeur},
-                  )
+                : appliquer({
+                    type_remise:
+                      type === 'POURCENT' ? {type: 'POURCENT', points_de_base: valeur} : {type: 'MONTANT', centimes: valeur},
+                    libelle,
+                    motif: null,
+                  })
             }
           />
         </HStack>

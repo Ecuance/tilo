@@ -1,251 +1,90 @@
 /**
- * Miroir TypeScript du contrat IPC Rust (src-tauri/src/contrat.rs, VERSION_CONTRAT = 1).
- *
- * PROVISOIRE : écrit à la main ; à générer depuis Rust (ADR 0004, « Typage partagé »).
- * Montants en centimes entiers, quantités en millièmes, taux en points de base : jamais de
- * calcul côté front, seulement du formatage (src/format/montant.ts).
+ * Contrat IPC du poste (VERSION_CONTRAT = 2) : les types viennent EXCLUSIVEMENT de Rust
+ * (src/ipc/genere/, générés par ts-rs depuis tilo-poste-noyau et src-tauri/src/contrat.rs ;
+ * test Rust types_typescript_a_jour). Ce module n'ajoute que des aides d'affichage : aucun
+ * calcul de montant, de taux ni de total (ADR 0004, décision 1).
  */
+import type {ErreurIpc} from './genere/ErreurIpc';
 
-export const VERSION_CONTRAT = 1;
+export type {ComptageDto} from './genere/ComptageDto';
+export type {CoupureDto} from './genere/CoupureDto';
+export type {ErreurIpc} from './genere/ErreurIpc';
+export type {EtatPoste} from './genere/EtatPoste';
+export type {LigneRetourDto} from './genere/LigneRetourDto';
+export type {NatureMouvementDto} from './genere/NatureMouvementDto';
+export type {ReglementDto} from './genere/ReglementDto';
+export type {RemiseDto} from './genere/RemiseDto';
+export type {Reponse} from './genere/Reponse';
+export type {ReponsePoste} from './genere/ReponsePoste';
+export type {Requete} from './genere/Requete';
+export type {RequetePoste} from './genere/RequetePoste';
+export type {TypeRemiseDto} from './genere/TypeRemiseDto';
+export type {VueArticle} from './genere/VueArticle';
+export type {VueCloture} from './genere/VueCloture';
+export type {VueComptage} from './genere/VueComptage';
+export type {VueDemarrage} from './genere/VueDemarrage';
+export type {VueEvaluationReglements} from './genere/VueEvaluationReglements';
+export type {VueFermeture} from './genere/VueFermeture';
+export type {VueInfosPoste} from './genere/VueInfosPoste';
+export type {VueMoyen} from './genere/VueMoyen';
+export type {VueOperateur} from './genere/VueOperateur';
+export type {VueOperateurConnu} from './genere/VueOperateurConnu';
+export type {VuePanier} from './genere/VuePanier';
+export type {VueSession} from './genere/VueSession';
+export type {VueTicket} from './genere/VueTicket';
+export type {VueTicketResume} from './genere/VueTicketResume';
+export type {VueTva} from './genere/VueTva';
 
-export type CodeErreur =
-  | 'non_connecte'
-  | 'pin_invalide'
-  | 'droits_insuffisants'
-  | 'session_absente'
-  | 'session_deja_ouverte'
-  | 'panier_vide'
-  | 'panier_non_vide'
-  | 'article_inconnu'
-  | 'ligne_inconnue'
-  | 'ticket_inconnu'
-  | 'reglement_insuffisant'
-  | 'reglement_invalide'
-  | 'remise_invalide'
-  | 'montant_invalide'
-  | 'operation_refusee'
-  | 'interne';
+export const VERSION_CONTRAT = 2;
 
-export interface ErreurContrat {
-  code: CodeErreur;
-  message: string;
+/** Marquage du mode formation (CLAUDE.md règle 4), renvoyé par Rust dans `marquages`. */
+export const MARQUAGE_FORMATION = 'FORMATION';
+
+/** Données d'une variante de réponse `{type, donnees}`. */
+export type DonneesDe<R extends {type: string}, K extends R['type']> =
+  Extract<R, {type: K}> extends {donnees: infer D} ? D : null;
+
+/** Extrait les données d'une réponse en vérifiant sa variante. */
+export function extraire<R extends {type: string}, K extends R['type']>(reponse: R, type: K): DonneesDe<R, K> {
+  if (reponse.type !== type) {
+    const erreur: ErreurIpc = {
+      code: 'REPONSE_INATTENDUE',
+      message: `Réponse « ${reponse.type} » reçue au lieu de « ${type} ».`,
+    };
+    throw erreur;
+  }
+  return ('donnees' in reponse ? reponse.donnees : null) as DonneesDe<R, K>;
 }
 
-export type ModeVue = 'reel' | 'formation';
-export type RoleVue = 'caissier' | 'responsable';
-
-export interface OperateurVue {
-  id: string;
-  nom: string;
-  role: RoleVue;
-}
-
-export interface SessionVue {
-  id: string;
-  ouverteLe: string;
-  fondCentimes: number;
-  nbTickets: number;
-  totalTtcCentimes: number;
-}
-
-export interface ArticleVue {
-  id: string;
-  libelle: string;
-  categorie: string;
-  prixTtcCentimes: number;
-  tauxTvaPb: number;
-}
-
-export interface LigneVue {
-  id: number;
-  articleId: string;
-  libelle: string;
-  quantiteMilliemes: number;
-  prixUnitaireCentimes: number;
-  brutCentimes: number;
-  remiseCentimes: number;
-  montantTtcCentimes: number;
-  tauxTvaPb: number;
-}
-
-export interface VentilationTvaVue {
-  tauxTvaPb: number;
-  htCentimes: number;
-  tvaCentimes: number;
-  ttcCentimes: number;
-}
-
-export interface PanierVue {
-  lignes: LigneVue[];
-  remiseTicketCentimes: number;
-  totalHtCentimes: number;
-  totalTvaCentimes: number;
-  totalTtcCentimes: number;
-  ventilationTva: VentilationTvaVue[];
-}
-
-export type EtatSynchro = 'en_ligne' | 'synchronisation' | 'hors_ligne' | 'erreur';
-
-export interface SynchroVue {
-  etat: EtatSynchro;
-  enAttente: number;
-  derniereSynchro: string | null;
-  message: string;
-}
-
-export interface EtatPosteVue {
-  versionContrat: number;
-  versionLogicielle: string;
-  etablissement: string;
-  poste: string;
-  mode: ModeVue;
-  operateur: OperateurVue | null;
-  session: SessionVue | null;
-  panier: PanierVue;
-  synchro: SynchroVue;
-  provisoire: boolean;
-}
-
-export type MoyenPaiement = 'especes' | 'carte_bancaire' | 'cheque' | 'titre_restaurant';
-
-export interface ReglementVue {
-  moyen: MoyenPaiement;
-  montantCentimes: number;
-}
-
-export type NatureTicket = 'vente' | 'annulation' | 'retour';
-
-export interface TicketVue {
-  numero: string;
-  nature: NatureTicket;
-  horodatage: string;
-  operateur: string;
-  lignes: LigneVue[];
-  remiseTicketCentimes: number;
-  totalHtCentimes: number;
-  totalTvaCentimes: number;
-  totalTtcCentimes: number;
-  ventilationTva: VentilationTvaVue[];
-  reglements: ReglementVue[];
-  renduCentimes: number;
-  referenceOrigine: string | null;
-  motif: string | null;
-  mentionDuplicata: string | null;
-  formation: boolean;
-  empreinteCourte: string | null;
-}
-
-export interface TicketResumeVue {
-  numero: string;
-  nature: NatureTicket;
-  horodatage: string;
-  totalTtcCentimes: number;
-  corrige: boolean;
-}
-
-export interface EvaluationReglementsVue {
-  totalDuCentimes: number;
-  totalRegleCentimes: number;
-  resteDuCentimes: number;
-  renduCentimes: number;
-  validable: boolean;
-  message: string | null;
-}
-
-export type NatureMouvement = 'apport' | 'retrait' | 'ouverture_tiroir';
-
-export interface MouvementVue {
-  id: string;
-  nature: NatureMouvement;
-  montantCentimes: number;
-  motif: string;
-  horodatage: string;
-}
-
-export interface TotalMoyenVue {
-  moyen: MoyenPaiement;
-  montantCentimes: number;
-}
-
-export interface RapportFermetureVue {
-  sessionId: string;
-  fondCentimes: number;
-  especesVentesCentimes: number;
-  apportsCentimes: number;
-  retraitsCentimes: number;
-  attenduCentimes: number;
-  compteCentimes: number;
-  ecartCentimes: number;
-  parMoyen: TotalMoyenVue[];
-}
-
-export interface ClotureZVue {
-  numero: string;
-  horodatage: string;
-  nbVentes: number;
-  nbCorrections: number;
-  totalHtCentimes: number;
-  totalTvaCentimes: number;
-  totalTtcCentimes: number;
-  ventilationTva: VentilationTvaVue[];
-  parMoyen: TotalMoyenVue[];
-  grandTotalPerpetuelCentimes: number;
-  formation: boolean;
-  empreinteCourte: string | null;
-}
-
-export type CibleRemise = {type: 'ticket'} | {type: 'ligne'; ligneId: number};
-export type NatureRemise =
-  | {type: 'pourcentage'; pointsDeBase: number}
-  | {type: 'montant'; centimes: number}
-  | {type: 'aucune'};
-
-export interface DemandeRemise {
-  cible: CibleRemise;
-  nature: NatureRemise;
-}
-
-export interface DemandeReglement {
-  moyen: MoyenPaiement;
-  montantCentimes: number;
-}
-
-export type NatureCorrection = {type: 'annulation'} | {type: 'retour'; ligneIds: number[]};
-
-export interface DemandeCorrection {
-  numeroTicket: string;
-  nature: NatureCorrection;
-  motif: string;
-  moyenRemboursement: MoyenPaiement;
-}
-
-export interface DemandeMouvement {
-  nature: NatureMouvement;
-  montantCentimes: number;
-  motif: string;
-}
-
-export interface LigneComptage {
-  valeurCentimes: number;
-  quantite: number;
-}
-
-export const MOYENS: MoyenPaiement[] = ['especes', 'carte_bancaire', 'cheque', 'titre_restaurant'];
-
-export const LIBELLES_MOYENS: Record<MoyenPaiement, string> = {
-  especes: 'Espèces',
-  carte_bancaire: 'Carte bancaire',
-  cheque: 'Chèque',
-  titre_restaurant: 'Titre-restaurant',
+/** Titres français des codes d'erreur stables (noyau et application). */
+export const TITRES_ERREURS: Record<string, string> = {
+  BASE_ALTEREE: 'Base fiscale altérée',
+  STOCKAGE: 'Erreur du stockage local',
+  REFUS_FISCAL: 'Refus fiscal',
+  JET: 'Journal des événements refusé',
+  REFUS_METIER: 'Opération refusée',
+  DONNEE: 'Donnée incohérente',
+  NON_CONNECTE: 'Aucun opérateur connecté',
+  AUTHENTIFICATION_REFUSEE: 'Identifiant ou code PIN refusé',
+  HABILITATION: 'Habilitation insuffisante',
+  SESSION_REQUISE: 'Session de caisse requise',
+  PANIER_VIDE: 'Panier vide',
+  INTERDIT: 'Opération interdite',
+  DOCUMENT_INCONNU: 'Document introuvable',
+  RECONSTRUCTION_IMPOSSIBLE: "Ticket d'origine non reconstructible",
+  CATALOGUE: 'Article inconnu',
+  HORLOGE: 'Horloge indisponible',
+  CONFIGURATION: 'Configuration invalide',
+  BLOQUE: 'Poste bloqué : redémarrage requis',
+  VERROU: 'Erreur interne',
+  REPERTOIRE: 'Répertoire de données inaccessible',
+  CLES: 'Clés de signature indisponibles',
+  VERSION: 'Version logicielle indéterminée',
+  REPONSE_INATTENDUE: 'Réponse inattendue',
+  INATTENDUE: 'Erreur inattendue',
 };
 
-export const LIBELLES_NATURES: Record<NatureTicket, string> = {
-  vente: 'Vente',
-  annulation: 'Annulation',
-  retour: 'Retour',
-};
-
-export function estErreurContrat(e: unknown): e is ErreurContrat {
+export function estErreurIpc(e: unknown): e is ErreurIpc {
   return (
     typeof e === 'object' &&
     e !== null &&
@@ -254,9 +93,31 @@ export function estErreurContrat(e: unknown): e is ErreurContrat {
   );
 }
 
-/** Message affichable pour toute erreur reçue d'une commande. */
-export function messageErreur(e: unknown): string {
-  if (estErreurContrat(e)) return e.message;
-  if (e instanceof Error) return e.message;
-  return String(e);
+/** Toute erreur reçue d'une commande, sous la forme typée `{code, message}`. */
+export function versErreur(e: unknown): ErreurIpc {
+  if (estErreurIpc(e)) return e;
+  if (e instanceof Error) return {code: 'INATTENDUE', message: e.message};
+  return {code: 'INATTENDUE', message: String(e)};
+}
+
+/** Titre français d'un code d'erreur. */
+export function titreErreur(code: string): string {
+  return TITRES_ERREURS[code] ?? 'Opération refusée';
+}
+
+export const LIBELLES_NATURES: Record<string, string> = {
+  VENTE: 'Vente',
+  ANNULATION: 'Annulation',
+  RETOUR: 'Retour',
+};
+
+export const LIBELLES_NIVEAUX: Record<string, string> = {
+  J: 'Clôture journalière (Z)',
+  M: 'Clôture mensuelle',
+  A: "Clôture d'exercice",
+};
+
+/** Libellé d'un moyen de paiement à partir des moyens renvoyés par Rust. */
+export function libelleMoyen(moyens: {code: string; libelle: string}[], code: string): string {
+  return moyens.find((m) => m.code === code)?.libelle ?? code;
 }

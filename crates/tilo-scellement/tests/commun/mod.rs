@@ -15,14 +15,18 @@ use tilo_domain::identifiants::ArticleId;
 use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement, ReglementSaisi};
 use tilo_domain::valeurs::{BasePrix, Code, Libelle, Montant, Quantite, TauxTva};
 use tilo_domain::vente::{Panier, ReferenceDocument, TicketValide};
+use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::{
     ContexteVerification, EnregistrementScelle, EtatChaine, ParametresGenese, RapportVerification,
     genese, verifier_chaine,
 };
-use tilo_fiscal::cloture::{ClotureScellee, Declenchement, Exercice, ParametresCloture};
+use tilo_fiscal::cloture::{
+    ClotureScellee, Declenchement, Exercice, Niveau, ParametresCloture,
+    verifier_cloture_superieure, verifier_z,
+};
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::hachage::Empreinte512;
-use tilo_fiscal::jet::{RefOperateur, VersionLogicielle};
+use tilo_fiscal::jet::{CodeJet, EvenementJet, RefOperateur, VersionLogicielle, sceller_evenement};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::politique::{PolitiqueVerification, RegistrePolitiques};
 use tilo_fiscal::signature::{
@@ -234,6 +238,10 @@ pub struct Banc<M: ModeCloture> {
 
 impl<M: ModeCloture> Banc<M> {
     pub fn nouveau(source: &str, mise_en_service: DateMetier) -> Self {
+        Self::avec_exercice(source, mise_en_service, exercice())
+    }
+
+    pub fn avec_exercice(source: &str, mise_en_service: DateMetier, exercice: Exercice) -> Self {
         let source = SourceId::nouveau(source).unwrap();
         let pq = SignataireMlDsa87::generer().unwrap();
         let cl = SignataireEcdsaP384::generer().unwrap();
@@ -267,7 +275,7 @@ impl<M: ModeCloture> Banc<M> {
             source.clone(),
             ParametresMoteur {
                 etablissement: etablissement(),
-                exercice: exercice(),
+                exercice,
                 mise_en_service,
                 parametres: ParametresCloture {
                     fuseau: "Europe/Paris".to_owned(),
@@ -356,6 +364,62 @@ impl<M: ModeCloture> Banc<M> {
             .sceller(&self.etat, &c, &self.politique, &self.signataires())
             .unwrap();
         ClotureScellee::depuis_enregistrement(&self.valider(enr)).unwrap()
+    }
+
+    /// Événement JET `CONNEXION` daté de `date` (hors activité : il peut précéder une M différée).
+    pub fn jet(&mut self, date: DateMetier) -> EnregistrementScelle {
+        let mut ev = EvenementJet::nouveau(
+            CodeJet::Connexion,
+            h(date, 8),
+            date,
+            self.source.clone(),
+            "Caisse 1",
+            version(),
+        )
+        .avec_detail("methode", ValeurCanonique::chaine("PIN"))
+        .avec_detail("role_effectif", ValeurCanonique::chaine("CAISSIER"))
+        .avec_detail("terminal", ValeurCanonique::chaine("Caisse 1"));
+        ev.tz_min = 60;
+        let enr = sceller_evenement(&self.etat, &ev, &self.politique, &self.signataires()).unwrap();
+        self.valider(enr)
+    }
+
+    /// Recalcule chaque clôture de la chaîne avec le code normatif de `tilo-fiscal` (celui de
+    /// `tilo-verify` et de l'ingestion) : Z depuis sa couverture, M depuis ses Z, A depuis ses M.
+    pub fn verifier_clotures(&self) {
+        let mut faites: Vec<ClotureScellee> = Vec::new();
+        for e in &self.enregistrements {
+            if e.en_tete.type_enr != tilo_fiscal::numerotation::TypeEnr::CLOTURE {
+                continue;
+            }
+            let c = ClotureScellee::depuis_enregistrement(e).unwrap();
+            let niveau = c.cloture.niveau;
+            let precedente = faites.iter().rev().find(|x| x.cloture.niveau == niveau);
+            let ecarts = match niveau {
+                Niveau::J => verifier_z(&c, &self.couverts(&c), precedente),
+                Niveau::M | Niveau::A => {
+                    let inferieur = if niveau == Niveau::M {
+                        Niveau::J
+                    } else {
+                        Niveau::M
+                    };
+                    let liste = &c.cloture.inclusions.as_ref().unwrap().0;
+                    let inclus: Vec<ClotureScellee> = faites
+                        .iter()
+                        .filter(|x| x.cloture.niveau == inferieur && liste.contains(&x.inclusion()))
+                        .cloned()
+                        .collect();
+                    verifier_cloture_superieure(&c, &inclus, precedente)
+                }
+            };
+            assert_eq!(
+                ecarts,
+                vec![],
+                "clôture {niveau:?} n° {}",
+                c.cloture.numero_niveau
+            );
+            faites.push(c);
+        }
     }
 
     /// Enregistrements couverts par un Z (intervalle de sa couverture).

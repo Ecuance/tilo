@@ -222,7 +222,13 @@ fn scenario_complet_hors_ligne_jusqu_au_z() {
             "{attendu} absent : {codes:?}"
         );
     }
-    assert_eq!(codes.first().map(String::as_str), Some("DEMARRAGE"));
+    // Premier enregistrement : enrôlement de la source (même lot que la genèse), puis DEMARRAGE.
+    assert_eq!(
+        codes.iter().take(2).map(String::as_str).collect::<Vec<_>>(),
+        ["CLE_ENROLEMENT", "DEMARRAGE"]
+    );
+    verifier_miroirs(&enrs);
+    verifier_clotures(&enrs);
     assert_eq!(verifier_journal(&enrs, 120_000), vec![]);
     let echec = jets(&enrs)
         .into_iter()
@@ -341,7 +347,13 @@ fn changement_de_version_justifie_au_jet() {
     let enrs = b.relire(POSTE);
     assert_eq!(
         codes_jet(&enrs),
-        ["DEMARRAGE", "ARRET", "DEMARRAGE", "VERSION_LOGICIEL"]
+        [
+            "CLE_ENROLEMENT",
+            "DEMARRAGE",
+            "ARRET",
+            "DEMARRAGE",
+            "VERSION_LOGICIEL"
+        ]
     );
     let vl = jets(&enrs).pop().unwrap();
     assert_eq!(

@@ -22,6 +22,7 @@ use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::trousseau::{CleVerification, Trousseau};
 
 use crate::erreurs::{Alteration, ErreurStoreLocal, donnee};
+use crate::lot::LotEcriture;
 use crate::schema;
 
 /// Options d'ouverture.
@@ -178,7 +179,7 @@ fn lire_source(conn: &Connection, source: &SourceId) -> Result<LigneSource, Erre
 /// Reconstruit la tête d'une chaîne depuis la base (dernière position, compteurs par type,
 /// dernier rang de politique). Appelée **sous le verrou** `BEGIN IMMEDIATE` pour une écriture :
 /// la tête est lue dans la même transaction que l'insertion (ADR 0002).
-fn lire_etat(
+pub(crate) fn lire_etat(
     conn: &Connection,
     source: &SourceId,
     politiques: &RegistrePolitiques,
@@ -325,7 +326,7 @@ pub(crate) fn lire_enregistrements(
     Ok(enregistrements)
 }
 
-fn inserer(
+pub(crate) fn inserer(
     tx: &Transaction<'_>,
     enr: &EnregistrementScelle,
     meta: &Metadonnees,
@@ -370,6 +371,90 @@ fn inserer(
         )?;
     }
     Ok(())
+}
+
+/// Enrôle une source dans la transaction `tx` (déjà ouverte en `BEGIN IMMEDIATE`) : genèse
+/// calculée par `tilo-fiscal`, ligne `source` et deux clés publiques. Rend la genèse et `true`
+/// si la source vient d'être créée (`false` : demande identique déjà enregistrée).
+pub(crate) fn enroler_dans(
+    tx: &Transaction<'_>,
+    mode: Mode,
+    demande: &Enrolement,
+) -> Result<(Empreinte512, bool), ErreurStoreLocal> {
+    let source = &demande.source_id;
+    if source.mode() != mode {
+        return Err(ErreurStoreLocal::SourceHorsMode {
+            source_id: source.as_str().to_owned(),
+            mode: mode.code(),
+        });
+    }
+    if demande.cle_pq.alg_id() != AlgId::ML_DSA_87
+        || demande.cle_cl.alg_id() != AlgId::ECDSA_P384_SHA384
+    {
+        // ADR 0001 : ML-DSA-87 et ECDSA P-384, clés distinctes.
+        return Err(ErreurStoreLocal::Enrolement(
+            "clés attendues : ML-DSA-87 puis ECDSA P-384".to_owned(),
+        ));
+    }
+    let genese_hash = genese(&ParametresGenese {
+        siren: demande.siren.clone(),
+        source_id: source.clone(),
+        key_id_pq: *demande.cle_pq.key_id(),
+        key_id_cl: *demande.cle_cl.key_id(),
+        tete_source_precedente: demande.precedente.as_ref().map(|p| p.tete),
+    })
+    .map_err(|e| ErreurStoreLocal::Enrolement(e.to_string()))?;
+    let existante: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT genese_hash FROM source WHERE source_id = ?1",
+            [source.as_str()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(existante) = existante {
+        return if empreinte(&existante)? == genese_hash {
+            Ok((genese_hash, false))
+        } else {
+            Err(ErreurStoreLocal::Enrolement(format!(
+                "source {} déjà enrôlée avec une autre genèse",
+                source.as_str()
+            )))
+        };
+    }
+    tx.execute(
+        "INSERT INTO source (source_id, nature, siren, etab_id, libelle, genese_hash, \
+         key_id_pq, key_id_cl, enrole_le_ms, source_precedente, tete_precedente) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            source.as_str(),
+            source.nature().code(),
+            demande.siren.as_str(),
+            demande.etab_id,
+            demande.libelle,
+            genese_hash.octets().as_slice(),
+            demande.cle_pq.key_id().octets().as_slice(),
+            demande.cle_cl.key_id().octets().as_slice(),
+            demande.enrole_le.ms_unix(),
+            demande.precedente.as_ref().map(|p| p.source_id.as_str()),
+            demande
+                .precedente
+                .as_ref()
+                .map(|p| p.tete.octets().to_vec()),
+        ],
+    )?;
+    for cle in [&demande.cle_pq, &demande.cle_cl] {
+        tx.execute(
+            "INSERT INTO cle_publique (key_id, alg_id, spki_der, source_id) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                cle.key_id().octets().as_slice(),
+                i64::from(cle.alg_id().code()),
+                cle.spki_der(),
+                source.as_str(),
+            ],
+        )?;
+    }
+    Ok((genese_hash, true))
 }
 
 impl StoreLocal {
@@ -476,86 +561,16 @@ impl StoreLocal {
 
     /// Enrôle une source : calcule sa genèse (`tilo-fiscal`) et enregistre ses deux clés
     /// publiques. Idempotent pour une demande identique ; refuse une source d'un autre mode.
+    /// Pour enrôler et écrire le premier enregistrement atomiquement (JET `CLE_ENROLEMENT`),
+    /// voir [`LotEcriture::enroler_source`](crate::LotEcriture::enroler_source).
     pub fn enroler_source(
         &mut self,
         demande: &Enrolement,
     ) -> Result<Empreinte512, ErreurStoreLocal> {
-        let source = &demande.source_id;
-        if source.mode() != self.mode {
-            return Err(ErreurStoreLocal::SourceHorsMode {
-                source_id: source.as_str().to_owned(),
-                mode: self.mode.code(),
-            });
-        }
-        if demande.cle_pq.alg_id() != AlgId::ML_DSA_87
-            || demande.cle_cl.alg_id() != AlgId::ECDSA_P384_SHA384
-        {
-            // ADR 0001 : ML-DSA-87 et ECDSA P-384, clés distinctes.
-            return Err(ErreurStoreLocal::Enrolement(
-                "clés attendues : ML-DSA-87 puis ECDSA P-384".to_owned(),
-            ));
-        }
-        let genese_hash = genese(&ParametresGenese {
-            siren: demande.siren.clone(),
-            source_id: source.clone(),
-            key_id_pq: *demande.cle_pq.key_id(),
-            key_id_cl: *demande.cle_cl.key_id(),
-            tete_source_precedente: demande.precedente.as_ref().map(|p| p.tete),
-        })
-        .map_err(|e| ErreurStoreLocal::Enrolement(e.to_string()))?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existante: Option<Vec<u8>> = tx
-            .query_row(
-                "SELECT genese_hash FROM source WHERE source_id = ?1",
-                [source.as_str()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(existante) = existante {
-            return if empreinte(&existante)? == genese_hash {
-                Ok(genese_hash)
-            } else {
-                Err(ErreurStoreLocal::Enrolement(format!(
-                    "source {} déjà enrôlée avec une autre genèse",
-                    source.as_str()
-                )))
-            };
-        }
-        tx.execute(
-            "INSERT INTO source (source_id, nature, siren, etab_id, libelle, genese_hash, \
-             key_id_pq, key_id_cl, enrole_le_ms, source_precedente, tete_precedente) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                source.as_str(),
-                source.nature().code(),
-                demande.siren.as_str(),
-                demande.etab_id,
-                demande.libelle,
-                genese_hash.octets().as_slice(),
-                demande.cle_pq.key_id().octets().as_slice(),
-                demande.cle_cl.key_id().octets().as_slice(),
-                demande.enrole_le.ms_unix(),
-                demande.precedente.as_ref().map(|p| p.source_id.as_str()),
-                demande
-                    .precedente
-                    .as_ref()
-                    .map(|p| p.tete.octets().to_vec()),
-            ],
-        )?;
-        for cle in [&demande.cle_pq, &demande.cle_cl] {
-            tx.execute(
-                "INSERT INTO cle_publique (key_id, alg_id, spki_der, source_id) \
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    cle.key_id().octets().as_slice(),
-                    i64::from(cle.alg_id().code()),
-                    cle.spki_der(),
-                    source.as_str(),
-                ],
-            )?;
-        }
+        let (genese_hash, _) = enroler_dans(&tx, self.mode, demande)?;
         tx.commit()?;
         Ok(genese_hash)
     }
@@ -597,30 +612,27 @@ impl StoreLocal {
         F: FnOnce(&EtatChaine) -> Result<EnregistrementScelle, E>,
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        if source.mode() != self.mode {
-            return Err(ErreurStoreLocal::SourceHorsMode {
-                source_id: source.as_str().to_owned(),
-                mode: self.mode.code(),
-            });
-        }
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let etat = lire_etat(&tx, source, &self.politiques)?;
-        let enregistrement = sceller(&etat).map_err(|e| ErreurStoreLocal::Scellement(e.into()))?;
-        let politique = self
-            .politiques
-            .obtenir(&enregistrement.en_tete.politique_id)
-            .ok_or_else(|| {
-                ErreurStoreLocal::PolitiqueInconnue(
-                    enregistrement.en_tete.politique_id.as_str().to_owned(),
-                )
-            })?;
-        let mut suivant = etat.clone();
-        suivant.avancer(&enregistrement, politique)?;
-        inserer(&tx, &enregistrement, meta)?;
-        tx.commit()?;
+        let mut lot = self.lot()?;
+        let enregistrement = lot.sceller_et_ajouter(source, meta, sceller)?;
+        lot.valider()?;
         Ok(enregistrement)
+    }
+
+    /// Ouvre un **lot d'écriture atomique** : une transaction `BEGIN IMMEDIATE` dans laquelle
+    /// l'appelant scelle et ajoute plusieurs enregistrements, sur une ou plusieurs chaînes de la
+    /// base (par exemple une opération et son miroir JET, D-INA-02 ; une cascade de clôtures),
+    /// éventuellement précédés de l'enrôlement de la source. **Tout ou rien** : seul
+    /// [`LotEcriture::valider`] rend les écritures durables ; un lot abandonné (erreur,
+    /// panique, arrêt du processus avant la validation) n'écrit rien et ne consomme aucun numéro
+    /// (LEG-INALT-03, CLAUDE.md règle 8, CL § 6.3, INA § 6.3 règle 1).
+    pub fn lot(&mut self) -> Result<LotEcriture<'_>, ErreurStoreLocal> {
+        let StoreLocal {
+            conn,
+            mode,
+            politiques,
+        } = self;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Ok(LotEcriture::nouveau(tx, *mode, politiques))
     }
 
     /// Raccourci : scelle un canon quelconque avec `EtatChaine::sceller` puis l'ajoute.

@@ -9,6 +9,9 @@
 //! - allocation **sans trou** : la tête est relue dans une transaction `BEGIN IMMEDIATE`, le
 //!   scellement (`tilo-fiscal`, signataires passés en paramètre) se fait sous ce verrou, puis
 //!   l'insertion et la validation ; un échec annule tout et ne consomme aucun numéro (ADR 0002) ;
+//! - lots atomiques ([`LotEcriture`]) : plusieurs enregistrements (opération et miroir JET,
+//!   cascade de clôtures, enrôlement et premier enregistrement) dans une seule transaction,
+//!   tout ou rien (CL § 6.3, INA § 6.3 règle 1) ;
 //! - vérification d'intégrité au démarrage (`quick_check`, clés étrangères, empreinte du schéma,
 //!   genèses, chaînes complètes avec double signature vérifiée par deux implémentations,
 //!   cohérence des accusés) : une base altérée est **refusée** ([`ErreurStoreLocal::BaseAlteree`]) ;
@@ -21,6 +24,7 @@
 
 mod depot;
 mod erreurs;
+mod lot;
 mod outbox;
 pub mod schema;
 
@@ -28,4 +32,5 @@ pub use depot::{
     Enrolement, Metadonnees, OptionsOuverture, SourcePrecedente, StoreLocal, nom_fichier,
 };
 pub use erreurs::{Alteration, ErreurStoreLocal};
+pub use lot::LotEcriture;
 pub use outbox::{AccuseReception, BornesLot, FileEnvoi, LotSortant, ResultatAccuse};

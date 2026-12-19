@@ -71,8 +71,12 @@ pub enum Erreur {
         /// Date du Z demandé.
         z: String,
     },
-    /// M ou A demandée alors que des enregistrements suivent le dernier Z.
-    #[error("la cascade M / A doit suivre immédiatement le Z (hypothèse de conception)")]
+    /// M ou A demandée alors que des opérations (tickets, sessions, mouvements…) postérieures au
+    /// dernier Z ne sont couvertes par aucun Z : le Z de leur journée doit être émis d'abord
+    /// (LEG-CLOT-01). Les événements JET, impressions et clôtures intercalés sont admis.
+    #[error(
+        "des opérations postérieures au dernier Z ne sont pas encore clôturées : Z requis avant la clôture M / A"
+    )]
     CascadeNonImmediate,
     /// Mode de la source incompatible avec le moteur (CLAUDE.md règle 4).
     #[error("mode incompatible : source {0}")]

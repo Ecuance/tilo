@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// Mode d'exploitation affiché.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ModePoste {
     /// Exploitation réelle.
@@ -22,6 +23,7 @@ pub const MARQUAGE_FORMATION: &str = "FORMATION";
 
 /// Montants HT / TVA / TTC en centimes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct MontantsDto {
     /// Hors taxes.
     pub ht: i64,
@@ -33,6 +35,7 @@ pub struct MontantsDto {
 
 /// Nombre de pièces ou billets d'une coupure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CoupureDto {
     /// Valeur faciale en centimes (2000 = billet de 20 €).
     pub valeur: u32,
@@ -42,6 +45,7 @@ pub struct CoupureDto {
 
 /// Comptage d'un fond ou d'une caisse : coupures et autres moyens.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ComptageDto {
     /// Espèces par coupure (chaque valeur au plus une fois).
     pub coupures: Vec<CoupureDto>,
@@ -52,6 +56,7 @@ pub struct ComptageDto {
 
 /// Règlement saisi.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReglementDto {
     /// Code du moyen (`ESPECES`, `CB`…).
     pub moyen: String,
@@ -64,6 +69,7 @@ pub struct ReglementDto {
 
 /// Type de remise.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TypeRemiseDto {
     /// Pourcentage en points de base (1 000 = 10 %).
@@ -82,6 +88,7 @@ pub enum TypeRemiseDto {
 
 /// Remise manuelle (ligne ou ticket).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RemiseDto {
     /// Type.
     pub type_remise: TypeRemiseDto,
@@ -94,6 +101,7 @@ pub struct RemiseDto {
 
 /// Ligne retournée d'un ticket d'origine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LigneRetourDto {
     /// Numéro de la ligne dans le ticket d'origine.
     pub num: u32,
@@ -103,6 +111,7 @@ pub struct LigneRetourDto {
 
 /// Nature d'un mouvement d'espèces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum NatureMouvementDto {
     /// Apport au tiroir.
@@ -115,6 +124,7 @@ pub enum NatureMouvementDto {
 
 /// Requête de l'IHM (intention). Sérialisée `{"type": "...", ...}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Requete {
     /// État du poste.
@@ -248,6 +258,7 @@ pub enum Requete {
 
 /// Opérateur connecté.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueOperateur {
     /// Identifiant.
     pub id: String,
@@ -259,6 +270,7 @@ pub struct VueOperateur {
 
 /// Ligne du panier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueLignePanier {
     /// Numéro (stable dans le panier).
     pub num: u32,
@@ -280,6 +292,7 @@ pub struct VueLignePanier {
 
 /// Panier en cours.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VuePanier {
     /// Mode.
     pub mode: ModePoste,
@@ -295,6 +308,7 @@ pub struct VuePanier {
 
 /// Ligne d'un ticket scellé.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueLigneTicket {
     /// Numéro.
     pub num: u32,
@@ -316,6 +330,7 @@ pub struct VueLigneTicket {
 
 /// Ventilation par taux.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueTva {
     /// Taux en points de base.
     pub taux_bp: u32,
@@ -325,6 +340,7 @@ pub struct VueTva {
 
 /// Règlement figé.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueReglement {
     /// Moyen.
     pub moyen: String,
@@ -336,6 +352,7 @@ pub struct VueReglement {
 
 /// Ticket scellé (relu depuis son canon signé).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueTicket {
     /// Numéro de document (`<etab>-<poste>-<séquence>`).
     pub numero: String,
@@ -373,6 +390,7 @@ pub struct VueTicket {
 
 /// Session de caisse ouverte.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueSession {
     /// Source.
     pub source_id: String,
@@ -392,6 +410,7 @@ pub struct VueSession {
 
 /// Résultat d'une fermeture de session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueFermeture {
     /// Espèces attendues.
     pub attendu: i64,
@@ -407,6 +426,7 @@ pub struct VueFermeture {
 
 /// Clôture scellée.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueCloture {
     /// Niveau (`J`, `M`, `A`).
     pub niveau: String,
@@ -432,6 +452,7 @@ pub struct VueCloture {
 
 /// Tête d'une chaîne.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VueTete {
     /// Source.
     pub source_id: String,
@@ -444,6 +465,7 @@ pub struct VueTete {
 /// État fiscal d'une chaîne reconstruit à partir des enregistrements (identique après
 /// redémarrage).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EtatChaineDto {
     /// Tête.
     pub tete: VueTete,
@@ -461,6 +483,7 @@ pub struct EtatChaineDto {
 
 /// État du poste.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EtatPoste {
     /// Mode courant.
     pub mode: ModePoste,
@@ -488,6 +511,7 @@ pub struct EtatPoste {
 
 /// Réponse du noyau. Sérialisée `{"type": "...", "donnees": ...}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", content = "donnees", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Reponse {
     /// Opération effectuée, sans donnée.

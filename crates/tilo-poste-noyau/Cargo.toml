@@ -20,6 +20,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+# Fonctionnalité « ts » : dérive ts_rs::TS sur les types IPC (génération des types de l'IHM).
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# Génération des types TypeScript de l'IPC (ts-rs) par l'application du poste (ADR 0004).
+ts = ["dep:ts-rs"]
 
 [dev-dependencies]
 tempfile.workspace = true

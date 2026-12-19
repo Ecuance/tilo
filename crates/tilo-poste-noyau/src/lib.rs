@@ -11,8 +11,11 @@
 //!   ouverte, moteur de clôture) **reconstruit** à partir des enregistrements stockés ;
 //! - chaque écriture est scellée (SHA-512, ML-DSA-87 + ECDSA P-384, ADR 0001) et stockée
 //!   atomiquement (ADR 0002) ; aucune modification ni suppression (CLAUDE.md règle 1) ;
-//! - JET : démarrage, changement de version, connexions, lignes supprimées, abandon, duplicata,
-//!   formation, clôtures, réseau (TECH-JET-01, CLAUDE.md règle 3) ;
+//! - JET : enrôlement, démarrage, changement de version, connexions, lignes supprimées, abandon,
+//!   duplicata, formation, clôtures, réseau (TECH-JET-01, CLAUDE.md règle 3) ; miroirs
+//!   obligatoires écrits dans la transaction de l'opération (D-INA-02) ;
+//! - clôtures M / A différées : émises à la première action de la période suivante ou au
+//!   redémarrage (CL § 4.4, § 6.3) ;
 //! - mode formation dans une base séparée, marqué « FORMATION », sans effet sur les totaux
 //!   réels (CLAUDE.md règle 4) ;
 //! - aucun flottant : centimes `i64`, millièmes (CLAUDE.md règle 9).

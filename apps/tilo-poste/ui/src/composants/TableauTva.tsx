@@ -1,8 +1,8 @@
 import {formaterCentimes, formaterTaux} from '../format/montant';
-import type {VentilationTvaVue} from '../ipc/contrat';
+import type {VueTva} from '../ipc/contrat';
 
-/** Ventilation de TVA telle que calculée par Rust. */
-export function TableauTva({ventilation}: {ventilation: VentilationTvaVue[]}) {
+/** Ventilation de TVA telle que calculée et scellée par Rust. */
+export function TableauTva({ventilation}: {ventilation: VueTva[]}) {
   if (ventilation.length === 0) return null;
   return (
     <table className="tableau">
@@ -17,11 +17,11 @@ export function TableauTva({ventilation}: {ventilation: VentilationTvaVue[]}) {
       </thead>
       <tbody>
         {ventilation.map((v) => (
-          <tr key={v.tauxTvaPb}>
-            <td>{formaterTaux(v.tauxTvaPb)}</td>
-            <td className="nombre">{formaterCentimes(v.htCentimes)}</td>
-            <td className="nombre">{formaterCentimes(v.tvaCentimes)}</td>
-            <td className="nombre">{formaterCentimes(v.ttcCentimes)}</td>
+          <tr key={v.taux_bp}>
+            <td>{formaterTaux(v.taux_bp)}</td>
+            <td className="nombre">{formaterCentimes(v.montants.ht)}</td>
+            <td className="nombre">{formaterCentimes(v.montants.tva)}</td>
+            <td className="nombre">{formaterCentimes(v.montants.ttc)}</td>
           </tr>
         ))}
       </tbody>

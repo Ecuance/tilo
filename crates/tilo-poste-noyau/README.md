@@ -41,7 +41,7 @@ Erreur : `ErreurIpc { code, message }` (codes stables : `BASE_ALTEREE`, `NON_CON
 | `ETAT` | — | `ETAT` | — |
 | `CONNEXION` | `operateur_id`, `pin` | `OPERATEUR` | JET `CONNEXION` / `ECHEC_CONNEXION` (PIN jamais journalisé) |
 | `DECONNEXION` | — | `OK` | JET `DECONNEXION` |
-| `OUVRIR_SESSION` | `fond: {coupures: [{valeur, nombre}], autres: {moyen: centimes}}` | `SESSION` | `SESSION_OUVERTURE` |
+| `OUVRIR_SESSION` | `fond: {coupures: [{valeur, nombre}], autres: {moyen: centimes}}` | `SESSION` | M / A différées dues, puis `SESSION_OUVERTURE` + JET `SESSION_OUVERTE` |
 | `PANIER` | — | `PANIER` | — |
 | `AJOUTER_LIGNE` | `code_article`, `quantite_milli` | `PANIER` | — (session exigée) |
 | `RETIRER_LIGNE` | `num`, `motif?` | `PANIER` | JET `LIGNE_SUPPRIMEE` |
@@ -49,11 +49,11 @@ Erreur : `ErreurIpc { code, message }` (codes stables : `BASE_ALTEREE`, `NON_CON
 | `REMISE_TICKET` | `remise` (POURCENT ou MONTANT) | `PANIER` | — |
 | `ABANDONNER_PANIER` | `motif` | `OK` | JET `VENTE_ABANDONNEE` |
 | `VALIDER` | `reglements: [{moyen, montant, ref_externe?}]` | `TICKET` | `TICKET` scellé, stocké, en file d'envoi |
-| `ANNULER` | `numero`, `motif_code`, `motif?` | `TICKET` | contre-passation totale |
-| `RETOURNER` | `numero`, `lignes: [{num, quantite_milli}]`, `remboursements`, `motif_code`, `motif?` | `TICKET` | retour partiel, cumul contrôlé |
-| `MOUVEMENT_ESPECES` | `nature: APPORT\|PRELEVEMENT\|DEPENSE`, `montant`, `motif_code`, `motif?`, `justificatif?` | `SESSION` | `MOUVEMENT_ESPECES` |
-| `FERMER_SESSION` | `comptage`, `motif_ecart?` | `FERMETURE` | `SESSION_FERMETURE` (motif exigé au-delà du seuil) |
-| `CLOTURE_Z` | `cascade_mensuelle?` | `CLOTURES` | fermeture d'office, Z, M / A en cascade, JET `CLOTURE_EFFECTUEE` |
+| `ANNULER` | `numero`, `motif_code`, `motif?` | `TICKET` | contre-passation totale + JET `CONTRE_PASSATION` |
+| `RETOURNER` | `numero`, `lignes: [{num, quantite_milli}]`, `remboursements`, `motif_code`, `motif?` | `TICKET` | retour partiel, cumul contrôlé + JET `CONTRE_PASSATION` |
+| `MOUVEMENT_ESPECES` | `nature: APPORT\|PRELEVEMENT\|DEPENSE`, `montant`, `motif_code`, `motif?`, `justificatif?` | `SESSION` | `MOUVEMENT_ESPECES` + JET miroir `MOUVEMENT_ESPECES` |
+| `FERMER_SESSION` | `comptage`, `motif_ecart?` | `FERMETURE` | `SESSION_FERMETURE` + JET `SESSION_FERMEE` (motif exigé au-delà du seuil) |
+| `CLOTURE_Z` | `cascade_mensuelle?` (facultatif, compatibilité) | `CLOTURES` | un lot : fermeture d'office + `SESSION_FERMEE {forcee_par_z}`, Z (journée en retard le cas échéant), M / A en cascade, JET `CLOTURE_EFFECTUEE` ; puis M / A différées dues |
 | `DUPLICATA` | `numero`, `motif` | `TICKET` (marquage `DUPLICATA n`) | JET `DUPLICATA` |
 | `ENTRER_FORMATION` | `responsable_id`, `pin` | `ETAT` | JET `ENTREE_ECOLE` (chaîne réelle) |
 | `SORTIR_FORMATION` | — | `ETAT` | JET `SORTIE_ECOLE` (chaîne réelle) |
@@ -71,9 +71,9 @@ chaînes réelle et formation, `en_ligne`, `en_attente_sync`), `VuePanier`, `Vue
 | Point | Réalisation | Exigences |
 |---|---|---|
 | Démarrage | bases réelle (`fiscal-P-….db`) et formation (`ecole-F-….db`) ouvertes et **vérifiées** ; refus si altérée ; enrôlement au premier démarrage ; moteur de clôture, session ouverte et index **reconstruits** depuis les enregistrements ; JET `DEMARRAGE` (arrêt anormal signalé) puis `VERSION_LOGICIEL` si la version change | LEG-INALT-01, INA § 3.13, INV-INALT-14, règle 10 |
-| Écriture | `BEGIN IMMEDIATE`, tête relue sous verrou, scellement SHA-512 + ML-DSA-87 + ECDSA P-384, insertion, puis observation par le moteur ; désynchronisation → noyau bloqué jusqu'au redémarrage | ADR 0001, ADR 0002, règle 8 |
+| Écriture | lot atomique `BEGIN IMMEDIATE` (`tilo-store-local`) : opération **et** miroirs JET (`SESSION_OUVERTE`, `SESSION_FERMEE`, `MOUVEMENT_ESPECES`, `CONTRE_PASSATION`, `CLOTURE_EFFECTUEE`, `CLE_ENROLEMENT` avec la genèse), chaque étape scellée contre une copie de travail du moteur ; tout ou rien ; observation après validation ; désynchronisation → noyau bloqué jusqu'au redémarrage | ADR 0001, ADR 0002, règle 8, D-INA-02 |
 | Corrections | ticket d'origine **recalculé** depuis son canon par `tilo-domain` et accepté seulement si le canon recalculé est identique ; retours antérieurs rejoués (cumul) ; refus fiscal final par le moteur | LEG-INALT-02, INV-INALT-05/06 |
-| Clôtures | Z (session fermée d'office avant), M le dernier jour du mois (ou forcée), A en fin d'exercice puis ouverture de l'exercice suivant configuré ; cascade sous le même verrou (aucun enregistrement intercalé) | LEG-CLOT-01 à 05, INV-CLO-* |
+| Clôtures | Z (session fermée d'office avant ; journée en retard datée de sa journée), M en cascade le dernier jour du mois, sinon **différée** : émise à la première action du mois suivant ou au redémarrage (rattrapage de plusieurs mois, M vides), A d'un exercice écoulé puis ouverture de l'exercice suivant configuré | LEG-CLOT-01 à 05, CL § 4.4, § 6.3, INV-CLO-* |
 | Formation | base et source `F-*` séparées, politique `POL-FR-ECOLE-2027-1`, responsable exigé, marquage, aucun document réel accessible | règle 4, INV-CLO-13 |
 | Synchronisation | `FileOutbox` implémente `tilo_sync::FileEnvoi` sur l'outbox SQLite ; accusés vérifiés par `ClientSync` puis enregistrés en ajout seul ; tâche tokio sans verrou pendant le réseau ; JET de transition `HORS_LIGNE` / `EN_LIGNE` / `SYNC_ECHEC` | MS § 7.1-7.3 |
 
@@ -81,20 +81,19 @@ chaînes réelle et formation, `en_ligne`, `en_attente_sync`), `VuePanier`, `Vue
 
 `cargo test -p tilo-poste-noyau` : scénario hors ligne complet (connexion, session, ventes,
 retrait de ligne, remises, abandon, annulation, retours cumulés, prélèvement, fermeture, Z,
-duplicatas, journal vérifié), cascade J → M → A et exercice suivant (y compris après
+duplicatas, journal vérifié, miroirs et recalcul des clôtures), cascade J → M → A et exercice suivant (y compris après
 redémarrage), redémarrage à état identique, changement de version, base altérée refusée,
-isolation de la formation, IPC JSON. `tests/synchronisation_pg.rs` : ventes hors ligne puis
+isolation de la formation, IPC JSON. `tests/miroirs.rs` : présence et contenu de chaque miroir,
+atomicité (signataire en panne au milieu du lot : rien d'écrit). `tests/clotures_differees.rs` :
+M différée sans Z le dernier jour, rattrapage de plusieurs mois et exercice clos au redémarrage,
+Z d'une journée en retard, écriture refusée en période close. `tests/synchronisation_pg.rs` : ventes hors ligne puis
 reprise avec un `tilo-serveur` réel (PostgreSQL, mTLS), ignoré sans `TILO_TEST_DATABASE_URL`.
 
 ## Écarts et reste à faire
 
-- JET miroirs non émis : `SESSION_OUVERTE`, `SESSION_FERMEE`, `MOUVEMENT_ESPECES`,
-  `CONTRE_PASSATION` (une transaction = un enregistrement dans `tilo-store-local`) ;
-  `DUPLICATA` cite le ticket dupliqué faute d'enregistrement `IMPRESSION` ; pas de
-  `CLE_ENROLEMENT` ni de `SYNC_OK` (seules les transitions réseau sont journalisées).
-- Hypothèse de `tilo-scellement` : la M doit suivre immédiatement le dernier Z du mois. Si le
-  dernier jour du mois n'est pas clôturé, utiliser `cascade_mensuelle: true` au dernier Z ;
-  sinon le mois suivant est bloqué (à traiter dans le moteur : clôture différée).
+- `DUPLICATA` cite le ticket dupliqué faute d'enregistrement `IMPRESSION` ; pas de `SYNC_OK`
+  (seules les transitions réseau sont journalisées) ; `CLE_ENROLEMENT` sans attestation matérielle
+  (`empreinte_attestation = AUCUNE`, clés logicielles).
 - `HorlogeSysteme` à fuseau fixe (pas de changement d'heure), `ntp` non vérifié.
 - `CatalogueFixe` seulement : brancher `InstantaneCatalogue` + `resoudre_ligne` (référentiel local).
 - Index des tickets en mémoire (toute la chaîne relue au démarrage) ; menus non reconstruits
