@@ -21,19 +21,16 @@ Aucune route ne modifie ni ne supprime une donnée fiscale ; aucun SQL fiscal n'
 
 ## Toolchain et workspace
 
-Laravel Rust 0.4 exige **Rust ≥ 1.99** alors que le workspace racine est figé en 1.98.1 :
-l'application est **exclue du workspace** (`exclude` du `Cargo.toml` racine), avec son propre
-`Cargo.lock`, son `rust-toolchain.toml` (1.100.1) et sa cible `target/`. Les commandes se
-lancent depuis ce dossier :
+Laravel Rust 0.4 exige **Rust ≥ 1.99**. Depuis le passage de tout le projet en **Rust 1.100.1**
+(`rust-toolchain.toml` racine), l'application est un **membre du workspace** : même `Cargo.lock`,
+même politique `cargo deny` et mêmes lints que le reste.
 
 ```sh
-cargo fmt --check && cargo clippy --all-targets -- -D warnings
-TILO_TEST_DATABASE_URL=… cargo test       # bases tilo_backoffice_test* et tilo_backoffice_fiscal_test
-cargo deny --manifest-path Cargo.toml check   # deny.toml de la racine
+cargo fmt --all --check && cargo clippy -p tilo-backoffice --all-targets -- -D warnings
+TILO_TEST_DATABASE_URL=… cargo test -p tilo-backoffice   # bases tilo_backoffice_test* et tilo_backoffice_fiscal_test
+cargo deny check                                          # depuis la racine
 npm ci && npm run build && npm test && npm run licences
-cargo run -- migrate                      # tables du schéma backoffice
-cargo run -- compte:creer <identifiant> "<nom>" --role ADMIN
-cargo run                                 # http://127.0.0.1:8000
+cargo run -p tilo-backoffice -- migrate                   # tables du schéma backoffice
+cargo run -p tilo-backoffice -- compte:creer <identifiant> "<nom>" --role ADMIN
+cargo run -p tilo-backoffice                              # http://127.0.0.1:8000
 ```
-
-Réintégration dans le workspace dès que la toolchain racine passe en 1.99 ou plus.

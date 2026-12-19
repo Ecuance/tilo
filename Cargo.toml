@@ -2,12 +2,12 @@
 resolver = "3"
 members = ["crates/*", "apps/*", "apps/tilo-poste/src-tauri", "tools/*"]
 # references/ (sources tierces, clean room) n'est JAMAIS membre du workspace.
-exclude = ["references", "apps/tilo-poste", "apps/tilo-backoffice"]
+exclude = ["references", "apps/tilo-poste"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 authors = ["Projet Tilo"]
 # Licences : ADR 0003 (D-STO-13). Rien n'est publié.
 publish = false
@@ -92,6 +92,19 @@ expect_used = "deny"
 panic = "deny"
 float_arithmetic = "deny"
 indexing_slicing = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Argon2id (back-office, 64 Mio, 3 passes) est trop lent sans optimisation, y compris en test.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 overflow-checks = true
