@@ -227,11 +227,11 @@ async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
     let t0 = Horodatage::depuis_rfc3339("2027-01-10T09:00:00.000Z").unwrap();
     let validateurs = vec!["RESP-1".to_owned(), "RESP-2".to_owned()];
     depot
-        .importer_catalogue(&srv, &versions, "ADMIN-1", &validateurs, t0)
+        .importer_catalogue(&srv, &versions, &auteur_test(), &validateurs, t0)
         .await
         .unwrap();
     depot
-        .publier_catalogue(&srv, "POSTE", t0, None)
+        .publier_catalogue(&srv, "POSTE", t0, None, &auteur_test())
         .await
         .unwrap();
 
@@ -774,4 +774,15 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     )
     .unwrap();
     assert_eq!(rapport.code_sortie, 0, "{}", rapport.en_texte());
+}
+
+/// Auteur des écritures de test (LEG-INALT-02).
+fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
+    tilo_fiscal::auteur::AuteurAction::nouveau(
+        "ADMIN-1",
+        "ADMIN",
+        tilo_fiscal::auteur::OrigineAction::Cli,
+        false,
+    )
+    .unwrap()
 }

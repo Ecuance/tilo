@@ -21,7 +21,7 @@ export default function Index({exports}: {exports: VueExport[]}) {
       <Banner
         status="info"
         title="Traçabilité"
-        description="L'enregistrement fiscal EXPORT et son miroir au JET ne sont pas encore produits : chaque export est inscrit au journal technique du back-office."
+        description="Chaque export est attesté par un enregistrement fiscal EXPORT chaîné et doublement signé, avec son miroir au JET (auteur, périmètre, empreinte du manifeste). Pris après l'instantané, cet enregistrement figure dans les exports suivants et dans l'archive."
       />
       {exports.length === 0 ? (
         <Text>Aucun export.</Text>
@@ -36,6 +36,7 @@ export default function Index({exports}: {exports: VueExport[]}) {
               <th scope="col" className="nombre">
                 Enregistrements
               </th>
+              <th scope="col">Trace fiscale</th>
               <th scope="col">Fichiers</th>
             </tr>
           </thead>
@@ -48,6 +49,7 @@ export default function Index({exports}: {exports: VueExport[]}) {
                 <td className="nombre">
                   {e.enregistrements} ({e.sources} source(s))
                 </td>
+                <td className="empreinte">{e.trace ?? '—'}</td>
                 <td>
                   {e.fichiers.map((f) => (
                     <a key={f} href={`/exports/${e.id}/${f}`} className="lien-fichier">

@@ -19,6 +19,7 @@
 use std::collections::BTreeSet;
 
 use sqlx::{Postgres, Row, Transaction};
+use tilo_fiscal::auteur::AuteurAction;
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::hachage::{Empreinte512, sha512};
@@ -29,7 +30,8 @@ use tilo_referentiel::modele::{Contenu, ValeurPromotion};
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
 
 use crate::{
-    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, donnee, empreinte, vers_i64,
+    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, donnee, empreinte, operateur,
+    vers_i64,
 };
 
 /// Bilan d'un import.
@@ -113,13 +115,15 @@ const VALEURS: &str = "$1::uuid, $2, $3::timestamptz, $4::date, $5, $6, $7, $8";
 
 impl DepotPg {
     /// Importe des versions de catalogue (ajout seul, JET par version, même transaction).
+    /// `auteur` : compte qui inscrit les versions (import, édition, validation d'une proposition),
+    /// avec son rôle, son origine et le second facteur (LEG-INALT-02), inscrit au JET.
     /// `validateurs` : deux identifiants distincts, exigés si une version est fiscale (double
-    /// validation, REF § 1.5).
+    /// validation, REF § 1.5 ; pour une proposition : son auteur puis le validateur).
     pub async fn importer_catalogue(
         &self,
         serveur: &ChaineServeur,
         versions: &[VersionScellee],
-        auteur: &str,
+        auteur: &AuteurAction,
         validateurs: &[String],
         maintenant: Horodatage,
     ) -> Result<BilanImport, ErreurDepot> {
@@ -188,7 +192,7 @@ impl DepotPg {
                         ValeurCanonique::chaine(operation),
                     )])]),
                 ),
-                ("auteur", ValeurCanonique::chaine(auteur)),
+                ("auteur", auteur.en_valeur()),
             ];
             let code = if dom.est_fiscal() {
                 details.push(("effet_au", ValeurCanonique::chaine(&v.version.effet)));
@@ -227,15 +231,20 @@ impl DepotPg {
 
     /// Publie le jeu courant de l'établissement de `serveur` (`SRV-<etab>`) pour `perimetre`
     /// (`POSTE` ou `SITE`) : jeu filtré (CAT § 6.3), cohérence vérifiée à chaque bascule,
-    /// JET `REFERENTIEL_PUBLIE` et ligne `referentiel.jeu` dans la même transaction. Un jeu
-    /// identique au jeu courant n'est pas republié.
+    /// JET `REFERENTIEL_PUBLIE` (avec son `auteur` : compte, rôle, origine, second facteur ;
+    /// LEG-INALT-02) et ligne `referentiel.jeu` dans la même transaction. Un jeu identique au jeu
+    /// courant n'est pas republié.
     pub async fn publier_catalogue(
         &self,
         serveur: &ChaineServeur,
         perimetre: &str,
         maintenant: Horodatage,
         version_logicielle_min: Option<&str>,
+        auteur: &AuteurAction,
     ) -> Result<PublicationCatalogue, ErreurDepot> {
+        auteur
+            .valider()
+            .map_err(|e| refus(format!("auteur : {e}")))?;
         let etab = etablissement(serveur)?;
         let aujourd_hui = date_serveur(maintenant)?;
         let t = maintenant.ms_unix();
@@ -304,12 +313,14 @@ impl DepotPg {
             bascules_futures: bascules,
             bascules_futures_nb: nb_bascules,
             version_logicielle_min: version_logicielle_min.map(str::to_owned),
+            auteur: Some(auteur.clone()),
         };
-        let ev = serveur.evenement(
+        let mut ev = serveur.evenement(
             CodeJet::ReferentielPublie,
             maintenant,
             publication.details().map_err(|e| refus(e.to_string()))?,
         )?;
+        ev.operateur = Some(operateur(auteur));
         let enregistrement = self.jet_serveur(&mut tx, serveur, &mut etat, &ev).await?;
         let manifeste = jeu.manifeste().map_err(|e| refus(e.to_string()))?;
         sqlx::query(

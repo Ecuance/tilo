@@ -8,7 +8,10 @@
 //! - `donnees/pieces.jsonl` et `donnees/pieces-signatures.jsonl` : enregistrements isolés
 //!   d'autres chaînes, cités par l'export (publication `REFERENTIEL_PUBLIE` du serveur…) ;
 //! - `referentiel/jeux.jsonl` : jeux de référentiel (manifeste et canons des versions) ;
-//! - `sources.json` (`TILO-VERIFY-SOURCES/1`), `trousseau.json` (`TILO-VERIFY-TROUSSEAU/1`).
+//! - `sources.json` (`TILO-VERIFY-SOURCES/1`), `trousseau.json` (`TILO-VERIFY-TROUSSEAU/1`) ;
+//! - `manifeste.json` (`TILO-VERIFY-MANIFESTE/1`) : SHA-512 et taille de chacun des fichiers
+//!   précédents ; son propre SHA-512 est inscrit dans l'enregistrement fiscal `EXPORT` qui atteste
+//!   l'export ([`crate::attestation_export`]).
 //!
 //! Le canon est recopié **octet pour octet** dans la ligne (c'est le flux haché et signé,
 //! LEG-ARCH-02) ; le reste de la ligne est du JSON canonique (clés triées, RFC 8785 restreint).
@@ -32,6 +35,11 @@ pub const FORMAT_SOURCES: &str = "TILO-VERIFY-SOURCES/1";
 pub const FORMAT_TROUSSEAU: &str = "TILO-VERIFY-TROUSSEAU/1";
 /// Format du fichier d'ancres de confiance (empreintes de clés connues hors export).
 pub const FORMAT_ANCRE: &str = "TILO-VERIFY-ANCRE/1";
+/// Format du manifeste d'un export (liste des fichiers et de leur SHA-512).
+pub const FORMAT_MANIFESTE: &str = "TILO-VERIFY-MANIFESTE/1";
+/// Format et version d'un export de contrôle au format d'entrée de `tilo-verify`, inscrit dans
+/// l'enregistrement `EXPORT`.
+pub const FORMAT_EXPORT: &str = "TILO-VERIFY-EXPORT/1";
 
 /// Chemins relatifs des fichiers d'un export de contrôle.
 pub mod chemins {
@@ -49,6 +57,8 @@ pub mod chemins {
     pub const SOURCES: &str = "sources.json";
     /// Trousseau de clés publiques.
     pub const TROUSSEAU: &str = "trousseau.json";
+    /// Manifeste de l'export (SHA-512 de chaque fichier).
+    pub const MANIFESTE: &str = "manifeste.json";
 }
 
 /// Erreur de mise en forme d'un export.
@@ -62,6 +72,9 @@ pub enum ErreurExport {
         /// Position.
         seq: u64,
     },
+    /// Manifeste d'export invalide.
+    #[error("manifeste d'export : {0}")]
+    Manifeste(String),
 }
 
 /// Valeur JSON minimale de l'export. Les objets ont des clés ASCII, triées par `BTreeMap` : l'ordre
@@ -322,6 +335,115 @@ pub fn document_ancre(key_ids: &[KeyId]) -> String {
     t
 }
 
+/// Fichier listé par le manifeste d'un export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FichierManifeste {
+    /// Chemin relatif (séparateur `/`, sans `..` ni chemin absolu).
+    pub chemin: String,
+    /// SHA-512 du contenu.
+    pub sha512: Empreinte512,
+    /// Taille en octets.
+    pub taille: u64,
+}
+
+fn chemin_relatif_valide(chemin: &str) -> bool {
+    !chemin.is_empty()
+        && chemin.len() <= 255
+        && chemin.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+        && !chemin.starts_with('/')
+        && chemin
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+        && chemin != chemins::MANIFESTE
+}
+
+/// Contenu de `manifeste.json` (`TILO-VERIFY-MANIFESTE/1`) : JSON canonique suivi d'un LF, fichiers
+/// triés par chemin, sans doublon ; le manifeste ne se liste pas lui-même.
+pub fn document_manifeste(fichiers: &[FichierManifeste]) -> Result<Vec<u8>, ErreurExport> {
+    let mut tri: Vec<&FichierManifeste> = fichiers.iter().collect();
+    tri.sort_by(|a, b| a.chemin.cmp(&b.chemin));
+    let unique = tri
+        .windows(2)
+        .all(|p| matches!(p, [a, b] if a.chemin != b.chemin));
+    if tri.is_empty() || !unique || !tri.iter().all(|f| chemin_relatif_valide(&f.chemin)) {
+        return Err(ErreurExport::Manifeste(
+            "fichiers absents, en double ou chemin invalide".to_owned(),
+        ));
+    }
+    let liste = tri
+        .into_iter()
+        .map(|f| {
+            canon::ValeurCanonique::objet([
+                ("chemin", canon::ValeurCanonique::chaine(&f.chemin)),
+                ("sha512", canon::ValeurCanonique::chaine(&f.sha512.en_hex())),
+                (
+                    "taille",
+                    canon::ValeurCanonique::Entier(i64::try_from(f.taille).unwrap_or(i64::MAX)),
+                ),
+            ])
+        })
+        .collect();
+    let mut octets = canon::encoder(&canon::ValeurCanonique::objet([
+        ("format", canon::ValeurCanonique::chaine(FORMAT_MANIFESTE)),
+        ("fichiers", canon::ValeurCanonique::Tableau(liste)),
+    ]))
+    .map_err(|e| ErreurExport::Manifeste(e.to_string()))?;
+    octets.push(b'\n');
+    Ok(octets)
+}
+
+/// Relit un manifeste d'export (strict : forme canonique, format, champs, ordre, chemins).
+pub fn lire_manifeste(octets: &[u8]) -> Result<Vec<FichierManifeste>, ErreurExport> {
+    let erreur = |t: &str| ErreurExport::Manifeste(t.to_owned());
+    let corps = octets
+        .strip_suffix(b"\n")
+        .ok_or_else(|| erreur("fin de ligne finale absente"))?;
+    let valeur = canon::decoder(corps).map_err(|e| ErreurExport::Manifeste(e.to_string()))?;
+    let racine = valeur.en_objet().ok_or_else(|| erreur("objet attendu"))?;
+    if racine.len() != 2
+        || racine
+            .get("format")
+            .and_then(canon::ValeurCanonique::en_chaine)
+            != Some(FORMAT_MANIFESTE)
+    {
+        return Err(erreur("format ou champs inattendus"));
+    }
+    let Some(canon::ValeurCanonique::Tableau(liste)) = racine.get("fichiers") else {
+        return Err(erreur("tableau fichiers attendu"));
+    };
+    let mut fichiers = Vec::with_capacity(liste.len());
+    for v in liste {
+        let o = v
+            .en_objet()
+            .filter(|o| o.len() == 3)
+            .ok_or_else(|| erreur("fichier : objet à trois champs attendu"))?;
+        let chemin = o
+            .get("chemin")
+            .and_then(canon::ValeurCanonique::en_chaine)
+            .ok_or_else(|| erreur("chemin attendu"))?;
+        let sha512 = o
+            .get("sha512")
+            .and_then(canon::ValeurCanonique::en_chaine)
+            .and_then(|h| Empreinte512::depuis_hex(h).ok())
+            .ok_or_else(|| erreur("sha512 attendu"))?;
+        let taille = o
+            .get("taille")
+            .and_then(canon::ValeurCanonique::en_entier)
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| erreur("taille attendue"))?;
+        fichiers.push(FichierManifeste {
+            chemin: chemin.to_owned(),
+            sha512,
+            taille,
+        });
+    }
+    // Le ré-encodage doit redonner les mêmes octets (ordre, unicité, chemins).
+    if document_manifeste(&fichiers)? != octets {
+        return Err(erreur("manifeste non canonique (ordre, doublon ou chemin)"));
+    }
+    Ok(fichiers)
+}
+
 /// Jeu de référentiel exporté : manifeste canonique et canons de ses versions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JeuExporte {
@@ -389,5 +511,25 @@ mod tests {
         let mut faux = e.clone();
         faux.canon = br#"{"v":1,"t":"TEST"}"#.to_vec();
         assert!(ligne_enregistrement(&faux).is_err());
+    }
+
+    #[test]
+    fn manifeste_aller_retour_et_refus() {
+        let f = |c: &str| FichierManifeste {
+            chemin: c.to_owned(),
+            sha512: crate::hachage::sha512(c.as_bytes()),
+            taille: 3,
+        };
+        let m = document_manifeste(&[f("sources.json"), f("donnees/signatures.jsonl")]).unwrap();
+        let relu = lire_manifeste(&m).unwrap();
+        assert_eq!(relu.len(), 2);
+        assert_eq!(relu.first().unwrap().chemin, "donnees/signatures.jsonl");
+        assert!(document_manifeste(&[f("../x")]).is_err());
+        assert!(document_manifeste(&[f("manifeste.json")]).is_err());
+        assert!(document_manifeste(&[f("a"), f("a")]).is_err());
+        assert!(document_manifeste(&[]).is_err());
+        let mut altere = m.clone();
+        altere.pop();
+        assert!(lire_manifeste(&altere).is_err());
     }
 }

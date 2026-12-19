@@ -6504,6 +6504,7 @@ dependencies = [
  "tilo-serveur",
  "tilo-store-pg",
  "tilo-sync",
+ "tilo-verify",
  "tokio",
  "tracing",
  "uuid",

@@ -26,7 +26,7 @@ use tilo_fiscal::signature::{Verificateur, verificateurs_croises};
 use crate::lecture::{ChaineLue, ErreurLecture, Export, Position};
 use crate::rapport::{
     AnomalieRapport, CompteRapport, GRAVITE_INCOMPLET, GRAVITE_INTEGRITE, Rapport, RapportPieces,
-    RapportSource, Tete, Verdict, code_nature,
+    RapportSource, ResumeManifeste, Tete, Verdict, code_nature,
 };
 
 /// Options de vérification.
@@ -357,6 +357,23 @@ pub fn verifier_export_avec(
         }
     }
 
+    // Manifeste de l'export (F-FIS-13) : fichiers scellés par l'empreinte inscrite dans
+    // l'enregistrement EXPORT (contrôlé, lui, dans les exports suivants).
+    if let Some(m) = &export.manifeste {
+        for d in &m.divergences {
+            anomalies_generales.push(AnomalieRapport {
+                code: "MANIFESTE_EXPORT_DIVERGENT",
+                invariant: "F-FIS-13",
+                message: d.clone(),
+                index: None,
+                seq: None,
+                position: None,
+                type_enr: None,
+                gravite: GRAVITE_INTEGRITE,
+            });
+        }
+    }
+
     for s in &mut sources {
         s.anomalies.sort_by_key(|a| a.index);
     }
@@ -376,6 +393,10 @@ pub fn verifier_export_avec(
         pieces,
         anomalies_generales,
         avertissements,
+        manifeste_export: export.manifeste.as_ref().map(|m| ResumeManifeste {
+            sha512: m.sha512.en_hex(),
+            nb_fichiers: m.nb_fichiers,
+        }),
         archive: None,
     };
     rapport.recalculer();

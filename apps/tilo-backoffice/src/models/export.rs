@@ -1,7 +1,8 @@
-//! Journal des exports de contrôle déclenchés depuis le back-office (schéma `backoffice`, aucune
-//! donnée fiscale) : demandeur, répertoire et volumes. PROVISOIRE : l'enregistrement fiscal
-//! `EXPORT` et son miroir JET (INA § 11.3, F-FIS-13) ne sont pas encore produits, faute de canon
-//! `EXPORT` dans `tilo-fiscal` ; ce journal technique en tient lieu pour l'affichage.
+//! Index des exports de contrôle déclenchés depuis le back-office ou le serveur MCP (schéma
+//! `backoffice`, aucune donnée fiscale) : demandeur, répertoire, volumes et référence de
+//! l'enregistrement fiscal `EXPORT` qui atteste l'export (F-FIS-13, INA § 6.4.11). Cette table
+//! **ne fait pas preuve** : la preuve est l'enregistrement `EXPORT` chaîné et doublement signé de
+//! la chaîne serveur et son miroir JET.
 
 use laravel::model::model;
 use laravel::time::Timestamp;
@@ -27,6 +28,10 @@ pub struct ExportControle {
     pub jeux: i64,
     /// Clés publiques du trousseau.
     pub cles: i64,
+    /// Source de l'enregistrement `EXPORT` (vide pour un export antérieur à l'attestation).
+    pub export_source: Option<String>,
+    /// Position de l'enregistrement `EXPORT` dans cette source.
+    pub export_seq: Option<i64>,
     /// Création.
     pub created_at: Timestamp,
     /// Dernière modification.

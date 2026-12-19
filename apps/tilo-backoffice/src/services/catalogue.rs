@@ -7,6 +7,7 @@
 
 use laravel::model::create;
 use serde::Serialize;
+use tilo_fiscal::auteur::AuteurAction;
 use tilo_referentiel::VersionScellee;
 use tilo_referentiel::edition::derniere_version;
 use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
@@ -19,11 +20,12 @@ use crate::services::format;
 use crate::services::registre::{Registre, maintenant};
 
 /// Écrit des versions par le service commun ; `Err(motif)` pour un refus du référentiel.
-/// `auteur` est inscrit au JET (préfixé `MCP:` quand l'écriture vient du serveur MCP).
+/// `auteur` (compte, rôle, origine `BACKOFFICE` ou `MCP:<compte>`, second facteur) est inscrit
+/// au JET (LEG-INALT-02).
 pub async fn ecrire(
     registre: &Registre,
     versions: &[VersionScellee],
-    auteur: &str,
+    auteur: &AuteurAction,
     validateurs: &[String],
 ) -> laravel::Result<Result<BilanImport, String>> {
     let serveur = registre.serveur()?;
@@ -40,12 +42,16 @@ pub async fn ecrire(
 }
 
 /// Publie le jeu courant (périmètre `POSTE`) ; `Err(motif)` pour un refus (jeu incohérent).
-pub async fn publier(registre: &Registre) -> laravel::Result<Result<PublicationCatalogue, String>> {
+/// `auteur` est inscrit dans le JET `REFERENTIEL_PUBLIE` (LEG-INALT-02).
+pub async fn publier(
+    registre: &Registre,
+    auteur: &AuteurAction,
+) -> laravel::Result<Result<PublicationCatalogue, String>> {
     let serveur = registre.serveur()?;
     registre.depot().enroler_serveur(serveur).await?;
     match registre
         .depot()
-        .publier_catalogue(serveur, "POSTE", maintenant()?, None)
+        .publier_catalogue(serveur, "POSTE", maintenant()?, None, auteur)
         .await
     {
         Ok(p) => Ok(Ok(p)),

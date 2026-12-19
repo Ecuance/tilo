@@ -46,7 +46,17 @@ fn evenement_conforme(code: CodeJet, ms: i64, texte: &str, montant: i64) -> Even
         version("1.2.3-rc.1"),
     );
     for (champ, obligatoire) in code.champs_details().unwrap_or_default() {
-        if obligatoire {
+        if obligatoire && champ == "auteur" {
+            // Auteur d'une action d'administration : objet AuteurAction exigé (EXPORT).
+            let auteur = tilo_fiscal::auteur::AuteurAction::nouveau(
+                "compte",
+                "ADMIN",
+                tilo_fiscal::auteur::OrigineAction::Backoffice,
+                true,
+            )
+            .unwrap();
+            e = e.avec_detail(champ, auteur.en_valeur());
+        } else if obligatoire {
             e = e.avec_detail(champ, ValeurCanonique::chaine(texte));
         }
     }

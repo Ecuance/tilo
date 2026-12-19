@@ -107,6 +107,8 @@ BOI § 220 et LEG-ARCH-09 : archivage et sauvegarde sont deux choses distinctes.
 | Stockage | WORM COMPLIANCE × 2 fournisseurs (ou 2 supports physiques) | Remis au demandeur ; copie WORM facultative de ce qui a été remis **[décision D-A08]** | Compartiment **séparé**, chiffré AES-256, rétention courte |
 | Probant ? | Oui (objet de la preuve) | Oui pour son contenu (scellé), mais ne remplace pas l'archive | **Jamais** présenté comme archive |
 
+**Règle de l'instantané (export de contrôle serveur, 2026-12-19).** L'enregistrement `EXPORT` porte le SHA-512 du `manifeste.json` de l'export : il ne peut donc être scellé qu'**après** l'écriture de l'export, et l'export N ne contient pas son propre enregistrement. L'export N est attesté par l'enregistrement `EXPORT` (et son miroir JET) visible dans les exports suivants et dans l'archive ; `tilo-verify` accepte les deux cas (export sans sa propre trace, export qui contient les traces des exports antérieurs) et recoupe le manifeste avec les fichiers présents (`MANIFESTE_EXPORT_DIVERGENT`). Si l'inscription échoue, le répertoire d'export est supprimé (TECH-JET-02 : pas d'export sans trace).
+
 **FEC (LPF art. A. 47 A-1)** : export comptable **distinct**, produit seulement si un module comptable est ajouté (TECH-ARCH-03, MS § 10.5). Il ne figure pas dans l'arborescence de l'archive fiscale : ce sont des écritures comptables dérivées des clôtures, pas des données de caisse. S'il est produit, il suit la même enveloppe de scellement (§ 9) et est tracé par un enregistrement `EXPORT` (format `FEC-A47A1/1`). Leçon TiBillet : le numéro d'écriture (`EcritureNum`) doit être continu **[à vérifier : exigence exacte de l'arrêté]** ; FEC refusé pour les périodes antérieures à la mise en service.
 
 ---

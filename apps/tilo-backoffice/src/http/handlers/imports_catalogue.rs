@@ -12,6 +12,7 @@ use tilo_referentiel::import::FichierCatalogue;
 use tilo_store_pg::ErreurDepot;
 
 use crate::models::Compte;
+use crate::services::auteur::auteur_session;
 use crate::services::mots_de_passe;
 use crate::services::registre::{Registre, maintenant};
 use crate::services::second_facteur::SecondFacteur;
@@ -72,7 +73,7 @@ pub async fn store(
         .importer_catalogue(
             serveur,
             &versions,
-            &compte.identifiant,
+            &auteur_session(&session, &compte)?,
             &validateurs,
             maintenant()?,
         )

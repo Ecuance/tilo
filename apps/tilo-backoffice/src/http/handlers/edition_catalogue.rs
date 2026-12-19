@@ -17,6 +17,7 @@ use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
 
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
 use crate::models::{Compte, DecisionProposition, Proposition};
+use crate::services::auteur::auteur_session;
 use crate::services::catalogue::{self, FicheArticle};
 use crate::services::edition::{self, DonneesArticle, DonneesPrix, DonneesPromotion, DonneesTaux};
 use crate::services::format;
@@ -195,7 +196,14 @@ pub async fn creer(
             Err(e) => invalid!(prix => e.0),
         }
     }
-    match catalogue::ecrire(&registre, &nouvelles, &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(
+        &registre,
+        &nouvelles,
+        &auteur_session(&session, &compte)?,
+        &[],
+    )
+    .await?
+    {
         Ok(_) => {
             inertia::flash("succes", "Article créé (à publier).")?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
@@ -221,7 +229,14 @@ pub async fn modifier(
             Ok(v) => v,
             Err(e) => invalid!(formulaire => e.0),
         };
-    match catalogue::ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(
+        &registre,
+        &[version],
+        &auteur_session(&session, &compte)?,
+        &[],
+    )
+    .await?
+    {
         Ok(_) => {
             inertia::flash(
                 "succes",
@@ -287,7 +302,14 @@ pub async fn changer_prix(
         Ok(v) => v,
         Err(e) => invalid!(montant => e.0),
     };
-    match catalogue::ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(
+        &registre,
+        &[version],
+        &auteur_session(&session, &compte)?,
+        &[],
+    )
+    .await?
+    {
         Ok(_) => {
             inertia::flash("succes", "Prix enregistré (à publier).")?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
@@ -404,7 +426,14 @@ pub async fn creer_promotion(
         Ok(v) => v,
         Err(e) => invalid!(formulaire => e.0),
     };
-    match catalogue::ecrire(&registre, &[version], &compte.identifiant, &[]).await? {
+    match catalogue::ecrire(
+        &registre,
+        &[version],
+        &auteur_session(&session, &compte)?,
+        &[],
+    )
+    .await?
+    {
         Ok(_) => {
             inertia::flash("succes", "Promotion créée (à publier).")?;
             Ok(Redirect::to("/catalogue/promotions"))
@@ -657,8 +686,11 @@ pub async fn valider(
             return Ok(Redirect::to("/catalogue/propositions"));
         }
     };
+    // Auteur inscrit au JET : le compte qui valide et inscrit (second facteur de sa session) ;
+    // validateurs : l'auteur de la proposition puis ce compte (REF § 1.5).
     let validateurs = vec![proposition.auteur.clone(), compte.identifiant.clone()];
-    match catalogue::ecrire(&registre, &versions, &proposition.auteur, &validateurs).await? {
+    let auteur = auteur_session(&session, &compte)?;
+    match catalogue::ecrire(&registre, &versions, &auteur, &validateurs).await? {
         Ok(bilan) => {
             let bilan = format!(
                 "{} version(s) inscrite(s), {} déjà présente(s)",

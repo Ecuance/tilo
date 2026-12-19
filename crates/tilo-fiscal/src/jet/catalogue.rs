@@ -170,7 +170,9 @@ catalogue! {
     // publication_ref et bascules_futures_nb : compléments de schema-catalogue-prix § 8.3.
     ReferentielApplique = "REFERENTIEL_APPLIQUE", "application d'un jeu de référentiel", [I], [P, W], [], Some("hash_jeu nb_versions jeu_precedent? publication_ref? bascules_futures_nb?");
     // D-CAT-20 a (schema-catalogue-prix § 6.4, § 8.3) : authentifie le jeu publié par le serveur.
-    ReferentielPublie = "REFERENTIEL_PUBLIE", "publication d'un jeu de référentiel par le serveur", [I], [S], [], Some("perimetre etablissement jeu_hash jeu_precedent? nb_versions nb_nouvelles bascules_futures bascules_futures_nb version_logicielle_min?");
+    // auteur? : objet AuteurAction (compte, rôle, origine, second facteur), facultatif pour les
+    // publications antérieures à son introduction (rétrocompatibilité), toujours présent ensuite.
+    ReferentielPublie = "REFERENTIEL_PUBLIE", "publication d'un jeu de référentiel par le serveur", [I], [S], [], Some("perimetre etablissement jeu_hash jeu_precedent? nb_versions nb_nouvelles bascules_futures bascules_futures_nb version_logicielle_min? auteur?");
     ExerciceDefini = "EXERCICE_DEFINI", "définition ou modification d'un exercice", [I], [A], [], Some("exercice_id debut fin version");
     HorlogeAnomalie = "HORLOGE_ANOMALIE", "écart ou recul d'horloge, NTP indisponible", [A], [P, S], [], Some("ecart_ms reference action");
     HeureCorrigee = "HEURE_CORRIGEE", "correction de l'heure confirmée par un responsable", [A], [P, S], [], Some("avant apres source ecart_ms");
@@ -214,7 +216,8 @@ catalogue! {
     ArchiveRetention = "ARCHIVE_RETENTION", "prolongation de rétention ou legal hold", [A], [A], [], None;
     ArchiveMigree = "ARCHIVE_MIGREE", "migration de format d'archive par ajout", [A], [A], [], None;
     Rehorodatage = "REHORODATAGE", "renouvellement ERS RFC 4998", [I], [A], [], None;
-    Export = "EXPORT", "miroir de l'enregistrement EXPORT", [I], [P, S, A], ["EXPORT"], None;
+    // Schéma formalisé (INA § 6.4.11, F-FIS-13) : détails recopiés de l'enregistrement EXPORT.
+    Export = "EXPORT", "miroir de l'enregistrement EXPORT", [I], [P, S, A], ["EXPORT"], Some("nom finalite format periode manifeste_sha512 auteur");
     PurgeDemandee = "PURGE_DEMANDEE", "demande de purge validée", [A], [A], [], None;
     Purge = "PURGE", "purge exécutée ou suppression d'un segment de poste", [A], [A, P], [], None;
     CleRestitutionRemise = "CLE_RESTITUTION_REMISE", "remise d'une clé de restitution", [A], [A], [], None;

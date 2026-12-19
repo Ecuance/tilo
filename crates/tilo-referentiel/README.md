@@ -14,7 +14,7 @@ Jeu de catalogue Tilo, **sans I/O**, partagé par le serveur (import, publicatio
   (`exemples/catalogue-test.json`).
 
 Chaîne complète : `tilo-catalogue importer` (JET serveur `PARAM_MODIFIE` /
-`PARAM_FISCAL_MODIFIE`) → `tilo-catalogue publier` (JET `REFERENTIEL_PUBLIE` doublement signé)
+`PARAM_FISCAL_MODIFIE`) → `tilo-catalogue publier --auteur <compte>` (JET `REFERENTIEL_PUBLIE` doublement signé, avec son auteur)
 → `GET /v1/etablissements/{etab}/referentiel/…` (mTLS) → `tilo-sync` → `PosteNoyau::
 appliquer_referentiel` (JET poste `REFERENTIEL_APPLIQUE`, cache `referentiel-<source>.db`).
 

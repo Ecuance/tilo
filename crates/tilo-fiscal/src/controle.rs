@@ -22,7 +22,12 @@
 //! - `ACCUSE_RECEPTION` : canon, signataire, et tête acquittée égale à l'enregistrement de la
 //!   source acquittée quand elle est exportée (INV-INALT-10 : troncature prouvée par l'accusé) ;
 //! - `ARCHIVE` : couvertures recalculées et racine de Merkle de l'archive (AR § 8.2) ;
-//!   continuité avec le segment qui suit une couverture antérieure (AR § 4.2).
+//!   continuité avec le segment qui suit une couverture antérieure (AR § 4.2) ;
+//! - `EXPORT` : canon strict, miroir JET `EXPORT` aux détails identiques, et périmètre recoupé
+//!   avec les chaînes exportées : la tête attestée de chaque source doit figurer, identique, dans
+//!   la chaîne actuelle (réécriture ou troncature postérieure à l'export détectée, INV-INALT-10).
+//!   L'enregistrement qui atteste un export n'est jamais dans cet export (instantané pris avant
+//!   l'inscription, [`crate::attestation_export`]) : il est contrôlé dans les exports suivants.
 //!
 //! Chaque anomalie a une **gravité** : `Integrite` (falsification ou corruption, code 1 de
 //! `tilo-verify`) ou `Incomplet` (élément nécessaire absent de l'export, code 2).
@@ -31,6 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::accuse::{AccuseReception, TYPE_ACCUSE};
 use crate::archive::{ArchiveCanonV1, CouvertureArchive, racine_archive};
+use crate::attestation_export::ExportCanonV1;
 use crate::chaine::{EnregistrementScelle, RefEnregistrement};
 use crate::cloture::{ClotureScellee, Niveau, verifier_cloture_superieure, verifier_z};
 use crate::cumul::{ErreurCumul, RegistreCorrections};
@@ -413,6 +419,95 @@ fn controler_application(
     }
 }
 
+// ------------------------------------------------------------------ exports
+
+/// Enregistrement `EXPORT` (F-FIS-13, INA § 6.4.11) : canon, miroir et périmètre attesté.
+fn controler_export(
+    cx: &mut Contexte<'_>,
+    e: &EnregistrementScelle,
+    enrs: &[EnregistrementScelle],
+) {
+    let x = match ExportCanonV1::depuis_enregistrement(e).and_then(|x| x.valider().map(|()| x)) {
+        Ok(x) => x,
+        Err(err) => {
+            cx.integrite(e, "EXPORT_ILLISIBLE", "F-FIS-13", err.to_string());
+            return;
+        }
+    };
+    let source = &e.en_tete.source_id;
+    if x.mode != source.mode() {
+        cx.integrite(
+            e,
+            "EXPORT_INCOHERENT",
+            "F-FIS-13",
+            "mode différent de celui de la source",
+        );
+    }
+    // Miroir JET : détails recopiés de l'enregistrement (son absence est rapportée par
+    // controler_miroirs, MIROIR_ABSENT).
+    let suivant = enrs
+        .iter()
+        .find(|s| e.en_tete.seq.succ().ok() == Some(s.en_tete.seq));
+    if let Some(ev) = suivant
+        .filter(|s| s.en_tete.type_enr == TypeEnr::JET)
+        .and_then(|s| EvenementJet::depuis_canon(&s.canon).ok())
+        .filter(|ev| ev.code == CodeJet::Export && reflete(ev, e))
+    {
+        let attendus: BTreeMap<String, crate::canon::ValeurCanonique> = x
+            .details_miroir()
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        if ev.details != attendus {
+            cx.integrite(
+                e,
+                "EXPORT_MIROIR_DIVERGENT",
+                "INV-INALT-04",
+                "détails du miroir JET EXPORT différents de l'enregistrement",
+            );
+        }
+    }
+    // Périmètre attesté : chaque tête doit être un préfixe de la chaîne actuelle.
+    for p in &x.sources {
+        if &p.source_id == source && p.seq_fin >= e.en_tete.seq.get() {
+            cx.integrite(
+                e,
+                "EXPORT_INCOHERENT",
+                "F-FIS-13",
+                "périmètre de la source émettrice postérieur à l'enregistrement EXPORT",
+            );
+            continue;
+        }
+        let Ok(seq) = Seq::depuis_lecture(p.seq_fin) else {
+            continue; // chaîne vide dans l'instantané : rien à recouper
+        };
+        match cx.cite(&p.source_id, seq, &p.hash_fin) {
+            Ok(Some(_)) => {}
+            Err(()) => cx.integrite(
+                e,
+                "EXPORT_PERIMETRE_DIVERGENT",
+                "INV-INALT-10",
+                format!(
+                    "{} seq {} : enregistrement différent de celui attesté par l'export {} \
+                     (réécriture postérieure à l'export)",
+                    p.source_id, p.seq_fin, x.nom
+                ),
+            ),
+            Ok(None) if cx.attendu_dans_export(&p.source_id, seq) => cx.integrite(
+                e,
+                "EXPORT_PERIMETRE_DIVERGENT",
+                "INV-INALT-10",
+                format!(
+                    "{} seq {} attesté par l'export {} mais absent de la chaîne actuelle \
+                     (troncature)",
+                    p.source_id, p.seq_fin, x.nom
+                ),
+            ),
+            Ok(None) => {} // source hors de cet export : non recoupée
+        }
+    }
+}
+
 // ------------------------------------------------------------------ miroirs
 
 /// Code du miroir JET exigé pour un enregistrement métier (INA § 6.3, D-INA-02).
@@ -426,6 +521,8 @@ fn miroir_exige(e: &EnregistrementScelle) -> Option<CodeJet> {
         Some(CodeJet::MouvementEspeces)
     } else if *t == TypeEnr::CLOTURE {
         Some(CodeJet::ClotureEffectuee)
+    } else if *t == TypeEnr::EXPORT {
+        Some(CodeJet::Export)
     } else if *t == TypeEnr::TICKET {
         TicketCanonV1::depuis_enregistrement(e)
             .ok()
@@ -636,6 +733,8 @@ fn controler_source<'a>(
             controler_accuse(cx, e);
         } else if *t == TypeEnr::ARCHIVE {
             controler_archive(cx, e);
+        } else if *t == TypeEnr::EXPORT {
+            controler_export(cx, e, enrs);
         }
     }
     controler_miroirs(cx, enrs);

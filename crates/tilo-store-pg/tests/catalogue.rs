@@ -63,7 +63,7 @@ async fn import_publication_et_lecture_pg() {
         .importer_catalogue(
             &srv,
             &versions,
-            "ADMIN-1",
+            &auteur_test(),
             &["RESP-1".to_owned()],
             maintenant,
         )
@@ -71,13 +71,13 @@ async fn import_publication_et_lecture_pg() {
     assert!(matches!(refus, Err(ErreurDepot::Referentiel(_))));
 
     let bilan = depot
-        .importer_catalogue(&srv, &versions, "ADMIN-1", &validateurs(), maintenant)
+        .importer_catalogue(&srv, &versions, &auteur_test(), &validateurs(), maintenant)
         .await
         .unwrap();
     assert_eq!(bilan.inserees, versions.len());
     // Import rejoué : idempotent, aucune écriture.
     let bilan = depot
-        .importer_catalogue(&srv, &versions, "ADMIN-1", &validateurs(), maintenant)
+        .importer_catalogue(&srv, &versions, &auteur_test(), &validateurs(), maintenant)
         .await
         .unwrap();
     assert_eq!((bilan.inserees, bilan.deja_presentes), (0, versions.len()));
@@ -92,18 +92,24 @@ async fn import_publication_et_lecture_pg() {
     }
     let modifiee = VersionScellee::nouvelle(modifiee).unwrap();
     let refus = depot
-        .importer_catalogue(&srv, &[modifiee], "ADMIN-1", &validateurs(), maintenant)
+        .importer_catalogue(
+            &srv,
+            &[modifiee],
+            &auteur_test(),
+            &validateurs(),
+            maintenant,
+        )
         .await;
     assert!(matches!(refus, Err(ErreurDepot::Referentiel(_))));
 
     // Publication : JET REFERENTIEL_PUBLIE + jeu ; republier un jeu identique ne crée rien.
     let p = depot
-        .publier_catalogue(&srv, "POSTE", maintenant, None)
+        .publier_catalogue(&srv, "POSTE", maintenant, None, &auteur_test())
         .await
         .unwrap();
     assert!(p.nouvelle);
     let p2 = depot
-        .publier_catalogue(&srv, "POSTE", maintenant, None)
+        .publier_catalogue(&srv, "POSTE", maintenant, None, &auteur_test())
         .await
         .unwrap();
     assert!(!p2.nouvelle);
@@ -178,14 +184,14 @@ async fn import_publication_et_lecture_pg() {
         .importer_catalogue(
             &srv,
             &[VersionScellee::nouvelle(biere).unwrap()],
-            "ADMIN-1",
+            &auteur_test(),
             &validateurs(),
             apres,
         )
         .await
         .unwrap();
     let p3 = depot
-        .publier_catalogue(&srv, "POSTE", apres, None)
+        .publier_catalogue(&srv, "POSTE", apres, None, &auteur_test())
         .await
         .unwrap();
     assert!(p3.nouvelle);
@@ -241,7 +247,7 @@ async fn exclusion_de_periodes_btree_gist_pg() {
         .importer_catalogue(
             &srv,
             &[VersionScellee::nouvelle(prix).unwrap()],
-            "ADMIN-1",
+            &auteur_test(),
             &validateurs(),
             t("2027-01-10T09:00:00.000Z"),
         )
@@ -260,4 +266,15 @@ async fn exclusion_de_periodes_btree_gist_pg() {
             .dernier_seq,
         0
     );
+}
+
+/// Auteur des écritures de test (LEG-INALT-02).
+fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
+    tilo_fiscal::auteur::AuteurAction::nouveau(
+        "ADMIN-1",
+        "ADMIN",
+        tilo_fiscal::auteur::OrigineAction::Cli,
+        false,
+    )
+    .unwrap()
 }

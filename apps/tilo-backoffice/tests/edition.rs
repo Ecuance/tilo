@@ -413,11 +413,24 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
         .component("Catalogue/Index")
         .has("publication.jeu");
     let depot = DepotPg::connecter(&banc().url).await.unwrap();
-    let (jeu_hash, _) = depot
+    let (jeu_hash, publie) = depot
         .publication_courante("E01", "POSTE")
         .await
         .unwrap()
         .unwrap();
+    // Auteur de la publication inscrit dans REFERENTIEL_PUBLIE (LEG-INALT-02).
+    let ev = tilo_fiscal::jet::EvenementJet::depuis_canon(&publie.canon).unwrap();
+    let auteur = tilo_fiscal::referentiel::PublicationJeu::depuis_evenement(&ev)
+        .unwrap()
+        .auteur
+        .unwrap();
+    assert_eq!(auteur.compte, a.identifiant);
+    assert_eq!(auteur.role, a.role);
+    assert_eq!(
+        auteur.origine,
+        tilo_fiscal::auteur::OrigineAction::Backoffice
+    );
+    assert!(auteur.second_facteur);
 
     // Poste : téléchargement en mTLS et revérification avec les clés relues des fichiers PKCS#8.
     let pq = SignataireMlDsa87::depuis_pkcs8(&std::fs::read(&banc().cle_pq).unwrap()).unwrap();

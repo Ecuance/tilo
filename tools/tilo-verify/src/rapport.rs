@@ -155,9 +155,23 @@ pub struct Rapport {
     pub anomalies_generales: Vec<AnomalieRapport>,
     /// Avertissements (n'affectent pas le verdict).
     pub avertissements: Vec<String>,
+    /// Manifeste de l'export (`manifeste.json`), s'il est présent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifeste_export: Option<ResumeManifeste>,
     /// Résumé de l'archive vérifiée (commande `archive`), absent pour un export.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archive: Option<ResumeArchive>,
+}
+
+/// Manifeste d'un export de contrôle (F-FIS-13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResumeManifeste {
+    /// SHA-512 de `manifeste.json`, à rapprocher du `manifeste_sha512` de l'enregistrement
+    /// `EXPORT` qui atteste cet export (inscrit après l'instantané : visible dans les exports
+    /// suivants et dans l'archive).
+    pub sha512: String,
+    /// Fichiers listés.
+    pub nb_fichiers: usize,
 }
 
 /// Résumé d'une archive `FR-TILO-ARCHIVE/1` vérifiée (archivage.md § 14.2, § 14.3).
@@ -243,6 +257,17 @@ impl Rapport {
                 "non fournie"
             }
         );
+        if let Some(m) = &self.manifeste_export {
+            let _ = writeln!(
+                t,
+                "Manifeste de l'export : {} fichier(s), SHA-512 {}",
+                m.nb_fichiers, m.sha512
+            );
+            let _ = writeln!(
+                t,
+                "  (à rapprocher du manifeste_sha512 de l'enregistrement EXPORT qui atteste cet export, inscrit après l'instantané : visible dans les exports suivants et dans l'archive)"
+            );
+        }
         if let Some(a) = &self.archive {
             let _ = writeln!(t);
             let _ = writeln!(t, "Archive {} (nature {})", a.nom, a.nature);

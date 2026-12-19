@@ -163,14 +163,14 @@ async fn publication_telechargement_application_et_bascule_hors_ligne_pg() {
         .importer_catalogue(
             &serveur,
             &versions,
-            "ADMIN-1",
+            &auteur_test(),
             &["RESP-1".to_owned(), "RESP-2".to_owned()],
             publie_le,
         )
         .await
         .unwrap();
     let publication = depot
-        .publier_catalogue(&serveur, "POSTE", publie_le, None)
+        .publier_catalogue(&serveur, "POSTE", publie_le, None, &auteur_test())
         .await
         .unwrap();
 
@@ -347,4 +347,15 @@ async fn publication_telechargement_application_et_bascule_hors_ligne_pg() {
     assert_eq!(app.publication_ref, publication.enregistrement.reference());
     assert_eq!(app.bascules_futures_nb, 1);
     assert_eq!(verifier_journal(&enrs, 120_000), vec![]);
+}
+
+/// Auteur des écritures de test (LEG-INALT-02).
+fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
+    tilo_fiscal::auteur::AuteurAction::nouveau(
+        "ADMIN-1",
+        "ADMIN",
+        tilo_fiscal::auteur::OrigineAction::Cli,
+        false,
+    )
+    .unwrap()
 }

@@ -617,7 +617,8 @@ impl ServeurMcp {
         .await
     }
 
-    /// Écrit un export de contrôle complet (format tilo-verify, JET compris).
+    /// Écrit un export de contrôle complet (format tilo-verify, JET compris, manifeste SHA-512),
+    /// attesté par un enregistrement fiscal EXPORT et son miroir JET (auteur MCP:<compte>).
     #[tool(
         name = "export_controle_creer",
         annotations(

@@ -1,7 +1,8 @@
 //! Exports de contrôle déclenchés depuis l'interface (F-FIS-13, F-SEC-05) : droit
-//! `EXPORT_CONTROLE` exigé (REF § 9.1). L'export relit le registre **sans l'écrire** (instantané
-//! `REPEATABLE READ`, `READ ONLY`) et contient toutes les chaînes, JET compris ; il est
-//! vérifiable par `tilo-verify base --pg-export`.
+//! `EXPORT_CONTROLE` exigé (REF § 9.1). L'export relit le registre dans un instantané
+//! (`REPEATABLE READ`, `READ ONLY`) et contient toutes les chaînes, JET compris ; il est
+//! vérifiable par `tilo-verify base --pg-export`. Il est ensuite attesté par un enregistrement
+//! fiscal `EXPORT` et son miroir JET (auteur : compte, rôle, `BACKOFFICE`, second facteur).
 
 use laravel::http::File;
 use laravel::inertia::{self, Page, props};
@@ -12,6 +13,7 @@ use crate::http::handlers::exiger_droit;
 use crate::models::{Compte, Droit, ExportControle};
 use crate::services::exports::{self, Exports};
 use crate::services::registre::Registre;
+use crate::services::second_facteur;
 
 /// Export affiché.
 #[derive(Clone, Debug, Serialize)]
@@ -34,6 +36,9 @@ pub struct VueExport {
     pub jeux: i64,
     /// Clés du trousseau.
     pub cles: i64,
+    /// Enregistrement fiscal `EXPORT` qui atteste l'export (`<source> seq <n>`), absent pour un
+    /// export antérieur à l'attestation.
+    pub trace: Option<String>,
     /// Fichiers téléchargeables.
     pub fichiers: Vec<&'static str>,
 }
@@ -61,6 +66,11 @@ pub async fn index(
             enregistrements: e.enregistrements,
             jeux: e.jeux,
             cles: e.cles,
+            trace: e
+                .export_source
+                .as_ref()
+                .zip(e.export_seq)
+                .map(|(s, n)| format!("EXPORT {s} seq {n}")),
             fichiers: service.presents(e),
         })
         .collect();
@@ -71,15 +81,21 @@ pub async fn index(
 pub async fn store(
     registre: Inject<Registre>,
     service: Inject<Exports>,
+    session: Session,
     Authenticated(compte): Authenticated<Compte>,
 ) -> laravel::Result<Redirect> {
     exiger_droit(&compte, Droit::ExportControle)?;
-    match exports::exporter(&service, registre.depot(), &compte).await? {
+    let verifie = second_facteur::est_verifie(&session, &compte);
+    match exports::exporter(&service, &registre, &compte, verifie).await? {
         Ok(e) => inertia::flash(
             "succes",
             format!(
-                "Export de contrôle écrit : {} ({} enregistrement(s), JET compris).",
-                e.nom, e.enregistrements
+                "Export de contrôle écrit et attesté : {} ({} enregistrement(s), JET compris ; \
+                 enregistrement EXPORT {} seq {}).",
+                e.nom,
+                e.enregistrements,
+                e.export_source.as_deref().unwrap_or("?"),
+                e.export_seq.unwrap_or_default()
             ),
         )?,
         Err(motif) => inertia::flash("erreur", format!("Export refusé : {motif}"))?,

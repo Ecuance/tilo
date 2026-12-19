@@ -31,6 +31,8 @@ const NOM_ARCHIVE: &str = "tilo-archive-test.zip";
 struct Banc {
     url: String,
     exports: PathBuf,
+    cle_pq: PathBuf,
+    cle_cl: PathBuf,
 }
 
 static BANC: OnceLock<Banc> = OnceLock::new();
@@ -44,6 +46,29 @@ fn banc() -> &'static Banc {
         let (racine, _) = admin.rsplit_once('/').expect("URL PostgreSQL");
         let url = format!("{racine}/{nom}");
         let cible = url.clone();
+        // Clés de la chaîne SRV-A, partagées avec l'application (exports attestés, F-FIS-13).
+        let dossier = tempfile::tempdir().unwrap().keep();
+        let cle_pq = dossier.join("mldsa87.pk8");
+        let cle_cl = dossier.join("ecdsa-p384.pk8");
+        std::fs::write(
+            &cle_pq,
+            SignataireMlDsa87::generer()
+                .unwrap()
+                .vers_pkcs8()
+                .unwrap()
+                .octets(),
+        )
+        .unwrap();
+        std::fs::write(
+            &cle_cl,
+            SignataireEcdsaP384::generer()
+                .unwrap()
+                .vers_pkcs8()
+                .unwrap()
+                .octets(),
+        )
+        .unwrap();
+        let (pq_lu, cl_lu) = (cle_pq.clone(), cle_cl.clone());
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -63,9 +88,19 @@ fn banc() -> &'static Banc {
                     SourceId::nouveau("SRV-A").unwrap(),
                     "Archivage",
                     Siren::nouveau("123456789").unwrap(),
-                    SignataireMlDsa87::generer().unwrap(),
-                    SignataireEcdsaP384::generer().unwrap(),
-                    VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+                    SignataireMlDsa87::depuis_pkcs8(&std::fs::read(&pq_lu).unwrap()).unwrap(),
+                    SignataireEcdsaP384::depuis_pkcs8(&std::fs::read(&cl_lu).unwrap()).unwrap(),
+                    // Même version que l'application sous test (binaire de test) :
+                    // TECH-VERS-01, pas de changement de version non justifié.
+                    VersionLogicielle::nouvelle(&format!(
+                        "{}+{}",
+                        env!("CARGO_PKG_VERSION"),
+                        tilo_fiscal::hachage::sha512(
+                            &std::fs::read(std::env::current_exe().unwrap()).unwrap()
+                        )
+                        .en_hex()
+                    ))
+                    .unwrap(),
                 )
                 .unwrap();
                 depot.enroler_serveur(&srv_a).await.unwrap();
@@ -74,7 +109,7 @@ fn banc() -> &'static Banc {
                     .jet_archive(
                         &srv_a,
                         CodeJet::ArchiveDemandee,
-                        t("2027-01-10T09:00:00.000Z"),
+                        t("2025-11-10T09:00:00.000Z"),
                         vec![("nom", ValeurCanonique::chaine(NOM_ARCHIVE))],
                     )
                     .await
@@ -83,7 +118,7 @@ fn banc() -> &'static Banc {
                     .jet_archive(
                         &srv_a,
                         CodeJet::ArchiveEchec,
-                        t("2027-01-10T09:05:00.000Z"),
+                        t("2025-11-10T09:05:00.000Z"),
                         vec![
                             ("etape", ValeurCanonique::chaine("DEPOT")),
                             ("nom", ValeurCanonique::chaine(NOM_ARCHIVE)),
@@ -99,6 +134,8 @@ fn banc() -> &'static Banc {
         Banc {
             url,
             exports: tempfile::tempdir().unwrap().keep(),
+            cle_pq,
+            cle_cl,
         }
     })
 }
@@ -111,7 +148,37 @@ fn app_reporting() -> Application {
             "TILO_EXPORTS_REPERTOIRE",
             b.exports.to_string_lossy().into_owned(),
         )
+        .with_env("TILO_SERVEUR_SOURCE", "SRV-A".to_owned())
+        .with_env("TILO_SIREN", "123456789".to_owned())
+        .with_env("TILO_CLE_MLDSA87", b.cle_pq.to_string_lossy().into_owned())
+        .with_env(
+            "TILO_CLE_ECDSA_P384",
+            b.cle_cl.to_string_lossy().into_owned(),
+        )
         .create()
+}
+
+/// Vérifie un répertoire d'export par `tilo-verify` (ancre externe des clés lues, têtes du
+/// registre monotone exigées).
+fn verifier_export(dir: &std::path::Path) -> tilo_verify::rapport::Rapport {
+    use tilo_verify::lecture::Fichiers;
+    let sans_ancre = Fichiers::depuis_repertoire(dir).unwrap().lire().unwrap();
+    let ancre = dir.with_extension("ancre.json");
+    std::fs::write(
+        &ancre,
+        tilo_fiscal::export::document_ancre(&sans_ancre.key_ids),
+    )
+    .unwrap();
+    let mut fichiers = Fichiers::depuis_repertoire(dir).unwrap();
+    fichiers.ancre = Some(ancre);
+    tilo_verify::verification::verifier_export(
+        &fichiers.lire().unwrap(),
+        &tilo_verify::verification::Options {
+            tetes: Default::default(),
+            exiger_tete: true,
+        },
+    )
+    .unwrap()
 }
 
 #[laravel::test(app = app_reporting)]
@@ -248,7 +315,7 @@ async fn un_lecteur_ne_peut_pas_exporter(app: Application) -> laravel::Result<()
 }
 
 #[laravel::test(app = app_reporting)]
-async fn un_controleur_exporte_avec_le_jet_sans_rien_ecrire(
+async fn un_controleur_exporte_avec_le_jet_et_l_export_est_atteste(
     app: Application,
 ) -> laravel::Result<()> {
     let compte = Compte::factory().controleur().create().await?;
@@ -307,6 +374,60 @@ async fn un_controleur_exporte_avec_le_jet_sans_rien_ecrire(
     .unwrap();
     assert!(contenu.contains("SRV-A"));
     assert!(contenu.contains("ARCHIVE_ECHEC"));
+    // Attestation (F-FIS-13) : enregistrement EXPORT de SRV-A, absent de l'export qu'il atteste ;
+    // l'export N vérifie à 0.
+    assert_eq!(export.export_source.as_deref(), Some("SRV-A"));
+    let seq1 = export.export_seq.unwrap();
+    assert!(!contenu.contains(r#""type_enr":"EXPORT""#));
+    let dir1 = banc().exports.join(&export.nom);
+    let r1 = verifier_export(&dir1);
+    assert_eq!(r1.code_sortie(), 0, "{}", r1.en_texte());
+
+    // Export N + 1, second facteur vérifié : il contient l'EXPORT de N et son miroir, avec
+    // l'auteur (compte, rôle, BACKOFFICE, second facteur) ; vérification à 0.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    app.post("/exports")
+        .acting_as(&compte)
+        .with_session(commun::session_verifiee(&compte))
+        .follow_redirects()
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("exports", 2)
+        .satisfies("exports.1.trace", |t: String| {
+            t.starts_with("EXPORT SRV-A seq ")
+        });
+    let second = ExportControle::query()
+        .filter(ExportControle::compte_id.eq(compte.id))
+        .order_by(ExportControle::id.desc())
+        .first()
+        .await?
+        .unwrap();
+    assert!(second.export_seq.unwrap() > seq1);
+    let dir2 = banc().exports.join(&second.nom);
+    let contenu2 = std::fs::read_to_string(dir2.join("donnees/enregistrements.jsonl")).unwrap();
+    let ligne_export = contenu2
+        .lines()
+        .find(|l| l.contains(r#""type_enr":"EXPORT""#))
+        .unwrap();
+    assert!(ligne_export.contains(&format!(r#""nom":"{}""#, export.nom)));
+    assert!(ligne_export.contains(&format!(
+        r#""auteur":{{"compte":"{}","origine":"BACKOFFICE","role":"CONTROLEUR","second_facteur":false}}"#,
+        compte.identifiant
+    )));
+    assert!(contenu2.contains(r#""code":"EXPORT""#));
+    let r2 = verifier_export(&dir2);
+    assert_eq!(r2.code_sortie(), 0, "{}", r2.en_texte());
+    let depot = DepotPg::connecter(&banc().url).await.unwrap();
+    let derniere = depot
+        .tete(&SourceId::nouveau("SRV-A").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        derniere.dernier_seq,
+        u64::try_from(second.export_seq.unwrap()).unwrap() + 1
+    );
     app.get(format!("/exports/{}/inconnu", export.id))
         .acting_as(&compte)
         .await

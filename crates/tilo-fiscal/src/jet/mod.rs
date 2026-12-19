@@ -386,6 +386,30 @@ impl EvenementJet {
                 });
             }
         }
+        // Auteur d'une action d'administration (LEG-INALT-02) : objet AuteurAction ; un texte seul
+        // reste admis pour PARAM_MODIFIE / PARAM_FISCAL_MODIFIE (forme antérieure).
+        if let Some(auteur) = self.details.get("auteur")
+            && matches!(
+                self.code,
+                CodeJet::ParamModifie
+                    | CodeJet::ParamFiscalModifie
+                    | CodeJet::ReferentielPublie
+                    | CodeJet::Export
+            )
+        {
+            let texte_admis = matches!(
+                self.code,
+                CodeJet::ParamModifie | CodeJet::ParamFiscalModifie
+            ) && matches!(auteur, ValeurCanonique::Chaine(t) if !t.is_empty());
+            if !texte_admis {
+                crate::auteur::AuteurAction::depuis_valeur(auteur).map_err(|e| {
+                    ErreurJet::ValeurInvalide {
+                        champ: "auteur",
+                        raison: e.to_string(),
+                    }
+                })?;
+            }
+        }
         // INV-INALT-04 (partie locale) : un miroir cite l'enregistrement reflété.
         if !self.code.miroir_de().is_empty()
             && !self.refs.iter().any(|r| r.role == RoleRef::MiroirDe)

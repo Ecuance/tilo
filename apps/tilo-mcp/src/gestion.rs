@@ -1,6 +1,8 @@
 //! Outils de gestion : toute écriture fiscale passe par les services communs du back-office
-//! (`importer_catalogue`, `publier_catalogue`, `exporter_controle`, `tilo-archivage`), en ajout
-//! seul et avec le JET, l'auteur valant `MCP:<identifiant>` (LEG-INALT-01, TECH-JET-01).
+//! (`importer_catalogue`, `publier_catalogue`, `exporter_et_attester`, `tilo-archivage`), en
+//! ajout seul et avec le JET. L'auteur inscrit (`PARAM_MODIFIE`, `REFERENTIEL_PUBLIE`,
+//! enregistrement `EXPORT` et son miroir) est structuré : compte de service, rôle, origine
+//! `MCP:<identifiant>`, second facteur non vérifié (LEG-INALT-01, LEG-INALT-02, TECH-JET-01).
 //!
 //! Garde-fous (D-MCP-01) : aucun outil de suppression, de modification d'une vente validée, de
 //! contournement du chaînage ni de SQL libre ; les paramètres fiscaux (classes, taux) ne sont que
@@ -80,7 +82,7 @@ async fn ecrire(ctx: &Contexte, versions: &[VersionScellee]) -> Result<BilanImpo
     }
     let registre = registre().await?;
     registre.serveur()?;
-    let bilan = catalogue::ecrire(&registre, versions, &ctx.auteur(), &[])
+    let bilan = catalogue::ecrire(&registre, versions, &ctx.auteur_action()?, &[])
         .await?
         .map_err(ErreurOutil::Saisie)?;
     tracing::info!(
@@ -286,7 +288,7 @@ pub async fn catalogue_publier(ctx: Contexte, p: Confirmation) -> Result<Value, 
     exiger_confirmation(p.confirmer, "publication du catalogue")?;
     let registre = registre().await?;
     registre.serveur()?;
-    let publication = catalogue::publier(&registre)
+    let publication = catalogue::publier(&registre, &ctx.auteur_action()?)
         .await?
         .map_err(ErreurOutil::Saisie)?;
     tracing::info!(
@@ -310,15 +312,21 @@ pub async fn export_controle(ctx: Contexte) -> Result<Value, ErreurOutil> {
     let service = laravel::resolve::<Exports>().await?;
     let export = exports::exporter_pour(
         &service,
-        registre.depot(),
+        &registre,
         &ctx.identite.compte,
-        &ctx.auteur(),
+        &ctx.auteur_action()?,
     )
     .await?
     .map_err(ErreurOutil::Saisie)?;
     Ok(json!({
         "nom": export.nom,
         "demandeur": export.demandeur,
+        // Enregistrement fiscal EXPORT + miroir JET (F-FIS-13) : visible dans les exports suivants.
+        "attestation": {
+            "type": "EXPORT",
+            "source_id": export.export_source,
+            "seq": export.export_seq,
+        },
         "sources": export.sources,
         "enregistrements": export.enregistrements,
         "jeux": export.jeux,

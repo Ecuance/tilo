@@ -98,6 +98,7 @@ impl Serveur {
             nb_nouvelles: nb,
             bascules_futures: bascules,
             bascules_futures_nb: nb_bascules,
+            auteur: None,
             version_logicielle_min: None,
         };
         let mut ev = EvenementJet::nouveau(

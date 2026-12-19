@@ -181,6 +181,8 @@ pub struct Export {
     pub jeux: Vec<JeuExporte>,
     /// Ancre de confiance externe (empreintes de clés connues hors export), si fournie.
     pub ancre: Option<BTreeSet<KeyId>>,
+    /// Manifeste de l'export, s'il est présent.
+    pub manifeste: Option<ManifesteLu>,
 }
 
 /// Contenus déjà en mémoire, par chemin (fichiers extraits d'une archive ZIP) : un chemin présent
@@ -212,6 +214,22 @@ pub struct Fichiers {
     pub jeux: Vec<PathBuf>,
     /// Ancre de confiance externe (`TILO-VERIFY-ANCRE/1`), fournie hors export.
     pub ancre: Option<PathBuf>,
+    /// Manifeste de l'export (`manifeste.json`, `TILO-VERIFY-MANIFESTE/1`), facultatif.
+    pub manifeste: Option<PathBuf>,
+    /// Répertoire de l'export (base des chemins relatifs du manifeste).
+    pub racine: Option<PathBuf>,
+}
+
+/// Manifeste d'un export, recoupé avec les fichiers lus (F-FIS-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifesteLu {
+    /// SHA-512 du fichier `manifeste.json` : c'est l'empreinte inscrite dans l'enregistrement
+    /// fiscal `EXPORT` qui atteste l'export (visible dans les exports suivants).
+    pub sha512: Empreinte512,
+    /// Fichiers listés.
+    pub nb_fichiers: usize,
+    /// Écarts : fichier absent ou différent, fichier lu non couvert, manifeste illisible.
+    pub divergences: Vec<String>,
 }
 
 fn affichage(chemin: &Path) -> String {
@@ -280,6 +298,8 @@ impl Fichiers {
             pieces_signatures,
             jeux: lister(&repertoire.join("referentiel"), "jeux", ".jsonl")?,
             ancre: None,
+            manifeste: existe(tilo_fiscal::export::chemins::MANIFESTE),
+            racine: Some(repertoire.to_path_buf()),
             memoire: Memoire::new(),
         })
     }
@@ -395,6 +415,10 @@ impl Fichiers {
             .as_deref()
             .map(|c| lire_ancre(&self.memoire, c))
             .transpose()?;
+        let manifeste = match (&self.manifeste, &self.racine) {
+            (Some(chemin), Some(racine)) => Some(self.recouper_manifeste(chemin, racine)?),
+            _ => None,
+        };
 
         Ok(Export {
             sources,
@@ -408,7 +432,87 @@ impl Fichiers {
             pieces,
             jeux,
             ancre,
+            manifeste,
         })
+    }
+
+    /// Recoupe le manifeste de l'export avec les fichiers : chaque fichier listé doit exister avec
+    /// le SHA-512 et la taille déclarés, et chaque fichier lu sous la racine doit être listé.
+    fn recouper_manifeste(
+        &self,
+        chemin: &Path,
+        racine: &Path,
+    ) -> Result<ManifesteLu, ErreurLecture> {
+        let octets = lire_octets(&self.memoire, chemin)?
+            .ok_or_else(|| fichier(chemin, "manifeste introuvable"))?;
+        let mut divergences = Vec::new();
+        let fichiers = match tilo_fiscal::export::lire_manifeste(&octets) {
+            Ok(f) => f,
+            Err(e) => {
+                divergences.push(format!("manifeste illisible : {e}"));
+                Vec::new()
+            }
+        };
+        for f in &fichiers {
+            match lire_octets(&self.memoire, &racine.join(&f.chemin))? {
+                None => {
+                    divergences.push(format!("{} : listé par le manifeste mais absent", f.chemin))
+                }
+                Some(contenu) => {
+                    let taille = u64::try_from(contenu.len()).unwrap_or(u64::MAX);
+                    if tilo_fiscal::hachage::sha512(&contenu) != f.sha512 || taille != f.taille {
+                        divergences.push(format!(
+                            "{} : contenu différent de celui scellé par le manifeste (SHA-512 ou taille)",
+                            f.chemin
+                        ));
+                    }
+                }
+            }
+        }
+        let lus = self
+            .enregistrements
+            .iter()
+            .chain(&self.signatures)
+            .chain(&self.pieces)
+            .chain(&self.pieces_signatures)
+            .chain(&self.jeux)
+            .chain(&self.politiques)
+            .chain(self.trousseau.iter())
+            .chain(self.sources.iter());
+        if !fichiers.is_empty() {
+            for lu in lus {
+                let Ok(relatif) = lu.strip_prefix(racine) else {
+                    continue; // fichier donné hors de l'export (option de ligne de commande)
+                };
+                let relatif = relatif
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if !fichiers.iter().any(|f| f.chemin == relatif) {
+                    divergences.push(format!(
+                        "{relatif} : fichier lu non couvert par le manifeste"
+                    ));
+                }
+            }
+        }
+        Ok(ManifesteLu {
+            sha512: tilo_fiscal::hachage::sha512(&octets),
+            nb_fichiers: fichiers.len(),
+            divergences,
+        })
+    }
+}
+
+/// Octets d'un fichier (mémoire, sinon disque) ; `None` s'il n'existe pas.
+fn lire_octets(memoire: &Memoire, chemin: &Path) -> Result<Option<Vec<u8>>, ErreurLecture> {
+    if let Some(octets) = memoire.get(chemin) {
+        return Ok(Some(octets.clone()));
+    }
+    match fs::read(chemin) {
+        Ok(o) => Ok(Some(o)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(chemin, e)),
     }
 }
 

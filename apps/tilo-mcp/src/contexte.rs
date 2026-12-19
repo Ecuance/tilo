@@ -7,6 +7,7 @@ use app::models::Droit;
 use app::services::jetons::Identite;
 use app::services::registre::Registre;
 use laravel::prelude::Inject;
+use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::jet::RefOperateur;
 
 use crate::archivage::Archivage;
@@ -74,6 +75,20 @@ impl Contexte {
     #[must_use]
     pub fn auteur(&self) -> String {
         format!("{ORIGINE}:{}", self.identite.compte.identifiant)
+    }
+
+    /// Auteur structuré inscrit dans la chaîne fiscale (LEG-INALT-02) : compte de service, son
+    /// rôle, origine `MCP:<identifiant>`, sans second facteur (jeton de service non interactif,
+    /// D-MCP-01).
+    pub fn auteur_action(&self) -> Result<AuteurAction, ErreurOutil> {
+        let compte = &self.identite.compte;
+        AuteurAction::nouveau(
+            &compte.identifiant,
+            &compte.role,
+            OrigineAction::Mcp(compte.identifiant.clone()),
+            false,
+        )
+        .map_err(|e| ErreurOutil::Refus(format!("auteur MCP invalide : {e}")))
     }
 
     /// Opérateur des événements JET d'administration.

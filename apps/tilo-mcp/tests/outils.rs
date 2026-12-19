@@ -121,7 +121,7 @@ fn banc() -> &'static Banc {
                     .importer_catalogue(
                         &serveur,
                         &versions,
-                        "amorcage",
+                        &auteur_test(),
                         &["amorcage".to_owned(), "second".to_owned()],
                         maintenant(),
                     )
@@ -515,6 +515,18 @@ async fn un_gestionnaire_edite_le_catalogue_avec_un_jet_d_auteur_mcp(app: Applic
     let (err, v) = appeler(&client, "catalogue_publier", json!({ "confirmer": true })).await;
     assert!(!err, "{v}");
     assert_eq!(v["jet"]["source"], SERVEUR);
+    // Auteur de la publication dans REFERENTIEL_PUBLIE (LEG-INALT-02) : MCP:<compte>, rôle,
+    // sans second facteur.
+    let (_, d) = appeler(
+        &client,
+        "jet_detail",
+        json!({ "source": SERVEUR, "seq": v["jet"]["seq"] }),
+    )
+    .await;
+    let texte = d.to_string();
+    assert!(texte.contains("REFERENTIEL_PUBLIE"), "{d}");
+    assert!(texte.contains(&auteur), "{d}");
+    assert!(texte.contains("second_facteur"), "{d}");
     let (err, v) = appeler(&client, "catalogue_publier", json!({ "confirmer": true })).await;
     assert!(!err, "{v}");
     assert_eq!(v["nouvelle"], false);
@@ -637,6 +649,41 @@ async fn archivage_export_et_controle_d_integrite(app: Application) {
     assert!(!err, "{v}");
     assert!(v["demandeur"].as_str().unwrap().starts_with("MCP:"));
     assert!(v["enregistrements"].as_i64().unwrap() > 0);
+    // Attestation (F-FIS-13) : enregistrement EXPORT + miroir JET d'auteur MCP:<compte>.
+    assert_eq!(v["attestation"]["type"], "EXPORT");
+    assert_eq!(v["attestation"]["source_id"], SERVEUR);
+    let seq1 = v["attestation"]["seq"].as_i64().unwrap();
+    let nom1 = v["nom"].as_str().unwrap().to_owned();
+    let (_, miroirs) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "EXPORT" }),
+    )
+    .await;
+    assert!(
+        miroirs["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["seq"].as_i64() == Some(seq1 + 1)),
+        "{miroirs}"
+    );
+    // Export suivant : il contient l'enregistrement EXPORT du premier, avec son auteur.
+    let (err, v2) = appeler(&client, "export_controle_creer", json!({})).await;
+    assert!(!err, "{v2}");
+    assert!(v2["attestation"]["seq"].as_i64().unwrap() > seq1);
+    let contenu = std::fs::read_to_string(
+        banc()
+            .exports
+            .join(v2["nom"].as_str().unwrap())
+            .join("donnees/enregistrements.jsonl"),
+    )
+    .unwrap();
+    let ligne = contenu
+        .lines()
+        .find(|l| l.contains(r#""type_enr":"EXPORT""#) && l.contains(&nom1))
+        .unwrap();
+    assert!(ligne.contains(r#""origine":"MCP:"#), "{ligne}");
 
     let (err, v) = appeler(&client, "integrite_controler", json!({})).await;
     assert!(!err, "{v}");
@@ -661,4 +708,15 @@ async fn archivage_export_et_controle_d_integrite(app: Application) {
     assert!(err);
     assert_eq!(erreur(&v), "REFUS");
     client.cancel().await.unwrap();
+}
+
+/// Auteur des écritures de test (LEG-INALT-02).
+fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
+    tilo_fiscal::auteur::AuteurAction::nouveau(
+        "amorcage",
+        "ADMIN",
+        tilo_fiscal::auteur::OrigineAction::Cli,
+        false,
+    )
+    .unwrap()
 }

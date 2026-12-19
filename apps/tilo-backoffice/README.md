@@ -38,11 +38,18 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   **synchronisation** des postes (tête, dernière réception, blocage, quarantaines, seuil de retard)
   et rapport « trous et anomalies » relié aux événements JET (F-ADM-07, F-BO-07) ; **état des
   archives** (`ARCHIVE` de `SRV-A`, statut déduit du JET d'archivage). Empreinte recalculée au détail.
-- **Exports de contrôle** (`/exports`, droit `EXPORT_CONTROLE`) : `DepotPg::exporter_controle`
-  (instantané `READ ONLY`, toutes les chaînes **JET compris**, format `tilo-verify`) dans
-  `TILO_EXPORTS_REPERTOIRE` (défaut `storage/exports`), fichiers téléchargeables. Écart provisoire :
-  l'enregistrement fiscal `EXPORT` et son miroir JET (INA § 11.3) ne sont pas encore produits
-  (pas de canon `EXPORT`) ; l'export est tracé au journal technique (`backoffice.exports_controle`).
+- **Exports de contrôle** (`/exports`, droit `EXPORT_CONTROLE`) : `DepotPg::exporter_et_attester`
+  (instantané `READ ONLY`, toutes les chaînes **JET compris**, format `tilo-verify`, `manifeste.json`
+  = SHA-512 de chaque fichier) dans `TILO_EXPORTS_REPERTOIRE` (défaut `storage/exports`), fichiers
+  téléchargeables. Chaque export est attesté par un **enregistrement fiscal `EXPORT`** (canon v1 :
+  périmètre, période, format, SHA-512 du manifeste, auteur avec origine `BACKOFFICE` et second
+  facteur, version logicielle) et son **miroir JET `EXPORT`**, chaînés et doublement signés dans la
+  chaîne serveur, en une transaction (INA § 11.3, ADR 0002). L'export N est attesté par
+  l'enregistrement visible dans les exports suivants et l'archive. `backoffice.exports_controle` n'est
+  qu'un index (colonne « Trace fiscale » : source et seq de l'enregistrement), pas une preuve.
+- **Auteur au JET** : imports, propositions, validations et publications du catalogue inscrivent
+  l'auteur (`compte`, `role`, `origine`, `second_facteur`) dans le JET (`PARAM_*`,
+  `REFERENTIEL_PUBLIE`).
 - **Jetons de service** du serveur MCP d'administration ([`apps/tilo-mcp`](../tilo-mcp/README.md)) :
   `jeton:creer` / `jeton:revoquer`, empreinte Argon2id, rôle plafond, échéance (D-MCP-01) ;
   droits `UTILISATEUR_GERER` et `DROITS_GERER` (rôle `ADMIN`).

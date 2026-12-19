@@ -1943,7 +1943,7 @@ Exemple (changement de prix programmé, valeurs fictives, sérialisé en JCS dan
 
 | Code | Statut | Chaîne | Gravité | `details` |
 |---|---|---|---|---|
-| `REFERENTIEL_PUBLIE` | **nouveau** (D-CAT-20) | `SRV-<etab>` | INFO | `perimetre`, `etablissement`, `jeu_hash`, `jeu_precedent`, `nb_versions`, `nb_nouvelles`, `bascules_futures[] {domaine, id, version, effet}` (≤ 100, sinon nombre), `version_logicielle_min` |
+| `REFERENTIEL_PUBLIE` | **nouveau** (D-CAT-20) | `SRV-<etab>` | INFO | `perimetre`, `etablissement`, `jeu_hash`, `jeu_precedent`, `nb_versions`, `nb_nouvelles`, `bascules_futures[] {domaine, id, version, effet}` (≤ 100, sinon nombre), `version_logicielle_min`, `auteur?` `{compte, role, origine, second_facteur}` (facultatif : absent des publications antérieures au 2026-12-19) |
 | `REFERENTIEL_APPLIQUE` | existant (IN § 6.4), **complété** | poste, `WEB-*`, `F-*` | INFO | `hash_jeu`, `nb_versions`, `jeu_precedent` + `publication_ref {source_id, seq, hash}`, `bascules_futures_nb` |
 | `REFERENTIEL_OBSOLETE` | **nouveau** (D-CAT-21) | poste | ALERTE | `hash_jeu`, `age_s`, `seuil_s` ; au plus un par jour métier |
 | `REFERENTIEL_ECART` | **nouveau** (D-CAT-21) | `SRV-<etab>` (à l'ingestion) | ALERTE | `ticket_ref {source_id, seq, hash}`, `ligne`, `nature` (`TAUX` / `PRIX`), `valeur_ticket`, `valeur_attendue`, `jeu_poste`, `jeu_serveur` |

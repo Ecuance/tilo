@@ -111,6 +111,15 @@ fn empreinte(octets: &[u8]) -> Result<Empreinte512, ErreurDepot> {
     Empreinte512::depuis_tranche(octets).map_err(donnee)
 }
 
+/// Opérateur JET d'une action d'administration : identifiant du compte, libellé `MCP:<compte>`
+/// ou identifiant (D-STO-09 a).
+fn operateur(auteur: &tilo_fiscal::auteur::AuteurAction) -> tilo_fiscal::jet::RefOperateur {
+    tilo_fiscal::jet::RefOperateur {
+        id: auteur.compte.clone(),
+        nom_affiche: auteur.libelle(),
+    }
+}
+
 /// Tête d'une chaîne telle que connue du serveur.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tete {

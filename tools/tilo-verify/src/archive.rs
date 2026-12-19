@@ -766,6 +766,8 @@ pub fn verifier_archive(
         pieces_signatures: present(chemins::PIECES_SIGNATURES).into_iter().collect(),
         jeux: present(chemins::JEUX).into_iter().collect(),
         ancre: options.ancre.clone(),
+        manifeste: None,
+        racine: None,
         memoire,
     };
     let export = fichiers.lire()?;

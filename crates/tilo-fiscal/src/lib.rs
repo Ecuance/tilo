@@ -28,7 +28,10 @@
 //!   `FR-TILO-SCEAU/1` d'une archive (AR § 9) ;
 //! - [`impression`] : canon `IMPRESSION` (original, duplicata, échecs ; gabarit scellé, D-MET-14) ;
 //! - [`controle`] : contrôles métier par type d'enregistrement (moteur de `tilo-verify`) ;
-//! - [`export`] : mise en forme du format d'entrée de `tilo-verify` (export de contrôle).
+//! - [`export`] : mise en forme du format d'entrée de `tilo-verify` (export de contrôle) et de son
+//!   manifeste ;
+//! - [`attestation_export`] : canon de l'enregistrement fiscal `EXPORT` qui atteste un export ;
+//! - [`auteur`] : auteur d'une action d'administration (compte, rôle, origine, second facteur).
 //!
 //! Licence Apache-2.0 OR MIT (ADR 0003) : aucune dépendance vers une crate propriétaire
 //! (`tilo-domain` notamment) ; la conversion du modèle métier vit dans `tilo-scellement`.
@@ -37,6 +40,8 @@
 
 pub mod accuse;
 pub mod archive;
+pub mod attestation_export;
+pub mod auteur;
 pub mod canon;
 pub mod chaine;
 pub mod cloture;

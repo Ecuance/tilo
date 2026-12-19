@@ -1,12 +1,14 @@
 //! Publication du jeu de catalogue courant pour les postes de l'établissement, par le service
 //! commun `DepotPg::publier_catalogue` (cohérence vérifiée à chaque bascule, JET
-//! `REFERENTIEL_PUBLIE` doublement signé ML-DSA-87 + ECDSA P-384 dans la même transaction).
+//! `REFERENTIEL_PUBLIE` doublement signé ML-DSA-87 + ECDSA P-384 dans la même transaction, avec
+//! son auteur : compte, rôle, origine `BACKOFFICE`, second facteur vérifié, LEG-INALT-02).
 
 use laravel::inertia;
 use laravel::prelude::*;
 
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
 use crate::models::Compte;
+use crate::services::auteur::auteur_session;
 use crate::services::catalogue;
 use crate::services::registre::Registre;
 use crate::services::second_facteur::SecondFacteur;
@@ -20,7 +22,8 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
     service.exiger(&session, &compte)?;
-    let message = match catalogue::publier(&registre).await? {
+    let auteur = auteur_session(&session, &compte)?;
+    let message = match catalogue::publier(&registre, &auteur).await? {
         Ok(p) if p.nouvelle => format!("Jeu publié ({} versions).", p.nb_versions),
         Ok(p) => format!("Jeu inchangé, déjà publié ({} versions).", p.nb_versions),
         Err(motif) => {

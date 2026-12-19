@@ -244,5 +244,7 @@ export interface VueExport {
   enregistrements: number;
   jeux: number;
   cles: number;
+  /** Référence de l'enregistrement fiscal EXPORT qui atteste l'export (null : export antérieur). */
+  trace: string | null;
   fichiers: string[];
 }

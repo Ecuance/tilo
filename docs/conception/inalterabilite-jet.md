@@ -1082,7 +1082,7 @@ Légende — **Chaîne** : `P` = source poste, `W` = poste virtuel web, `S` = `S
 | `ARCHIVE_RETENTION` | prolongation, *legal hold* | archive, destination, ancienne et nouvelle valeur, motif, validateurs | A | A | AR |
 | `ARCHIVE_MIGREE` | migration de format par ajout | archive d'origine, nouvelle, formats, équivalence | A | A | AR |
 | `REHORODATAGE` | renouvellement ERS RFC 4998 | archives, racine, TSA, rang | I | A | MS, AR |
-| `EXPORT` | miroir de l'enregistrement `EXPORT` | demandeur, finalité, format et version, période, SHA-512 | I | P, S, A | MS, AR (précisé : miroir) |
+| `EXPORT` | miroir de l'enregistrement `EXPORT` | `nom`, `finalite`, `format`, `periode {du?, au}`, `manifeste_sha512`, `auteur {compte, role, origine, second_facteur}` (canon `EXPORT` v1 : `tilo_fiscal::attestation_export`, avec en plus le périmètre `sources[] {source_id, seq_fin, hash_fin}`, les nombres d'enregistrements et de fichiers, l'instant de l'instantané et la version logicielle) | I | P, S, A | MS, AR (précisé : miroir) |
 | `PURGE_DEMANDEE` | demande de purge validée | exercice, archives, validateurs | A | A | AR (absent de MS § 3.4.6) |
 | `PURGE` | purge exécutée (serveur) ou suppression d'un segment de poste | archives, partitions ou segment, nombre de lignes, racine de Merkle | A | A, P | MS, AR |
 | `CLE_RESTITUTION_REMISE` | remise d'une clé de restitution (archive chiffrée) | archive, destinataire, motif, validateurs | A | A | AR |

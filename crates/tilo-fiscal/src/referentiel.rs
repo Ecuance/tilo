@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::auteur::{AuteurAction, auteur_details};
 use crate::canon::{self, ErreurCanon, ValeurCanonique};
 use crate::chaine::{
     ContexteVerification, EnregistrementScelle, ErreurScellement, RefEnregistrement,
@@ -356,6 +357,9 @@ pub struct PublicationJeu {
     pub bascules_futures_nb: u64,
     /// Version logicielle minimale du poste.
     pub version_logicielle_min: Option<String>,
+    /// Auteur de la publication (LEG-INALT-02) ; `None` seulement pour les publications
+    /// antérieures à son introduction, qui restent vérifiables.
+    pub auteur: Option<AuteurAction>,
 }
 
 fn entier(n: u64) -> Result<ValeurCanonique, ErreurReferentiel> {
@@ -402,6 +406,10 @@ impl PublicationJeu {
         }
         if let Some(v) = &self.version_logicielle_min {
             d.push(("version_logicielle_min", ValeurCanonique::chaine(v)));
+        }
+        if let Some(a) = &self.auteur {
+            a.valider().map_err(|e| detail("auteur", e.to_string()))?;
+            d.push(("auteur", a.en_valeur()));
         }
         Ok(d)
     }
@@ -471,6 +479,7 @@ impl PublicationJeu {
                 Some(_) => Some(texte("version_logicielle_min")?),
                 None => None,
             },
+            auteur: auteur_details(d).map_err(|e| detail("auteur", e.to_string()))?,
         })
     }
 }

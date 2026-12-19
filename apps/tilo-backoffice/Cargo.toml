@@ -47,6 +47,8 @@ tilo-api-types.workspace = true
 tilo-domain.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
+# Bout en bout : exports attestés vérifiés par tilo-verify (F-FIS-13 ; Apache-2.0 OR MIT).
+tilo-verify = { path = "../../tools/tilo-verify" }
 
 [lints]
 workspace = true

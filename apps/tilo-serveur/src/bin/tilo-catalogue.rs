@@ -4,8 +4,8 @@
 //!
 //! ```text
 //! tilo-catalogue exemple                      # écrit le catalogue de test sur la sortie standard
-//! tilo-catalogue importer <fichier.json> --auteur <id> [--validateur <id>]...
-//! tilo-catalogue publier [--perimetre POSTE] [--version-min <semver>]
+//! tilo-catalogue importer <fichier.json> --auteur <id> [--role ADMIN] [--validateur <id>]...
+//! tilo-catalogue publier --auteur <id> [--role ADMIN] [--perimetre POSTE] [--version-min <semver>]
 //! ```
 //!
 //! Variables d'environnement (mêmes que `tilo-serveur`) : `TILO_DATABASE_URL`,
@@ -13,11 +13,13 @@
 //! `TILO_CLE_MLDSA87`, `TILO_CLE_ECDSA_P384`. Chaque version importée est inscrite au JET du
 //! serveur (`PARAM_MODIFIE` ou `PARAM_FISCAL_MODIFIE`, double validation pour les classes, taux
 //! et règles de TVA), chaque publication par `REFERENTIEL_PUBLIE` doublement signé
-//! (LEG-INALT-01, TECH-JET-01).
+//! (LEG-INALT-01, TECH-JET-01). L'auteur est inscrit au JET avec son rôle et l'origine `CLI`
+//! (sans second facteur : accès d'exploitation au serveur, LEG-INALT-02).
 
 use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, Command};
+use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::hachage::sha512;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
@@ -37,6 +39,7 @@ fn commande() -> Command {
                 .about("Importe un fichier de catalogue (versions en ajout seul)")
                 .arg(Arg::new("fichier").required(true))
                 .arg(Arg::new("auteur").long("auteur").required(true))
+                .arg(Arg::new("role").long("role").default_value("ADMIN"))
                 .arg(
                     Arg::new("validateur")
                         .long("validateur")
@@ -46,6 +49,8 @@ fn commande() -> Command {
         .subcommand(
             Command::new("publier")
                 .about("Publie le jeu courant pour les postes de l'établissement")
+                .arg(Arg::new("auteur").long("auteur").required(true))
+                .arg(Arg::new("role").long("role").default_value("ADMIN"))
                 .arg(
                     Arg::new("perimetre")
                         .long("perimetre")
@@ -107,6 +112,17 @@ fn chaine_serveur() -> Result<ChaineServeur, String> {
     ChaineServeur::nouvelle(source, &libelle, siren, pq, cl, version).map_err(|e| e.to_string())
 }
 
+/// Auteur des écritures de l'outil : `--auteur`, `--role`, origine `CLI` (LEG-INALT-02).
+fn auteur_cli(args: &clap::ArgMatches) -> Result<AuteurAction, String> {
+    let compte = args
+        .get_one::<String>("auteur")
+        .ok_or_else(|| "--auteur attendu".to_owned())?;
+    let role = args
+        .get_one::<String>("role")
+        .ok_or_else(|| "--role attendu".to_owned())?;
+    AuteurAction::nouveau(compte, role, OrigineAction::Cli, false).map_err(|e| e.to_string())
+}
+
 async fn executer(arguments: clap::ArgMatches) -> Result<String, String> {
     let (nom, args) = arguments
         .subcommand()
@@ -127,9 +143,7 @@ async fn executer(arguments: clap::ArgMatches) -> Result<String, String> {
             let chemin = args
                 .get_one::<String>("fichier")
                 .ok_or_else(|| "fichier attendu".to_owned())?;
-            let auteur = args
-                .get_one::<String>("auteur")
-                .ok_or_else(|| "--auteur attendu".to_owned())?;
+            let auteur = auteur_cli(args)?;
             let validateurs: Vec<String> = args
                 .get_many::<String>("validateur")
                 .map(|v| v.cloned().collect())
@@ -138,7 +152,7 @@ async fn executer(arguments: clap::ArgMatches) -> Result<String, String> {
                 .and_then(|f| f.versions_scellees())
                 .map_err(|e| e.to_string())?;
             let bilan = depot
-                .importer_catalogue(&serveur, &versions, auteur, &validateurs, maintenant()?)
+                .importer_catalogue(&serveur, &versions, &auteur, &validateurs, maintenant()?)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(format!(
@@ -151,8 +165,9 @@ async fn executer(arguments: clap::ArgMatches) -> Result<String, String> {
                 .get_one::<String>("perimetre")
                 .ok_or_else(|| "--perimetre attendu".to_owned())?;
             let version_min = args.get_one::<String>("version-min").map(String::as_str);
+            let auteur = auteur_cli(args)?;
             let p = depot
-                .publier_catalogue(&serveur, perimetre, maintenant()?, version_min)
+                .publier_catalogue(&serveur, perimetre, maintenant()?, version_min, &auteur)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(format!(

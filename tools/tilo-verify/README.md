@@ -232,6 +232,8 @@ donne, par type, le nombre d'enregistrements examinés et d'anomalies.
 | `REFERENTIEL_PUBLIE` / `REFERENTIEL_APPLIQUE` | hash du jeu recalculé (manifeste + versions), publication présente (D-CAT-20) | `REFERENTIEL_JEU_INCOHERENT`, `REFERENTIEL_INCOHERENT`, `REFERENTIEL_PUBLICATION_ABSENTE` (2), `REFERENTIEL_JEU_ABSENT` (2) |
 | `ACCUSE_RECEPTION` | canon valide, position accusée inférieure ou égale à la tête de la source | `ACCUSE_INCOHERENT`, `ACCUSE_AU_DELA_DE_LA_TETE` |
 | `ARCHIVE` | manifeste, racine de Merkle des couvertures | `ARCHIVE_INCOHERENTE`, `ARCHIVE_COUVERTURE_ABSENTE` (2) |
+| `EXPORT` | canon v1 (`tilo_fiscal::attestation_export`), miroir JET identique (nom, finalité, format, période, SHA-512 du manifeste, auteur), périmètre recoupé avec les chaînes de l'export qui le contient (INV-INALT-10) | `EXPORT_ILLISIBLE`, `EXPORT_INCOHERENT`, `EXPORT_MIROIR_DIVERGENT`, `EXPORT_PERIMETRE_DIVERGENT` |
+| `manifeste.json` | SHA-512 et taille de chaque fichier listé, aucun fichier présent hors liste (F-FIS-13) ; le rapport donne le SHA-512 du manifeste, à comparer avec l'enregistrement `EXPORT` | `MANIFESTE_EXPORT_DIVERGENT` |
 
 (2) = anomalie de gravité « incomplet » (code 2) ; les autres sont des anomalies d'intégrité (code 1).
 Les pièces (`pieces.jsonl`) sont vérifiées isolément, chacune avec l'état de chaîne tiré de son
@@ -241,8 +243,11 @@ en-tête.
 
 - Poste : `StoreLocal::exporter_controle` (`tilo-store-local`), en lecture seule ; tête attendue =
   dernier accusé du serveur ; les clés et jeux du référentiel appliqué sont fournis en compléments.
-- Serveur : `DepotPg::exporter_controle` (`tilo-store-pg`), instantané `REPEATABLE READ` ; tête
-  attendue = registre monotone `fiscal.tete_chaine` (ADR 0002).
+- Serveur : `DepotPg::exporter_et_attester` (`tilo-store-pg`), instantané `REPEATABLE READ` ; tête
+  attendue = registre monotone `fiscal.tete_chaine` (ADR 0002) ; `manifeste.json` écrit en dernier,
+  puis enregistrement `EXPORT` + miroir JET scellés dans la chaîne serveur (une transaction).
+  L'export N ne contient pas sa propre trace : il est attesté par les exports suivants et l'archive.
+  `DepotPg::exporter_controle` seul reste réservé au diagnostic interne (export temporaire).
 - Les deux écrivent avec `tilo_fiscal::export` et ne remplacent jamais un fichier existant.
 
 La vérification ne s'arrête pas à la première anomalie : elle se resynchronise sur l'enregistrement

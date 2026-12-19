@@ -108,13 +108,14 @@ TILO_TEST_DATABASE_URL=… cargo test -p tilo-mcp   # client rmcp en mémoire, b
 
 Couverture : lecture et refus d'écriture d'un lecteur, rôle plafond et révocation immédiate,
 édition du catalogue avec JET d'auteur MCP, gestion des comptes bornée et journalisée, export de
-contrôle puis contrôle d'intégrité `INTEGRE`.
+contrôle attesté (enregistrement `EXPORT` et miroir JET d'auteur `MCP:<compte>`, visible dans
+l'export suivant) puis contrôle d'intégrité `INTEGRE`. La publication du catalogue inscrit l'auteur
+(`origine` = `MCP:<compte>`, `second_facteur` = `false`) dans `REFERENTIEL_PUBLIE`.
 
 ## Écarts connus
 
-- `REFERENTIEL_PUBLIE` ne porte pas encore l'auteur de la publication ; les exports de contrôle
-  n'ont pas encore d'enregistrement `EXPORT` ni de miroir JET (écart du back-office) ; les comptes
-  du back-office ne sont pas versionnés (`version = 1` dans `PARAM_MODIFIE`).
+- Les comptes du back-office ne sont pas versionnés (`version = 1` dans `PARAM_MODIFIE`) ; les JET
+  de gestion des comptes portent encore l'auteur en texte (`MCP:<compte>`), format historique admis.
 - Le JET d'une action sur un compte est écrit **avant** la modification de la table du
   back-office (bases distinctes, pas de transaction commune) : un échec laisse une trace sans effet,
   jamais un effet sans trace.
