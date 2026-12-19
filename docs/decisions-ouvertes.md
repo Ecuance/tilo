@@ -38,7 +38,7 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 
 ## 2. Tableau de synthèse
 
-**105 décisions ouvertes** (après fusion des doublons, § 3 ; 28 en lot 1, 47 en lot 2, 30 en lot 3) et **2 décisions de MS déjà tranchées** (§ 2.2). Colonne « Bloquant noyau » : bloquant pour initialiser le workspace et coder `tilo-domain` / `tilo-fiscal` (y compris les canons qu'ils sérialisent). **Mise à jour du 2026-12-18 :** les 28 décisions du lot 1 sont tranchées (voir § 6) ; il reste 77 décisions ouvertes (lots 2 et 3). **Mise à jour du 2026-12-19 :** ajout de 47 décisions D-CAT et D-REF (§ 2.4), dont 1 doublon fusionné (D-CAT-19 dans D-REF-14) : **151 décisions** au total après fusion (42 en lot 1, 77 en lot 2, 32 en lot 3), dont 28 tranchées ; il reste **123 décisions ouvertes** (14 en lot 1, 77 en lot 2, 32 en lot 3). Le lot 1 est donc **rouvert** par 14 décisions D-CAT / D-REF qui touchent le canon `TICKET`, le catalogue JET ou les calculs de `tilo-domain`.
+**105 décisions ouvertes** (après fusion des doublons, § 3 ; 28 en lot 1, 47 en lot 2, 30 en lot 3) et **2 décisions de MS déjà tranchées** (§ 2.2). Colonne « Bloquant noyau » : bloquant pour initialiser le workspace et coder `tilo-domain` / `tilo-fiscal` (y compris les canons qu'ils sérialisent). **Mise à jour du 2026-12-18 :** les 28 décisions du lot 1 sont tranchées (voir § 6) ; il reste 77 décisions ouvertes (lots 2 et 3). **Mise à jour du 2026-12-19 :** ajout de 47 décisions D-CAT et D-REF (§ 2.4), dont 1 doublon fusionné (D-CAT-19 dans D-REF-14) : **151 décisions** au total après fusion (42 en lot 1, 77 en lot 2, 32 en lot 3), dont 28 tranchées ; il reste **123 décisions ouvertes** (14 en lot 1, 77 en lot 2, 32 en lot 3). Le lot 1 est donc **rouvert** par 14 décisions D-CAT / D-REF qui touchent le canon `TICKET`, le catalogue JET ou les calculs de `tilo-domain`. **Mise à jour du 2026-12-19 (validation de l'ADR 0004) :** D-IHM-01, D-IHM-02, D-IHM-03 (lot 2) et D-IHM-04 (lot 3) sont tranchées : **151 décisions**, dont **32 tranchées** ; il reste **119 décisions ouvertes** (14 en lot 1, 74 en lot 2, 31 en lot 3).
 
 ### 2.1 Décisions ouvertes
 
@@ -103,12 +103,12 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 | D-A12 | Archivage | Archive d'exercice complète vs « par volumes » | complète (profils A / B) ; par volumes (C / D) | **complète**, « par volumes » étudiée | € | non | 3 | D-A02 | AR § 4, [AR § 21.3](conception/archivage.md) |
 | D-A13 | Archivage | Archives mensuelles par défaut | oui / non | **oui** | C, S | non | 3 | — | AR § 4.1, [AR § 21.3](conception/archivage.md) |
 | D-A14 | Archivage | Périmètre des arbres ERS (RFC 4998) | par assujetti ; regroupement SaaS (feuilles = empreintes) | **par assujetti** | S | non | 3 | D-STO-01 | AR § 10, [AR § 21.3](conception/archivage.md) |
-| D-IHM-01 | IHM | Toolkit du poste de caisse | a) Tauri 2 + Leptos 0.8 (CSR) ; b) egui / eframe 0.38 (100 % Rust, sans webview) | **décider après le PoC comparatif** (2-3 semaines) ; Tauri + Leptos par défaut, egui si l'indépendance prime | €, P, indépendance | non (cœur fiscal indépendant) | 2 | D-IHM-02, D-STO-16 | [IHM § 2.4, § 13](etudes/etude-stack-ihm.md) |
-| D-IHM-02 | IHM / licences | Acceptation du runtime WebView2 propriétaire (Windows) et de WebKitGTK LGPL (Linux) | a) accepter (composant OS gratuit, consigné comme exception) ; b) refuser → egui | **à décider avec D-IHM-01** ; si refus, egui s'impose | indépendance, C (licences) | non | 2 | D-IHM-01, D-STO-16 | IHM § 0, § 2.4, R2 |
-| D-IHM-03 | Web | Back-office | a) Leptos 0.8 SSR + axum ; b) Loco.rs 1.4 | **a)** (partage `ui-kit`) | P | non | 2 | D-IHM-01 | IHM § 6 |
-| D-IHM-04 | Web | Sites web (vitrine, click & collect) | a) axum + askama + htmx ; b) Leptos SSR islands | **a)** | P | non | 3 | — | IHM § 6 |
+| D-IHM-01 | IHM | Toolkit du poste de caisse | a) Tauri 2 + Leptos 0.8 (CSR) ; b) egui / eframe 0.38 (100 % Rust, sans webview) ; c) Tauri 2 + React 19 + Astryx, backend Rust local (ADR 0004) | **Tranché le 2026-12-19 : c) Tauri 2 + React 19 + Astryx (au lieu de Leptos / egui) ; validation de l'[ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md)** ; egui reste le repli | €, P, indépendance | non (cœur fiscal indépendant) | 2 | D-IHM-02, D-STO-16 | [IHM § 2.4, § 13](etudes/etude-stack-ihm.md) |
+| D-IHM-02 | IHM / licences | Acceptation du runtime WebView2 propriétaire (Windows) et de WebKitGTK LGPL (Linux) | a) accepter (composant OS gratuit, consigné comme exception) ; b) refuser → egui | **Tranché le 2026-12-19 : a) WebView2 et WebKitGTK acceptés comme composants du système, exception consignée ; validation de l'[ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md)** | indépendance, C (licences) | non | 2 | D-IHM-01, D-STO-16 | IHM § 0, § 2.4, R2 |
+| D-IHM-03 | Web | Back-office | a) Leptos 0.8 SSR + axum ; b) Loco.rs 1.4 ; c) Laravel Rust + Inertia + React 19 + Astryx (ADR 0004) | **Tranché le 2026-12-19 : c) Laravel Rust + React + Astryx ; validation de l'[ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md)** | P | non | 2 | D-IHM-01 | IHM § 6 |
+| D-IHM-04 | Web | Sites web (vitrine, click & collect) | a) axum + askama + htmx ; b) Leptos SSR islands ; c) Laravel Rust (ADR 0004) | **Tranché le 2026-12-19 : c) Laravel Rust, vues Jinja / htmx ou Inertia React selon les pages ; validation de l'[ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md)** | P | non | 3 | — | IHM § 6 |
 | D-IHM-05 | API | API caisse ↔ serveur | a) REST/JSON + OpenAPI (`utoipa`) + WebSocket ; b) gRPC (`tonic` / `prost`) | **a)** | P | non | 2 | — | IHM § 6, MS § 7 |
-| D-IHM-06 | Mises à jour | Signature des mises à jour du poste | a) `tauri-plugin-updater` (minisign / Ed25519) **complété** par une vérification ML-DSA-87 maison ; b) updater maison ML-DSA-87 (+ LMS en option) ; l'étude IHM cite `ed25519-dalek`, interdit seul par l'ADR 0001 | **b)** ou a) avec ML-DSA-87 obligatoire | S, C | non | 3 | ADR 0001, D-IHM-01 | IHM § 2.4, § 7, § 8 ; ADR 0001 |
+| D-IHM-06 | Mises à jour | Signature des mises à jour du poste | a) `tauri-plugin-updater` (minisign / Ed25519) **complété** par une vérification ML-DSA-87 maison ; b) updater maison ML-DSA-87 (+ LMS en option) ; l'étude IHM cite `ed25519-dalek`, interdit seul par l'ADR 0001 | **b)** ou a) avec ML-DSA-87 obligatoire ; **reste ouverte** après l'ADR 0004 : l'updater Tauri signe en minisign / Ed25519, interdit seul par l'ADR 0001 | S, C | non | 3 | ADR 0001, D-IHM-01 | IHM § 2.4, § 7, § 8 ; ADR 0001 |
 | D-TPE-01 | TPE | Intégration TPE en phase 1 | a) TPE autonome (montant saisi sur le TPE, règlement « CB » enregistré) ; b) intégration immédiate | **a)** | €, P | non | 2 | — | [IHM § 3](etudes/etude-stack-ihm.md) |
 | D-TPE-02 | TPE | Protocole caisse-TPE en phase 2 | a) Caisse-AP v3.20 (achat de la spécification, ≈ 950 € [à vérifier]) ; b) nexo Retailer (spécifications libres [à vérifier]) ; c) rester autonome | **a)** après vérification de b) ; implémentation maison `tpe-caisse-ap`, aucun SDK | €, P | non | 3 | D-TPE-01 | IHM § 3, R4 |
 | D-MET-01 | Données métier | Schéma `metier` pour les données de gestion (clients, stocks, documents commerciaux) | a) nouveau schéma `metier` (catégorie C, journaux de mouvements en ajout seul par trigger, rôle `caisse_metier`) ; b) tout dans `technique` ; c) base séparée | **a)** (ADR si retenu) | S, exploitation | non | 2 | IN § 2.1 ; V-31 | MET § 1.1, § 2.0, [MET § 8.1](conception/modele-donnees-metier.md) |
@@ -239,7 +239,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | **D-CLO-12** | D-A05 | doublon | même question (`.sha256` informatif) ; mêmes conclusions : non par défaut, à la demande, hors archive scellée, après amendement de l'ADR 0001 |
 | **D-STO-07** | D-07 (= D-STO-07), D-A07 | fusion | D-A07 (TSA indisponible : attendre + TSA de repli) est le corollaire opérationnel du choix de deux TSA |
 | **D-CLO-09** | D-12 (partie « conservation ») | remplacement | D-CLO-09 (10 ans, archives séparées) remplace la proposition « 1 an » de D-12 ; D-STO-12 ne garde que tiroir et synchronisation |
-| **D-IHM-01 / D-IHM-02** | « Tauri + Leptos vs egui » et « WebView2 propriétaire » | liées (à trancher ensemble) | refuser WebView2 / WebKitGTK impose egui |
+| **D-IHM-01 / D-IHM-02** | « Tauri + Leptos vs egui » et « WebView2 propriétaire » | liées (à trancher ensemble) | refuser WebView2 / WebKitGTK impose egui ; **tranchées ensemble le 2026-12-19** (ADR 0004 : Tauri 2 + React + Astryx, WebView2 / WebKitGTK acceptés) |
 | **D-STO-16 / D-IHM-01 / D-IHM-02 / D-INA-15** | OS des postes, toolkit, runtime web, compteur TPM | liées | l'OS conditionne l'accès TPM (`tss-esapi` sous Linux, CNG sous Windows) et le moteur web |
 | **D-STO-05 / D-CLO-07 / D-INA-06 / D-CLO-02** | seuils hors ligne, horloge, seuils JET, échéance J-etab | liées (paramètres fiscaux versionnés) | à valider en une seule séance « paramètres par défaut » |
 | **D-CERT-02 / D-INA-02 / D-INA-12 / D-CLO-04** | contenu du JET et du canon | liées | dépendent du référentiel de l'organisme (MS R1, CL RC-4, IN RI-4) |
@@ -298,7 +298,7 @@ Les **6 décisions D-MET qui touchent le format des enregistrements scellés** s
 
 ### 4.2 Lot 2 — avant le premier poste fonctionnel (47 décisions)
 
-- **Plateforme et IHM** : D-STO-16, D-IHM-01, D-IHM-02 (après le PoC comparatif Tauri + Leptos / egui), D-IHM-03, D-IHM-05.
+- **Plateforme et IHM** : D-STO-16, D-IHM-05 ; D-IHM-01, D-IHM-02 et D-IHM-03 **tranchées le 2026-12-19** (validation de l'ADR 0004).
 - **Clés, PKI et authentification du poste** : D-STO-02, D-STO-03 (délai IANA : lancer tôt), D-INA-15, D-INA-08 (addendum ADR 0001), D-MET-16.
 - **Isolation, gouvernance et données de gestion** : D-STO-01, D-STO-10, D-MET-01.
 - **Paramètres par défaut** (une séance) : D-STO-05, D-STO-11, D-CLO-01, D-CLO-02, D-CLO-03, D-CLO-07, D-CLO-11, D-CLO-14, D-INA-05, D-INA-06, D-INA-07, D-INA-09, D-INA-11.
@@ -318,7 +318,7 @@ Les **6 décisions D-MET qui touchent le format des enregistrements scellés** s
 - **Archivage** : D-A01, D-A02, D-A03, D-A04, D-A06, D-A08, D-A09, D-A10, D-A12, D-A13, D-A14, D-STO-08, D-CLO-12 (+ D-A05).
 - **Comptabilité et traitements fiscaux à valider** : D-MET-13, D-MET-20 (+ D-FON-04), D-MET-22, D-MET-23.
 - **Sécurité complémentaire** : D-INA-13, D-IHM-06 (mises à jour signées ML-DSA-87).
-- **Périmètre fonctionnel** : D-IHM-04 (sites web), D-TPE-02 (protocole TPE phase 2), D-FON-03, D-FON-05, D-FON-06, D-FON-09, D-FON-11, D-FON-14.
+- **Périmètre fonctionnel** : D-IHM-04 (sites web, **tranchée le 2026-12-19**, ADR 0004), D-TPE-02 (protocole TPE phase 2), D-FON-03, D-FON-05, D-FON-06, D-FON-09, D-FON-11, D-FON-14.
 - **Catalogue et référentiel (ajout du 2026-12-19)** : D-CAT-29 (régime de la marge), D-REF-10 (durées RGPD).
 
 Le **format d'archive `FR-TILO-ARCHIVE/1`** dépend aussi de D-CERT-02 (lot 1) et des normes de restitution de l'administration (§ 5).
@@ -408,6 +408,10 @@ Lot 1 tranché le 2026-12-18. *(délégation)* : l'utilisateur, non expert-compt
 | 2026-12-18 | D-INA-12 | agrégation dans le ticket ou l'abandon (réversible) *(délégation)* | registre ; report dans le document source à faire |
 | 2026-12-18 | D-INA-02 | a) JET miroirs obligatoires *(délégation)* | registre ; report dans le document source à faire |
 | 2026-12-18 | D-CLO-08 | proposition CL § 4.5 : fin de mois obligatoire, exercice ≤ 24 mois (C. com. L123-12 : premier exercice au plus 24 mois) *(délégation)* | registre ; report dans le document source à faire |
+| 2026-12-19 | D-IHM-01 | c) Tauri 2 + React 19 + Astryx, backend Rust local (au lieu de Leptos / egui) ; validation de l'ADR 0004 | [ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md) (accepté) |
+| 2026-12-19 | D-IHM-02 | a) WebView2 et WebKitGTK acceptés comme composants du système, exception consignée ; validation de l'ADR 0004 | [ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md) (accepté) |
+| 2026-12-19 | D-IHM-03 | c) Laravel Rust + Inertia + React 19 + Astryx ; validation de l'ADR 0004 | [ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md) (accepté) |
+| 2026-12-19 | D-IHM-04 | c) Laravel Rust, vues Jinja / htmx ou Inertia React selon les pages ; validation de l'ADR 0004 | [ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md) (accepté) |
 
 ---
 
@@ -794,3 +798,4 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 | 2026-12-18 | révision « MET / FON » | ajout de D-MET-01 à 23 et D-FON-01 à 15 (D-FON-12 fusionnée dans D-MET-12, D-FON-04 dans D-MET-20) ; ajout des arbitrages D-ARB-01 (portée de D-CLO-05) et D-ARB-02 (contrainte d'unicité de l'ADR 0002) ; libellé de D-CLO-05 précisé ; points MV-01 à 14 et VF-01 à 11 intégrés (V-21 à V-38 ; 7 fusionnés dans V-06, V-18, V-19, V-23, V-24) ; incohérences de MET § 8.3 reportées au § 2.3 ; lots recalculés (28 / 47 / 30, total 105) ; ajout du dossier de décision du lot 1 (§ 7) |
 | 2026-12-18 | lot 1 tranché | les 28 décisions du lot 1 passent en « tranchée » (§ 2.1, fiches du § 7, journal du § 6) ; 12 tranchées par délégation, à confirmer ; ADR 0002 accepté ; ADR 0003 créé (diffusion, justification fiscale, licences) |
 | 2026-12-19 | révision « CAT / REF » | ajout de D-CAT-01 à 30 et D-REF-01 à 17 (§ 2.4) ; D-CAT-19 fusionnée dans D-REF-14 ; liaisons au § 3 ; lots complétés (42 / 77 / 32, total 151, 123 ouvertes ; lot 1 rouvert par 14 décisions) ; renommage `caisse-*` → `tilo-*` ; IHM : voir l'[ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md) (proposé), qui propose de remplacer l'alternative Tauri + Leptos / egui de D-IHM-01 et D-IHM-02 |
+| 2026-12-19 | validation de l'ADR 0004 | ADR 0004 accepté par l'utilisateur ; D-IHM-01 (Tauri 2 + React + Astryx), D-IHM-02 (a), D-IHM-03 (Laravel Rust + React + Astryx) et D-IHM-04 (Laravel Rust, Jinja / htmx ou Inertia React) tranchées (§ 2.1, § 3, § 4, journal du § 6) ; compteurs : 151 décisions, 32 tranchées, 119 ouvertes (14 / 74 / 31) ; D-IHM-05 et D-IHM-06 restent ouvertes |

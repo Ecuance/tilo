@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vider-panier"
+description = "Enables the vider_panier command without any pre-configured scope."
+commands.allow = ["vider_panier"]
+
+[[permission]]
+identifier = "deny-vider-panier"
+description = "Denies the vider_panier command without any pre-configured scope."
+commands.deny = ["vider_panier"]

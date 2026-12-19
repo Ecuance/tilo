@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fermer-session"
+description = "Enables the fermer_session command without any pre-configured scope."
+commands.allow = ["fermer_session"]
+
+[[permission]]
+identifier = "deny-fermer-session"
+description = "Denies the fermer_session command without any pre-configured scope."
+commands.deny = ["fermer_session"]

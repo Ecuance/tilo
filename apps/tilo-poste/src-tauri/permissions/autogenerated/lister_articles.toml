@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lister-articles"
+description = "Enables the lister_articles command without any pre-configured scope."
+commands.allow = ["lister_articles"]
+
+[[permission]]
+identifier = "deny-lister-articles"
+description = "Denies the lister_articles command without any pre-configured scope."
+commands.deny = ["lister_articles"]

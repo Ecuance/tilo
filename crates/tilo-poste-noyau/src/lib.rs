@@ -1,0 +1,37 @@
+//! # tilo-poste-noyau — service applicatif du poste de caisse Tilo (sans IHM)
+//!
+//! Orchestration de `tilo-domain` (panier, ticket validé, corrections), `tilo-scellement`
+//! (canon `TICKET`, moteur de clôture), `tilo-fiscal` (JET, sessions, signatures),
+//! `tilo-store-local` (SQLite en ajout seul, outbox) et `tilo-sync` (synchronisation mTLS).
+//! C'est l'API appelée par l'application du poste (commandes Tauri) : voir [`PosteNoyau`] et,
+//! pour l'IPC, [`ipc::Requete`] / [`ipc::Reponse`] (serde, sans dépendance à Tauri).
+//!
+//! Garanties :
+//! - démarrage refusé sur une base altérée (LEG-INALT-01, INA § 3.13) ; état (têtes, session
+//!   ouverte, moteur de clôture) **reconstruit** à partir des enregistrements stockés ;
+//! - chaque écriture est scellée (SHA-512, ML-DSA-87 + ECDSA P-384, ADR 0001) et stockée
+//!   atomiquement (ADR 0002) ; aucune modification ni suppression (CLAUDE.md règle 1) ;
+//! - JET : démarrage, changement de version, connexions, lignes supprimées, abandon, duplicata,
+//!   formation, clôtures, réseau (TECH-JET-01, CLAUDE.md règle 3) ;
+//! - mode formation dans une base séparée, marqué « FORMATION », sans effet sur les totaux
+//!   réels (CLAUDE.md règle 4) ;
+//! - aucun flottant : centimes `i64`, millièmes (CLAUDE.md règle 9).
+
+mod chaine;
+pub mod erreurs;
+pub mod ipc;
+mod noyau;
+mod operations;
+mod reconstruction;
+pub mod services;
+mod sync;
+mod vues;
+
+pub use erreurs::{ErreurIpc, ErreurNoyau};
+pub use noyau::PosteNoyau;
+pub use services::{
+    Authentificateur, AuthentificateurMemoire, Catalogue, CatalogueFixe, ConfigPoste, Horloge,
+    HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur, RoleOperateur,
+    Services, SignatairesLogiciels,
+};
+pub use sync::{FileOutbox, TacheSync};

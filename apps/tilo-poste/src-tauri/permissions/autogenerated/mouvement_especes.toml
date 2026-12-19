@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mouvement-especes"
+description = "Enables the mouvement_especes command without any pre-configured scope."
+commands.allow = ["mouvement_especes"]
+
+[[permission]]
+identifier = "deny-mouvement-especes"
+description = "Denies the mouvement_especes command without any pre-configured scope."
+commands.deny = ["mouvement_especes"]

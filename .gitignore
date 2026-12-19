@@ -1,5 +1,7 @@
 /target/
 /references/
+/apps/tilo-poste/ui/node_modules/
+/apps/tilo-poste/ui/dist/
 *.key
 *.pem
 .env

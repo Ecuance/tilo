@@ -1,0 +1,31 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "poste",
+  "description": "Capacité unique du poste de caisse : uniquement les commandes du contrat IPC. Aucun plugin (ni shell, ni fs, ni http, ni updater), aucune API core (événements, fenêtres, chemins).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-etat-poste",
+    "allow-lister-articles",
+    "allow-connexion-pin",
+    "allow-deconnexion",
+    "allow-ouvrir-session",
+    "allow-ajouter-ligne",
+    "allow-retirer-ligne",
+    "allow-appliquer-remise",
+    "allow-vider-panier",
+    "allow-evaluer-reglements",
+    "allow-valider-vente",
+    "allow-corriger-ticket",
+    "allow-lister-tickets",
+    "allow-consulter-ticket",
+    "allow-duplicata",
+    "allow-mouvement-especes",
+    "allow-evaluer-comptage",
+    "allow-fermer-session",
+    "allow-cloture-z",
+    "allow-definir-mode-formation",
+    "allow-etat-synchronisation"
+  ]
+}

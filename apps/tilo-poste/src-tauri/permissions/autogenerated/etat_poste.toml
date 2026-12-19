@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-etat-poste"
+description = "Enables the etat_poste command without any pre-configured scope."
+commands.allow = ["etat_poste"]
+
+[[permission]]
+identifier = "deny-etat-poste"
+description = "Denies the etat_poste command without any pre-configured scope."
+commands.deny = ["etat_poste"]

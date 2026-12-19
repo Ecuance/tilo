@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-definir-mode-formation"
+description = "Enables the definir_mode_formation command without any pre-configured scope."
+commands.allow = ["definir_mode_formation"]
+
+[[permission]]
+identifier = "deny-definir-mode-formation"
+description = "Denies the definir_mode_formation command without any pre-configured scope."
+commands.deny = ["definir_mode_formation"]

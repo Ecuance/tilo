@@ -1,0 +1,35 @@
+[package]
+name = "tilo-poste-noyau"
+description = "Service applicatif du poste de caisse Tilo, sans IHM : démarrage vérifié, ventes, sessions, clôtures, formation, synchronisation en arrière-plan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-domain.workspace = true
+tilo-fiscal.workspace = true
+tilo-scellement.workspace = true
+tilo-store-local.workspace = true
+tilo-sync.workspace = true
+tilo-api-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+tilo-serveur = { path = "../../apps/tilo-serveur" }
+tilo-store-pg.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+rusqlite.workspace = true
+
+[lints]
+workspace = true
