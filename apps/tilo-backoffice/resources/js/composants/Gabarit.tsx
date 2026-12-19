@@ -38,6 +38,7 @@ export function Gabarit({titre, children}: {titre: string; children: ReactNode})
               <Text size="sm" color="secondary">
                 {compte.nom} ({compte.role})
               </Text>
+              <Link href="/compte/securite">Sécurité du compte</Link>
               <Link href="/deconnexion" method="post" as="button">
                 Se déconnecter
               </Link>

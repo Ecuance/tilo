@@ -15,7 +15,8 @@ mod croisee;
 mod rustcrypto;
 
 pub use aws_lc::{
-    SignataireEcdsaP384, SignataireMlDsa87, VerificateurEcdsaP384AwsLc, VerificateurMlDsa87AwsLc,
+    DocumentPkcs8, SignataireEcdsaP384, SignataireMlDsa87, VerificateurEcdsaP384AwsLc,
+    VerificateurMlDsa87AwsLc,
 };
 pub use croisee::VerificateurCroise;
 pub use rustcrypto::{VerificateurEcdsaP384RustCrypto, VerificateurMlDsa87RustCrypto};

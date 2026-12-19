@@ -18,6 +18,7 @@
 //! Aucune fonction de modification ni de suppression n'existe, par construction (le blocage d'une
 //! source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout).
 
+pub mod archivage;
 pub mod catalogue;
 pub mod consultation;
 pub mod export;
@@ -84,6 +85,9 @@ pub enum ErreurDepot {
     /// Export de contrôle impossible (fichier existant, disque, chaîne purgée).
     #[error("export de contrôle : {0}")]
     Export(String),
+    /// Archivage refusé (précondition, intervalle incomplet, rang d'archive, AR § 11.2).
+    #[error("archivage : {0}")]
+    Archive(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {

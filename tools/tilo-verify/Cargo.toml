@@ -17,6 +17,13 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 base64.workspace = true
 thiserror.workspace = true
+# Archive FR-TILO-ARCHIVE/1 : jetons RFC 3161 (CMS, TSTInfo) et signature ECDSA P-384 de la TSA
+der.workspace = true
+x509-cert.workspace = true
+cms.workspace = true
+x509-tsp.workspace = true
+p384 = { workspace = true, features = ["ecdsa", "pkcs8"] }
+sha2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

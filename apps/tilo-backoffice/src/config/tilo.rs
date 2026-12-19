@@ -24,4 +24,14 @@ pub struct TiloConfig {
     /// Fichier PKCS#8 de la clé ECDSA P-384 du serveur.
     #[env("TILO_CLE_ECDSA_P384")]
     pub cle_ecdsa_p384: Option<String>,
+    /// Politique du second facteur (D-REF-06) : `DROITS_FISCAUX` (défaut : clé WebAuthn
+    /// vérifiée exigée pour toute écriture fiscale) ou `AUCUN` (développement seulement).
+    #[env("TILO_SECOND_FACTEUR", default = "DROITS_FISCAUX")]
+    pub second_facteur: String,
+    /// Identifiant de RP WebAuthn (domaine du back-office).
+    #[env("TILO_WEBAUTHN_RP_ID", default = "localhost")]
+    pub webauthn_rp_id: String,
+    /// Origine exacte du back-office vue par le navigateur.
+    #[env("TILO_WEBAUTHN_ORIGINE", default = "http://localhost:8000")]
+    pub webauthn_origine: String,
 }

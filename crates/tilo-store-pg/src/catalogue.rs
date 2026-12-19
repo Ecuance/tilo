@@ -41,6 +41,26 @@ pub struct BilanImport {
     pub deja_presentes: usize,
 }
 
+/// Aperçu (lecture seule) du jeu que publierait [`DepotPg::publier_catalogue`] à un instant :
+/// rien n'est inscrit, ni jeu ni JET.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApercuCatalogue {
+    /// Racine du jeu calculé.
+    pub jeu_hash: Empreinte512,
+    /// Vrai si le jeu est identique au jeu publié courant (aucune publication nécessaire).
+    pub identique: bool,
+    /// Versions du jeu.
+    pub nb_versions: usize,
+    /// Versions absentes du jeu publié courant (domaine, objet, version).
+    pub nouvelles: Vec<(String, String, u32)>,
+    /// Bascules futures détaillées.
+    pub bascules: Vec<tilo_fiscal::referentiel::Bascule>,
+    /// Nombre total de bascules futures.
+    pub nb_bascules: u64,
+    /// Résultat du contrôle de cohérence (`Err` : motif du refus qu'opposerait la publication).
+    pub coherence: Result<(), String>,
+}
+
 /// Publication d'un jeu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicationCatalogue {
@@ -316,6 +336,76 @@ impl DepotPg {
             enregistrement,
             nouvelle: true,
             nb_versions: jeu.versions().len(),
+        })
+    }
+
+    /// Aperçu du jeu de `etablissement` pour `perimetre` à `maintenant` (même calcul que
+    /// [`Self::publier_catalogue`], en lecture seule) : versions nouvelles, bascules futures et
+    /// contrôle de cohérence, à relire avant de publier.
+    pub async fn apercu_catalogue(
+        &self,
+        etablissement: &str,
+        perimetre: &str,
+        maintenant: Horodatage,
+    ) -> Result<ApercuCatalogue, ErreurDepot> {
+        let aujourd_hui = date_serveur(maintenant)?;
+        let t = maintenant.ms_unix();
+        let lignes = sqlx::query(
+            "SELECT domaine, objet_id, version, canon, hash_contenu FROM referentiel.version_canon",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut versions = Vec::with_capacity(lignes.len());
+        for l in lignes {
+            versions.push(lire_version(&l)?);
+        }
+        let jeu = JeuCatalogue::construire(versions)
+            .and_then(|j| j.pour_etablissement(etablissement, t, aujourd_hui))
+            .map_err(|e| refus(e.to_string()))?;
+        let coherence = jeu
+            .verifier_coherence(etablissement, t, aujourd_hui)
+            .map_err(|e| e.to_string());
+        let jeu_hash = jeu.jeu_hash();
+        let precedent = sqlx::query(
+            "SELECT jeu_hash, manifeste FROM referentiel.jeu \
+             WHERE etablissement = $1 AND perimetre = $2 ORDER BY jet_seq DESC LIMIT 1",
+        )
+        .bind(etablissement)
+        .bind(perimetre)
+        .fetch_optional(&self.pool)
+        .await?;
+        let mut membres_precedents = BTreeSet::new();
+        let mut identique = false;
+        if let Some(p) = precedent {
+            let h: Vec<u8> = p.try_get("jeu_hash")?;
+            identique = empreinte(&h)? == jeu_hash;
+            let manifeste: Vec<u8> = p.try_get("manifeste")?;
+            membres_precedents = decoder_manifeste(&manifeste)
+                .map_err(donnee)?
+                .into_iter()
+                .collect();
+        }
+        let nouvelles = jeu
+            .versions()
+            .iter()
+            .filter(|v| !membres_precedents.contains(&v.membre()))
+            .map(|v| {
+                (
+                    v.version.domaine().code().to_owned(),
+                    v.version.id.clone(),
+                    v.version.version,
+                )
+            })
+            .collect();
+        let (bascules, nb_bascules) = jeu.bascules_futures(t, aujourd_hui);
+        Ok(ApercuCatalogue {
+            jeu_hash,
+            identique,
+            nb_versions: jeu.versions().len(),
+            nouvelles,
+            bascules,
+            nb_bascules,
+            coherence,
         })
     }
 

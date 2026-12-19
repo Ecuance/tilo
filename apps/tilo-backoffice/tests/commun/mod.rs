@@ -1,6 +1,14 @@
 //! Banc d'essai : registre fiscal de test (base `tilo_backoffice_fiscal_test`, migrée par
 //! `tilo-store-pg`), dérivée de `TILO_TEST_DATABASE_URL`.
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    dead_code,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+pub mod authentificateur;
 
 use std::sync::OnceLock;
 
@@ -59,4 +67,36 @@ pub fn app() -> Application {
     app::testing::configure()
         .with_env("TILO_DATABASE_URL", url_fiscale())
         .create()
+}
+
+/// Session dont le second facteur est vérifié pour le compte (D-REF-06).
+pub fn session_verifiee(compte: &app::models::Compte) -> serde_json::Value {
+    serde_json::json!({ "second_facteur": compte.id })
+}
+
+/// Session portant un défi WebAuthn connu (`usage` : `inscription` ou `authentification`),
+/// et éventuellement le drapeau du second facteur.
+pub fn session_defi(
+    compte: &app::models::Compte,
+    usage: &str,
+    defi: &[u8],
+    verifiee: bool,
+) -> serde_json::Value {
+    let mut s = serde_json::json!({
+        "webauthn_defi": {
+            "usage": usage,
+            "compte": compte.id,
+            "defi": app::services::webauthn::b64(defi),
+            "expire": i64::MAX,
+        }
+    });
+    if verifiee {
+        s["second_facteur"] = serde_json::json!(compte.id);
+    }
+    s
+}
+
+/// Options minimales portant un défi (pour l'authentificateur simulé).
+pub fn options_defi(defi: &[u8]) -> serde_json::Value {
+    serde_json::json!({ "challenge": app::services::webauthn::b64(defi) })
 }

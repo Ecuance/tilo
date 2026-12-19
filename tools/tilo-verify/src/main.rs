@@ -1,4 +1,5 @@
-//! Binaire `tilo-verify` : vérification d'intégrité d'un export de chaînes fiscales Tilo.
+//! Binaire `tilo-verify` : vérification d'intégrité d'un export de chaînes fiscales Tilo
+//! (`tilo-verify export`) ou d'une archive `FR-TILO-ARCHIVE/1` (`tilo-verify archive`).
 //!
 //! Codes de sortie (archivage.md § 14.4, voir le README) : 0 conforme, 1 anomalie d'intégrité,
 //! 2 incomplet (entrée manquante), 3 conforme avec avertissements, 4 format non pris en charge,
@@ -9,7 +10,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use tilo_fiscal::hachage::Empreinte512;
+use tilo_verify::archive::{OptionsArchive, verifier_fichier_archive};
 use tilo_verify::lecture::{ErreurLecture, Fichiers, analyser_tete};
+use tilo_verify::rapport::Rapport;
 use tilo_verify::verification::{Options, verifier_export};
 
 /// Outil autonome de vérification d'intégrité des chaînes fiscales Tilo (sans réseau ni base).
@@ -24,6 +28,29 @@ struct Cli {
 enum Commande {
     /// Vérifie un export JSONL d'enregistrements scellés (une ou plusieurs sources).
     Export(ArgsExport),
+    /// Vérifie une archive FR-TILO-ARCHIVE/1 complète (ZIP, manifeste, signatures, horodatages,
+    /// Merkle, chaînes) et son sceau externe (.zip.sha512, .zip.sig, .zip.tsr) s'il est à côté.
+    Archive(ArgsArchive),
+}
+
+#[derive(Args)]
+struct ArgsArchive {
+    /// Fichier ZIP de l'archive (archive-<siren>-<exercice>-<nature>-<n>.zip).
+    zip: PathBuf,
+    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/1) : empreintes des clés publiques connues
+    /// hors archive ; sans elle, l'origine des clés n'est pas établie (code 3).
+    #[arg(long, value_name = "FICHIER")]
+    ancre: Option<PathBuf>,
+    /// SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors archive (répétable) :
+    /// établit l'origine des jetons RFC 3161 ; un jeton d'une autre TSA est alors une anomalie.
+    #[arg(long = "tsa-certificat", value_name = "SHA512")]
+    tsa_certificats: Vec<String>,
+    /// Ignorer les fichiers compagnons (.zip.sha512, .zip.sig, .zip.tsr) même présents.
+    #[arg(long)]
+    sans_compagnons: bool,
+    /// Rapport au format JSON au lieu du texte français.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -69,8 +96,44 @@ const CODE_INTERNE: u8 = 70;
 /// Code de sortie d'une erreur d'utilisation (archivage.md § 14.4).
 const CODE_USAGE: u8 = 64;
 
-fn executer(args: &ArgsExport) -> Result<(String, u8), (u8, String)> {
-    executer_export(args).map_err(|e| (e.code_sortie(), e.to_string()))
+fn executer(commande: &Commande) -> Result<(String, u8), (u8, String)> {
+    match commande {
+        Commande::Export(args) => executer_export(args),
+        Commande::Archive(args) => executer_archive(args),
+    }
+    .map_err(|e| (e.code_sortie(), e.to_string()))
+}
+
+fn rendre(rapport: &Rapport, json: bool) -> (String, u8) {
+    if json {
+        match rapport.en_json() {
+            Ok(mut j) => {
+                j.push('\n');
+                (j, rapport.code_sortie())
+            }
+            Err(e) => (
+                format!("erreur interne : rapport JSON : {e}\n"),
+                CODE_INTERNE,
+            ),
+        }
+    } else {
+        (rapport.en_texte(), rapport.code_sortie())
+    }
+}
+
+fn executer_archive(args: &ArgsArchive) -> Result<(String, u8), ErreurLecture> {
+    let mut options = OptionsArchive {
+        ancre: args.ancre.clone(),
+        sans_compagnons: args.sans_compagnons,
+        ..OptionsArchive::default()
+    };
+    for h in &args.tsa_certificats {
+        let e = Empreinte512::depuis_hex(h)
+            .map_err(|e| ErreurLecture::Usage(format!("--tsa-certificat {h} : {e}")))?;
+        options.tsa_certificats.insert(e);
+    }
+    let rapport = verifier_fichier_archive(&args.zip, &options)?;
+    Ok(rendre(&rapport, args.json))
 }
 
 fn executer_export(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
@@ -114,22 +177,7 @@ fn executer_export(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
 
     let export = fichiers.lire()?;
     let rapport = verifier_export(&export, &options)?;
-    let sortie = if args.json {
-        let mut json = match rapport.en_json() {
-            Ok(j) => j,
-            Err(e) => {
-                return Ok((
-                    format!("erreur interne : rapport JSON : {e}\n"),
-                    CODE_INTERNE,
-                ));
-            }
-        };
-        json.push('\n');
-        json
-    } else {
-        rapport.en_texte()
-    };
-    Ok((sortie, rapport.code_sortie()))
+    Ok(rendre(&rapport, args.json))
 }
 
 fn main() -> ExitCode {
@@ -145,8 +193,7 @@ fn main() -> ExitCode {
             };
         }
     };
-    let Commande::Export(args) = cli.commande;
-    match executer(&args) {
+    match executer(&cli.commande) {
         Ok((sortie, code)) => {
             let mut stdout = std::io::stdout().lock();
             if stdout

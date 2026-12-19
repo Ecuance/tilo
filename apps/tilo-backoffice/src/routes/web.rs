@@ -1,13 +1,13 @@
 //! Routes web (sessions, cookies chiffrés, CSRF, Inertia). Le registre fiscal n'est exposé
-//! qu'en `GET` ; les seules routes d'écriture fiscale passent par les services communs (import
-//! et publication du catalogue).
+//! qu'en `GET` ; les seules routes d'écriture fiscale passent par les services communs (import,
+//! édition et publication du catalogue), après le second facteur (D-REF-06).
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    catalogue, clotures, connexion, imports_catalogue, journal, publications_catalogue, tableau,
-    tickets,
+    catalogue, clotures, connexion, edition_catalogue, imports_catalogue, journal,
+    publications_catalogue, securite, tableau, tickets,
 };
 
 /// Déclare les routes.
@@ -15,6 +15,9 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/connexion", connexion::create);
         route.post("/connexion", connexion::store);
+        route.get("/connexion/second-facteur", securite::create);
+        route.post("/connexion/second-facteur", securite::store);
+        route.post("/connexion/secours", securite::secours);
     });
 
     route.middleware(Authenticate).group(|route| {
@@ -24,6 +27,42 @@ pub fn routes(route: &mut Router) {
         route.get("/catalogue/import", imports_catalogue::create);
         route.post("/catalogue/import", imports_catalogue::store);
         route.post("/catalogue/publications", publications_catalogue::store);
+        route.get("/catalogue/apercu", edition_catalogue::apercu);
+        route.get("/catalogue/articles/nouveau", edition_catalogue::nouveau);
+        route.post("/catalogue/articles", edition_catalogue::creer);
+        route.get("/catalogue/articles/{id}", edition_catalogue::afficher);
+        route.post("/catalogue/articles/{id}", edition_catalogue::modifier);
+        route.post(
+            "/catalogue/articles/{id}/prix",
+            edition_catalogue::changer_prix,
+        );
+        route.get("/catalogue/promotions", edition_catalogue::promotions);
+        route.post("/catalogue/promotions", edition_catalogue::creer_promotion);
+        route.get("/catalogue/propositions", edition_catalogue::propositions);
+        route.post(
+            "/catalogue/propositions/classes",
+            edition_catalogue::proposer_classe,
+        );
+        route.post(
+            "/catalogue/propositions/taux",
+            edition_catalogue::proposer_taux,
+        );
+        route.post(
+            "/catalogue/propositions/{proposition}/validation",
+            edition_catalogue::valider,
+        );
+        route.post(
+            "/catalogue/propositions/{proposition}/refus",
+            edition_catalogue::refuser,
+        );
+        route.get("/compte/securite", securite::edit);
+        route.post("/compte/securite/cles", securite::enroler);
+        route.post("/compte/securite/codes", securite::regenerer_codes);
+        route.get(
+            "/compte/securite/verification",
+            securite::options_verification,
+        );
+        route.post("/compte/securite/verification", securite::verifier);
         route.get("/tickets", tickets::index);
         route.get("/tickets/{source}/{seq}", tickets::show);
         route.get("/clotures", clotures::index);

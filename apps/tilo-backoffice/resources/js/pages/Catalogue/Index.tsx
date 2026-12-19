@@ -22,7 +22,11 @@ export default function Index({articles, publication, nb_versions, ecriture_poss
         <Heading level={1}>Catalogue</Heading>
         {gestion && (
           <>
+            <Button label="Nouvel article" variant="secondary" href="/catalogue/articles/nouveau" as={Link} />
+            <Button label="Promotions" variant="secondary" href="/catalogue/promotions" as={Link} />
+            <Button label="Paramètres fiscaux" variant="secondary" href="/catalogue/propositions" as={Link} />
             <Button label="Importer un fichier" variant="secondary" href="/catalogue/import" as={Link} />
+            <Button label="Aperçu" variant="secondary" href="/catalogue/apercu" as={Link} />
             <Button
               label="Publier le jeu courant"
               variant="primary"
@@ -67,7 +71,7 @@ export default function Index({articles, publication, nb_versions, ecriture_poss
         <tbody>
           {articles.map((a) => (
             <tr key={a.id}>
-              <td>{a.code}</td>
+              <td>{gestion ? <Link href={`/catalogue/articles/${a.id}`}>{a.code}</Link> : a.code}</td>
               <td>
                 {a.libelle} {!a.actif && <Badge label="Retiré" />}
               </td>

@@ -3,9 +3,11 @@
 pub mod catalogue;
 pub mod clotures;
 pub mod connexion;
+pub mod edition_catalogue;
 pub mod imports_catalogue;
 pub mod journal;
 pub mod publications_catalogue;
+pub mod securite;
 pub mod tableau;
 pub mod tickets;
 

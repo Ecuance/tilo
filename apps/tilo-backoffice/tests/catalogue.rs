@@ -46,6 +46,7 @@ async fn le_second_validateur_doit_etre_un_autre_compte(app: Application) -> lar
     let compte = Compte::factory().gestionnaire().create().await?;
     app.post("/catalogue/import")
         .acting_as(&compte)
+        .with_session(commun::session_verifiee(&compte))
         .form([
             ("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON),
             ("second_validateur", compte.identifiant.as_str()),
@@ -62,6 +63,7 @@ async fn un_second_validateur_lecteur_est_refuse(app: Application) -> laravel::R
     let lecteur = Compte::factory().create().await?;
     app.post("/catalogue/import")
         .acting_as(&compte)
+        .with_session(commun::session_verifiee(&compte))
         .form([
             ("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON),
             ("second_validateur", lecteur.identifiant.as_str()),
@@ -77,6 +79,7 @@ async fn un_fichier_invalide_est_refuse(app: Application) -> laravel::Result<()>
     let compte = Compte::factory().gestionnaire().create().await?;
     app.post("/catalogue/import")
         .acting_as(&compte)
+        .with_session(commun::session_verifiee(&compte))
         .form([("catalogue", "pas du json")])
         .await
         .assert_invalid(&["catalogue"]);
@@ -90,7 +93,43 @@ async fn sans_chaine_serveur_la_publication_est_indisponible(
     let compte = Compte::factory().gestionnaire().create().await?;
     app.post("/catalogue/publications")
         .acting_as(&compte)
+        .with_session(commun::session_verifiee(&compte))
         .await
         .assert_status(503);
+    Ok(())
+}
+
+#[laravel::test(app = commun::app)]
+async fn sans_second_facteur_aucune_ecriture_fiscale(app: Application) -> laravel::Result<()> {
+    // D-REF-06, politique DROITS_FISCAUX : 403 avant tout autre contrôle.
+    let compte = Compte::factory().gestionnaire().create().await?;
+    app.post("/catalogue/publications")
+        .acting_as(&compte)
+        .await
+        .assert_forbidden();
+    app.post("/catalogue/import")
+        .acting_as(&compte)
+        .form([("catalogue", "{}")])
+        .await
+        .assert_forbidden();
+    app.post("/catalogue/propositions/classes")
+        .acting_as(&compte)
+        .json(serde_json::json!({ "code": "X" }))
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test(app = commun::app)]
+async fn un_lecteur_n_accede_pas_a_l_edition(app: Application) -> laravel::Result<()> {
+    let compte = Compte::factory().create().await?;
+    for page in [
+        "/catalogue/articles/nouveau",
+        "/catalogue/promotions",
+        "/catalogue/propositions",
+        "/catalogue/apercu",
+    ] {
+        app.get(page).acting_as(&compte).await.assert_forbidden();
+    }
     Ok(())
 }

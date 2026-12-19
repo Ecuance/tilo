@@ -10,7 +10,7 @@ export interface Compte {
 }
 
 export interface Partage {
-  auth: {compte: Compte | null; peut_gerer_catalogue: boolean};
+  auth: {compte: Compte | null; peut_gerer_catalogue: boolean; second_facteur: boolean};
   [cle: string]: unknown;
 }
 

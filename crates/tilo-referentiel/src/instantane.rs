@@ -284,8 +284,17 @@ impl JeuCatalogue {
                         quantite_min: quantite(r.quantite_min_milli)?,
                         cumulable: r.cumulable,
                         priorite: r.priorite,
-                        annonce_reduction: false,
-                        prix_reference: Vec::new(),
+                        annonce_reduction: r.annonce_reduction,
+                        prix_reference: r
+                            .prix_reference
+                            .iter()
+                            .map(|p| {
+                                Ok(dom::PrixReference {
+                                    article: ArticleId::depuis_u128(uuid(&p.article)?),
+                                    montant: montant(p.montant)?,
+                                })
+                            })
+                            .collect::<Result<_, ErreurCatalogue>>()?,
                         actif: r.actif,
                     });
                 }

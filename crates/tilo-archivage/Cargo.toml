@@ -1,0 +1,39 @@
+[package]
+name = "tilo-archivage"
+description = "Archivage fiscal Tilo : archive d'exercice scellée FR-TILO-ARCHIVE/1, horodatage RFC 3161, dépôt WORM S3 Object Lock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-fiscal.workspace = true
+tilo-store-pg.workspace = true
+# Lecteur ZIP strict, vérification complète et jetons RFC 3161 : une seule implémentation, celle
+# remise à l'administration (archivage.md § 14). Dépendance propriétaire → open source : permise.
+tilo-verify = { path = "../../tools/tilo-verify" }
+thiserror.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+der.workspace = true
+x509-cert.workspace = true
+cms.workspace = true
+x509-tsp.workspace = true
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
+rcgen.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+clap = { workspace = true, features = ["derive"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+axum.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+tilo-referentiel.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "sync"] }
+
+[lints]
+workspace = true

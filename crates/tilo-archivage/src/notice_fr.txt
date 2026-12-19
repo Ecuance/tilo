@@ -1,0 +1,68 @@
+# Notice de l'archive fiscale Tilo (format FR-TILO-ARCHIVE/1)
+
+Cette notice accompagne chaque archive d'exercice produite par le logiciel de caisse Tilo, en
+application de l'article 286, I, 3° bis du code général des impôts et de la doctrine
+BOI-TVA-DECLA-30-10-30 (condition d'archivage). Elle décrit le contenu de l'archive et la manière
+de la vérifier sans le logiciel de caisse.
+
+## 1. Conteneur
+
+- Fichier ZIP au profil FR-TILO-ZIP/1 : entrées non compressées (STORED), extensions ZIP64,
+  date fixe 1980-01-01, entrées triées par octets, les fichiers manifeste.json,
+  manifeste.sig.json et manifeste.tsr en dernier, sans commentaire.
+- Nom : archive-<SIREN>-<exercice>-A-<rang sur 6 chiffres>.zip (préfixe ecole- en mode école).
+- Fichiers compagnons déposés à côté du ZIP :
+  - <nom>.zip.sha512 : empreinte SHA-512 du ZIP (format sha512sum) ;
+  - <nom>.zip.sig : sceau FR-TILO-SCEAU/1, signatures ML-DSA-87 et ECDSA P-384 du ZIP ;
+  - <nom>.zip.tsr : jeton d'horodatage RFC 3161 du SHA-512 du ZIP.
+
+## 2. Contenu
+
+| Chemin | Contenu |
+|---|---|
+| manifeste.json | manifeste FR-TILO-ARCHIVE/1 en JSON canonique (RFC 8785) : assujetti, exercice, couverture par source, racines de Merkle, liste des fichiers avec taille, SHA-512 et nombre de lignes, rétention |
+| manifeste.sig.json | signatures détachées du manifeste (FR-TILO-SIGNATURE-MANIFESTE/1) |
+| manifeste.tsr | jeton d'horodatage RFC 3161 du SHA-512 du manifeste |
+| donnees/enregistrements.jsonl | enregistrements fiscaux (tickets, règlements, clôtures, événements du JET, accusés, archives), dont le champ canon est recopié octet pour octet |
+| donnees/signatures.jsonl | signatures de chaque enregistrement (ML-DSA-87 et ECDSA P-384) |
+| index/*.csv | index lisibles (séparateur point-virgule, UTF-8 avec BOM) |
+| pki/trousseau.json | clés publiques des sources et du serveur |
+| preuves/sources.json | genèse ou état de reprise de chaque chaîne, tête attendue |
+| preuves/merkle.json | racines de Merkle par source et racine de l'archive |
+| referentiel/jeux.jsonl | référentiels publiés (catalogue, taux de TVA) cités par les enregistrements |
+| schemas/jet-codes-v1.json | catalogue des codes d'événements du JET |
+| outils/SOURCES.txt | références de l'outil de vérification open source |
+
+## 3. Garanties cryptographiques
+
+- Empreintes : SHA-512. Chaînage : chaque enregistrement contient le SHA-512 du précédent.
+- Signatures : ML-DSA-87 (FIPS 204, résistante à l'ordinateur quantique) et ECDSA P-384, avec
+  des clés distinctes ; les deux doivent être valides.
+- Racine de Merkle de chaque intervalle couvert et de l'archive (étiquettes de domaine
+  FR-TILO/MERKLE).
+- Horodatage RFC 3161 du manifeste et du ZIP par une autorité d'horodatage ; ré-horodatage
+  périodique selon RFC 4998.
+- Conservation sur stockage WORM (verrouillage en mode conformité) au moins dix ans après la fin
+  de l'exercice.
+
+## 4. Vérification
+
+Outil : tilo-verify (Apache-2.0 OR MIT), voir outils/SOURCES.txt.
+
+    tilo-verify archive archive-<SIREN>-<exercice>-A-000001.zip \
+        --ancre ancre.json --tsa-certificat <SHA-512 du certificat de la TSA>
+
+L'ancre (empreintes des clés publiques) et l'empreinte du certificat de l'autorité d'horodatage
+sont remises au contrôleur hors de l'archive. Contrôles effectués : conteneur, manifeste, fichiers
+(taille, SHA-512, lignes), chaînes complètes (chaînage, numérotation sans trou, signatures),
+couverture et racines de Merkle, signature du manifeste, jetons d'horodatage, sceau externe.
+
+Codes de sortie : 0 conforme ; 1 atteinte à l'intégrité ; 2 archive incomplète ; 3 conforme avec
+avertissements ; 4 format non pris en charge ; 64 erreur d'usage ; 70 erreur interne.
+
+## 5. Inaltérabilité
+
+Une archive n'est jamais modifiée ni remplacée. Une correction prend la forme d'une nouvelle
+écriture dans les chaînes, archivée à son tour. La production de chaque archive est inscrite au
+journal des événements techniques (ARCHIVE_DEMANDEE, ARCHIVE, ARCHIVE_DEPOSEE, ARCHIVE_VERIFIEE,
+ARCHIVE_ECHEC).

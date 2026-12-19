@@ -222,3 +222,43 @@ fn import_pkcs8_aller_retour() {
     assert_eq!(a.key_id(), b.key_id());
     assert!(SignataireMlDsa87::depuis_pkcs8(doc.as_ref()).is_err());
 }
+
+/// Export PKCS#8 des clés du serveur (fichiers hors dépôt) : l'aller-retour conserve la clé
+/// (même `key_id`, signatures vérifiables), et RustCrypto relit indépendamment les deux
+/// documents (même clé publique SPKI) : TECH-SIG-01, ADR 0001.
+#[test]
+fn export_pkcs8_aller_retour_et_relecture_rustcrypto() {
+    use ml_dsa::pkcs8::DecodePrivateKey as _;
+    use p384::pkcs8::EncodePublicKey as _;
+
+    let pq = SignataireMlDsa87::generer().unwrap();
+    let doc = pq.vers_pkcs8().unwrap();
+    assert!(!format!("{doc:?}").contains(&format!("{:?}", &doc.octets()[..4])));
+    let relu = SignataireMlDsa87::depuis_pkcs8(doc.octets()).unwrap();
+    assert_eq!(relu.key_id(), pq.key_id());
+    let sig = relu.signer(MESSAGE).unwrap();
+    VerificateurCroise::ml_dsa_87()
+        .verifier(pq.spki_der(), MESSAGE, &sig)
+        .unwrap();
+    let rc = CleSignatureMlDsa::<MlDsa87>::from_pkcs8_der(doc.octets()).unwrap();
+    assert_eq!(
+        rc.verifying_key().to_public_key_der().unwrap().as_bytes(),
+        pq.spki_der()
+    );
+    assert!(SignataireEcdsaP384::depuis_pkcs8(doc.octets()).is_err());
+
+    let cl = SignataireEcdsaP384::generer().unwrap();
+    let doc = cl.vers_pkcs8().unwrap();
+    let relu = SignataireEcdsaP384::depuis_pkcs8(doc.octets()).unwrap();
+    assert_eq!(relu.key_id(), cl.key_id());
+    let sig = relu.signer(MESSAGE).unwrap();
+    VerificateurCroise::ecdsa_p384()
+        .verifier(cl.spki_der(), MESSAGE, &sig)
+        .unwrap();
+    let rc = CleSignatureP384::from_pkcs8_der(doc.octets()).unwrap();
+    assert_eq!(
+        rc.verifying_key().to_public_key_der().unwrap().as_bytes(),
+        cl.spki_der()
+    );
+    assert!(SignataireMlDsa87::depuis_pkcs8(doc.octets()).is_err());
+}

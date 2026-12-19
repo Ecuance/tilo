@@ -3,11 +3,16 @@
 //! encodé par le canonicaliseur de `tilo-fiscal` (RFC 8785 restreint : entiers, NFC, sans
 //! flottant ni `null`). `hash_contenu = SHA-512(canon)` (CAT § 6.3).
 //!
-//! Domaines du MVP : catégories, classes fiscales, articles (diffusion à tous), séries datées de
-//! taux, matrice classe × régime × territoire, listes de prix `BASE` et d'établissement, séries
-//! datées de prix (paliers), promotions simples (prix fixe, pourcentage, montant).
-//! Reste à faire : codes-barres, compositions, options, créneaux, prix de référence (prix barré),
+//! Domaines du MVP : catégories, classes fiscales, articles (diffusion à tous, codes-barres
+//! GS1), séries datées de taux, matrice classe × régime × territoire, listes de prix `BASE` et
+//! d'établissement, séries datées de prix (paliers), promotions simples (prix fixe, pourcentage,
+//! montant) avec annonce de réduction et prix de référence 30 jours figé (LEG-CAT-11,
+//! I-CAT-23).
+//! Reste à faire : compositions, options, créneaux, chaînes de réductions successives,
 //! diffusion restreinte, contributions et consignes.
+//!
+//! Champs ajoutés sans changer le canon des versions existantes : `codes_barres`,
+//! `annonce_reduction` et `prix_reference` sont omis du canon quand ils sont vides ou faux.
 
 use serde::{Deserialize, Serialize};
 use tilo_domain::catalogue as dom;
@@ -246,6 +251,10 @@ pub struct ContenuArticle {
     pub prix_libre: bool,
     /// Actif (un article retiré reste publié : pierre tombale, CAT § 6.3).
     pub actif: bool,
+    /// Codes-barres GS1 (EAN-8, UPC-A, EAN-13, GTIN-14, clé de contrôle vérifiée). Écart
+    /// provisoire à D-CAT-27 (objet code-barres distinct) : portés par la version d'article.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codes_barres: Vec<String>,
 }
 
 /// Période d'un taux (dates civiles, fin exclue).
@@ -419,6 +428,37 @@ pub struct ContenuPromotion {
     pub priorite: i32,
     /// Active.
     pub actif: bool,
+    /// Annonce de réduction (prix barré) : exige un prix de référence par article ciblé actif
+    /// (I-CAT-23, LEG-CAT-11).
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub annonce_reduction: bool,
+    /// Prix de référence figés à la création de la version (TECH-CAT-11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prix_reference: Vec<PrixReferencePromotion>,
+}
+
+/// Méthode de détermination d'un prix de référence (CAT `regle_prix_reference.methode`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum MethodeReference {
+    /// Plus bas prix pratiqué des 30 jours précédant la réduction (C. conso. L. 112-1-1).
+    #[serde(rename = "PLUS_BAS_30J")]
+    PlusBas30j,
+}
+
+/// Prix de référence figé d'un article ciblé par une promotion annoncée (I-CAT-23).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrixReferencePromotion {
+    /// Article (UUID).
+    pub article: String,
+    /// Prix de référence TTC en centimes.
+    pub montant: i64,
+    /// Méthode.
+    pub methode: MethodeReference,
+    /// Début de la fenêtre d'observation (RFC 3339, inclus).
+    pub fenetre_debut: String,
+    /// Fin de la fenêtre (RFC 3339, exclue) : début de la réduction.
+    pub fenetre_fin: String,
 }
 
 /// Contenu d'une version, par domaine (CAT § 8.2) ; clé en `snake_case` (règle des clés du
@@ -606,6 +646,29 @@ pub(crate) fn depuis_canonique(v: &ValeurCanonique) -> serde_json::Value {
     }
 }
 
+/// Code-barres GS1 valide : 8, 12, 13 ou 14 chiffres dont le dernier est la clé de contrôle
+/// (pondération 3-1 depuis la droite, modulo 10).
+#[must_use]
+pub fn code_barres_valide(code: &str) -> bool {
+    let chiffres: Option<Vec<u32>> = code.chars().map(|c| c.to_digit(10)).collect();
+    let Some(chiffres) = chiffres else {
+        return false;
+    };
+    let Some((cle, corps)) = chiffres.split_last() else {
+        return false;
+    };
+    if ![8usize, 12, 13, 14].contains(&chiffres.len()) {
+        return false;
+    }
+    let somme: u32 = corps
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(i, c)| if i % 2 == 0 { c * 3 } else { *c })
+        .sum();
+    (10 - somme % 10) % 10 == *cle
+}
+
 /// Identifiant UUID `8-4-4-4-12` hexadécimal minuscule → 128 bits.
 pub fn uuid(texte: &str) -> Result<u128, ErreurCatalogue> {
     let groupes: Vec<&str> = texte.split('-').collect();
@@ -657,6 +720,33 @@ impl VersionCatalogue {
                 "{} v{} : effet {} antérieur à la publication (I-CAT-06)",
                 self.id, self.version, self.effet
             )));
+        }
+        match &self.contenu {
+            Contenu::Article(a) => {
+                for (i, c) in a.codes_barres.iter().enumerate() {
+                    if !code_barres_valide(c) {
+                        return Err(format(format!(
+                            "{} : code-barres {c} invalide (GS1 à 8, 12, 13 ou 14 chiffres, clé \
+                             de contrôle)",
+                            a.code
+                        )));
+                    }
+                    if a.codes_barres.iter().take(i).any(|d| d == c) {
+                        return Err(format(format!("{} : code-barres {c} en double", a.code)));
+                    }
+                }
+            }
+            Contenu::ReglePrix(r) => {
+                for p in &r.prix_reference {
+                    uuid(&p.article)?;
+                    instant_ms(&p.fenetre_debut)?;
+                    instant_ms(&p.fenetre_fin)?;
+                    if p.montant < 0 {
+                        return Err(format(format!("{} : prix de référence négatif", r.code)));
+                    }
+                }
+            }
+            _ => {}
         }
         Ok(())
     }

@@ -8,6 +8,7 @@ use crate::http::middleware::HandleInertiaRequests;
 use crate::models::Compte;
 use crate::routes;
 use crate::services::registre::Registre;
+use crate::services::second_facteur::SecondFacteur;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -22,6 +23,10 @@ pub fn configure() -> ApplicationBuilder {
             app.singleton(async |app| {
                 let config = app.config().section::<TiloConfig>().clone();
                 Registre::depuis_config(&config).await
+            });
+            app.singleton(async |app| {
+                let config = app.config().section::<TiloConfig>().clone();
+                Ok(SecondFacteur::depuis_config(&config))
             });
         })
         .with_routing(|routing, _| {

@@ -1,5 +1,6 @@
 //! Connexion et déconnexion des comptes back-office. Vérification Argon2id par
 //! `services::mots_de_passe` (jamais le bcrypt par défaut de Laravel), tentatives limitées.
+//! Un compte qui a une clé WebAuthn passe ensuite par l'étape du second facteur (D-REF-06).
 
 use laravel::auth::Auth;
 use laravel::hash::Password;
@@ -9,7 +10,7 @@ use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 
 use crate::models::Compte;
-use crate::services::mots_de_passe;
+use crate::services::{mots_de_passe, second_facteur};
 
 /// Formulaire de connexion.
 #[laravel::input]
@@ -32,6 +33,7 @@ pub async fn create() -> Page {
 /// Connexion : 5 tentatives par minute et par identifiant + adresse IP.
 pub async fn store(
     auth: Auth<Compte>,
+    session: Session,
     connexion: ValidRequest<Connexion>,
 ) -> laravel::Result<Redirect> {
     let cle = format!(
@@ -56,6 +58,11 @@ pub async fn store(
     };
 
     rate_limit::clear(&cle).await?;
+    // D-REF-06 : un compte qui a une clé WebAuthn la présente avant d'être connecté.
+    if !second_facteur::cles(&compte).await?.is_empty() {
+        crate::http::handlers::securite::mettre_en_attente(&session, &compte)?;
+        return Ok(Redirect::to("/connexion/second-facteur"));
+    }
     auth.login(&compte).await?;
     Ok(Redirect::intended(crate::http::handlers::tableau::show, ()))
 }

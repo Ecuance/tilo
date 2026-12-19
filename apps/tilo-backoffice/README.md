@@ -7,11 +7,27 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
 
 - Comptes back-office (schéma PostgreSQL `backoffice`, ORM Laravel) : mots de passe **Argon2id**
   (64 Mio, 3 passes, 4 voies ; jamais le bcrypt par défaut de Laravel), 5 tentatives par minute,
-  rôles `ADMIN` / `GESTIONNAIRE` / `LECTEUR`. 2FA WebAuthn : D-REF-06.
+  rôles `ADMIN` / `GESTIONNAIRE` / `LECTEUR`.
+- **Second facteur WebAuthn** (D-REF-06) : clés **ES384 seulement** (ES256, EdDSA, RS256 refusés),
+  attestation `none`, compteur de signatures contrôlé, 10 codes de secours hachés en Argon2id
+  (usage unique). Un compte qui a une clé la présente à la connexion. Politique
+  `TILO_SECOND_FACTEUR` : `DROITS_FISCAUX` (défaut, toute écriture fiscale exige une vérification
+  dans la session) ou `AUCUN` (développement). Le premier enrôlement se fait avec le seul mot de
+  passe (amorçage), les suivants après vérification. Écarts au protocole : [addendum 1 à l'ADR
+  0001](../../docs/adr/0001-addendum-1-second-facteur-webauthn.md) (proposé).
 - Catalogue : articles et prix datés relus par `tilo-store-pg` ; import d'un fichier
   (`importer_catalogue` : JET `PARAM_*`, double validation des données fiscales par un second
   gestionnaire authentifié) ; publication d'un jeu (`publier_catalogue` : JET
   `REFERENTIEL_PUBLIE` doublement signé).
+- **Édition du catalogue** (`/catalogue/articles`, `/catalogue/promotions`) : chaque formulaire
+  produit une nouvelle version (ajout seul) écrite par `importer_catalogue` ; montants saisis
+  convertis en centimes par Rust ; prix et taux jamais rétroactifs (I-CAT-06) ; codes-barres GS1
+  contrôlés (écart provisoire à D-CAT-27 : portés par la version d'article) ; promotions annoncées
+  avec **prix de référence 30 jours** calculé et figé en Rust (LEG-CAT-11 ; chaînes de réductions
+  et périssables non calculées). **Aperçu** du jeu avant publication (`/catalogue/apercu`).
+- **Double validation** des paramètres fiscaux (`/catalogue/propositions`) : un gestionnaire
+  propose une classe fiscale ou un taux, un autre valide ; les versions figées (empreinte SHA-512)
+  ne sont écrites qu'à la validation, avec les deux validateurs au JET `PARAM_FISCAL_MODIFIE`.
 - Consultation **en lecture seule** des tickets, clôtures Z/M/A et du JET synchronisés
   (`tilo_store_pg::consultation`, empreinte recalculée à chaque lecture).
 - Tableau de bord : CA par journée et par taux, agrégé en Rust par `tilo_fiscal::cloture::Agregats`
@@ -34,3 +50,19 @@ cargo run -p tilo-backoffice -- migrate                   # tables du schéma ba
 cargo run -p tilo-backoffice -- compte:creer <identifiant> "<nom>" --role ADMIN
 cargo run -p tilo-backoffice                              # http://127.0.0.1:8000
 ```
+
+## Clés de la chaîne serveur
+
+Les clés de signature (ML-DSA-87 et ECDSA P-384, distinctes) sont lues depuis des fichiers
+**PKCS#8 DER hors dépôt** :
+
+```sh
+cargo run -p tilo-backoffice -- cles:generer /chemin/hors/depot   # mldsa87.pk8, ecdsa-p384.pk8 (jamais écrasés, 0600 sous Unix)
+export TILO_SERVEUR_SOURCE=SRV-E01 TILO_SIREN=123456789
+export TILO_CLE_MLDSA87=/chemin/hors/depot/mldsa87.pk8 TILO_CLE_ECDSA_P384=/chemin/hors/depot/ecdsa-p384.pk8
+export TILO_WEBAUTHN_RP_ID=bo.exemple.fr TILO_WEBAUTHN_ORIGINE=https://bo.exemple.fr
+```
+
+Sans ces variables, le back-office reste en lecture seule. Le test `tests/edition.rs` couvre la
+chaîne complète : clés exportées en PKCS#8, import avec double validation, édition, publication,
+puis téléchargement et revérification du jeu par un poste (`tilo-sync`, serveur réel en mTLS).

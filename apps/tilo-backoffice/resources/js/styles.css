@@ -88,3 +88,29 @@ body {
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+
+.champ {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.champ select,
+.champ input {
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+}
+
+.champ-case {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  list-style: none;
+  padding: 0;
+}

@@ -14,6 +14,7 @@ use tilo_store_pg::ErreurDepot;
 use crate::models::Compte;
 use crate::services::mots_de_passe;
 use crate::services::registre::{Registre, maintenant};
+use crate::services::second_facteur::SecondFacteur;
 
 /// Formulaire d'import.
 #[laravel::input]
@@ -38,10 +39,13 @@ pub async fn create(Authenticated(compte): Authenticated<Compte>) -> laravel::Re
 /// Import.
 pub async fn store(
     registre: Inject<Registre>,
+    service: Inject<SecondFacteur>,
+    session: Session,
     Authenticated(compte): Authenticated<Compte>,
     Valid(form): Valid<ImportCatalogue>,
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
+    service.exiger(&session, &compte)?;
 
     let versions = match FichierCatalogue::depuis_json(form.catalogue.as_bytes())
         .and_then(|f| f.versions_scellees())

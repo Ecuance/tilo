@@ -9,13 +9,17 @@ use tilo_store_pg::ErreurDepot;
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
 use crate::models::Compte;
 use crate::services::registre::{Registre, maintenant};
+use crate::services::second_facteur::SecondFacteur;
 
 /// Publie le jeu courant (périmètre `POSTE`).
 pub async fn store(
     registre: Inject<Registre>,
+    service: Inject<SecondFacteur>,
+    session: Session,
     Authenticated(compte): Authenticated<Compte>,
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
+    service.exiger(&session, &compte)?;
     let serveur = registre.serveur()?;
     registre.depot().enroler_serveur(serveur).await?;
     let message = match registre

@@ -24,6 +24,8 @@
 //! - [`session`] : canons des sessions de caisse et des espèces, suivi pur des espèces (INV-CLO-14) ;
 //! - [`cumul`] : cumul des corrections sur l'original (INV-INALT-06) ;
 //! - [`archive`] : manifeste d'archive et canon `ARCHIVE` (sans écriture du ZIP) ;
+//! - [`sceau`] : TBS du manifeste et du ZIP, signature détachée du manifeste et sceau externe
+//!   `FR-TILO-SCEAU/1` d'une archive (AR § 9) ;
 //! - [`impression`] : canon `IMPRESSION` (original, duplicata, échecs ; gabarit scellé, D-MET-14) ;
 //! - [`controle`] : contrôles métier par type d'enregistrement (moteur de `tilo-verify`) ;
 //! - [`export`] : mise en forme du format d'entrée de `tilo-verify` (export de contrôle).
@@ -50,6 +52,7 @@ pub mod merkle;
 pub mod numerotation;
 pub mod politique;
 pub mod referentiel;
+pub mod sceau;
 pub mod schema;
 pub mod session;
 pub mod signature;

@@ -1,0 +1,56 @@
+//! Second facteur des comptes back-office (D-REF-06) : clés WebAuthn ES384 et codes de secours.
+//! Tables du schéma `backoffice` (aucune donnée fiscale).
+
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+/// Clé WebAuthn enrôlée (ES384 seulement).
+#[model(table = "cles_webauthn")]
+pub struct CleWebauthn {
+    /// Clé.
+    pub id: u64,
+    /// Compte.
+    pub compte_id: u64,
+    /// Poignée d'utilisateur WebAuthn du compte (aléatoire, 32 octets).
+    #[serde(skip)]
+    pub poignee: Vec<u8>,
+    /// Identifiant de la clé chez l'authentificateur.
+    #[serde(skip)]
+    pub identifiant: Vec<u8>,
+    /// Point public P-384 non compressé.
+    #[serde(skip)]
+    pub cle_publique: Vec<u8>,
+    /// AAGUID (informatif, non vérifié).
+    #[serde(skip)]
+    pub aaguid: Vec<u8>,
+    /// Nom donné par l'utilisateur.
+    pub nom: String,
+    /// Dernier compteur de signatures.
+    pub compteur: i64,
+    /// Vérification de l'utilisateur à l'enrôlement.
+    pub uv: bool,
+    /// Création.
+    pub created_at: Timestamp,
+    /// Dernière utilisation.
+    pub updated_at: Timestamp,
+}
+
+/// Code de secours (usage unique).
+#[model(table = "codes_secours")]
+pub struct CodeSecours {
+    /// Clé.
+    pub id: u64,
+    /// Compte.
+    pub compte_id: u64,
+    /// Repère en clair (premier groupe du code), pour ne vérifier qu'une empreinte.
+    pub repere: String,
+    /// Empreinte Argon2id (PHC) du code entier.
+    #[serde(skip)]
+    pub empreinte: String,
+    /// Déjà utilisé.
+    pub utilise: bool,
+    /// Création.
+    pub created_at: Timestamp,
+    /// Utilisation.
+    pub updated_at: Timestamp,
+}

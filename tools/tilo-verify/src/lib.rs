@@ -17,8 +17,14 @@
 //! Modules :
 //! - [`lecture`] : lecture du format d'export MVP (voir le README de l'outil) ;
 //! - [`verification`] : orchestration de la vérification par source ;
-//! - [`rapport`] : rapport typé, rendu texte français et JSON.
+//! - [`rapport`] : rapport typé, rendu texte français et JSON ;
+//! - [`zip`] : lecture stricte du conteneur `FR-TILO-ZIP/1` ;
+//! - [`horodatage`] : jetons d'horodatage RFC 3161 (extraction, vérification) ;
+//! - [`archive`] : vérification complète d'une archive `FR-TILO-ARCHIVE/1` et de son sceau.
 
+pub mod archive;
+pub mod horodatage;
 pub mod lecture;
 pub mod rapport;
 pub mod verification;
+pub mod zip;

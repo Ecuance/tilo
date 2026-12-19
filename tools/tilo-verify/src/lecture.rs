@@ -72,6 +72,9 @@ pub enum ErreurLecture {
     /// Entrée manquante : fichier ou répertoire absent, tête exigée absente (code 2).
     #[error("{0}")]
     Incomplet(String),
+    /// Conteneur ou document d'archive corrompu ou falsifié (code 1).
+    #[error("{0}")]
+    Integrite(String),
     /// Format ou version non pris en charge par cette version de l'outil (code 4).
     #[error("{chemin} : format non pris en charge : {detail}")]
     FormatNonPrisEnCharge {
@@ -89,7 +92,7 @@ impl ErreurLecture {
     #[must_use]
     pub const fn code_sortie(&self) -> u8 {
         match self {
-            ErreurLecture::Ligne { .. } => 1,
+            ErreurLecture::Ligne { .. } | ErreurLecture::Integrite(_) => 1,
             ErreurLecture::Io { .. }
             | ErreurLecture::Fichier { .. }
             | ErreurLecture::Incomplet(_) => 2,
@@ -180,9 +183,15 @@ pub struct Export {
     pub ancre: Option<BTreeSet<KeyId>>,
 }
 
+/// Contenus déjà en mémoire, par chemin (fichiers extraits d'une archive ZIP) : un chemin présent
+/// ici n'est pas lu sur le disque.
+pub type Memoire = BTreeMap<PathBuf, Vec<u8>>;
+
 /// Fichiers à lire.
 #[derive(Debug, Clone, Default)]
 pub struct Fichiers {
+    /// Contenus en mémoire (archive), prioritaires sur le disque.
+    pub memoire: Memoire,
     /// Fichiers d'enregistrements, dans l'ordre de lecture.
     pub enregistrements: Vec<PathBuf>,
     /// Fichiers de signatures.
@@ -271,6 +280,7 @@ impl Fichiers {
             pieces_signatures,
             jeux: lister(&repertoire.join("referentiel"), "jeux", ".jsonl")?,
             ancre: None,
+            memoire: Memoire::new(),
         })
     }
 
@@ -300,14 +310,14 @@ impl Fichiers {
         })?;
 
         let (politiques, ids_politiques) =
-            lire_politiques(&self.politiques, self.politiques_integrees)?;
-        let (trousseau, key_ids) = lire_trousseau(chemin_trousseau)?;
+            lire_politiques(&self.memoire, &self.politiques, self.politiques_integrees)?;
+        let (trousseau, key_ids) = lire_trousseau(&self.memoire, chemin_trousseau)?;
         let nb_cles = key_ids.len();
-        let sources = lire_sources(chemin_sources)?;
+        let sources = lire_sources(&self.memoire, chemin_sources)?;
 
         let mut chaines: BTreeMap<SourceId, ChaineLue> = BTreeMap::new();
         for chemin in &self.enregistrements {
-            for (ligne, texte) in lignes(chemin)? {
+            for (ligne, texte) in lignes(&self.memoire, chemin)? {
                 let enregistrement =
                     lire_enregistrement(&texte).map_err(|detail| ErreurLecture::Ligne {
                         chemin: affichage(chemin),
@@ -326,7 +336,7 @@ impl Fichiers {
         }
 
         // Signatures, rangées par (source, seq) puis par rang.
-        let signatures = lire_signatures(&self.signatures)?;
+        let signatures = lire_signatures(&self.memoire, &self.signatures)?;
 
         let mut rattachees: BTreeSet<(String, u64)> = BTreeSet::new();
         for (source_id, chaine) in &mut chaines {
@@ -366,12 +376,13 @@ impl Fichiers {
             ));
         }
 
-        let (pieces, orphelines_pieces) = lire_pieces(&self.pieces, &self.pieces_signatures)?;
+        let (pieces, orphelines_pieces) =
+            lire_pieces(&self.memoire, &self.pieces, &self.pieces_signatures)?;
         let mut signatures_orphelines: Vec<SignatureOrpheline> = signatures_orphelines;
         signatures_orphelines.extend(orphelines_pieces);
         let mut jeux = Vec::new();
         for chemin in &self.jeux {
-            for (ligne, texte) in lignes(chemin)? {
+            for (ligne, texte) in lignes(&self.memoire, chemin)? {
                 jeux.push(lire_jeu(&texte).map_err(|detail| ErreurLecture::Ligne {
                     chemin: affichage(chemin),
                     ligne,
@@ -379,7 +390,11 @@ impl Fichiers {
                 })?);
             }
         }
-        let ancre = self.ancre.as_deref().map(lire_ancre).transpose()?;
+        let ancre = self
+            .ancre
+            .as_deref()
+            .map(|c| lire_ancre(&self.memoire, c))
+            .transpose()?;
 
         Ok(Export {
             sources,
@@ -398,8 +413,18 @@ impl Fichiers {
 }
 
 /// Lignes non vides d'un fichier JSONL, numérotées à partir de 1.
-fn lignes(chemin: &Path) -> Result<Vec<(usize, String)>, ErreurLecture> {
-    let texte = fs::read_to_string(chemin).map_err(|e| io(chemin, e))?;
+/// Texte d'un fichier : contenu en mémoire s'il y est, sinon lu sur le disque.
+fn lire_texte(memoire: &Memoire, chemin: &Path) -> Result<String, ErreurLecture> {
+    match memoire.get(chemin) {
+        Some(octets) => {
+            String::from_utf8(octets.clone()).map_err(|_| fichier(chemin, "contenu non UTF-8"))
+        }
+        None => fs::read_to_string(chemin).map_err(|e| io(chemin, e)),
+    }
+}
+
+fn lignes(memoire: &Memoire, chemin: &Path) -> Result<Vec<(usize, String)>, ErreurLecture> {
+    let texte = lire_texte(memoire, chemin)?;
     if texte.starts_with('\u{feff}') {
         return Err(fichier(
             chemin,
@@ -414,8 +439,11 @@ fn lignes(chemin: &Path) -> Result<Vec<(usize, String)>, ErreurLecture> {
         .collect())
 }
 
-fn lire_json<T: for<'de> Deserialize<'de>>(chemin: &Path) -> Result<T, ErreurLecture> {
-    let texte = fs::read_to_string(chemin).map_err(|e| io(chemin, e))?;
+fn lire_json<T: for<'de> Deserialize<'de>>(
+    memoire: &Memoire,
+    chemin: &Path,
+) -> Result<T, ErreurLecture> {
+    let texte = lire_texte(memoire, chemin)?;
     serde_json::from_str(&texte).map_err(|e| fichier(chemin, format!("JSON invalide : {e}")))
 }
 
@@ -539,8 +567,11 @@ struct CleJson {
     key_id: Option<String>,
 }
 
-fn lire_trousseau(chemin: &Path) -> Result<(Trousseau, Vec<KeyId>), ErreurLecture> {
-    let f: FichierTrousseau = lire_json(chemin)?;
+fn lire_trousseau(
+    memoire: &Memoire,
+    chemin: &Path,
+) -> Result<(Trousseau, Vec<KeyId>), ErreurLecture> {
+    let f: FichierTrousseau = lire_json(memoire, chemin)?;
     if f.format != FORMAT_TROUSSEAU {
         return Err(format_non_pris(chemin, &f.format, FORMAT_TROUSSEAU));
     }
@@ -712,8 +743,11 @@ fn source_declaree(s: &SourceJson) -> Result<(SourceId, SourceDeclaree), String>
     ))
 }
 
-fn lire_sources(chemin: &Path) -> Result<BTreeMap<SourceId, SourceDeclaree>, ErreurLecture> {
-    let f: FichierSources = lire_json(chemin)?;
+fn lire_sources(
+    memoire: &Memoire,
+    chemin: &Path,
+) -> Result<BTreeMap<SourceId, SourceDeclaree>, ErreurLecture> {
+    let f: FichierSources = lire_json(memoire, chemin)?;
     if f.format != FORMAT_SOURCES {
         return Err(format_non_pris(chemin, &f.format, FORMAT_SOURCES));
     }
@@ -748,6 +782,7 @@ struct PolitiqueJson {
 }
 
 fn lire_politiques(
+    memoire: &Memoire,
     chemins: &[PathBuf],
     integrees: bool,
 ) -> Result<(RegistrePolitiques, Vec<String>), ErreurLecture> {
@@ -768,7 +803,7 @@ fn lire_politiques(
         ajouter(PolitiqueVerification::pol_fr_ecole_2027_1(), None)?;
     }
     for chemin in chemins {
-        let p: PolitiqueJson = lire_json(chemin)?;
+        let p: PolitiqueJson = lire_json(memoire, chemin)?;
         if p.format != FORMAT_POLITIQUE {
             return Err(format_non_pris(chemin, &p.format, FORMAT_POLITIQUE));
         }
@@ -810,10 +845,13 @@ fn format_non_pris(chemin: &Path, trouve: &str, attendu: &str) -> ErreurLecture 
 type SignaturesRangees =
     BTreeMap<(String, u64), BTreeMap<usize, (SignatureEnregistrement, Position)>>;
 
-fn lire_signatures(chemins: &[PathBuf]) -> Result<SignaturesRangees, ErreurLecture> {
+fn lire_signatures(
+    memoire: &Memoire,
+    chemins: &[PathBuf],
+) -> Result<SignaturesRangees, ErreurLecture> {
     let mut signatures: SignaturesRangees = BTreeMap::new();
     for chemin in chemins {
-        for (ligne, texte) in lignes(chemin)? {
+        for (ligne, texte) in lignes(memoire, chemin)? {
             let erreur = |detail: String| ErreurLecture::Ligne {
                 chemin: affichage(chemin),
                 ligne,
@@ -836,12 +874,13 @@ fn lire_signatures(chemins: &[PathBuf]) -> Result<SignaturesRangees, ErreurLectu
 }
 
 fn lire_pieces(
+    memoire: &Memoire,
     chemins: &[PathBuf],
     chemins_signatures: &[PathBuf],
 ) -> Result<(PiecesLues, Vec<SignatureOrpheline>), ErreurLecture> {
     let mut pieces = PiecesLues::default();
     for chemin in chemins {
-        for (ligne, texte) in lignes(chemin)? {
+        for (ligne, texte) in lignes(memoire, chemin)? {
             let e = lire_enregistrement(&texte).map_err(|detail| ErreurLecture::Ligne {
                 chemin: affichage(chemin),
                 ligne,
@@ -854,7 +893,7 @@ fn lire_pieces(
             });
         }
     }
-    let mut signatures = lire_signatures(chemins_signatures)?;
+    let mut signatures = lire_signatures(memoire, chemins_signatures)?;
     for e in &mut pieces.enregistrements {
         let cle = (e.en_tete.source_id.as_str().to_owned(), e.en_tete.seq.get());
         if let Some(rangees) = signatures.remove(&cle) {
@@ -930,8 +969,8 @@ struct FichierAncre {
     key_ids: Vec<String>,
 }
 
-fn lire_ancre(chemin: &Path) -> Result<BTreeSet<KeyId>, ErreurLecture> {
-    let f: FichierAncre = lire_json(chemin)?;
+fn lire_ancre(memoire: &Memoire, chemin: &Path) -> Result<BTreeSet<KeyId>, ErreurLecture> {
+    let f: FichierAncre = lire_json(memoire, chemin)?;
     if f.format != FORMAT_ANCRE {
         return Err(format_non_pris(chemin, &f.format, FORMAT_ANCRE));
     }

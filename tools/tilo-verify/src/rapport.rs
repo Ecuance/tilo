@@ -155,9 +155,61 @@ pub struct Rapport {
     pub anomalies_generales: Vec<AnomalieRapport>,
     /// Avertissements (n'affectent pas le verdict).
     pub avertissements: Vec<String>,
+    /// Résumé de l'archive vérifiée (commande `archive`), absent pour un export.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ResumeArchive>,
+}
+
+/// Résumé d'une archive `FR-TILO-ARCHIVE/1` vérifiée (archivage.md § 14.2, § 14.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResumeArchive {
+    /// Nom du fichier ZIP.
+    pub nom: String,
+    /// SHA-512 du ZIP.
+    pub zip_sha512: String,
+    /// SHA-512 du manifeste.
+    pub manifeste_sha512: String,
+    /// Nature (`A`, `M01`…).
+    pub nature: String,
+    /// Exercice (début, fin).
+    pub exercice: (String, String),
+    /// Nombre d'entrées du ZIP.
+    pub nb_entrees: usize,
+    /// Racine de Merkle de l'archive.
+    pub merkle_racine: String,
+    /// Fin de rétention déclarée.
+    pub retain_until: String,
+    /// Contrôles effectués, en français (un par ligne).
+    pub controles: Vec<String>,
 }
 
 impl Rapport {
+    /// Recalcule le nombre d'anomalies, le verdict et le code de sortie après l'ajout d'anomalies
+    /// ou d'avertissements (le plus grave l'emporte : 1 > 2 > 3 > 0).
+    pub fn recalculer(&mut self) {
+        let toutes = || {
+            self.sources
+                .iter()
+                .flat_map(|s| s.anomalies.iter())
+                .chain(self.pieces.anomalies.iter())
+                .chain(self.anomalies_generales.iter())
+        };
+        let nb_anomalies = toutes().count();
+        let nb_integrite = toutes().filter(|a| a.gravite == GRAVITE_INTEGRITE).count();
+        let verdict = if nb_integrite > 0 {
+            Verdict::Anomalies
+        } else if nb_anomalies > 0 {
+            Verdict::Incomplet
+        } else if self.avertissements.is_empty() {
+            Verdict::Integre
+        } else {
+            Verdict::AvecAvertissements
+        };
+        self.nb_anomalies = nb_anomalies;
+        self.verdict = verdict;
+        self.code_sortie = verdict.code_sortie();
+    }
+
     /// Code de sortie : 0 conforme, 1 anomalie d'intégrité, 2 incomplet, 3 avec avertissements.
     #[must_use]
     pub const fn code_sortie(&self) -> u8 {
@@ -191,6 +243,19 @@ impl Rapport {
                 "non fournie"
             }
         );
+        if let Some(a) = &self.archive {
+            let _ = writeln!(t);
+            let _ = writeln!(t, "Archive {} (nature {})", a.nom, a.nature);
+            let _ = writeln!(t, "  Exercice : du {} au {}", a.exercice.0, a.exercice.1);
+            let _ = writeln!(t, "  SHA-512 du ZIP : {}", a.zip_sha512);
+            let _ = writeln!(t, "  SHA-512 du manifeste : {}", a.manifeste_sha512);
+            let _ = writeln!(t, "  Racine de Merkle : {}", a.merkle_racine);
+            let _ = writeln!(t, "  Entrées du ZIP : {}", a.nb_entrees);
+            let _ = writeln!(t, "  Conservation jusqu'au : {}", a.retain_until);
+            for c in &a.controles {
+                let _ = writeln!(t, "  - {c}");
+            }
+        }
         if !self.controles_par_type.is_empty() {
             let _ = writeln!(t);
             let _ = writeln!(t, "Contrôles par type d'enregistrement :");

@@ -17,6 +17,16 @@ name = "app"
 laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
 # Mots de passe des comptes back-office : Argon2id (RustCrypto, MIT OR Apache-2.0).
 argon2 = "0.6.0"
+# Second facteur WebAuthn (D-REF-06) : décodage CBOR / COSE par `coset` (Google, Apache-2.0,
+# sur `ciborium`), vérification ECDSA P-384 par aws-lc-rs (déjà retenu par l'ADR 0001). Les
+# crates RP complètes ont été écartées : `webauthn-rs` exige OpenSSL, `webauthn_rp` embarque
+# Ed25519, P-256 et RSA (algorithmes interdits) et trois avis RustSec (cargo deny).
+coset = { version = "0.4.2", features = ["std"] }
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
+base64.workspace = true
+# Identifiants des nouveaux objets du catalogue (UUID v4) ; MIT OR Apache-2.0.
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v4"] }
+hex.workspace = true
 tilo-fiscal.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
@@ -28,7 +38,15 @@ tracing.workspace = true
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net"] }
+tempfile.workspace = true
+# Bout en bout : publication lue par un poste (tilo-sync) via le serveur réel en mTLS.
+tilo-serveur = { path = "../tilo-serveur" }
+tilo-sync.workspace = true
+tilo-api-types.workspace = true
+tilo-domain.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
 
 [lints]
 workspace = true

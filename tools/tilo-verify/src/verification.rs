@@ -347,30 +347,12 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
     for s in &mut sources {
         s.anomalies.sort_by_key(|a| a.index);
     }
-    let toutes = || {
-        sources
-            .iter()
-            .flat_map(|s| s.anomalies.iter())
-            .chain(pieces.anomalies.iter())
-            .chain(anomalies_generales.iter())
-    };
-    let nb_anomalies = toutes().count();
-    let nb_integrite = toutes().filter(|a| a.gravite == GRAVITE_INTEGRITE).count();
-    let verdict = if nb_integrite > 0 {
-        Verdict::Anomalies
-    } else if nb_anomalies > 0 {
-        Verdict::Incomplet
-    } else if avertissements.is_empty() {
-        Verdict::Integre
-    } else {
-        Verdict::AvecAvertissements
-    };
-    Ok(Rapport {
+    let mut rapport = Rapport {
         outil: env!("CARGO_PKG_NAME"),
         version: env!("CARGO_PKG_VERSION"),
-        verdict,
-        code_sortie: verdict.code_sortie(),
-        nb_anomalies,
+        verdict: Verdict::Integre,
+        code_sortie: 0,
+        nb_anomalies: 0,
         implementations: IMPLEMENTATIONS,
         politiques: export.ids_politiques.clone(),
         nb_cles: export.nb_cles,
@@ -381,5 +363,8 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
         pieces,
         anomalies_generales,
         avertissements,
-    })
+        archive: None,
+    };
+    rapport.recalculer();
+    Ok(rapport)
 }

@@ -13,13 +13,15 @@ l'administration fiscale et à tout contrôleur (CLAUDE.md règle 7 ; conception
   RustCrypto), qui doivent toutes deux l'accepter.
 - Licence : **Apache-2.0 OR MIT** (ADR 0003, D-STO-13). L'outil ne dépend que de `tilo-fiscal`
   (même licence) et de crates génériques permissives (`clap`, `serde`, `serde_json`, `base64`,
-  `thiserror`). Non publié pour l'instant (`publish = false`).
+  `thiserror` ; pour les archives : `der`, `x509-cert`, `cms`, `x509-tsp`, `p384`, `sha2` de
+  RustCrypto, Apache-2.0 OR MIT). Non publié pour l'instant (`publish = false`).
 
 ## Usage
 
 ```text
 tilo-verify export <RÉPERTOIRE> [OPTIONS]
 tilo-verify export --enregistrements <F>... --signatures <F>... --trousseau <F> --sources <F> [OPTIONS]
+tilo-verify archive <ARCHIVE.zip> [--ancre <F>] [--tsa-certificat <SHA512>]... [--sans-compagnons] [--json]
 ```
 
 | Option | Rôle |
@@ -57,6 +59,38 @@ Alignés sur archivage.md § 14.4. Si plusieurs cas s'appliquent, priorité 1 > 
 | 70 | — | erreur interne (sérialisation du rapport, sortie standard) |
 
 Un export conforme ne rend donc 0 qu'avec `--ancre` et une tête attendue pour chaque source.
+Pour une archive, la priorité est 1 > 2 > 4 > 3 > 0 : un format non pris en charge (4) l'emporte
+sur les avertissements mais jamais sur une atteinte à l'intégrité ou une archive incomplète.
+
+## Archive d'exercice (`tilo-verify archive`)
+
+Lit une archive `FR-TILO-ARCHIVE/1` complète (AR § 7 à § 9, § 14) **sans l'extraire** et contrôle :
+
+1. le conteneur `FR-TILO-ZIP/1` (lecture stricte : `STORED`, ZIP64, date fixe, attributs, tri,
+   `manifeste.*` en dernier, pavage contigu, CRC) ;
+2. le manifeste (JSON canonique, règles internes : nommage, couverture contiguë, racine de Merkle de
+   l'archive, rétention ≥ 10 ans) et le nom du fichier ;
+3. chaque fichier listé (taille, SHA-512, nombre de lignes) ; une entrée non listée est une anomalie ;
+4. les chaînes de `donnees/*.jsonl` avec les mêmes contrôles qu'un export (`preuves/sources.json`,
+   `pki/trousseau.json`, `referentiel/jeux.jsonl`), tête attendue exigée ; la couverture recalculée
+   doit égaler celle du manifeste ;
+5. `manifeste.sig.json` : ML-DSA-87 **et** ECDSA P-384 des clés `SRV-A` du trousseau ;
+6. `manifeste.tsr` (obligatoire) : jeton RFC 3161 sur le SHA-512 du manifeste, signature de la TSA
+   (ECDSA P-384, SHA-384 ou SHA-512) ;
+7. les compagnons à côté du ZIP s'ils sont présents : `.sha512` (ligne exacte), `.sig` (sceau
+   `FR-TILO-SCEAU/1`, signatures du ZIP complet), `.tsr` (jeton sur le SHA-512 du ZIP).
+
+`--tsa-certificat` donne le SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors de
+l'archive : un jeton signé par un autre certificat est alors une anomalie (`HORODATAGE_TSA_INCONNUE`) ;
+sans cette option, l'origine du jeton reste un avertissement (code 3). Codes d'anomalie propres aux
+archives : `ENTREE_NON_LISTEE`, `EMPREINTE_FICHIER`, `LIGNES_FICHIER`, `FICHIER_MANQUANT` (2),
+`COUVERTURE_*`, `HORS_COUVERTURE`, `MANIFESTE_INCOHERENT`, `NOM_ARCHIVE`,
+`MANIFESTE_SIGNATURE_INVALIDE`, `HORODATAGE_ABSENT` (2), `HORODATAGE_INVALIDE`,
+`HORODATAGE_TSA_INCONNUE`, `SCEAU_EXTERNE_INVALIDE`. Un `format` ou une version de manifeste,
+de signature ou de sceau inconnus donnent le code 4.
+
+Les archives sont produites par la crate propriétaire `tilo-archivage`, qui réutilise ce lecteur
+pour vérifier chaque archive avant de l'inscrire.
 
 ## Format d'entrée (MVP)
 
@@ -238,10 +272,13 @@ RÉSULTAT GLOBAL : ANOMALIES DÉTECTÉES (7)
 
 ## Limites de cette version (MVP)
 
-- **Pas de lecture d'archive ZIP** (`FR-TILO-ARCHIVE/1`) : ni manifeste, ni sceau `.sig`, ni
-  contrôle des empreintes de fichiers, ni recoupement CSV ↔ JSONL. Extraire l'archive et pointer
-  l'outil sur les fichiers JSONL.
-- **Pas d'horodatage RFC 3161** ni d'Evidence Record RFC 4998.
+- Archives : pas de recoupement des index CSV avec les JSONL ; totaux de contrôle du manifeste
+  non recalculés ; une seconde archive d'exercice, qui contient des enregistrements `ARCHIVE`
+  antérieurs, signale `ARCHIVE_COUVERTURE_ABSENTE` (code 2) pour la couverture de l'archive
+  précédente (contrôle existant de `tilo_fiscal::controle`, à adapter).
+- Horodatage RFC 3161 : chaîne de certificats de la TSA, liste de confiance eIDAS, LCR et OCSP non
+  validées ; l'origine du jeton repose sur `--tsa-certificat`. Pas d'Evidence Record RFC 4998
+  (structure préparée dans `tilo-archivage`, sans encodage DER).
 - Arbre de Merkle : seule la racine d'archive des enregistrements `ARCHIVE` est recalculée ; pas
   de preuves d'inclusion.
 - **Pas de PKI** : le trousseau est une liste de clés publiques ; pas de certificats, de chaîne de

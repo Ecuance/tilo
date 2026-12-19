@@ -1,0 +1,336 @@
+//! Second facteur des comptes back-office (D-REF-06) : politique, défis WebAuthn en session,
+//! clés enrôlées et codes de secours (Argon2id, usage unique).
+//!
+//! Politique `DROITS_FISCAUX` (défaut) : un gestionnaire ou un administrateur ne peut écrire dans
+//! le registre fiscal (import, édition, publication, validation d'une proposition) qu'après une
+//! vérification WebAuthn (ou un code de secours) dans la session courante. Un compte qui a une clé
+//! doit la présenter dès la connexion. `AUCUN` est réservé au développement.
+//!
+//! Amorçage : le premier enrôlement d'un compte est permis avec son seul mot de passe (il n'a pas
+//! encore de facteur) ; les suivants exigent une session déjà vérifiée.
+
+use laravel::errors::Status;
+use laravel::model::create;
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::config::tilo::TiloConfig;
+use crate::models::{CleWebauthn, CodeSecours, Compte};
+use crate::services::mots_de_passe;
+use crate::services::webauthn::{self, CleConnue, DUREE_DEFI_MS, ErreurWebauthn, Rp};
+
+/// Clé de session : compte dont le second facteur a été vérifié.
+pub const SESSION_VERIFIE: &str = "second_facteur";
+/// Clé de session : connexion en attente du second facteur.
+pub const SESSION_ATTENTE: &str = "connexion_attente";
+/// Clé de session : défi WebAuthn en cours.
+pub const SESSION_DEFI: &str = "webauthn_defi";
+/// Nombre de codes de secours générés.
+pub const NB_CODES: usize = 10;
+/// Alphabet des codes de secours (32 symboles sans ambiguïté : ni I, O, 0, 1).
+const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/// Politique d'exigence du second facteur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Politique {
+    /// Exigé pour toute écriture fiscale.
+    DroitsFiscaux,
+    /// Jamais exigé (développement).
+    Aucun,
+}
+
+/// Service du second facteur (configuration).
+#[derive(Clone, Debug)]
+pub struct SecondFacteur {
+    /// Relying party WebAuthn.
+    pub rp: Rp,
+    /// Politique.
+    pub politique: Politique,
+}
+
+/// Refus lié au second facteur.
+#[derive(Debug, thiserror::Error, Status)]
+pub enum ErreurSecondFacteur {
+    /// Vérification exigée avant une écriture fiscale.
+    #[error("second facteur exigé : vérifiez votre clé de sécurité (D-REF-06)")]
+    #[status(403)]
+    Requis,
+    /// Cérémonie refusée.
+    #[error(transparent)]
+    #[status(422)]
+    Webauthn(#[from] ErreurWebauthn),
+    /// Hachage impossible.
+    #[error(transparent)]
+    #[status(500)]
+    Hachage(#[from] mots_de_passe::ErreurMotDePasse),
+    /// Horloge illisible.
+    #[error("horloge système illisible")]
+    #[status(500)]
+    Horloge,
+}
+
+impl SecondFacteur {
+    /// Lit la configuration (`TILO_SECOND_FACTEUR`, `TILO_WEBAUTHN_*`).
+    #[must_use]
+    pub fn depuis_config(config: &TiloConfig) -> Self {
+        let politique = if config.second_facteur.eq_ignore_ascii_case("AUCUN") {
+            tracing::warn!(
+                "second facteur désactivé (TILO_SECOND_FACTEUR=AUCUN) : développement seulement"
+            );
+            Politique::Aucun
+        } else {
+            Politique::DroitsFiscaux
+        };
+        SecondFacteur {
+            rp: Rp {
+                id: config.webauthn_rp_id.clone(),
+                nom: "Tilo back-office".to_owned(),
+                origine: config.webauthn_origine.clone(),
+            },
+            politique,
+        }
+    }
+
+    /// Exige un second facteur vérifié dans la session avant une écriture fiscale.
+    pub fn exiger(&self, session: &Session, compte: &Compte) -> Result<(), ErreurSecondFacteur> {
+        if self.politique == Politique::Aucun || est_verifie(session, compte) {
+            Ok(())
+        } else {
+            Err(ErreurSecondFacteur::Requis)
+        }
+    }
+}
+
+/// Vrai si le second facteur du compte a été vérifié dans cette session.
+#[must_use]
+pub fn est_verifie(session: &Session, compte: &Compte) -> bool {
+    session.get::<u64>(SESSION_VERIFIE) == Some(compte.id)
+}
+
+/// Marque la session comme vérifiée pour le compte.
+pub fn marquer_verifie(session: &Session, compte: &Compte) {
+    session.put(SESSION_VERIFIE, compte.id);
+}
+
+/// Instant présent (ms Unix).
+pub fn maintenant_ms() -> Result<i64, ErreurSecondFacteur> {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| ErreurSecondFacteur::Horloge)?
+        .as_millis();
+    i64::try_from(ms).map_err(|_| ErreurSecondFacteur::Horloge)
+}
+
+/// Défi WebAuthn conservé en session (usage unique, durée limitée).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Defi {
+    usage: String,
+    compte: u64,
+    defi: String,
+    expire: i64,
+}
+
+/// Tire un défi de 32 octets et le dépose en session pour `usage` (`inscription`,
+/// `authentification`).
+pub fn nouveau_defi(
+    session: &Session,
+    usage: &str,
+    compte: u64,
+) -> Result<[u8; 32], ErreurSecondFacteur> {
+    let defi = webauthn::aleatoire::<32>()?;
+    session.put(
+        SESSION_DEFI,
+        Defi {
+            usage: usage.to_owned(),
+            compte,
+            defi: webauthn::b64(&defi),
+            expire: maintenant_ms()?.saturating_add(DUREE_DEFI_MS),
+        },
+    );
+    Ok(defi)
+}
+
+/// Retire le défi de la session (consommé même en cas d'échec : pas de rejeu).
+pub fn consommer_defi(
+    session: &Session,
+    usage: &str,
+    compte: u64,
+) -> Result<Vec<u8>, ErreurSecondFacteur> {
+    let defi: Option<Defi> = session.pull(SESSION_DEFI);
+    let maintenant = maintenant_ms()?;
+    match defi {
+        Some(d) if d.usage == usage && d.compte == compte && d.expire >= maintenant => {
+            Ok(webauthn::depuis_b64(&d.defi)?)
+        }
+        _ => {
+            Err(ErreurWebauthn::Ceremonie("défi absent, expiré ou déjà utilisé".to_owned()).into())
+        }
+    }
+}
+
+/// Clés enrôlées d'un compte.
+pub async fn cles(compte: &Compte) -> laravel::Result<Vec<CleWebauthn>> {
+    CleWebauthn::query()
+        .filter(CleWebauthn::compte_id.eq(compte.id))
+        .order_by(CleWebauthn::id)
+        .get()
+        .await
+}
+
+/// Poignée d'utilisateur WebAuthn du compte (celle de sa première clé, sinon une nouvelle).
+pub fn poignee(cles: &[CleWebauthn]) -> Result<Vec<u8>, ErreurSecondFacteur> {
+    match cles.first() {
+        Some(c) => Ok(c.poignee.clone()),
+        None => Ok(webauthn::aleatoire::<32>()?.to_vec()),
+    }
+}
+
+/// Vérifie une assertion pour le compte et met à jour le compteur de la clé utilisée.
+pub async fn verifier_assertion(
+    sf: &SecondFacteur,
+    session: &Session,
+    compte: &Compte,
+    reponse: &str,
+) -> laravel::Result<()> {
+    let defi = consommer_defi(session, "authentification", compte.id)?;
+    let reponse: webauthn::ReponseAuthentification = serde_json::from_str(reponse)
+        .map_err(|e| ErreurSecondFacteur::from(ErreurWebauthn::Format(e.to_string())))?;
+    let mut enrolees = cles(compte).await?;
+    let connues: Vec<CleConnue> = enrolees
+        .iter()
+        .map(|c| CleConnue {
+            identifiant: c.identifiant.clone(),
+            point: c.cle_publique.clone(),
+            compteur: u32::try_from(c.compteur).unwrap_or(u32::MAX),
+        })
+        .collect();
+    let (indice, compteur) = webauthn::verifier_authentification(&sf.rp, &defi, &reponse, &connues)
+        .map_err(ErreurSecondFacteur::from)?;
+    if let Some(cle) = enrolees.get_mut(indice) {
+        let compteur = i64::from(compteur);
+        laravel::model::update!(cle { compteur }).await?;
+    }
+    Ok(())
+}
+
+/// Génère un code de secours `XXXX-XXXX-XXXX` (60 bits d'aléa).
+pub fn code_secours() -> Result<String, ErreurSecondFacteur> {
+    let octets = webauthn::aleatoire::<12>()?;
+    let mut code = String::with_capacity(14);
+    for (i, o) in octets.iter().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            code.push('-');
+        }
+        let symbole = ALPHABET.get(usize::from(o & 31)).copied().unwrap_or(b'A');
+        code.push(char::from(symbole));
+    }
+    Ok(code)
+}
+
+/// Normalise une saisie de code de secours (majuscules, tirets ajoutés), ou `None`.
+#[must_use]
+pub fn normaliser_code(saisie: &str) -> Option<String> {
+    let brut: Vec<char> = saisie
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if brut.len() != 12
+        || !brut
+            .iter()
+            .all(|c| c.is_ascii() && ALPHABET.contains(&(*c as u8)))
+    {
+        return None;
+    }
+    let mut code = String::with_capacity(14);
+    for (i, c) in brut.iter().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            code.push('-');
+        }
+        code.push(*c);
+    }
+    Some(code)
+}
+
+/// Remplace les codes de secours du compte (les anciens sont marqués utilisés, jamais effacés)
+/// et rend les nouveaux codes en clair, affichés une seule fois.
+pub async fn regenerer_codes(compte: &Compte) -> laravel::Result<Vec<String>> {
+    let anciens = CodeSecours::query()
+        .filter(CodeSecours::compte_id.eq(compte.id))
+        .filter(CodeSecours::utilise.eq(false))
+        .get()
+        .await?;
+    for mut ancien in anciens {
+        laravel::model::update!(ancien { utilise: true }).await?;
+    }
+    let mut codes = Vec::with_capacity(NB_CODES);
+    for _ in 0..NB_CODES {
+        let code = code_secours()?;
+        let empreinte = mots_de_passe::hacher(&code)
+            .await
+            .map_err(ErreurSecondFacteur::from)?;
+        let repere: String = code.chars().take(4).collect();
+        create!(CodeSecours {
+            compte_id: compte.id,
+            repere: &repere,
+            empreinte: &empreinte,
+            utilise: false,
+        })
+        .await?;
+        codes.push(code);
+    }
+    Ok(codes)
+}
+
+/// Consomme un code de secours : vrai s'il était valide et inutilisé.
+pub async fn utiliser_code(compte: &Compte, saisie: &str) -> laravel::Result<bool> {
+    let Some(code) = normaliser_code(saisie) else {
+        return Ok(false);
+    };
+    let repere: String = code.chars().take(4).collect();
+    let candidats = CodeSecours::query()
+        .filter(CodeSecours::compte_id.eq(compte.id))
+        .filter(CodeSecours::repere.eq(&repere))
+        .filter(CodeSecours::utilise.eq(false))
+        .get()
+        .await?;
+    if candidats.is_empty() {
+        // Durée constante : un hachage factice.
+        let _ = mots_de_passe::verifier(&code, None).await;
+        return Ok(false);
+    }
+    for mut c in candidats {
+        if mots_de_passe::verifier(&code, Some(&c.empreinte)).await {
+            laravel::model::update!(c { utilise: true }).await?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Nombre de codes de secours encore utilisables.
+pub async fn codes_restants(compte: &Compte) -> laravel::Result<u64> {
+    CodeSecours::query()
+        .filter(CodeSecours::compte_id.eq(compte.id))
+        .filter(CodeSecours::utilise.eq(false))
+        .count()
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_de_secours() {
+        let c = code_secours().unwrap_or_default();
+        assert_eq!(c.len(), 14);
+        assert_eq!(normaliser_code(&c), Some(c.clone()));
+        assert_eq!(
+            normaliser_code(&c.to_lowercase().replace('-', " ")),
+            Some(c.clone())
+        );
+        assert_eq!(normaliser_code("ABCD-EFGH-JKL"), None);
+        assert_eq!(normaliser_code("ABCD-EFGH-JKL0"), None);
+    }
+}

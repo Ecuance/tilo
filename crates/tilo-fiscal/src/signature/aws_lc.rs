@@ -18,6 +18,34 @@ use super::{
 
 const IMPLEMENTATION: &str = "aws-lc-rs";
 
+/// Clé privée sérialisée en PKCS#8 v1 DER (RFC 5208 ; ML-DSA-87 : forme « graine » de
+/// RFC 9881). Contenu **secret** : jamais affiché (`Debug` masqué), effacé à la libération,
+/// à écrire seulement hors du dépôt avec des droits restreints (TECH-SIG-01, ADR 0001).
+pub struct DocumentPkcs8(Vec<u8>);
+
+impl DocumentPkcs8 {
+    /// Octets DER à écrire dans le fichier de clé.
+    #[must_use]
+    pub fn octets(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for DocumentPkcs8 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "DocumentPkcs8({} octets masqués)", self.0.len())
+    }
+}
+
+impl Drop for DocumentPkcs8 {
+    fn drop(&mut self) {
+        // Effacement au mieux (sans `unsafe`) : `black_box` empêche l'optimiseur de supprimer
+        // l'écriture.
+        self.0.fill(0);
+        core::hint::black_box(&self.0);
+    }
+}
+
 fn rejet(detail: impl core::fmt::Display) -> ErreurCle {
     ErreurCle::Rejetee {
         implementation: IMPLEMENTATION,
@@ -69,6 +97,14 @@ impl SignataireMlDsa87 {
     /// Importe une clé privée PKCS#8.
     pub fn depuis_pkcs8(der: &[u8]) -> Result<Self, ErreurCle> {
         Self::depuis_paire(PqdsaKeyPair::from_pkcs8(&ML_DSA_87_SIGNING, der).map_err(rejet)?)
+    }
+
+    /// Exporte la clé privée en PKCS#8 v1 DER (graine FIPS 204, RFC 9881), relisible par
+    /// [`Self::depuis_pkcs8`] : clés du serveur conservées dans des fichiers hors du dépôt.
+    pub fn vers_pkcs8(&self) -> Result<DocumentPkcs8, ErreurCle> {
+        Ok(DocumentPkcs8(
+            self.paire.to_pkcs8v1().map_err(rejet)?.as_ref().to_vec(),
+        ))
     }
 }
 
@@ -142,6 +178,14 @@ impl SignataireEcdsaP384 {
         Self::depuis_paire(
             EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, der).map_err(rejet)?,
         )
+    }
+
+    /// Exporte la clé privée en PKCS#8 v1 DER (RFC 5208, courbe P-384), relisible par
+    /// [`Self::depuis_pkcs8`].
+    pub fn vers_pkcs8(&self) -> Result<DocumentPkcs8, ErreurCle> {
+        Ok(DocumentPkcs8(
+            self.paire.to_pkcs8v1().map_err(rejet)?.as_ref().to_vec(),
+        ))
     }
 }
 

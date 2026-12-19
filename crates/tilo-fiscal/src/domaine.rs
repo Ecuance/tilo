@@ -55,6 +55,10 @@ pub enum Domaine {
     MerkleNoeud,
     /// Racine d'un arbre vide (`FR-TILO/MERKLE-VIDE/1\0`).
     MerkleVide,
+    /// Signature du manifeste d'archive (`FR-TILO/MANIFESTE/1\0`, AR § 9.2).
+    Manifeste,
+    /// Signature du fichier ZIP complet d'une archive (`FR-TILO/ARCHIVE/1\0`, AR § 9.2, § 22).
+    Archive,
 }
 
 impl Domaine {
@@ -74,6 +78,10 @@ impl Domaine {
             (Domaine::MerkleNoeud, Mode::Formation) => b"FR-TILO-ECOLE/MERKLE-NOEUD/1\0",
             (Domaine::MerkleVide, Mode::Reel) => b"FR-TILO/MERKLE-VIDE/1\0",
             (Domaine::MerkleVide, Mode::Formation) => b"FR-TILO-ECOLE/MERKLE-VIDE/1\0",
+            (Domaine::Manifeste, Mode::Reel) => b"FR-TILO/MANIFESTE/1\0",
+            (Domaine::Manifeste, Mode::Formation) => b"FR-TILO-ECOLE/MANIFESTE/1\0",
+            (Domaine::Archive, Mode::Reel) => b"FR-TILO/ARCHIVE/1\0",
+            (Domaine::Archive, Mode::Formation) => b"FR-TILO-ECOLE/ARCHIVE/1\0",
         }
     }
 }
