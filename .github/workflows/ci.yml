@@ -176,7 +176,7 @@ jobs:
       - *cache-bun-poste
       - *front-poste
       # Pas de PostgreSQL sur le runner Windows : les tests PostgreSQL des crates s'ignorent sans
-      # TILO_TEST_DATABASE_URL ; ceux du back-office l'exigent, il est donc compilé mais testé
-      # seulement sous Linux (job Tests).
+      # TILO_TEST_DATABASE_URL ; ceux du back-office et de tilo-mcp l'exigent : ils sont donc
+      # compilés mais testés seulement sous Linux (job Tests).
       - run: cargo build --workspace --all-targets --locked
-      - run: cargo test --workspace --locked --exclude tilo-backoffice
+      - run: cargo test --workspace --locked --exclude tilo-backoffice --exclude tilo-mcp

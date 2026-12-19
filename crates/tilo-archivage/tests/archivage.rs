@@ -41,6 +41,7 @@ use tilo_verify::zip::lire_zip;
 mod banc;
 
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
+static MIGRATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn base_neuve() -> Option<DepotPg> {
     let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
@@ -61,7 +62,12 @@ async fn base_neuve() -> Option<DepotPg> {
     admin.close().await;
     let (base, _) = url.rsplit_once('/').unwrap();
     let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
-    depot.migrer().await.unwrap();
+    // Migrations sérialisées : les rôles PostgreSQL (CREATE ROLE) sont communs au serveur, deux
+    // migrations parallèles se heurteraient sur pg_authid.
+    {
+        let _verrou = MIGRATIONS.lock().await;
+        depot.migrer().await.unwrap();
+    }
     Some(depot)
 }
 
