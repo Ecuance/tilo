@@ -10,7 +10,7 @@
 //! encaissera (décision D-BOR-04). Montants en centimes, quantités en millièmes, taux en points
 //! de base (CLAUDE.md règle 9).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use tilo_api_types::commandes_table::{
@@ -24,6 +24,7 @@ use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_referentiel::modele::Contenu;
 use tilo_referentiel::{InstantaneCalcule, JeuCatalogue, ParametresVente};
+use tilo_store_pg::borne::PrixPorteeArticle;
 
 /// Quantité maximale d'une ligne (99 pièces).
 pub const QUANTITE_MAX_MILLI: i64 = 99_000;
@@ -138,12 +139,51 @@ pub struct PanierCalculeDto {
 pub const MENTION_ALLERGENES: &str = "Allergènes (règlement UE 1169/2011) : la liste des \
     allergènes de chaque plat est disponible sur simple demande auprès du personnel.";
 
+/// Catégories propres à **d'autres** établissements que `etablissement` : une catégorie est
+/// écartée de la carte quand elle contient au moins un article dont **tous** les prix actifs sont
+/// dans des listes réservées à d'autres établissements (article invendable ici), et **aucun**
+/// article tarifé par une liste qui vise `etablissement` (liste d'établissement, ex.
+/// `ETAB-EPIC`). Une catégorie générique (prix de la liste `BASE` seulement) reste à la carte.
+///
+/// Le jeu publié d'un établissement ne contient que ses propres listes : la portée des autres
+/// listes est lue dans le registre ([`PrixPorteeArticle`]). Correctif de la carte de la borne
+/// (F-RES-12) en attendant la diffusion par établissement des articles dans le référentiel.
+#[must_use]
+pub fn categories_d_autres_etablissements(
+    etablissement: &str,
+    prix: &[PrixPorteeArticle],
+) -> BTreeSet<String> {
+    // Par article : (vendable ici, tarifé par une liste propre à l'établissement).
+    let mut articles: BTreeMap<(&str, &str), (bool, bool)> = BTreeMap::new();
+    for p in prix {
+        let e = articles
+            .entry((p.categorie.as_str(), p.article.as_str()))
+            .or_insert((false, false));
+        let propre = p.etablissements.iter().any(|x| x == etablissement);
+        e.0 |= p.etablissements.is_empty() || propre;
+        e.1 |= propre;
+    }
+    // Par catégorie : (un article réservé ailleurs, un article tarifé en propre).
+    let mut categories: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    for ((categorie, _), (vendable, propre)) in articles {
+        let c = categories.entry(categorie).or_insert((false, false));
+        c.0 |= !vendable;
+        c.1 |= propre;
+    }
+    categories
+        .into_iter()
+        .filter(|(_, (ailleurs, propre))| *ailleurs && !*propre)
+        .map(|(c, _)| c.to_owned())
+        .collect()
+}
+
 /// Catalogue de la borne : jeu publié vérifié et paramètres de vente du poste encaisseur.
 #[derive(Clone, Debug)]
 pub struct CatalogueBorne {
     jeu: JeuCatalogue,
     hash: Empreinte512,
     parametres: ParametresVente,
+    exclues: BTreeSet<String>,
 }
 
 impl CatalogueBorne {
@@ -155,7 +195,22 @@ impl CatalogueBorne {
             jeu,
             hash,
             parametres,
+            exclues: BTreeSet::new(),
         }
+    }
+
+    /// Écarte de la carte (et du panier) les catégories `exclues` : celles d'autres
+    /// établissements ([`categories_d_autres_etablissements`]).
+    #[must_use]
+    pub fn avec_categories_exclues(mut self, exclues: BTreeSet<String>) -> Self {
+        self.exclues = exclues;
+        self
+    }
+
+    /// Catégories écartées de la carte.
+    #[must_use]
+    pub const fn categories_exclues(&self) -> &BTreeSet<String> {
+        &self.exclues
     }
 
     /// Racine du jeu.
@@ -192,11 +247,20 @@ impl CatalogueBorne {
         code: &str,
         quantite: Quantite,
     ) -> Result<LigneResolue, ErreurCalcul> {
-        tilo_referentiel::instantane::resoudre(calc, &self.parametres, code, quantite, ligne)
-            .map_err(|e| saisie(format!("article {code} : {e}")))
+        let l =
+            tilo_referentiel::instantane::resoudre(calc, &self.parametres, code, quantite, ligne)
+                .map_err(|e| saisie(format!("article {code} : {e}")))?;
+        if self.exclues.contains(l.categorie.as_str()) {
+            return Err(saisie(format!(
+                "article {code} : hors de la carte de l'établissement {}",
+                self.parametres.etablissement
+            )));
+        }
+        Ok(l)
     }
 
-    /// Carte à l'instant : articles vendables (prix en vigueur, hors prix libre) et catégories.
+    /// Carte à l'instant : articles vendables (prix en vigueur, hors prix libre) et catégories,
+    /// sans les catégories propres à d'autres établissements.
     pub fn carte(&self, instant: InstantBorne) -> Result<CarteDto, ErreurCalcul> {
         let (calc, ligne, d) = self.preparer(instant)?;
         let mut articles = Vec::with_capacity(calc.par_code.len());
@@ -313,7 +377,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
     use super::*;
     use tilo_domain::catalogue::{Canal, RegimeConsommation, TerritoireTva};
-    use tilo_referentiel::exemple::catalogue_test;
+    use tilo_referentiel::exemple::{CATALOGUE_TEST_JSON, catalogue_test};
+    use tilo_referentiel::import::FichierCatalogue;
 
     pub(crate) fn catalogue_exemple() -> CatalogueBorne {
         let jeu = JeuCatalogue::construire(catalogue_test().unwrap().versions_scellees().unwrap())
@@ -327,6 +392,125 @@ mod tests {
                 canal: Canal::Caisse,
             },
         )
+    }
+
+    fn version(id: &str, contenu: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("00000000-0000-4000-8000-000000000{id}"),
+            "version": 1,
+            "valide_depuis": "2026-12-01T00:00:00.000Z",
+            "effet": "2026-12-01",
+            "contenu": contenu,
+        })
+    }
+
+    fn article(code: &str, categorie: &str) -> serde_json::Value {
+        serde_json::json!({"article": {
+            "code": code, "libelle": code,
+            "categorie": format!("00000000-0000-4000-8000-000000000{categorie}"),
+            "classe_fiscale": "00000000-0000-4000-8000-000000000103",
+            "nature": "STANDARD", "nature_operation": "BIEN", "unite": "PIECE",
+            "mode_quantite": "ENTIERE", "prix_libre": false, "actif": true}})
+    }
+
+    fn prix(liste: &str, article: &str, montant: i64) -> serde_json::Value {
+        serde_json::json!({"prix": {
+            "liste": format!("00000000-0000-4000-8000-000000000{liste}"),
+            "article": format!("00000000-0000-4000-8000-000000000{article}"),
+            "actif": true,
+            "periodes": [{"palier_milli": 0, "debut": "2026-12-01T00:00:00.000Z",
+                          "montant": montant}]}})
+    }
+
+    /// Catalogue de test plus une catégorie `EPICERIE` d'un autre établissement : `PATES`
+    /// tarifé dans la seule liste `ETAB-E02`, `HUILE` dans la liste `BASE`.
+    fn catalogue_deux_etablissements(etablissement: &str) -> CatalogueBorne {
+        let mut v: serde_json::Value = serde_json::from_str(CATALOGUE_TEST_JSON).unwrap();
+        let versions = v["versions"].as_array_mut().unwrap();
+        versions.push(version(
+            "013",
+            serde_json::json!({"categorie": {"code": "EPICERIE"}}),
+        ));
+        versions.push(version("405", article("PATES", "013")));
+        versions.push(version("406", article("HUILE", "013")));
+        versions.push(version("607", prix("503", "405", 450)));
+        versions.push(version("608", prix("501", "406", 990)));
+        let fichier = FichierCatalogue::depuis_json(v.to_string().as_bytes()).unwrap();
+        let jeu = JeuCatalogue::construire(fichier.versions_scellees().unwrap()).unwrap();
+        CatalogueBorne::nouveau(
+            jeu,
+            ParametresVente {
+                etablissement: etablissement.to_owned(),
+                territoire: TerritoireTva::Metropole,
+                regime_defaut: RegimeConsommation::SurPlace,
+                canal: Canal::Caisse,
+            },
+        )
+        .avec_categories_exclues(categories_d_autres_etablissements(
+            etablissement,
+            &portees(),
+        ))
+    }
+
+    /// Portées des prix du catalogue de deux établissements (telles que lues dans le registre).
+    fn portees() -> Vec<PrixPorteeArticle> {
+        let p = |categorie: &str, article: &str, etabs: &[&str]| PrixPorteeArticle {
+            categorie: categorie.to_owned(),
+            article: article.to_owned(),
+            etablissements: etabs.iter().map(|e| (*e).to_owned()).collect(),
+        };
+        vec![
+            p("BOISSONS", "CAFE", &[]),
+            p("BOISSONS", "BIERE", &[]),
+            p("VIENNOISERIES", "CROISSANT", &[]),
+            p("BOUTIQUE", "MUG", &[]),
+            p("BOUTIQUE", "MUG", &["E01"]),
+            p("BOUTIQUE", "MUG", &["E02"]),
+            p("EPICERIE", "PATES", &["E02"]),
+            p("EPICERIE", "HUILE", &[]),
+        ]
+    }
+
+    #[test]
+    fn categories_d_un_autre_etablissement() {
+        let attendu: BTreeSet<String> = BTreeSet::from(["EPICERIE".to_owned()]);
+        assert_eq!(
+            categories_d_autres_etablissements("E01", &portees()),
+            attendu
+        );
+        assert_eq!(
+            categories_d_autres_etablissements("E03", &portees()),
+            attendu
+        );
+        // La catégorie a un article tarifé par la liste de E02 : elle est à sa carte.
+        assert!(categories_d_autres_etablissements("E02", &portees()).is_empty());
+        assert!(categories_d_autres_etablissements("E01", &[]).is_empty());
+    }
+
+    #[test]
+    fn carte_filtree_par_etablissement() {
+        // E01 : la catégorie de l'épicerie (E02) n'apparaît pas, même son article au prix BASE.
+        let e01 = catalogue_deux_etablissements("E01");
+        let c = e01.carte(midi()).unwrap();
+        assert!(c.categories.iter().all(|k| k.code != "EPICERIE"), "{c:?}");
+        assert!(c.articles.iter().all(|a| a.categorie != "EPICERIE"));
+        assert_eq!(c.articles.len(), 4);
+        assert!(matches!(
+            e01.calculer(&[ligne("HUILE", 1000)], midi()),
+            Err(ErreurCalcul::Saisie(m)) if m.contains("hors de la carte")
+        ));
+        // E02 : sa catégorie, ses prix (liste ETAB-E02 prioritaire sur BASE).
+        let e02 = catalogue_deux_etablissements("E02");
+        let c = e02.carte(midi()).unwrap();
+        assert!(c.categories.iter().any(|k| k.code == "EPICERIE"));
+        let pu = |code: &str| c.articles.iter().find(|a| a.code == code).unwrap().pu_ttc;
+        assert_eq!((pu("PATES"), pu("HUILE"), pu("MUG")), (450, 990, 900));
+        assert_eq!(
+            e02.calculer(&[ligne("PATES", 2000)], midi())
+                .unwrap()
+                .total_ttc,
+            900
+        );
     }
 
     /// 2027-01-04 12:00 (heure de Paris).

@@ -3,6 +3,10 @@
 //! publication courante `REFERENTIEL_PUBLIE`, manifeste, canons des versions) et cache par
 //! établissement, renouvelé dès qu'une nouvelle publication apparaît.
 //!
+//! Les catégories propres à d'autres établissements (articles tarifés dans les seules listes
+//! d'un autre établissement) sont écartées de la carte, d'après la portée des listes de prix lue
+//! dans le registre (`portees_prix_articles`), au chargement de chaque nouvelle publication.
+//!
 //! Le jeu est **revérifié** avant usage (`JeuCatalogue::recu` : manifeste canonique, SHA-512 de
 //! chaque version, racine de Merkle égale à la publication, I-CAT-25). La borne lit le registre
 //! du serveur dans le même domaine de confiance que `tilo-serveur` ; elle ne fait foi d'aucune
@@ -16,7 +20,7 @@ use tilo_fiscal::referentiel::decoder_manifeste;
 use tilo_referentiel::{JeuCatalogue, ParametresVente};
 use tilo_store_pg::DepotPg;
 
-use crate::calcul::CatalogueBorne;
+use crate::calcul::{CatalogueBorne, categories_d_autres_etablissements};
 
 /// Périmètre publié lu par la borne : celui des postes (la borne affiche les prix du poste).
 pub const PERIMETRE: &str = "POSTE";
@@ -103,8 +107,18 @@ impl Catalogues {
             .collect();
         let jeu = JeuCatalogue::recu(&manifeste, &hash, &canons)
             .map_err(|e| ErreurChargement::Jeu(e.to_string()))?;
-        let catalogue = Arc::new(CatalogueBorne::nouveau(jeu, self.parametres(etablissement)));
-        tracing::info!(etablissement, jeu = %hash.en_hex(), "catalogue publié chargé par la borne");
+        // Catégories propres à d'autres établissements : écartées de la carte (la portée des
+        // listes des autres établissements n'est pas dans le jeu publié, elle est lue ici).
+        let exclues = categories_d_autres_etablissements(
+            etablissement,
+            &depot.portees_prix_articles().await?,
+        );
+        let catalogue = Arc::new(
+            CatalogueBorne::nouveau(jeu, self.parametres(etablissement))
+                .avec_categories_exclues(exclues),
+        );
+        tracing::info!(etablissement, jeu = %hash.en_hex(),
+            exclues = ?catalogue.categories_exclues(), "catalogue publié chargé par la borne");
         self.cache
             .lock()
             .map_err(|_| ErreurChargement::Verrou)?
