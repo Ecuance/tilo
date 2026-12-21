@@ -60,7 +60,7 @@ logicielle) ; l'outil `identite` affiche la politique en vigueur. `propositions_
 retire des propositions de l'agent (rien n'est écrit au registre). **Ce changement touche le
 contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (CLAUDE.md règle 10).**
 
-## Outils (44)
+## Outils (47)
 
 | Famille | Outils | Droit requis |
 |---|---|---|
@@ -71,6 +71,7 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
 | Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
+| Bornes de table (F-RES-12) | `borne_enregistrer` (une borne par table : jeton remis une fois, URL, QR code SVG ; URL de base : paramètre `url_borne` ou `TILO_BORNE_URL_PUBLIQUE`), `bornes_lister`, `borne_revoquer` (`confirmer`) ; JET `PARAM_MODIFIE` | `CATALOGUE_GERER` |
 | Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat` | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
 
 Précisions sur les outils ajoutés :

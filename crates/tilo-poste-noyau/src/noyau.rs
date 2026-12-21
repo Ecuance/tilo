@@ -92,6 +92,8 @@ pub(crate) struct Coeur {
     attente_formation: crate::attente::RegistreAttente,
     /// Dernières validations (`commande` → numéro du ticket) : idempotence (F-ENC-16).
     validations: std::collections::VecDeque<(String, String)>,
+    /// Commandes à table reçues des bornes (F-RES-12, non fiscales).
+    tables: table::EtatTables,
 }
 
 fn texte(s: &str) -> ValeurCanonique {
@@ -148,6 +150,7 @@ mod impression;
 mod journal_sync;
 mod rapports;
 mod referentiel;
+mod table;
 mod tiroir;
 mod vente;
 
@@ -436,6 +439,7 @@ impl Coeur {
         ];
         dans_chaine!(self, c => op::jet(c, &x, CodeJet::VenteAbandonnee, details))?;
         self.regime_ticket = None;
+        self.apres_abandon_table();
         Ok(())
     }
 
@@ -463,6 +467,7 @@ impl Coeur {
         let vue = dans_chaine!(self, c => op::vendre(c, &x, &ticket, None))?;
         self.panier = None;
         self.regime_ticket = None;
+        self.apres_validation_table(&id_commande, &vue);
         self.retenir_validation(id_commande, &vue.numero);
         if self.mode == Mode::Formation {
             self.tickets_formation = self.tickets_formation.saturating_add(1);
@@ -738,6 +743,7 @@ impl PosteNoyau {
                 source_formation.as_str(),
             ),
             validations: std::collections::VecDeque::new(),
+            tables: table::EtatTables::default(),
         };
         coeur.journaliser_demarrage(inst)?;
         let (simules, _) = crate::peripheriques::Peripheriques::simules()?;
@@ -1120,6 +1126,16 @@ impl PosteNoyau {
                 Reponse::PaniersAttente(self.mettre_en_attente(nom)?)
             }
             Requete::PaniersAttente => Reponse::PaniersAttente(self.paniers_attente()?),
+            Requete::CommandesTable => Reponse::CommandesTable(self.commandes_table()?),
+            Requete::ReprendreCommandeTable { commande_id } => {
+                Reponse::Panier(self.reprendre_commande_table(&commande_id)?)
+            }
+            Requete::MarquerCommandeTable { commande_id, etat } => {
+                Reponse::CommandesTable(self.marquer_commande_table(&commande_id, &etat)?)
+            }
+            Requete::TraiterDemandeTable { demande_id } => {
+                Reponse::CommandesTable(self.traiter_demande_table(demande_id)?)
+            }
             Requete::ReprendrePanier { id } => Reponse::Panier(self.reprendre_panier(&id)?),
             Requete::AbandonnerAttente { id, motif } => {
                 Reponse::PaniersAttente(self.abandonner_attente(&id, &motif)?)

@@ -72,7 +72,8 @@ pub fn regimes_proposes(fichier: &ConfigFichier) -> Result<Vec<RegimeConsommatio
 }
 
 /// Recharge le dernier jeu appliqué puis, si la synchronisation est configurée et demandée,
-/// lance la synchronisation descendante périodique. Les échecs sont journalisés (et inscrits au
+/// lance la synchronisation descendante périodique (référentiel, puis commandes à table des
+/// bornes, F-RES-12). Les échecs sont journalisés (et inscrits au
 /// JET par le noyau quand ils touchent à l'intégrité) sans empêcher le démarrage : sans jeu
 /// appliqué, la vente est refusée par le catalogue.
 pub fn brancher(
@@ -111,6 +112,10 @@ pub fn brancher(
                 Ok(Some(h)) => tracing::info!(jeu = %h.en_hex(), "nouveau référentiel appliqué"),
                 Ok(None) => {}
                 Err(e) => tracing::warn!(erreur = %e, "synchronisation du référentiel"),
+            }
+            // Commandes à table des bornes (F-RES-12) : changements envoyés, file relue.
+            if let Err(e) = n.synchroniser_commandes_table(&client).await {
+                tracing::debug!(erreur = %e, "synchronisation des commandes à table");
             }
             tokio::time::sleep(periode).await;
         }

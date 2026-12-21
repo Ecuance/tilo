@@ -65,7 +65,23 @@ reglements: Array<ReglementDto>,
  * avec le même identifiant rend le ticket déjà scellé, sans en créer un second
  * (F-ENC-16, LEG-INALT-03).
  */
-commande: string | null, } | { "type": "ANNULER", 
+commande: string | null, } | { "type": "COMMANDES_TABLE" } | { "type": "REPRENDRE_COMMANDE_TABLE", 
+/**
+ * Identifiant de la commande.
+ */
+commande_id: string, } | { "type": "MARQUER_COMMANDE_TABLE", 
+/**
+ * Identifiant de la commande.
+ */
+commande_id: string, 
+/**
+ * Nouvel état.
+ */
+etat: string, } | { "type": "TRAITER_DEMANDE_TABLE", 
+/**
+ * Identifiant de la demande.
+ */
+demande_id: number, } | { "type": "ANNULER", 
 /**
  * Numéro du ticket d'origine.
  */

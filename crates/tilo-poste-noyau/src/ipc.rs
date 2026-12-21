@@ -187,6 +187,25 @@ pub enum Requete {
         #[serde(default)]
         commande: Option<String>,
     },
+    /// File des commandes à table reçues des bornes (F-RES-12, non fiscales).
+    CommandesTable,
+    /// Reprise d'une commande à table dans le panier (lignes rejouées par le catalogue du poste).
+    ReprendreCommandeTable {
+        /// Identifiant de la commande.
+        commande_id: String,
+    },
+    /// Changement d'état d'une commande à table (`EN_PREPARATION`, `SERVIE`, `ANNULEE`).
+    MarquerCommandeTable {
+        /// Identifiant de la commande.
+        commande_id: String,
+        /// Nouvel état.
+        etat: String,
+    },
+    /// Appel du serveur ou demande d'addition traité.
+    TraiterDemandeTable {
+        /// Identifiant de la demande.
+        demande_id: i64,
+    },
     /// Annulation totale d'un ticket (contre-passation, jamais de suppression).
     Annuler {
         /// Numéro du ticket d'origine.
@@ -713,6 +732,74 @@ pub enum Reponse {
     PaniersAttente(Vec<VuePanierAttente>),
     /// Solde d'un bon d'avoir.
     SoldeAvoir(VueSoldeAvoir),
+    /// File des commandes à table (F-RES-12).
+    CommandesTable(VueCommandesTable),
+}
+
+/// Ligne d'une commande à table (valeurs indicatives de la borne ; le poste rejoue la ligne).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueLigneCommandeTable {
+    /// Code article.
+    pub code_article: String,
+    /// Libellé.
+    pub libelle: String,
+    /// Quantité en millièmes.
+    pub quantite_milli: i64,
+    /// Total TTC indicatif, centimes.
+    pub total_ttc: i64,
+}
+
+/// Commande passée sur une borne de table (non fiscale, TECH-RES-01).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueCommandeTable {
+    /// Identifiant (repris par `REPRENDRE_COMMANDE_TABLE`).
+    pub commande_id: String,
+    /// Numéro d'affichage (non fiscal).
+    pub numero: i64,
+    /// Table.
+    pub table: String,
+    /// État (`RECUE`, `PRISE_EN_CHARGE`, `EN_PREPARATION`, `SERVIE`).
+    pub etat: String,
+    /// Réception (RFC 3339).
+    pub recue_le: String,
+    /// Total TTC indicatif calculé par la borne, centimes (le ticket du poste fait foi).
+    pub total_ttc: i64,
+    /// Lignes.
+    pub lignes: Vec<VueLigneCommandeTable>,
+}
+
+/// Appel du serveur ou demande d'addition en attente.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueDemandeTable {
+    /// Identifiant.
+    pub demande_id: i64,
+    /// Table.
+    pub table: String,
+    /// `APPEL_SERVEUR` ou `ADDITION`.
+    pub nature: String,
+    /// Émission (RFC 3339).
+    pub emise_le: String,
+}
+
+/// File des commandes à table connue du poste.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueCommandesTable {
+    /// Commandes ouvertes, par numéro.
+    pub commandes: Vec<VueCommandeTable>,
+    /// Demandes non traitées.
+    pub demandes: Vec<VueDemandeTable>,
+    /// Changements en attente d'envoi au serveur.
+    pub en_attente_envoi: u32,
+    /// Dernière lecture réussie de la file (RFC 3339).
+    pub lue_le: Option<String>,
+    /// Dernière erreur de synchronisation.
+    pub erreur: Option<String>,
+    /// Commande reprise dans le panier en cours.
+    pub reprise: Option<String>,
 }
 
 /// Panier en attente (non fiscal, F-ENC-09).

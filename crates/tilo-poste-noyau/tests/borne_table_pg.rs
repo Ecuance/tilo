@@ -1,0 +1,399 @@
+//! Bout en bout de la borne de commande à table (F-RES-12, ADR 0005) : le serveur publie le
+//! catalogue de test et enregistre une borne (JET `PARAM_MODIFIE`) ; la commande calculée par
+//! tilo-borne sur le jeu publié est déposée dans la file en ajout seul ; le poste la lit en
+//! mTLS, la reprend dans son panier au même total (TECH-RES-03), l'encaisse par un ticket
+//! chaîné et signé, puis le serveur relie la commande à ce ticket (TECH-RES-01, TECH-RES-02).
+//! La borne révoquée n'est plus authentifiée. Ignoré sans TILO_TEST_DATABASE_URL.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod commun;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use commun::*;
+use rcgen::{
+    BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyIdMethod, KeyPair,
+    PKCS_ECDSA_P384_SHA384,
+};
+use rustls::RootCertStore;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use tilo_api_types::commandes_table::{EtatCommandeTable, LigneDemandeeDto, NatureDemandeTable};
+use tilo_borne::calcul::InstantBorne;
+use tilo_borne::catalogue::Catalogues;
+use tilo_domain::catalogue::{Canal, RegimeConsommation, TerritoireTva};
+use tilo_fiscal::numerotation::{Siren, SourceId};
+use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::temps::Horodatage;
+use tilo_fiscal::trousseau::{CleVerification, Trousseau};
+use tilo_poste_noyau::{CatalogueReferentiel, ErreurNoyau, PosteNoyau, Services};
+use tilo_referentiel::ParametresVente;
+use tilo_referentiel::exemple::catalogue_test;
+use tilo_store_pg::borne::DemandeBorne;
+use tilo_store_pg::{ChaineServeur, DepotPg};
+use tilo_sync::{ClientSync, ConfigSync};
+
+const SERVEUR: &str = "SRV-E01";
+
+struct Autorite {
+    params: CertificateParams,
+    cle: KeyPair,
+    der: CertificateDer<'static>,
+}
+
+fn params(sans: Vec<String>, cn: &str) -> CertificateParams {
+    let mut p = CertificateParams::new(sans).unwrap();
+    p.distinguished_name.push(DnType::CommonName, cn);
+    p.key_identifier_method = KeyIdMethod::Sha512;
+    p
+}
+
+impl Autorite {
+    fn nouvelle(nom: &str) -> Self {
+        let cle = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
+        let mut p = params(Vec::new(), nom);
+        p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let der = p.self_signed(&cle).unwrap().der().clone();
+        Autorite {
+            params: p,
+            cle,
+            der,
+        }
+    }
+
+    fn racines(&self) -> RootCertStore {
+        let mut r = RootCertStore::empty();
+        r.add(self.der.clone()).unwrap();
+        r
+    }
+
+    fn emettre(
+        &self,
+        cn: &str,
+        sans: Vec<String>,
+    ) -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
+        let cle = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
+        let issuer = Issuer::from_params(&self.params, &self.cle);
+        let cert = params(sans, cn).signed_by(&cle, &issuer).unwrap();
+        (
+            vec![cert.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cle.serialize_der())),
+        )
+    }
+}
+
+async fn base_neuve() -> Option<DepotPg> {
+    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
+        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
+        return None;
+    };
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    let nom = format!("tilo_poste_borne_{}", std::process::id());
+    // Nom construit localement (pid) : pas d'entrée externe.
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let (base, _) = url.rsplit_once('/').unwrap();
+    let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
+    depot.migrer().await.unwrap();
+    Some(depot)
+}
+
+fn parametres() -> ParametresVente {
+    ParametresVente {
+        etablissement: "E01".to_owned(),
+        territoire: TerritoireTva::Metropole,
+        regime_defaut: RegimeConsommation::SurPlace,
+        canal: Canal::Caisse,
+    }
+}
+
+/// Auteur des écritures de test (LEG-INALT-02).
+fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
+    tilo_fiscal::auteur::AuteurAction::nouveau(
+        "ADMIN-1",
+        "ADMIN",
+        tilo_fiscal::auteur::OrigineAction::Cli,
+        false,
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
+    let Some(depot) = base_neuve().await else {
+        return;
+    };
+    let b = Banc::nouveau();
+
+    // Serveur : catalogue de test importé et publié.
+    let (pq_srv, cl_srv) = (
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+    );
+    let id_srv = SourceId::nouveau(SERVEUR).unwrap();
+    let mut trousseau = Trousseau::new();
+    for cle in [
+        CleVerification::depuis_signataire(&pq_srv, Some(id_srv.clone())),
+        CleVerification::depuis_signataire(&cl_srv, Some(id_srv.clone())),
+    ] {
+        trousseau.ajouter(cle).unwrap();
+    }
+    let serveur = Arc::new(
+        ChaineServeur::nouvelle(
+            id_srv.clone(),
+            "Serveur de test",
+            Siren::nouveau("123456789").unwrap(),
+            pq_srv,
+            cl_srv,
+            version("0.1.0"),
+        )
+        .unwrap(),
+    );
+    depot.enroler_serveur(&serveur).await.unwrap();
+    let publie_le = Horodatage::depuis_rfc3339("2027-01-04T07:00:00.000Z").unwrap();
+    let versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    depot
+        .importer_catalogue(
+            &serveur,
+            &versions,
+            &auteur_test(),
+            &["RESP-1".to_owned(), "RESP-2".to_owned()],
+            publie_le,
+        )
+        .await
+        .unwrap();
+    let publication = depot
+        .publier_catalogue(&serveur, "POSTE", publie_le, None, &auteur_test())
+        .await
+        .unwrap();
+
+    // Borne de la table T12 : jeton remis une fois, JET PARAM_MODIFIE inscrit.
+    let enregistree = depot
+        .enregistrer_borne(
+            &serveur,
+            &DemandeBorne {
+                etablissement: "E01".to_owned(),
+                table: "T12".to_owned(),
+                libelle: "Terrasse".to_owned(),
+            },
+            &auteur_test(),
+            publie_le,
+        )
+        .await
+        .unwrap();
+    assert!(enregistree.jet_seq > 0);
+    let borne = depot
+        .authentifier_borne(&enregistree.jeton)
+        .await
+        .unwrap()
+        .expect("borne authentifiée");
+    assert_eq!(borne.table, "T12");
+    let mut falsifie = enregistree.jeton.clone();
+    let dernier = if falsifie.ends_with('0') { '1' } else { '0' };
+    falsifie.pop();
+    falsifie.push(dernier);
+    assert!(depot.authentifier_borne(&falsifie).await.unwrap().is_none());
+
+    // Commande calculée par la borne sur le jeu publié, au même instant que le poste.
+    let instant_poste = Horodatage::depuis_rfc3339("2027-01-04T08:00:00.000Z").unwrap();
+    let catalogues = Catalogues::nouveau(TerritoireTva::Metropole);
+    let carte_borne = catalogues.courant(&depot, "E01").await.unwrap();
+    assert_eq!(*carte_borne.jeu_hash(), publication.jeu_hash);
+    let calcule = carte_borne
+        .calculer(
+            &[
+                LigneDemandeeDto {
+                    code_article: "CAFE".to_owned(),
+                    quantite_milli: 2000,
+                },
+                LigneDemandeeDto {
+                    code_article: "BIERE".to_owned(),
+                    quantite_milli: 1000,
+                },
+            ],
+            InstantBorne {
+                ms_unix: instant_poste.ms_unix(),
+                tz_min: 60,
+            },
+        )
+        .unwrap();
+    assert_eq!(calcule.total_ttc, 2 * 180 + 500);
+    let commande = depot
+        .enregistrer_commande_table(
+            &borne,
+            &calcule.lignes,
+            calcule.total_ttc,
+            &calcule.jeu_hash,
+            instant_poste,
+        )
+        .await
+        .unwrap();
+    assert_eq!(commande.etat, EtatCommandeTable::Recue);
+    let demande = depot
+        .demander_table(&borne, NatureDemandeTable::Addition, instant_poste)
+        .await
+        .unwrap();
+
+    // Serveur réel en mTLS.
+    let depot = Arc::new(depot);
+    let ca_serveur = Autorite::nouvelle("Tilo CA serveur (test)");
+    let ca_postes = Autorite::nouvelle("Tilo CA postes (test)");
+    let ecouteur = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = ecouteur.local_addr().unwrap();
+    let routeur = tilo_serveur::routeur(tilo_serveur::EtatServeur {
+        depot: depot.clone(),
+        serveur: serveur.clone(),
+        exiger_mtls: true,
+    });
+    let (chaine_srv, cle_srv) = ca_serveur.emettre(SERVEUR, vec!["127.0.0.1".to_owned()]);
+    let config_srv = Arc::new(
+        tilo_api_types::tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap(),
+    );
+    let _srv = tokio::spawn(async move {
+        tilo_serveur::tls::servir(ecouteur, config_srv, routeur, std::future::pending())
+            .await
+            .unwrap();
+    });
+    let client = |cn: &str| {
+        let (chaine, cle) = ca_postes.emettre(cn, Vec::new());
+        let tls = tilo_api_types::tls::config_client(ca_serveur.racines(), chaine, cle).unwrap();
+        let mut config = ConfigSync::nouvelle(
+            &format!("https://{addr}"),
+            id_srv.clone(),
+            trousseau.clone(),
+        );
+        config.tentatives_max = 1;
+        config.delai_requete = Duration::from_secs(10);
+        ClientSync::nouveau(config, tls).unwrap()
+    };
+    let client_poste = client(POSTE);
+
+    // Un poste d'un autre établissement ne lit pas la file de E01.
+    assert!(matches!(
+        client("P-E02-P01").file_commandes_table("E01").await,
+        Err(tilo_sync::ErreurSync::IdentiteRefusee(_))
+    ));
+
+    // Poste : référentiel appliqué, session ouverte, file lue.
+    let catalogue = Arc::new(CatalogueReferentiel::nouveau(parametres()));
+    let services = Services {
+        catalogue: catalogue.clone(),
+        ..b.services()
+    };
+    let p = PosteNoyau::demarrer(b.config(), services).unwrap();
+    p.synchroniser_referentiel(&client_poste, &catalogue)
+        .await
+        .unwrap();
+    assert!(
+        p.reprendre_commande_table(&commande.commande_id).is_err(),
+        "session fermée"
+    );
+    p.connecter("OP-1", "1234").unwrap();
+    p.ouvrir_session(fond()).unwrap();
+    p.synchroniser_commandes_table(&client_poste).await.unwrap();
+    let file = p.commandes_table().unwrap();
+    assert_eq!(file.commandes.len(), 1);
+    assert_eq!(file.commandes[0].commande_id, commande.commande_id);
+    assert_eq!(file.demandes.len(), 1);
+    assert!(file.erreur.is_none());
+
+    // Reprise : panier recalculé par le poste, au même total que la borne (TECH-RES-03).
+    let panier = p.reprendre_commande_table(&commande.commande_id).unwrap();
+    assert_eq!(panier.totaux.ttc, calcule.total_ttc);
+    assert_eq!(panier.totaux.ht, calcule.total_ht);
+    assert_eq!(panier.totaux.tva, calcule.total_tva);
+    assert_eq!(panier.lignes.len(), 2);
+    assert!(
+        matches!(
+            p.reprendre_commande_table(&commande.commande_id),
+            Err(ErreurNoyau::Interdit(_))
+        ),
+        "panier non vide"
+    );
+    p.synchroniser_commandes_table(&client_poste).await.unwrap();
+    let prise = depot
+        .commande_table("E01", &commande.commande_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(prise.etat, EtatCommandeTable::PriseEnCharge);
+
+    // Encaissement : ticket fiscal chaîné et signé, cité par la commande (TECH-RES-02).
+    let ticket = p.valider(&[cb(calcule.total_ttc)]).unwrap();
+    assert_eq!(ticket.totaux.ttc, calcule.total_ttc);
+    p.traiter_demande_table(demande.demande_id).unwrap();
+    p.synchroniser_commandes_table(&client_poste).await.unwrap();
+    let encaissee = depot
+        .commande_table("E01", &commande.commande_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(encaissee.etat, EtatCommandeTable::Encaissee);
+    let reference = encaissee.ticket.unwrap();
+    assert_eq!(reference.source_id, ticket.source_id);
+    assert_eq!(reference.seq, ticket.seq);
+    assert_eq!(reference.numero, ticket.numero);
+    assert_eq!(reference.hash, ticket.hash);
+    let file = p.commandes_table().unwrap();
+    assert!(file.commandes.is_empty(), "{file:?}");
+    assert!(file.demandes.is_empty(), "{file:?}");
+    assert_eq!(file.en_attente_envoi, 0);
+
+    // Révocation : JET inscrit, jeton refusé, plus aucune commande acceptée.
+    let revoquee = depot
+        .revoquer_borne(
+            &serveur,
+            &borne.borne_id,
+            "QR code perdu",
+            &auteur_test(),
+            instant_poste,
+        )
+        .await
+        .unwrap();
+    assert!(!revoquee.active());
+    assert!(
+        depot
+            .authentifier_borne(&enregistree.jeton)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        depot
+            .enregistrer_commande_table(
+                &revoquee,
+                &calcule.lignes,
+                calcule.total_ttc,
+                &calcule.jeu_hash,
+                instant_poste,
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        depot
+            .revoquer_borne(
+                &serveur,
+                &borne.borne_id,
+                "doublon",
+                &auteur_test(),
+                instant_poste
+            )
+            .await
+            .is_err(),
+        "révocation déjà inscrite"
+    );
+    let bornes = depot.bornes(Some("E01")).await.unwrap();
+    assert_eq!(bornes.len(), 1);
+    assert!(bornes[0].revocation.is_some());
+
+    p.arreter().unwrap();
+}

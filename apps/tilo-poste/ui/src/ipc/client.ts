@@ -83,6 +83,14 @@ export function creerClient(t: Transport) {
     reprendrePanier: async (id: string) => extraire(await tilo({type: 'REPRENDRE_PANIER', id}), 'PANIER'),
     abandonnerAttente: async (id: string, motif: string) =>
       extraire(await tilo({type: 'ABANDONNER_ATTENTE', id, motif}), 'PANIERS_ATTENTE'),
+    // Commandes à table des bornes (F-RES-12) : file relue par Rust, reprise rejouée par le catalogue.
+    commandesTable: async () => extraire(await tilo({type: 'COMMANDES_TABLE'}), 'COMMANDES_TABLE'),
+    reprendreCommandeTable: async (commande_id: string) =>
+      extraire(await tilo({type: 'REPRENDRE_COMMANDE_TABLE', commande_id}), 'PANIER'),
+    marquerCommandeTable: async (commande_id: string, etat: string) =>
+      extraire(await tilo({type: 'MARQUER_COMMANDE_TABLE', commande_id, etat}), 'COMMANDES_TABLE'),
+    traiterDemandeTable: async (demande_id: number) =>
+      extraire(await tilo({type: 'TRAITER_DEMANDE_TABLE', demande_id}), 'COMMANDES_TABLE'),
     // Solde d'un bon d'avoir, déduit des enregistrements scellés (F-PAI-08).
     soldeAvoir: async (numero: string) => extraire(await tilo({type: 'SOLDE_AVOIR', numero}), 'SOLDE_AVOIR'),
     annuler: async (numero: string, motif_code: string, motif: string | null) =>
