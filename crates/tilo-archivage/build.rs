@@ -3,22 +3,27 @@
 //! d'exercice sous `outils/sources/` (archivage.md § 14.6, LNE exig. 19 : l'outil de vérification
 //! doit pouvoir être reconstruit dans dix ans sans l'éditeur).
 //!
-//! Fichiers retenus : `src/**`, `Cargo.toml` et `README.md` des deux crates, `Cargo.lock`,
-//! `rust-toolchain.toml`, licences, et un manifeste de workspace **autonome** dérivé du
-//! `Cargo.toml` racine (membres réduits aux deux crates, dépendances de chemin des crates non
-//! embarquées retirées). Ordre trié : le contenu de l'archive reste déterministe.
+//! Fichiers retenus : `src/**`, `Cargo.toml` et `README.md` des deux crates,
+//! `rust-toolchain.toml`, licences, un manifeste de workspace **autonome** dérivé du `Cargo.toml`
+//! racine (membres réduits aux deux crates, dépendances de chemin des crates non embarquées
+//! retirées) et un `Cargo.lock` **propre à ce sous-workspace** (D-A09) : généré ici par
+//! `cargo metadata --offline` à partir du lock global (mêmes versions, entrées inutiles
+//! retirées), jamais le lock global lui-même. Ordre trié : le contenu de l'archive reste
+//! déterministe.
+//!
+//! Sources des dépendances **non vendorisées** (D-A09) : `cargo vendor` du sous-workspace pèse
+//! 161 Mo (mesure du 2026-12-21 : aws-lc-sys 70 Mo, dépendance optionnelle de tilo-fiscal que le
+//! lock garde ; windows-sys 18 Mo ; linux-raw-sys 17 Mo ; libc 5 Mo…), soit plus que l'archive
+//! d'un exercice : déraisonnable dans chaque archive et dans le binaire de l'archiveur. La
+//! reconstruction repose sur `cargo build --locked` (versions et sommes de contrôle SHA-256 de
+//! crates.io figées par le lock) ; test : `sources_outil_reconstruit_tilo_verify`.
 
 use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const CRATES: [&str; 2] = ["crates/tilo-fiscal", "tools/tilo-verify"];
-const FICHIERS_RACINE: [&str; 4] = [
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "LICENSE-APACHE",
-    "LICENSE-MIT",
-];
+const FICHIERS_RACINE: [&str; 3] = ["rust-toolchain.toml", "LICENSE-APACHE", "LICENSE-MIT"];
 
 fn parcourir(
     racine: &Path,
@@ -80,6 +85,53 @@ fn manifeste_autonome(racine: &str) -> String {
     sortie
 }
 
+/// `Cargo.lock` du sous-workspace autonome : copie des manifestes et des sources dans
+/// `OUT_DIR/sous-workspace`, lock global en point de départ, puis `cargo metadata --offline`
+/// qui ne garde que les entrées nécessaires aux deux crates (aucune version ne change).
+fn lock_autonome(
+    racine: &Path,
+    sortie: &Path,
+    fichiers: &[(String, PathBuf)],
+    manifeste: &str,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let dossier = sortie.join("sous-workspace");
+    if dossier.exists() {
+        std::fs::remove_dir_all(&dossier)?;
+    }
+    for (relatif, absolu) in fichiers {
+        let cible = dossier.join(relatif);
+        if let Some(parent) = cible.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(absolu, &cible)?;
+    }
+    std::fs::write(dossier.join("Cargo.toml"), manifeste)?;
+    std::fs::copy(racine.join("Cargo.lock"), dossier.join("Cargo.lock"))?;
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let resultat = std::process::Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--offline",
+            "--manifest-path",
+        ])
+        .arg(dossier.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", dossier.join("target"))
+        .stdout(std::process::Stdio::null())
+        .output()?;
+    if !resultat.status.success() {
+        return Err(format!(
+            "Cargo.lock du sous-workspace tilo-fiscal + tilo-verify impossible à générer : {}",
+            String::from_utf8_lossy(&resultat.stderr)
+        )
+        .into());
+    }
+    let lock = sortie.join("Cargo.lock");
+    std::fs::copy(dossier.join("Cargo.lock"), &lock)?;
+    Ok(lock)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let manifeste = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let racine = manifeste
@@ -99,6 +151,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         parcourir(&racine, &format!("{c}/src"), &mut fichiers)?;
         println!("cargo:rerun-if-changed={}", racine.join(c).display());
     }
+    let racine_toml = std::fs::read_to_string(racine.join("Cargo.toml"))?;
+    println!(
+        "cargo:rerun-if-changed={}",
+        racine.join("Cargo.toml").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        racine.join("Cargo.lock").display()
+    );
+    let manifeste_autonome = manifeste_autonome(&racine_toml);
+    let sortie = PathBuf::from(std::env::var("OUT_DIR")?);
+    let lock = lock_autonome(&racine, &sortie, &fichiers, &manifeste_autonome)?;
+    fichiers.push(("Cargo.lock".to_owned(), lock));
     fichiers.sort();
     let mut code = String::from(
         "/// Sources embarquées de `tilo-verify` (chemin relatif, contenu), triées par chemin.\n\
@@ -115,19 +180,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
     }
     code.push_str("];\n");
-    let racine_toml = std::fs::read_to_string(racine.join("Cargo.toml"))?;
-    println!(
-        "cargo:rerun-if-changed={}",
-        racine.join("Cargo.toml").display()
-    );
     writeln!(
         code,
         "/// Manifeste de workspace autonome des sources embarquées.\n\
-         pub(crate) const MANIFESTE_SOURCES: &str = {:?};",
-        manifeste_autonome(&racine_toml)
+         pub(crate) const MANIFESTE_SOURCES: &str = {manifeste_autonome:?};"
     )?;
-    let sortie = PathBuf::from(std::env::var("OUT_DIR")?).join("sources_outil.rs");
-    std::fs::write(sortie, code)?;
+    std::fs::write(sortie.join("sources_outil.rs"), code)?;
     println!("cargo:rerun-if-changed=build.rs");
     Ok(())
 }
