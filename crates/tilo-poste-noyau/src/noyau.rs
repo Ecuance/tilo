@@ -84,6 +84,8 @@ pub(crate) struct Coeur {
     tiroir: Option<Arc<dyn CommandeTiroir>>,
     /// Ouvertures du tiroir sans vente de la session réelle : (`seq` de la session, nombre).
     tiroir_session: Option<(u64, u32)>,
+    /// TPE intégré et index des tentatives de paiement (F-PAI-04).
+    tpe: paiement_carte::EtatTpe,
     /// Régime de consommation choisi pour le ticket en cours (F-TAR-01) ; `None` : régime par
     /// défaut du poste.
     regime_ticket: Option<tilo_domain::catalogue::RegimeConsommation>,
@@ -149,6 +151,7 @@ mod consultation;
 mod encaissement;
 mod impression;
 mod journal_sync;
+mod paiement_carte;
 mod rapports;
 mod referentiel;
 mod table;
@@ -156,6 +159,7 @@ mod tiroir;
 mod vente;
 
 pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
+pub use paiement_carte::{MOYEN_CB, reference_reglement};
 pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
 
 impl Coeur {
@@ -456,6 +460,8 @@ impl Coeur {
         let inst = self.maintenant()?;
         let saisis = reglements(r)?;
         dans_chaine!(self, c => encaissement::controler_bons(c, true, &saisis))?;
+        // TPE intégré : chaque règlement électronique cite un paiement accepté (F-PAI-04).
+        self.controler_reglements_tpe(&saisis)?;
         let pc = self.panier.as_ref().ok_or(ErreurNoyau::PanierVide)?;
         let id_commande = pc.commande.clone();
         // Le panier n'est consommé qu'après le stockage durable du ticket.
@@ -737,6 +743,7 @@ impl PosteNoyau {
             demarre_jour: inst.date_metier,
             tiroir: None,
             tiroir_session: None,
+            tpe: paiement_carte::EtatTpe::default(),
             regime_ticket: None,
             attente_reel: crate::attente::RegistreAttente::ouvrir(&cfg_rep, source.as_str()),
             attente_formation: crate::attente::RegistreAttente::ouvrir(
@@ -1142,6 +1149,7 @@ impl PosteNoyau {
                 Reponse::PaniersAttente(self.abandonner_attente(&id, &motif)?)
             }
             Requete::SoldeAvoir { numero } => Reponse::SoldeAvoir(self.solde_avoir(&numero)?),
+            Requete::Tpe { action } => Reponse::Tpe(Box::new(self.action_tpe(action)?)),
         })
     }
 }

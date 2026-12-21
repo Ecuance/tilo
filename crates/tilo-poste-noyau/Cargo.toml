@@ -17,6 +17,7 @@ tilo-store-local.workspace = true
 tilo-sync.workspace = true
 tilo-api-types.workspace = true
 tilo-peripheriques.workspace = true
+tilo-tpe.workspace = true
 tilo-referentiel.workspace = true
 serde.workspace = true
 serde_json.workspace = true

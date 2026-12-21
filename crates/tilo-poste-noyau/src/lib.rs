@@ -25,6 +25,7 @@ mod attente;
 mod chaine;
 pub mod erreurs;
 pub mod ipc;
+pub mod ipc_tpe;
 mod noyau;
 mod operations;
 mod peripheriques;
@@ -37,7 +38,8 @@ mod vues;
 pub use erreurs::{ErreurIpc, ErreurNoyau};
 pub use noyau::PosteNoyau;
 pub use noyau::{
-    CommandeTiroir, OrigineClotureAuto, PermisTiroir, SEUIL_TIROIR_SESSION, TacheClotureAuto,
+    CommandeTiroir, MOYEN_CB, OrigineClotureAuto, PermisTiroir, SEUIL_TIROIR_SESSION,
+    TacheClotureAuto, reference_reglement,
 };
 pub use peripheriques::Peripheriques;
 pub use referentiel::CatalogueReferentiel;
@@ -49,3 +51,5 @@ pub use services::{
 pub use sync::{FileOutbox, TacheSync};
 /// Pilotes des périphériques (configuration, transports, rendu ESC/POS).
 pub use tilo_peripheriques as pilotes;
+/// Terminal de paiement intégré (abstraction, simulateur, protocole de démonstration).
+pub use tilo_tpe as tpe;

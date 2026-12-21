@@ -20,6 +20,7 @@ default-members = [
     "crates/tilo-store-pg",
     "crates/tilo-sync",
     "crates/tilo-tls",
+    "crates/tilo-tpe",
     "crates/tilo-version",
     "apps/tilo-backoffice",
     "apps/tilo-borne",
@@ -50,6 +51,7 @@ tilo-sync = { path = "crates/tilo-sync" }
 tilo-poste-noyau = { path = "crates/tilo-poste-noyau" }
 tilo-referentiel = { path = "crates/tilo-referentiel" }
 tilo-peripheriques = { path = "crates/tilo-peripheriques" }
+tilo-tpe = { path = "crates/tilo-tpe" }
 tilo-version = { path = "crates/tilo-version" }
 tilo-tls = { path = "crates/tilo-tls" }
 tilo-enrolement = { path = "crates/tilo-enrolement" }
