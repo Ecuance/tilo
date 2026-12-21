@@ -52,4 +52,4 @@ Ces contrôles, les tests PostgreSQL 18, les fronts JavaScript (gérés par **bu
 
 ## Licence
 
-`tilo-fiscal` et `tools/tilo-verify` sont sous **Apache-2.0 OR MIT** ([LICENSE-APACHE](LICENSE-APACHE), [LICENSE-MIT](LICENSE-MIT)). Le reste du dépôt, documentation comprise, est **propriétaire** (Copyright © 2026 Ecuance, tous droits réservés) et publié pour consultation uniquement. Détails : [LICENSING.md](LICENSING.md).
+`tilo-fiscal` et `tools/tilo-verify` sont sous **Apache-2.0 OR MIT** (textes dans [crates/tilo-fiscal](crates/tilo-fiscal/LICENSE-APACHE) et [tools/tilo-verify](tools/tilo-verify/LICENSE-APACHE)). Le reste du dépôt, documentation comprise, est **propriétaire** (Copyright © 2026 Ecuance, tous droits réservés) et publié pour consultation uniquement. Détails : [LICENSING.md](LICENSING.md).

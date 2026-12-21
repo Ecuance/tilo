@@ -3,9 +3,10 @@
 //! d'exercice sous `outils/sources/` (archivage.md § 14.6, LNE exig. 19 : l'outil de vérification
 //! doit pouvoir être reconstruit dans dix ans sans l'éditeur).
 //!
-//! Fichiers retenus : `src/**`, `Cargo.toml` et `README.md` des deux crates, `Cargo.lock`,
-//! `rust-toolchain.toml`, licences, et un manifeste de workspace **autonome** dérivé du
-//! `Cargo.toml` racine (membres réduits aux deux crates, dépendances de chemin des crates non
+//! Fichiers retenus : `src/**`, `Cargo.toml`, `README.md`, `LICENSE-APACHE` et `LICENSE-MIT` des
+//! deux crates (les licences vivent dans chaque crate ouverte, la racine du dépôt étant
+//! propriétaire), `Cargo.lock`, `rust-toolchain.toml`, et un manifeste de workspace **autonome**
+//! dérivé du `Cargo.toml` racine (membres réduits aux deux crates, dépendances de chemin des crates non
 //! embarquées retirées). Ordre trié : le contenu de l'archive reste déterministe.
 
 use std::error::Error;
@@ -13,12 +14,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const CRATES: [&str; 2] = ["crates/tilo-fiscal", "tools/tilo-verify"];
-const FICHIERS_RACINE: [&str; 4] = [
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "LICENSE-APACHE",
-    "LICENSE-MIT",
-];
+const FICHIERS_RACINE: [&str; 2] = ["Cargo.lock", "rust-toolchain.toml"];
+/// Fichiers recopiés de chaque crate embarquée, en plus de `src/**`.
+const FICHIERS_CRATE: [&str; 4] = ["Cargo.toml", "README.md", "LICENSE-APACHE", "LICENSE-MIT"];
 
 fn parcourir(
     racine: &Path,
@@ -83,7 +81,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo:rerun-if-changed={}", racine.join(f).display());
     }
     for c in CRATES {
-        for f in ["Cargo.toml", "README.md"] {
+        for f in FICHIERS_CRATE {
             fichiers.push((format!("{c}/{f}"), racine.join(c).join(f)));
         }
         parcourir(&racine, &format!("{c}/src"), &mut fichiers)?;
