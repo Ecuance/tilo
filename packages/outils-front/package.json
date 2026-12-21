@@ -1,0 +1,14 @@
+{
+  "name": "@tilo/outils-front",
+  "private": true,
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "type": "module",
+  "description": "Outils partagés des fronts Tilo (workspace bun) : contrôle des licences des dépendances JS selon la liste blanche de deny.toml (ADR 0004).",
+  "bin": {
+    "tilo-verifier-licences": "verifier-licences.mjs"
+  },
+  "files": [
+    "verifier-licences.mjs"
+  ]
+}

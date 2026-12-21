@@ -1,0 +1,126 @@
+# Livraison du poste de caisse Windows (apps/tilo-poste, Tauri 2 + React 19, ADR 0004) sur un
+# tag « poste-v<semver> » : contrôle des versions, front construit par bun (workspace de la
+# racine), MSI construit par la CLI Tauri, empreinte SHA-512 publiée (résumé, fichier .sha512 et
+# brouillon de release GitHub).
+#
+# La version logicielle inscrite au JET (CLAUDE.md, règle 10) reste calculée par le binaire
+# (<semver>+<SHA-512 du binaire>) ; l'empreinte publiée ici est celle de l'installeur MSI.
+#
+# TODO D-IHM-06 : signature de l'installeur et des mises à jour. Ni Authenticode seul, ni
+# l'updater Tauri (minisign / Ed25519, interdit seul par l'ADR 0001) : signature ML-DSA-87 +
+# ECDSA P-384 à brancher ici quand D-IHM-06 sera tranchée. D'ici là, le MSI n'est PAS signé et
+# la release reste un brouillon à relire.
+name: Poste (release Windows)
+
+on:
+  push:
+    tags: ["poste-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Même version que BUN_VERSION de ci.yml (contrôle « Cohérence des versions » de docker.yml).
+  BUN_VERSION: "1.4.3"
+
+jobs:
+  msi:
+    name: MSI Windows (poste)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      # Brouillon de release GitHub (MSI et empreinte SHA-512).
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cohérence des versions (tag, tauri.conf.json, paquet tilo-poste, front)
+        id: version
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME#poste-v}"
+          conf="$(jq -r .version apps/tilo-poste/src-tauri/tauri.conf.json)"
+          paquet="$(cargo metadata --format-version 1 --no-deps --locked \
+            | jq -r '.packages[] | select(.name == "tilo-poste") | .version')"
+          front="$(jq -r .version apps/tilo-poste/ui/package.json)"
+          echo "tag : $tag ; tauri.conf.json : $conf ; paquet tilo-poste : $paquet ; front : $front"
+          [ "$conf" = "$paquet" ] \
+            || { echo "::error::tauri.conf.json ($conf) ≠ version du paquet tilo-poste ($paquet)"; exit 1; }
+          [ "$tag" = "$paquet" ] \
+            || { echo "::error::tag $GITHUB_REF_NAME ≠ version du paquet tilo-poste ($paquet)"; exit 1; }
+          [ "$front" = "$paquet" ] \
+            || { echo "::error::apps/tilo-poste/ui/package.json ($front) ≠ version du paquet ($paquet)"; exit 1; }
+          echo "version=$paquet" >> "$GITHUB_OUTPUT"
+
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-release
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Dépendances du front (bun.lock figé, workspace)
+        run: bun install --frozen-lockfile --filter ./apps/tilo-poste/ui
+
+      - name: MSI (CLI Tauri ; le front est construit par beforeBuildCommand)
+        working-directory: apps/tilo-poste/ui
+        run: bun run tauri build --bundles msi
+
+      - name: Empreinte SHA-512 (ADR 0001)
+        id: empreinte
+        run: |
+          set -eu
+          shopt -s nullglob
+          msis=(target/release/bundle/msi/*.msi)
+          [ "${#msis[@]}" -eq 1 ] || { echo "::error::un MSI attendu, ${#msis[@]} trouvé(s)"; exit 1; }
+          mkdir -p livraison
+          cp "${msis[0]}" livraison/
+          cd livraison
+          nom="$(basename "${msis[0]}")"
+          sha512sum "$nom" > "$nom.sha512"
+          cat "$nom.sha512"
+          {
+            echo "### Poste Tilo ${{ steps.version.outputs.version }} (Windows, MSI)"
+            echo
+            echo "| Fichier | SHA-512 |"
+            echo "|---|---|"
+            echo "| \`$nom\` | \`$(cut -d' ' -f1 "$nom.sha512")\` |"
+            echo
+            echo "**Non signé** : signature ML-DSA-87 + ECDSA P-384 en attente de D-IHM-06."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # TODO D-IHM-06 : signer ici le MSI (ML-DSA-87 + ECDSA P-384, clés distinctes, hors
+      # dépôt) et publier les signatures à côté de l'empreinte.
+      - name: Signature (TODO D-IHM-06)
+        run: |
+          echo "::warning::MSI non signé : signature ML-DSA-87 + ECDSA P-384 en attente de la décision D-IHM-06."
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: poste-msi-${{ steps.version.outputs.version }}
+          path: livraison/
+          if-no-files-found: error
+
+      - name: Brouillon de release (MSI + SHA-512)
+        if: github.repository == 'Ecuance/tilo'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          gh release create "$GITHUB_REF_NAME" livraison/* --draft --verify-tag \
+            --title "Poste Tilo $VERSION (Windows)" \
+            --notes "Installeur MSI du poste de caisse Tilo $VERSION. Empreintes SHA-512 dans les fichiers .sha512. NON SIGNÉ : signature ML-DSA-87 + ECDSA P-384 en attente de la décision D-IHM-06."

@@ -1,7 +1,14 @@
-# Images de conteneur Tilo (docs/deploiement/docker.md) : construction sur chaque PR (sans
-# publication), essai de bout en bout de docker-compose.yml, puis publication sur
-# ghcr.io/ecuance/<image> depuis main (étiquettes edge et sha-<court>) et depuis les tags v*
-# (semver). Attestations de provenance et SBOM produites par BuildKit ; pas de signature cosign
+# Images de conteneur Tilo (docs/deploiement/docker.md).
+#
+# - PR : construction (sans publication) et essai de bout en bout de docker-compose.yml,
+#   seulement si des chemins concernés changent (crates, applications empaquetées, tilo-verify,
+#   docker/, manifestes Cargo, workspace bun).
+# - main et tags v* : construction UNIQUE, images poussées par empreinte (sans étiquette), puis
+#   tirées par empreinte pour les essais (compose de bout en bout) ; le job de publication
+#   étiquette ensuite EXACTEMENT ces empreintes (edge, sha-<court>, semver) sans reconstruire.
+#   Une image qui échoue aux essais reste sans étiquette.
+#
+# Attestations de provenance et SBOM produites par BuildKit ; pas de signature cosign
 # « keyless » (ECDSA P-256 de Sigstore, interdit par l'ADR 0001) : décision ouverte D-DEP-01.
 name: Docker
 
@@ -25,10 +32,61 @@ env:
   BUN_VERSION: "1.4.3"
 
 jobs:
+  changements:
+    name: Changements (filtres de chemins)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      # Hors PR (push sur main ou tag, lancement manuel) : construction systématique.
+      docker: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.docker == 'true' }}
+    steps:
+      - id: filtre
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            docker:
+              - 'crates/**'
+              - 'apps/tilo-serveur/**'
+              - 'apps/tilo-backoffice/**'
+              - 'apps/tilo-mcp/**'
+              - 'apps/tilo-borne/**'
+              - 'tools/tilo-verify/**'
+              - 'docker/**'
+              - 'docker-compose.yml'
+              - '.dockerignore'
+              - '.env.exemple'
+              - 'Cargo.lock'
+              - 'Cargo.toml'
+              - 'rust-toolchain.toml'
+              - 'package.json'
+              - 'bun.lock'
+              - 'bunfig.toml'
+              - 'packages/**'
+              - '.github/workflows/docker.yml'
+
   construire:
     name: Images (construction et essai compose)
+    needs: changements
+    if: needs.changements.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+      # Poussée par empreinte (main et tags du dépôt Ecuance/tilo seulement).
+      packages: write
+    env:
+      PUBLIER: ${{ github.event_name == 'push' && github.repository == 'Ecuance/tilo' }}
+    outputs:
+      backoffice: ${{ steps.backoffice.outputs.digest }}
+      serveur: ${{ steps.serveur.outputs.digest }}
+      mcp: ${{ steps.mcp.outputs.digest }}
+      borne: ${{ steps.borne.outputs.digest }}
+      verify: ${{ steps.verify.outputs.digest }}
+      amorcage: ${{ steps.amorcage.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +104,8 @@ jobs:
             || { echo "::error::image oven/bun différente de $BUN_VERSION"; exit 1; }
           grep -q "BUN_VERSION: \"$BUN_VERSION\"" .github/workflows/ci.yml \
             || { echo "::error::BUN_VERSION de ci.yml différent de $BUN_VERSION"; exit 1; }
+          grep -q "\"packageManager\": \"bun@$BUN_VERSION\"" package.json \
+            || { echo "::error::packageManager de package.json différent de bun@$BUN_VERSION"; exit 1; }
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             semver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
             [ "$GITHUB_REF_NAME" = "v$semver" ] \
@@ -61,91 +121,155 @@ jobs:
       - name: shellcheck (script d'amorçage de démonstration)
         run: shellcheck docker/amorcage-demo.sh
 
-      - name: Validation de docker-compose.yml
-        run: TILO_PG_MOT_DE_PASSE=validation docker compose --env-file .env.exemple config --quiet
+      - name: Validation de docker-compose.yml (profils compris)
+        run: TILO_PG_MOT_DE_PASSE=validation docker compose --env-file .env.exemple --profile mcp --profile mcp-http --profile borne config --quiet
 
       - name: Place disque (compilation Rust en release)
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Étape commune (chef, dépendances, binaires) construite une fois, partagée par les cibles
-      # suivantes dans le même constructeur ; le cache GitHub Actions est exporté ici.
+      - name: Connexion à ghcr.io
+        if: env.PUBLIER == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Étape commune (chef, dépendances, binaires, fronts) construite une fois, partagée par les
+      # cibles suivantes dans le même constructeur ; le cache GitHub Actions est exporté ici.
       - name: tilo-backoffice
+        id: backoffice
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
           target: tilo-backoffice
           platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          tags: ${{ env.REGISTRE }}/tilo-backoffice:ci
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-backoffice', env.REGISTRE) || format('{0}/tilo-backoffice:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
           cache-to: type=gha,mode=max,scope=tilo-docker
       - name: tilo-serveur
+        id: serveur
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
           target: tilo-serveur
           platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          tags: ${{ env.REGISTRE }}/tilo-serveur:ci
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-serveur', env.REGISTRE) || format('{0}/tilo-serveur:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
       - name: tilo-mcp
+        id: mcp
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
           target: tilo-mcp
           platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          tags: ${{ env.REGISTRE }}/tilo-mcp:ci
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-mcp', env.REGISTRE) || format('{0}/tilo-mcp:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
+          build-args: TILO_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=tilo-docker
+      - name: tilo-borne
+        id: borne
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: tilo-borne
+          platforms: linux/amd64
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-borne', env.REGISTRE) || format('{0}/tilo-borne:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
       - name: tilo-verify
+        id: verify
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
           target: tilo-verify
           platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          tags: ${{ env.REGISTRE }}/tilo-verify:ci
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-verify', env.REGISTRE) || format('{0}/tilo-verify:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
       - name: tilo-demo-amorcage
+        id: amorcage
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
           target: tilo-demo-amorcage
           platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          tags: ${{ env.REGISTRE }}/tilo-demo-amorcage:ci
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-demo-amorcage', env.REGISTRE) || format('{0}/tilo-demo-amorcage:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
+
+      - name: Images à essayer (tirées par empreinte, étiquetées :ci localement)
+        if: env.PUBLIER == 'true'
+        env:
+          EMPREINTE_BACKOFFICE: ${{ steps.backoffice.outputs.digest }}
+          EMPREINTE_SERVEUR: ${{ steps.serveur.outputs.digest }}
+          EMPREINTE_MCP: ${{ steps.mcp.outputs.digest }}
+          EMPREINTE_BORNE: ${{ steps.borne.outputs.digest }}
+          EMPREINTE_VERIFY: ${{ steps.verify.outputs.digest }}
+          EMPREINTE_AMORCAGE: ${{ steps.amorcage.outputs.digest }}
+        run: |
+          set -eu
+          tirer() { # image, empreinte
+            docker pull "$REGISTRE/$1@$2"
+            docker tag "$REGISTRE/$1@$2" "$REGISTRE/$1:ci"
+            echo "$1 : $2" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          tirer tilo-backoffice "$EMPREINTE_BACKOFFICE"
+          tirer tilo-serveur "$EMPREINTE_SERVEUR"
+          tirer tilo-mcp "$EMPREINTE_MCP"
+          tirer tilo-borne "$EMPREINTE_BORNE"
+          tirer tilo-verify "$EMPREINTE_VERIFY"
+          tirer tilo-demo-amorcage "$EMPREINTE_AMORCAGE"
 
       - name: Images construites (taille, version, utilisateur)
         run: |
           set -eu
-          for image in tilo-serveur tilo-backoffice tilo-mcp tilo-verify tilo-demo-amorcage; do
+          for image in tilo-backoffice tilo-serveur tilo-mcp tilo-borne tilo-verify tilo-demo-amorcage; do
             docker image inspect "$REGISTRE/$image:ci" \
               --format "$image : {{.Size}} octets, utilisateur {{.Config.User}}, licence {{index .Config.Labels \"org.opencontainers.image.licenses\"}}"
           done
           docker run --rm "$REGISTRE/tilo-verify:ci" --version
+          docker run --rm --entrypoint /usr/local/bin/tilo-borne "$REGISTRE/tilo-borne:ci" 2>&1 | grep -q "TILO_DATABASE_URL" \
+            || { echo "::error::tilo-borne ne démarre pas (diagnostic TILO_DATABASE_URL attendu)"; exit 1; }
 
       - name: Essai de bout en bout (docker-compose.yml, démonstration)
         env:
@@ -182,20 +306,20 @@ jobs:
         run: docker compose down -v || true
 
       # Analyse de vulnérabilités informative (ne bloque pas) : HIGH et CRITICAL corrigeables.
-      - name: Trivy (tilo-serveur, informatif)
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.REGISTRE }}/tilo-serveur:ci
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0"
-          format: table
       - name: Trivy (tilo-backoffice, informatif)
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.REGISTRE }}/tilo-backoffice:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+      - name: Trivy (tilo-serveur, informatif)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRE }}/tilo-serveur:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
@@ -206,6 +330,16 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.REGISTRE }}/tilo-mcp:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          skip-setup-trivy: true
+      - name: Trivy (tilo-borne, informatif)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRE }}/tilo-borne:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
@@ -232,12 +366,13 @@ jobs:
           format: table
           skip-setup-trivy: true
 
+  # Étiquetage des empreintes construites et essayées ci-dessus : aucune reconstruction.
   publier:
     name: Publication (${{ matrix.image }})
     needs: construire
     if: github.event_name == 'push' && github.repository == 'Ecuance/tilo'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -245,27 +380,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image: tilo-serveur
-            licence: LicenseRef-Tilo-Proprietaire
-            description: Serveur de stockage fiscal Tilo (ajout seul, mTLS) et outil tilo-catalogue
           - image: tilo-backoffice
-            licence: LicenseRef-Tilo-Proprietaire
-            description: Back-office web Tilo (Laravel Rust + Inertia + React 19 + Astryx)
+            sortie: backoffice
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "Back-office web Tilo (Laravel Rust + Inertia + React 19 + Astryx)"
+          - image: tilo-serveur
+            sortie: serveur
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "Serveur de stockage fiscal Tilo (ajout seul, mTLS) et outil tilo-catalogue"
           - image: tilo-mcp
-            licence: LicenseRef-Tilo-Proprietaire
-            description: Serveur MCP d'administration Tilo (stdio ; HTTP streamable en option)
+            sortie: mcp
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "Serveur MCP d'administration Tilo (stdio ; HTTP streamable en option)"
+          - image: tilo-borne
+            sortie: borne
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "Borne de commande à table Tilo (F-RES-12) : backend axum et PWA"
           - image: tilo-verify
-            licence: Apache-2.0 OR MIT
-            description: Vérificateur d'intégrité autonome des exports et archives Tilo
+            sortie: verify
+            licence: "Apache-2.0 OR MIT"
+            description: "Vérificateur d'intégrité autonome des exports et archives Tilo"
           - image: tilo-demo-amorcage
-            licence: LicenseRef-Tilo-Proprietaire
-            description: DÉMONSTRATION UNIQUEMENT - clés et certificats jetables pour docker-compose.yml
+            sortie: amorcage
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "DÉMONSTRATION UNIQUEMENT - clés et certificats jetables pour docker-compose.yml"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Place disque (compilation Rust en release)
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Connexion à ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -273,9 +412,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Étiquettes et métadonnées OCI
+      - name: Étiquettes et annotations OCI
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
         with:
           images: ${{ env.REGISTRE }}/${{ matrix.image }}
           tags: |
@@ -283,30 +424,24 @@ jobs:
             type=sha,enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-          labels: |
-            org.opencontainers.image.title=${{ matrix.image }}
-            org.opencontainers.image.description=${{ matrix.description }}
-            org.opencontainers.image.licenses=${{ matrix.licence }}
-            org.opencontainers.image.vendor=Ecuance
           annotations: |
             org.opencontainers.image.title=${{ matrix.image }}
             org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.licenses=${{ matrix.licence }}
             org.opencontainers.image.vendor=Ecuance
-      - name: Construction et publication (provenance, SBOM)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: ${{ matrix.image }}
-          # linux/arm64 écarté pour l'instant : compilation Rust sous QEMU trop longue (à
-          # reprendre avec des exécuteurs arm64 natifs).
-          platforms: linux/amd64
-          push: true
-          provenance: mode=max
-          sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          build-args: TILO_REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=tilo-docker
+      - name: Étiquetage de l'empreinte essayée (imagetools, sans reconstruction)
+        env:
+          EMPREINTE: ${{ needs.construire.outputs[matrix.sortie] }}
+          IMAGE: ${{ env.REGISTRE }}/${{ matrix.image }}
+          ETIQUETTES: ${{ steps.meta.outputs.tags }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
+        run: |
+          set -eu
+          [ -n "$EMPREINTE" ] || { echo "::error::empreinte de $IMAGE absente"; exit 1; }
+          args=()
+          while IFS= read -r t; do [ -n "$t" ] && args+=(--tag "$t"); done <<< "$ETIQUETTES"
+          # Annotations au niveau de l'index seulement : les manifestes d'image (couches,
+          # configuration, attestations) restent ceux qui ont été essayés.
+          while IFS= read -r a; do [ -n "$a" ] && args+=(--annotation "$a"); done <<< "$ANNOTATIONS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$EMPREINTE"
+          docker buildx imagetools inspect "${IMAGE}:${ETIQUETTES##*:}" | head -n 20

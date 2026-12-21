@@ -5,6 +5,7 @@
 #   tilo-serveur        serveur de stockage fiscal (mTLS) + outil tilo-catalogue
 #   tilo-backoffice     back-office web (Laravel Rust) + front construit par bun
 #   tilo-mcp            serveur MCP d'administration (stdio ; HTTP streamable en option)
+#   tilo-borne          borne de commande à table (F-RES-12) : backend axum + PWA construite par bun
 #   tilo-verify         vérificateur d'intégrité remis aux contrôleurs (Apache-2.0 OR MIT)
 #   tilo-demo-amorcage  DÉMONSTRATION UNIQUEMENT : clés et certificats jetables dans un volume
 #
@@ -41,7 +42,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 # --- Compilation (release, Cargo.lock figé) ---------------------------------------------------
 FROM chef AS builder
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-verify"
+ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-borne -p tilo-verify"
 # tilo-mcp : transport HTTP et production d'archives compilés (activés à l'exécution seulement).
 ARG FONCTIONNALITES="tilo-mcp/http,tilo-mcp/archivage"
 COPY --from=planner /src/recipe.json recipe.json
@@ -55,19 +56,30 @@ COPY . .
 RUN cargo build --release --locked $PAQUETS --features "$FONCTIONNALITES" --bins \
  && semver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" \
  && mkdir -p /out \
- && for b in tilo-serveur tilo-catalogue tilo-backoffice tilo-mcp tilo-verify; do \
+ && for b in tilo-serveur tilo-catalogue tilo-backoffice tilo-mcp tilo-borne tilo-verify; do \
       cp "target/release/$b" /out/ \
       && printf '%s+%s\n' "$semver" "$(sha512sum "/out/$b" | cut -d' ' -f1)" > "/out/$b.version"; \
     done \
  && rm -rf target \
  && mkdir -p /etat/var/lib/tilo/exports /etat/var/lib/tilo/demo
 
-# --- Front du back-office (bun, versions figées par bun.lock) ---------------------------------
+# --- Fronts du back-office et de la borne (workspace bun, versions figées par bun.lock) -------
+# Workspace de la racine (package.json, bun.lock unique) : manifestes d'abord (couche des
+# dépendances réutilisée tant qu'ils ne changent pas), installation filtrée sur les deux fronts
+# livrés en image, puis sources et build.
 FROM oven/bun:1.4.3-debian@sha256:923bedb355f7746666659f71e724998159a5c8c54bd1cb1030e1975a0698415b AS front
 WORKDIR /front
-COPY apps/tilo-backoffice/package.json apps/tilo-backoffice/bun.lock apps/tilo-backoffice/bunfig.toml apps/tilo-backoffice/.npmrc ./
-RUN bun install --frozen-lockfile
-COPY apps/tilo-backoffice/ ./
+COPY package.json bun.lock bunfig.toml ./
+COPY packages/outils-front/ packages/outils-front/
+COPY apps/tilo-poste/ui/package.json apps/tilo-poste/ui/
+COPY apps/tilo-backoffice/package.json apps/tilo-backoffice/bunfig.toml apps/tilo-backoffice/.npmrc apps/tilo-backoffice/
+COPY apps/tilo-borne/ui/package.json apps/tilo-borne/ui/bunfig.toml apps/tilo-borne/ui/
+RUN bun install --frozen-lockfile --filter tilo-backoffice --filter tilo-borne-ui
+COPY apps/tilo-backoffice/ apps/tilo-backoffice/
+COPY apps/tilo-borne/ui/ apps/tilo-borne/ui/
+WORKDIR /front/apps/tilo-backoffice
+RUN bun run build
+WORKDIR /front/apps/tilo-borne/ui
 RUN bun run build
 
 # --- Base d'exécution : distroless (glibc, libgcc, certificats), utilisateur non root ----------
@@ -102,7 +114,7 @@ LABEL org.opencontainers.image.title="tilo-backoffice" \
 WORKDIR /app
 COPY --from=builder /out/tilo-backoffice /usr/local/bin/
 COPY --from=builder /out/tilo-backoffice.version /usr/share/tilo/VERSION
-COPY --from=front /front/public /app/public
+COPY --from=front /front/apps/tilo-backoffice/public /app/public
 COPY apps/tilo-backoffice/resources/views /app/resources/views
 # Copie du parent : le répertoire « exports » lui-même appartient à l'utilisateur non root.
 COPY --from=builder --chown=65532:65532 /etat/var/lib/tilo /var/lib/tilo
@@ -128,6 +140,21 @@ COPY --from=builder /out/tilo-mcp.version /usr/share/tilo/VERSION
 ENTRYPOINT ["/usr/local/bin/tilo-mcp"]
 CMD ["stdio"]
 
+# --- tilo-borne -------------------------------------------------------------------------------
+FROM execution AS tilo-borne
+LABEL org.opencontainers.image.title="tilo-borne" \
+      org.opencontainers.image.description="Borne de commande à table Tilo (F-RES-12) : backend axum et PWA (aucun calcul côté navigateur)" \
+      org.opencontainers.image.licenses="LicenseRef-Tilo-Proprietaire"
+COPY --from=builder /out/tilo-borne /usr/local/bin/
+COPY --from=builder /out/tilo-borne.version /usr/share/tilo/VERSION
+COPY --from=front /front/apps/tilo-borne/ui/dist /usr/share/tilo/borne-ui
+# HTTPS (TLS 1.3, ML-KEM-1024, ADR 0001) : certificat et clé montés (TILO_BORNE_TLS_CERT,
+# TILO_BORNE_TLS_CLE). Écoute sur toutes les interfaces du conteneur.
+ENV TILO_BORNE_ECOUTE=0.0.0.0:8444 \
+    TILO_BORNE_UI=/usr/share/tilo/borne-ui
+EXPOSE 8444
+ENTRYPOINT ["/usr/local/bin/tilo-borne"]
+
 # --- tilo-verify (Apache-2.0 OR MIT) ----------------------------------------------------------
 FROM execution AS tilo-verify
 LABEL org.opencontainers.image.title="tilo-verify" \
@@ -135,7 +162,8 @@ LABEL org.opencontainers.image.title="tilo-verify" \
       org.opencontainers.image.licenses="Apache-2.0 OR MIT"
 COPY --from=builder /out/tilo-verify /usr/local/bin/
 COPY --from=builder /out/tilo-verify.version /usr/share/tilo/VERSION
-COPY LICENSE-APACHE LICENSE-MIT tools/tilo-verify/README.md /usr/share/doc/tilo-verify/
+# Textes des licences : ceux de tilo-fiscal (même double licence, ADR 0003).
+COPY crates/tilo-fiscal/LICENSE-APACHE crates/tilo-fiscal/LICENSE-MIT tools/tilo-verify/README.md /usr/share/doc/tilo-verify/
 WORKDIR /donnees
 ENTRYPOINT ["/usr/local/bin/tilo-verify"]
 CMD ["--help"]

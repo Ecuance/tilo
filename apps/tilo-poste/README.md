@@ -15,7 +15,7 @@ Prérequis : toolchain Rust du dépôt, **bun ≥ 1.4.3** (gestionnaire de paque
 
 ```sh
 cd apps/tilo-poste/ui
-bun install --frozen-lockfile   # dépendances figées par bun.lock
+bun install --frozen-lockfile   # workspace bun : bun.lock unique à la racine du dépôt
 bun run tauri dev               # lance Vite (port 5173) puis l'application Tauri
 bun run tauri build             # binaire + installateur MSI (frontendDist = ui/dist)
 ```
@@ -103,9 +103,10 @@ Règle centrale (ADR 0004, décision 1) : **tout calcul est fait en Rust**. Le r
 
 ## Licences des dépendances JS
 
-`scripts/verifier-licences.mjs` (exécuté par bun, aucune dépendance ajoutée) inventorie tous les
-paquets installés en parcourant `node_modules` (dépendances de développement comprises ; fermeture
-des `dependencies` / `optionalDependencies` / `peerDependencies` avec `--production`), lit la liste `allow` de `deny.toml` (source unique, même politique que
+`bun run licences` lance le script partagé des fronts (`packages/outils-front/verifier-licences.mjs`,
+paquet interne `@tilo/outils-front` du workspace bun de la racine, aucune dépendance ajoutée) : il
+inventorie la fermeture des dépendances installées du front (développement comprises ; seulement
+les `dependencies` / `optionalDependencies` / `peerDependencies` avec `--production`), lit la liste `allow` de `deny.toml` (source unique, même politique que
 `cargo-deny`), évalue les expressions SPDX (`OR` / `AND`) et échoue sur toute dépendance hors
 liste, sans champ licence ou sans `package.json` lisible. Dérogations nominatives :
 `licences-exceptions.json` (vide). Bloquant en CI (job « Front »). Les paquets propres à une

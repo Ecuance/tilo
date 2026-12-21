@@ -17,11 +17,14 @@ Construites par [`.github/workflows/docker.yml`](../../.github/workflows/docker.
 | `ghcr.io/ecuance/tilo-serveur` | serveur de stockage fiscal (`tilo-serveur`) et outil `tilo-catalogue` | `LicenseRef-Tilo-Proprietaire` | 8443 (TLS 1.3 + mTLS) ; `GET /sante` avec un certificat de poste |
 | `ghcr.io/ecuance/tilo-backoffice` | back-office (Laravel Rust) et son front (construit par bun) | `LicenseRef-Tilo-Proprietaire` | 8000 (HTTP) ; `GET /up` |
 | `ghcr.io/ecuance/tilo-mcp` | serveur MCP d'administration (stdio ; `http` en option) | `LicenseRef-Tilo-Proprietaire` | 8765 sur la boucle locale (mode `http`) |
+| `ghcr.io/ecuance/tilo-borne` | borne de commande à table (`tilo-borne`, F-RES-12) et sa PWA (construite par bun) | `LicenseRef-Tilo-Proprietaire` | 8444 (HTTPS, TLS 1.3 + ML-KEM-1024) ; profil compose `borne` |
 | `ghcr.io/ecuance/tilo-verify` | vérificateur d'intégrité pour les contrôleurs | **Apache-2.0 OR MIT** | — |
 | `ghcr.io/ecuance/tilo-demo-amorcage` | **démonstration uniquement** : clés, certificats et `APP_KEY` jetables | `LicenseRef-Tilo-Proprietaire` | — |
 
 Étiquettes : `edge` et `sha-<commit>` pour chaque commit de `main` ; `X.Y.Z` et `X.Y` pour
-chaque tag `vX.Y.Z` (le tag doit égaler la version du workspace). Plateforme : `linux/amd64`
+chaque tag `vX.Y.Z` (le tag doit égaler la version du workspace). Les images sont construites
+une seule fois, poussées par empreinte, essayées (compose de bout en bout), puis ce sont ces
+mêmes empreintes qui reçoivent les étiquettes (aucune reconstruction). Plateforme : `linux/amd64`
 (arm64 à venir, avec des exécuteurs natifs). Chaque image publiée porte une **attestation de
 provenance** (SLSA, `mode=max`) et un **SBOM** produits par BuildKit, consultables par
 `docker buildx imagetools inspect <image> --format '{{json .Provenance}}'` (ou `.SBOM`).
