@@ -28,6 +28,24 @@ hors dépôt). Opérateurs de développement : **CAISSE-1 / 1234** (caissier) et
 (responsable : autorise le mode formation). Base altérée → écran « Démarrage refusé », aucune
 opération possible.
 
+### Ouvrir un dossier de poste enrôlé (développement)
+
+La variable de **développement** `TILO_POSTE_REPERTOIRE` remplace le répertoire de données Tauri
+par un dossier de poste enrôlé par l'outil MCP `poste_enroler` ou le simulateur (même
+`tilo-poste.json`, mêmes `cles-developpement/`, certificat mTLS `tls/`, clés publiques du serveur
+`serveur/`), ouvert **sur place** :
+
+```sh
+TILO_POSTE_REPERTOIRE="$HOME/.local/mcp/tilo-postes/P-PIZZ-P01" bun run tauri dev
+```
+
+Garde : le dossier doit déjà contenir un `tilo-poste.json` lisible avec `developpement: true` ;
+sinon démarrage refusé (`REPERTOIRE`), sans rien créer (un chemin erroné ouvrirait une nouvelle
+chaîne). **Ne jamais copier** le dossier dans `%APPDATA%` : une copie de la base fourcherait la
+chaîne fiscale (CLAUDE.md règle 8). Serveur de démonstration à lancer pour la synchronisation :
+`tilo-simulateur --servir` ([tools/tilo-simulateur/README.md](../../tools/tilo-simulateur/README.md),
+« Servir l'application de caisse »). Test : `tests/dossier_enrole.rs`.
+
 Autres commandes du front (`apps/tilo-poste/ui`) :
 
 | Commande | Rôle |

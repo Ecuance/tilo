@@ -19,6 +19,13 @@ use crate::erreurs::ErreurDemarrage;
 /// Nom du fichier de configuration dans le répertoire de données.
 pub const NOM_FICHIER: &str = "tilo-poste.json";
 
+/// Variable d'environnement de **développement** : répertoire de données imposé à la place du
+/// répertoire Tauri (`%APPDATA%\fr.ecuance.tilo.poste`), pour ouvrir **sur place** un dossier de
+/// poste enrôlé par l'outil MCP `poste_enroler` ou le simulateur (`~/.local/mcp/tilo-postes/
+/// P-PIZZ-P01`). Jamais de copie du dossier : une copie de la base fourcherait la chaîne fiscale
+/// (CLAUDE.md règle 8).
+pub const VARIABLE_REPERTOIRE: &str = "TILO_POSTE_REPERTOIRE";
+
 /// Nombre d'exercices suivants générés par la configuration de développement.
 const EXERCICES_SUIVANTS_DEV: u16 = 9;
 
@@ -244,6 +251,35 @@ impl ConfigFichier {
             }
             Err(e) => Err(erreur(e.to_string())),
         }
+    }
+
+    /// Contrôle un répertoire imposé par [`VARIABLE_REPERTOIRE`] : il doit déjà contenir un
+    /// `tilo-poste.json` lisible de **développement** (`developpement: true`). Jamais de
+    /// configuration créée à la volée dans ce cas (un chemin erroné ouvrirait une nouvelle chaîne),
+    /// et jamais un poste d'exploitation ouvert par une variable de développement.
+    pub fn controler_repertoire_impose(repertoire: &Path) -> Result<Self, ErreurDemarrage> {
+        let chemin = repertoire.join(NOM_FICHIER);
+        let refus = |detail: String| {
+            ErreurDemarrage::Repertoire(format!(
+                "{VARIABLE_REPERTOIRE}={} : {detail}",
+                repertoire.display()
+            ))
+        };
+        let octets = std::fs::read(&chemin)
+            .map_err(|e| refus(format!("{} illisible ({e})", chemin.display())))?;
+        let config: ConfigFichier =
+            serde_json::from_slice(&octets).map_err(|e| ErreurDemarrage::Configuration {
+                chemin: chemin.display().to_string(),
+                detail: e.to_string(),
+            })?;
+        if !config.developpement {
+            return Err(refus(
+                "configuration d'exploitation (developpement = false) : variable réservée au \
+                 développement"
+                    .to_owned(),
+            ));
+        }
+        Ok(config)
     }
 
     /// Vrai si le catalogue statique de développement est demandé (explicitement, ou par une
