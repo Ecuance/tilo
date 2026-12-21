@@ -23,7 +23,7 @@ use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{Signataire as _, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
 use tilo_referentiel::exemple::catalogue_test;
-use tilo_simulateur::{Parametres, ServeurSimule, simuler};
+use tilo_simulateur::{Parametres, ParametresBorne, ServeurSimule, simuler, simuler_borne};
 use tilo_store_pg::organisation::{
     FicheEtablissement, FichePoste, ProfilPoste, ValidationOrganisation,
 };
@@ -32,15 +32,15 @@ use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 const SERVEUR: &str = "SRV-E01";
 const SIREN: &str = "123456789";
 
-async fn base_neuve() -> Option<DepotPg> {
+async fn base_neuve(rang: u8) -> Option<DepotPg> {
     let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
         eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
         return None;
     };
-    let nom = format!("tilo_simulateur_{}", std::process::id());
+    let nom = format!("tilo_simulateur_{}_{rang}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
-    // Nom construit localement (pid) : pas d'entrée externe.
+    // Nom construit localement (pid, rang du test) : pas d'entrée externe.
     cluster.creer_base_neuve(&nom).await.unwrap();
     let (base, _) = url.rsplit_once('/').unwrap();
     let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
@@ -121,11 +121,10 @@ async fn enroler(serveur: &ServeurSimule, racine: &Path, code: &str, profil: Pro
         .unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn journee_courte_synchronisee_et_verifiee_pg() {
-    let Some(depot) = base_neuve().await else {
-        return;
-    };
+/// Base neuve, serveur réel, établissement E01 et ses trois caisses enrôlées, catalogue de test
+/// publié pour E01.
+async fn installation(rang: u8) -> Option<(ServeurSimule, tempfile::TempDir)> {
+    let depot = base_neuve(rang).await?;
     let racine = tempfile::tempdir().unwrap();
     let chaine = ChaineServeur::nouvelle(
         SourceId::nouveau(SERVEUR).unwrap(),
@@ -191,6 +190,14 @@ async fn journee_courte_synchronisee_et_verifiee_pg() {
         .await
         .unwrap();
 
+    Some((serveur, racine))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn journee_courte_synchronisee_et_verifiee_pg() {
+    let Some((serveur, racine)) = installation(0).await else {
+        return;
+    };
     let exports = racine.path().join("exports");
     let parametres = Parametres {
         racine_postes: racine.path().to_path_buf(),
@@ -241,5 +248,86 @@ async fn journee_courte_synchronisee_et_verifiee_pg() {
     assert_ne!(suite.journees, rapport.journees);
     assert!(suite.postes.iter().all(|j| j.z_numero == 2));
     assert!(suite.controles.iter().all(|c| c.code_verify == 0));
+    serveur.arreter().await;
+}
+
+/// Service à table de bout en bout : bornes de démonstration enregistrées (JET), commandes par
+/// l'API HTTP réelle de la borne, reprises par la caisse P01 au même total, encaissées (ticket
+/// cité par la commande), une commande en double annulée sans ticket, Z, `tilo-verify` à 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn service_a_table_par_la_borne_pg() {
+    let Some((serveur, racine)) = installation(1).await else {
+        return;
+    };
+    let rapport = simuler_borne(
+        &serveur,
+        &ParametresBorne {
+            racine_postes: racine.path().to_path_buf(),
+            etablissement: "E01".to_owned(),
+            poste: "P01".to_owned(),
+            tables: 4,
+            graine: 11,
+            prefixe_categories: String::new(),
+            date_debut: None,
+            exports: racine.path().join("exports"),
+            url_borne: None,
+        },
+    )
+    .await
+    .unwrap();
+    eprintln!("{}", rapport.en_texte());
+    let borne = rapport.borne.as_ref().unwrap();
+    assert_eq!(borne.bornes.len(), 4);
+    assert!(
+        borne.bornes.iter().all(|(_, jet)| *jet > 0),
+        "JET PARAM_MODIFIE"
+    );
+    assert_eq!(
+        borne.commandes.len(),
+        5,
+        "4 tables et une commande en double"
+    );
+    let encaissees = borne.encaissees();
+    assert_eq!(encaissees.len(), 4);
+    for c in &encaissees {
+        assert_eq!(c.total_caisse, Some(c.total_borne));
+        assert_eq!(
+            c.etats,
+            [
+                "RECUE",
+                "PRISE_EN_CHARGE",
+                "EN_PREPARATION",
+                "SERVIE",
+                "ENCAISSEE"
+            ]
+        );
+        assert!(
+            c.ticket
+                .as_deref()
+                .is_some_and(|t| t.starts_with("E01-P01-"))
+        );
+    }
+    let annulees = borne.annulees();
+    assert_eq!(annulees.len(), 1);
+    assert!(annulees[0].ticket.is_none());
+    assert_eq!(borne.demandes_traitees, 5, "un appel et quatre additions");
+    assert_eq!(borne.revoquees, 4);
+    let total: i64 = encaissees.iter().map(|c| c.total_borne).sum();
+    assert_eq!(rapport.postes.len(), 1);
+    assert_eq!(
+        rapport.postes[0].ca.ttc, total,
+        "le Z reprend les tickets des tables"
+    );
+    assert_eq!(rapport.postes[0].ventes, 4);
+    assert!(rapport.controles.iter().all(|c| c.code_verify == 0));
+    assert!(
+        serveur
+            .depot
+            .bornes(Some("E01"))
+            .await
+            .unwrap()
+            .iter()
+            .all(|b| !b.active())
+    );
     serveur.arreter().await;
 }

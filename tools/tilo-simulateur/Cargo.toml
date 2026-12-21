@@ -23,6 +23,10 @@ tilo-sync.workspace = true
 tilo-poste-noyau.workspace = true
 tilo-referentiel.workspace = true
 tilo-serveur.workspace = true
+# Scénario « service à table » : routeur de la borne servi en boucle locale, client HTTP de son API.
+tilo-borne.workspace = true
+axum.workspace = true
+reqwest.workspace = true
 # Vérification de l'export de contrôle (outil Apache-2.0 OR MIT, sans dépendance propriétaire).
 tilo-verify.workspace = true
 clap = { workspace = true, features = ["derive", "env"] }

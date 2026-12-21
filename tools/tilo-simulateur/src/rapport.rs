@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
+use crate::borne::RapportBorne;
 use crate::controle::ControlePoste;
 
 /// Montants HT / TVA / TTC (centimes).
@@ -98,6 +99,9 @@ pub struct Rapport {
     pub tetes: Vec<TeteSynchronisee>,
     /// Contrôles d'intégrité.
     pub controles: Vec<ControlePoste>,
+    /// Scénario « service à table » (commandes de la borne encaissées par la caisse).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borne: Option<RapportBorne>,
 }
 
 fn euros(c: i64) -> String {
@@ -197,6 +201,9 @@ impl Rapport {
                 euros(t.montants.ttc)
             );
         }
+        if let Some(b) = &self.borne {
+            b.en_texte(&mut s);
+        }
         for t in &self.tetes {
             let _ = writeln!(
                 s,
@@ -212,6 +219,54 @@ impl Rapport {
             );
         }
         s
+    }
+}
+
+impl RapportBorne {
+    /// Section « service à table » du rapport texte.
+    pub fn en_texte(&self, s: &mut String) {
+        let _ = writeln!(
+            s,
+            "SERVICE À TABLE — borne {} — caisse {} — carte : {} catégories ({}), {} articles",
+            self.url,
+            self.poste,
+            self.categories.len(),
+            self.categories.join(", "),
+            self.articles
+        );
+        for c in &self.commandes {
+            let _ = writeln!(
+                s,
+                "  table {:6} commande n° {:4} : {} ligne(s), {} TTC (caisse : {}) ; {} ; ticket {}{}",
+                c.table,
+                c.numero,
+                c.lignes,
+                euros(c.total_borne),
+                c.total_caisse
+                    .map_or_else(|| "non reprise".to_owned(), euros),
+                c.etats.join(" → "),
+                c.ticket.as_deref().unwrap_or("aucun"),
+                c.paiement
+                    .as_deref()
+                    .map(|p| format!(" ({p})"))
+                    .unwrap_or_default()
+            );
+        }
+        let encaissees = self.encaissees();
+        let total: i64 = encaissees.iter().filter_map(|c| c.total_caisse).sum();
+        let _ = writeln!(
+            s,
+            "  commandes : {} passées, {} encaissées ({} TTC), {} annulée(s) sans ticket ; \
+             {} demande(s) traitée(s) ; {} borne(s) de démonstration enregistrée(s) puis \
+             révoquée(s) : {}",
+            self.commandes.len(),
+            encaissees.len(),
+            euros(total),
+            self.annulees().len(),
+            self.demandes_traitees,
+            self.bornes.len(),
+            self.revoquees
+        );
     }
 }
 

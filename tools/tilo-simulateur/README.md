@@ -90,6 +90,74 @@ encaissements CB / espèces, Z (numéro, grand total perpétuel) ; TVA par taux 
 juste avant le Z) ; têtes poste / serveur ; résultat `tilo-verify` et chemin de chaque export.
 Code de sortie 0 seulement si tout est synchronisé et vérifié.
 
+## Service à table : commande à la borne → ticket fiscal (`--borne`)
+
+Scénario de démonstration de la borne de commande à table (F-RES-12, ADR 0005), de bout en bout :
+
+1. **Bornes de démonstration** : une borne par table (`DEMO1`… `DEMO<n>`, libellé « Démonstration
+   service à table ») enregistrée par `tilo-store-pg` comme l'outil MCP `borne_enregistrer` :
+   jeton remis une seule fois au simulateur, JET `PARAM_MODIFIE` avec l'auteur `SIM-DEMO` dans la
+   chaîne serveur de l'établissement (horodatage réel). Les bornes d'une démonstration interrompue
+   sont d'abord révoquées.
+2. **Tables** (une toutes les 20 minutes à partir de 12:00, heure simulée de la caisse) : la table
+   lit sa carte (`GET /api/carte` : seulement les catégories de l'établissement, préfixe
+   `--categories` contrôlé), calcule son panier (`POST /api/panier`) puis commande
+   (`POST /api/commandes`, recalculée par la borne) par l'**API HTTP réelle** de `tilo-borne` ;
+   la 2ᵉ table envoie sa commande **en double**, la 3ᵉ **appelle le serveur** ; chaque table
+   **demande l'addition** (`POST /api/demandes`).
+3. **Caisse** `--poste` (vrai `tilo-poste-noyau`, synchronisation mTLS avec le vrai
+   `tilo-serveur`) : lit la file `commandes-table`, **annule le doublon** (`ANNULEE`, aucun ticket :
+   une commande n'est pas une vente, TECH-RES-01), traite l'appel, **reprend** la commande dans un
+   panier **au même total** que la borne (TECH-RES-03, écart = échec), la passe `EN_PREPARATION`
+   puis `SERVIE`, traite l'addition et **encaisse** (CB, espèces avec rendu, mixte) : ticket chaîné
+   et doublement signé, cité par la commande `ENCAISSEE` (numéro et SHA-512 contrôlés,
+   TECH-RES-02).
+4. **Suivi côté borne** : après chaque étape, `GET /api/commandes` de la table ; le rapport donne
+   les états observés (`RECUE → PRISE_EN_CHARGE → EN_PREPARATION → SERVIE → ENCAISSEE`, ou
+   `RECUE → ANNULEE`).
+5. **Fin de service** : X, fermeture de session comptée, **Z**, synchronisation finale (têtes
+   identiques), export de contrôle et `tilo-verify` (**code 0 exigé**), puis révocation des bornes
+   de démonstration (JET `PARAM_MODIFIE`).
+
+| Option | Défaut | Rôle |
+|---|---|---|
+| `--borne` | — | Lance ce scénario au lieu de la journée de restaurant |
+| `--borne-url` | borne servie par le simulateur (`127.0.0.1:<port libre>`) | Borne déjà lancée (binaire `tilo-borne`) |
+| `--poste` | `P01` | Caisse qui encaisse (dossier de démonstration exigé ; sinon enrôler une caisse de démonstration par `poste_enroler` et la désigner ici) |
+| `--tables` | 5 | Tables équipées (1 à 20 ; 4 au moins pour voir doublon et appel) |
+
+### Rejouer la démonstration sur la base de développement
+
+```bash
+cargo build -p tilo-borne -p tilo-simulateur
+export TILO_DATABASE_URL="$(ssh -n -o BatchMode=yes docker@freya.home.loc cat arcane/projects/tilo-pgrust/tilo-database-url)"
+# Borne réelle, HTTP clair en boucle locale (développement uniquement)
+TILO_BORNE_SANS_TLS=1 TILO_BORNE_ECOUTE=127.0.0.1:8445 ./target/debug/tilo-borne &
+# Clés de démonstration hors dépôt : ~/.local/mcp/tilo-postes (caisses, autorité, SRV-PIZZ)
+TILO_SIREN=000000000 ./target/debug/tilo-simulateur --etablissement PIZZ --borne \
+  --borne-url http://127.0.0.1:8445 --poste P01 --tables 5 --graine 2027
+```
+
+Chaque exécution ouvre la journée suivant la dernière activité de la caisse (jamais de recul
+d'horloge) et crée de nouvelles bornes `DEMO*` (révoquées en fin de scénario).
+
+Exécution du 2026-12-21 sur `tilo_dev` (journée simulée 2026-12-24, caisse `P-PIZZ-P01`) :
+
+| Table | Commande | Lignes | TTC borne = caisse | États vus par la borne | Ticket |
+|---|---|---|---|---|---|
+| DEMO1 | n° 1 | 8 | 98,50 € | RECUE → PRISE_EN_CHARGE → EN_PREPARATION → SERVIE → ENCAISSEE | PIZZ-P01-00000042 (CB) |
+| DEMO2 | n° 2 | 5 | 48,10 € | idem | PIZZ-P01-00000043 (espèces) |
+| DEMO2 | n° 3 (doublon) | 5 | 48,10 € (non reprise) | RECUE → ANNULEE | aucun |
+| DEMO3 | n° 4 | 4 | 34,00 € | idem | PIZZ-P01-00000044 (espèces + CB) |
+| DEMO4 | n° 5 | 10 | 95,40 € | idem | PIZZ-P01-00000045 (CB) |
+| DEMO5 | n° 6 | 7 | 86,10 € | idem | PIZZ-P01-00000046 (espèces) |
+
+6 commandes passées, 5 encaissées (362,10 € TTC : 325,56 € HT, TVA 36,54 €), 1 annulée sans
+ticket ; 6 demandes traitées (1 appel, 5 additions) ; carte : 10 catégories `PZ_*`, 30 articles
+(les 8 catégories `EP_*` de l'épicerie écartées) ; Z n° 3 de P01 (CA 362,10 €, grand total
+perpétuel 2 745,70 €) ; têtes locale et serveur 90 ; `tilo-verify` : **code 0** (91
+enregistrements, 0 anomalie) ; 5 bornes de démonstration révoquées.
+
 ## Préalables (pilotage par l'agent, outils MCP)
 
 1. `etablissement_creer` (code, enseigne, adresse) ;
@@ -101,7 +169,9 @@ Code de sortie 0 seulement si tout est synchronisé et vérifié.
 
 `tests/journee_pg.rs` : base PostgreSQL neuve, établissement `E01` et trois postes enrôlés,
 catalogue de test publié, journée courte avec coupure réseau, puis journée suivante ; têtes
-synchronisées et `tilo-verify` à 0 pour chaque poste. Ignoré sans `TILO_TEST_DATABASE_URL`.
+synchronisées et `tilo-verify` à 0 pour chaque poste ; service à table par la borne (4 tables,
+doublon annulé sans ticket, totaux identiques, états suivis, Z égal aux tickets des tables,
+`tilo-verify` à 0, bornes révoquées). Ignoré sans `TILO_TEST_DATABASE_URL`.
 
 ## Limites connues
 

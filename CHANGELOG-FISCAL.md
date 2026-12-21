@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `08cfd0efc03abf1c7af6277537bae77c6bfa5b2bac0509cff647db6008f6e0722517c90997444840fe7ae708ab64064c886bb2e8a05bab241b93e0f712f534ce`
+Empreinte du périmètre (SHA-512) : `713609a9e6464d0e2557416abf13aa25dc2cabd91703a78ed349070d3a994d10a1eb37d54e12dc94a9fe8a4a6bd024439667ae93273c0462e2ac7e0efe6475dc`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).

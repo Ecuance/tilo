@@ -23,20 +23,21 @@ use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
-use tilo_referentiel::exemple::catalogue_test;
+use tilo_referentiel::exemple::{CATALOGUE_TEST_JSON, catalogue_test};
+use tilo_referentiel::import::FichierCatalogue;
 use tilo_store_pg::borne::DemandeBorne;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tower::ServiceExt as _;
 
-async fn base_neuve() -> Option<DepotPg> {
+async fn base_neuve(rang: u8) -> Option<DepotPg> {
     let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
         eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
         return None;
     };
-    let nom = format!("tilo_borne_api_{}", std::process::id());
+    let nom = format!("tilo_borne_api_{}_{rang}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
-    // Nom construit localement (pid) : pas d'entrée externe.
+    // Nom construit localement (pid, rang du test) : pas d'entrée externe.
     cluster.creer_base_neuve(&nom).await.unwrap();
     let (base, _) = url.rsplit_once('/').unwrap();
     let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
@@ -77,7 +78,7 @@ async fn appel(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn api_de_la_borne_pg() {
-    let Some(depot) = base_neuve().await else {
+    let Some(depot) = base_neuve(0).await else {
         return;
     };
     let serveur = ChaineServeur::nouvelle(
@@ -308,4 +309,138 @@ async fn api_de_la_borne_pg() {
         appel(&app, "GET", "/api/carte", Some(jeton), None).await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+fn chaine(source: &str) -> ChaineServeur {
+    ChaineServeur::nouvelle(
+        SourceId::nouveau(source).unwrap(),
+        "Serveur de test",
+        Siren::nouveau("123456789").unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap()
+}
+
+/// Catalogue de test plus une catégorie `EPICERIE` propre à E02 : `PATES` tarifé dans la seule
+/// liste `ETAB-E02`, `HUILE` dans la liste `BASE`.
+fn catalogue_deux_etablissements() -> FichierCatalogue {
+    let id = |n: &str| format!("00000000-0000-4000-8000-000000000{n}");
+    let version = |n: &str, contenu: Value| {
+        json!({"id": id(n), "version": 1, "valide_depuis": "2026-12-01T00:00:00.000Z",
+               "effet": "2026-12-01", "contenu": contenu})
+    };
+    let article = |code: &str| {
+        json!({"article": {"code": code, "libelle": code, "categorie": id("013"),
+            "classe_fiscale": id("103"), "nature": "STANDARD", "nature_operation": "BIEN",
+            "unite": "PIECE", "mode_quantite": "ENTIERE", "prix_libre": false, "actif": true}})
+    };
+    let prix = |liste: &str, article: &str, montant: i64| {
+        json!({"prix": {"liste": id(liste), "article": id(article), "actif": true,
+            "periodes": [{"palier_milli": 0, "debut": "2026-12-01T00:00:00.000Z",
+                          "montant": montant}]}})
+    };
+    let mut v: Value = serde_json::from_str(CATALOGUE_TEST_JSON).unwrap();
+    let versions = v["versions"].as_array_mut().unwrap();
+    versions.push(version("013", json!({"categorie": {"code": "EPICERIE"}})));
+    versions.push(version("405", article("PATES")));
+    versions.push(version("406", article("HUILE")));
+    versions.push(version("607", prix("503", "405", 450)));
+    versions.push(version("608", prix("501", "406", 990)));
+    FichierCatalogue::depuis_json(v.to_string().as_bytes()).unwrap()
+}
+
+/// La carte d'un établissement n'affiche pas les catégories d'un autre établissement (articles
+/// tarifés dans les seules listes de l'autre établissement), et respecte la liste de prix de
+/// l'établissement quand elle existe (F-RES-12).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn carte_filtree_par_etablissement_pg() {
+    let Some(depot) = base_neuve(1).await else {
+        return;
+    };
+    let (e01, e02) = (chaine("SRV-E01"), chaine("SRV-E02"));
+    depot.enroler_serveur(&e01).await.unwrap();
+    depot.enroler_serveur(&e02).await.unwrap();
+    let t0 = Horodatage::depuis_rfc3339("2027-01-04T07:00:00.000Z").unwrap();
+    let versions = catalogue_deux_etablissements().versions_scellees().unwrap();
+    depot
+        .importer_catalogue(
+            &e01,
+            &versions,
+            &auteur(),
+            &["RESP-1".to_owned(), "RESP-2".to_owned()],
+            t0,
+        )
+        .await
+        .unwrap();
+    let mut jetons = Vec::new();
+    for (serveur, etab) in [(&e01, "E01"), (&e02, "E02")] {
+        depot
+            .publier_catalogue_etablissement(serveur, etab, "POSTE", t0, None, &auteur())
+            .await
+            .unwrap();
+        let demande = DemandeBorne {
+            etablissement: etab.to_owned(),
+            table: "T1".to_owned(),
+            libelle: "Salle".to_owned(),
+        };
+        let e = depot
+            .enregistrer_borne(serveur, &demande, &auteur(), t0)
+            .await
+            .unwrap();
+        jetons.push(e.jeton);
+    }
+    let horloge = Arc::new(HorlogeFixe::nouvelle(
+        Horodatage::depuis_rfc3339("2027-01-04T08:00:00.000Z")
+            .unwrap()
+            .ms_unix(),
+    ));
+    let app = routeur(
+        EtatBorne::nouveau(Arc::new(depot), ConfigBorne::default(), horloge),
+        None,
+    );
+    let codes = |carte: &Value, cle: &str| -> Vec<String> {
+        carte[cle]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // E01 : ni la catégorie de l'épicerie, ni son article au prix BASE ; panier refusé.
+    let (s, carte) = appel(&app, "GET", "/api/carte", Some(&jetons[0]), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        !codes(&carte, "categories").contains(&"EPICERIE".to_owned()),
+        "{carte}"
+    );
+    assert!(
+        !codes(&carte, "articles").contains(&"HUILE".to_owned()),
+        "{carte}"
+    );
+    assert!(codes(&carte, "articles").contains(&"CAFE".to_owned()));
+    let huile = json!({"lignes": [{"code_article": "HUILE", "quantite_milli": 1000}]});
+    let (s, b) = appel(&app, "POST", "/api/panier", Some(&jetons[0]), Some(huile)).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+
+    // E02 : sa catégorie et les prix de sa liste (ETAB-E02 prioritaire sur BASE).
+    let (s, carte) = appel(&app, "GET", "/api/carte", Some(&jetons[1]), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        codes(&carte, "categories").contains(&"EPICERIE".to_owned()),
+        "{carte}"
+    );
+    let pu = |code: &str| {
+        carte["articles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["code"] == code)
+            .unwrap()["pu_ttc"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!((pu("PATES"), pu("HUILE"), pu("MUG")), (450, 990, 900));
 }

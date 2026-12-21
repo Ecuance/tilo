@@ -21,6 +21,7 @@
 //! des entiers en centimes (règle 9) et l'aléa est à graine (rejouable).
 
 pub mod alea;
+pub mod borne;
 pub mod controle;
 pub mod poste;
 pub mod rapport;
@@ -32,6 +33,7 @@ use std::path::PathBuf;
 
 use tilo_fiscal::temps::DateMetier;
 
+pub use borne::{ParametresBorne, simuler_borne};
 pub use rapport::Rapport;
 pub use scenario::simuler;
 pub use serveur::ServeurSimule;

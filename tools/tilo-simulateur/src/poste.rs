@@ -504,6 +504,15 @@ impl PosteSimule {
             .map_err(|e| self.erreur(e))
     }
 
+    /// Cycle de synchronisation des commandes à table (mTLS) : changements d'état en attente
+    /// envoyés, puis file `commandes-table` de l'établissement relue.
+    pub async fn synchroniser_commandes_table(&self) -> Result<usize, ErreurSimulation> {
+        self.noyau
+            .synchroniser_commandes_table(&self.client_referentiel)
+            .await
+            .map_err(|e| self.erreur(e))
+    }
+
     /// Déclenche un cycle de synchronisation montante.
     pub fn synchroniser(&self) {
         if let Some(t) = &self.tache {
