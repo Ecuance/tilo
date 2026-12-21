@@ -225,7 +225,7 @@ fn import_pkcs8_aller_retour() {
 
 /// Export PKCS#8 des clés du serveur (fichiers hors dépôt) : l'aller-retour conserve la clé
 /// (même `key_id`, signatures vérifiables), et RustCrypto relit indépendamment les deux
-/// documents (même clé publique SPKI) : TECH-SIG-01, ADR 0001.
+/// documents (même clé publique SPKI) : TECH-STO-03, ADR 0001.
 #[test]
 fn export_pkcs8_aller_retour_et_relecture_rustcrypto() {
     use ml_dsa::pkcs8::DecodePrivateKey as _;

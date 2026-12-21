@@ -1,7 +1,7 @@
 //! Synchronisation descendante du référentiel (schema-catalogue-prix § 6.4) : le serveur sert le
 //! jeu publié d'un établissement (JET `REFERENTIEL_PUBLIE` scellé, manifeste, canons des
 //! versions). Le transport n'a aucune valeur probante : le poste revérifie tout (signatures,
-//! racine du jeu, SHA-512 de chaque version) avant usage (LEG-SECU-01, TECH-SIG-01).
+//! racine du jeu, SHA-512 de chaque version) avant usage (LEG-SECU-01, TECH-STO-03).
 //!
 //! Contrôle d'accès : un poste (`P-<etab>-<poste>` ou sa chaîne formation `F-<etab>-<poste>`,
 //! identité mTLS) ne lit que les jeux de son établissement ; les versions demandées doivent être

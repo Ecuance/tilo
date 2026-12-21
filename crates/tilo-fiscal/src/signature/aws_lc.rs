@@ -20,7 +20,8 @@ const IMPLEMENTATION: &str = "aws-lc-rs";
 
 /// Clé privée sérialisée en PKCS#8 v1 DER (RFC 5208 ; ML-DSA-87 : forme « graine » de
 /// RFC 9881). Contenu **secret** : jamais affiché (`Debug` masqué), effacé à la libération,
-/// à écrire seulement hors du dépôt avec des droits restreints (TECH-SIG-01, ADR 0001).
+/// à écrire seulement hors du dépôt avec des droits restreints (TECH-STO-03 : clé hors de
+/// portée de l'utilisateur ; ADR 0001).
 pub struct DocumentPkcs8(Vec<u8>);
 
 impl DocumentPkcs8 {

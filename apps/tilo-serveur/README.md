@@ -20,7 +20,7 @@ Licence propriétaire (ADR 0003).
 | `TILO_MIGRER` | `1` : applique les migrations au démarrage | — |
 
 Au démarrage, la chaîne est enrôlée et un changement de version logicielle y est inscrit
-automatiquement (JET `VERSION_LOGICIEL`, LEG-JET-01, règle 10).
+automatiquement (JET `VERSION_LOGICIEL`, TECH-JET-01, TECH-VERS-01, règle 10).
 
 ## Une chaîne serveur par établissement
 
