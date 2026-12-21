@@ -20,6 +20,8 @@ tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 tilo-serveur = { path = "../../apps/tilo-serveur" }
 tilo-store-pg.workspace = true
 rcgen.workspace = true

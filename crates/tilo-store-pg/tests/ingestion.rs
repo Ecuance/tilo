@@ -309,10 +309,14 @@ async fn role_applicatif_moindre_privilege() {
         return;
     };
     // Rôle de cluster : LOGIN donné ici pour le test seulement (sql/roles-admin.sql en réel).
+    // Sous verrou de cluster : un autre processus de test peut migrer ou modifier le rôle en même
+    // temps (« tuple concurrently updated » observé, docs/dev/productivite.md).
+    let cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
     sqlx::query("ALTER ROLE caisse_app LOGIN PASSWORD 'tilo_test_app'")
         .execute(depot.pool())
         .await
         .unwrap();
+    drop(cluster);
     let (prefixe, reste) = url.split_once("://").unwrap();
     let (_, hote_base) = reste.split_once('@').unwrap();
     let url_app = format!("{prefixe}://caisse_app:tilo_test_app@{hote_base}");

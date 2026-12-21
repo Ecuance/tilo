@@ -24,6 +24,8 @@ tilo-sync = { path = "crates/tilo-sync" }
 tilo-poste-noyau = { path = "crates/tilo-poste-noyau" }
 tilo-referentiel = { path = "crates/tilo-referentiel" }
 tilo-peripheriques = { path = "crates/tilo-peripheriques" }
+# Outils de test PostgreSQL (dev-dependency seulement)
+tilo-essais-pg = { path = "crates/tilo-essais-pg" }
 tilo-poste = { path = "apps/tilo-poste/src-tauri" }
 
 # Outils (tilo-verify : CLI, Apache-2.0 OR MIT)

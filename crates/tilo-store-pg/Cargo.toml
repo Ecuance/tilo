@@ -21,6 +21,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 tilo-referentiel.workspace = true
 tempfile.workspace = true
 tilo-verify = { path = "../../tools/tilo-verify" } # test de bout en bout de l'export (archivage.md § 14)

@@ -9,7 +9,6 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use sqlx::postgres::PgPool;
 use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
@@ -27,18 +26,15 @@ pub async fn base_neuve() -> Option<(DepotPg, String)> {
         return None;
     };
     let _garde = VERROU.lock().await; // rôles de cluster : migrations en série
-    let admin = PgPool::connect(&url).await.unwrap();
     let nom = format!(
         "tilo_t_{}_{}",
         std::process::id(),
         COMPTEUR.fetch_add(1, Ordering::SeqCst)
     );
+    // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
+    let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
     // Nom construit localement (pid + compteur) : pas d'entrée externe.
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
+    cluster.creer_base_neuve(&nom).await.unwrap();
     let (base, _) = url.rsplit_once('/').unwrap();
     let url_test = format!("{base}/{nom}");
     let depot = DepotPg::connecter(&url_test).await.unwrap();

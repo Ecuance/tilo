@@ -28,18 +28,16 @@ async fn base_neuve() -> Option<(DepotPg, sqlx::PgPool)> {
         eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
         return None;
     };
-    let admin = sqlx::PgPool::connect(&url).await.unwrap();
     let nom = format!("tilo_sync_{}", std::process::id());
+    // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
+    let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
     // Nom construit localement (pid) : pas d'entrée externe.
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
+    cluster.creer_base_neuve(&nom).await.unwrap();
     let (base, _) = url.rsplit_once('/').unwrap();
     let url_test = format!("{base}/{nom}");
     let depot = DepotPg::connecter(&url_test).await.unwrap();
     depot.migrer().await.unwrap();
+    drop(cluster);
     let pool = sqlx::PgPool::connect(&url_test).await.unwrap();
     Some((depot, pool))
 }

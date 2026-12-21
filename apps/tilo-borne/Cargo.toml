@@ -36,6 +36,8 @@ hyper-util = { workspace = true, features = ["server-auto", "tokio", "service"] 
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 tower = { workspace = true, features = ["util"] }
 http-body-util.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }

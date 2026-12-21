@@ -6478,6 +6478,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tilo-domain",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-scellement",
@@ -6508,6 +6509,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tilo-api-types",
  "tilo-domain",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-serveur",
@@ -6535,6 +6537,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tilo-api-types",
  "tilo-domain",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
@@ -6557,6 +6560,14 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "unicode-normalization",
+]
+
+[[package]]
+name = "tilo-essais-pg"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]
@@ -6593,6 +6604,7 @@ dependencies = [
  "tilo-archivage",
  "tilo-backoffice",
  "tilo-borne",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
@@ -6654,6 +6666,7 @@ dependencies = [
  "tilo-api-types",
  "tilo-borne",
  "tilo-domain",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-peripheriques",
  "tilo-referentiel",
@@ -6707,6 +6720,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tilo-api-types",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
@@ -6731,6 +6745,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tilo-api-types",
  "tilo-domain",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-poste-noyau",
  "tilo-referentiel",
@@ -6764,6 +6779,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tilo-api-types",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-verify",
@@ -6784,6 +6800,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tilo-api-types",
+ "tilo-essais-pg",
  "tilo-fiscal",
  "tilo-serveur",
  "tilo-store-pg",

@@ -30,6 +30,8 @@ rustls.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 tempfile.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 

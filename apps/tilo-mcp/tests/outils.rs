@@ -81,23 +81,14 @@ fn banc() -> &'static Banc {
                 .build()
                 .unwrap();
             rt.block_on(async move {
-                let pool = sqlx::PgPool::connect(&admin).await.unwrap();
-                let existe: Option<i32> =
-                    sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
-                        .bind(&nom)
-                        .fetch_optional(&pool)
-                        .await
-                        .unwrap();
-                if existe.is_none() {
-                    // Nom construit localement (pid) : aucune entrée externe.
-                    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
-                        .execute(&pool)
-                        .await
-                        .unwrap();
-                }
-                pool.close().await;
+                // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
+                let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
+                // Nom construit localement (pid) : base neuve, même si un processus mort de même pid
+                // en a laissé une (elle serait réutilisée avec ses anciennes données).
+                cluster.creer_base_neuve(&nom).await.unwrap();
                 let depot = DepotPg::connecter(&cible).await.unwrap();
                 depot.migrer().await.unwrap();
+                drop(cluster);
                 let serveur = ChaineServeur::nouvelle(
                     SourceId::nouveau(SERVEUR).unwrap(),
                     "Serveur Tilo",
@@ -898,8 +889,20 @@ async fn archivage_export_et_controle_d_integrite(app: Application) {
 
     let (err, v) = appeler(&client, "integrite_controler", json!({})).await;
     assert!(!err, "{v}");
+    // Le registre est partagé par les tests du binaire : si `etablissements_et_caisses_par_mandat`
+    // a déjà enrôlé sa caisse (jamais utilisée), tilo-verify la signale INCOMPLET
+    // (SOURCE_SANS_ENREGISTREMENT, AR-14.4). Seule cette anomalie d'ordre d'exécution est
+    // tolérée ; toute autre anomalie (chaînage, signature…) fait échouer le test.
+    let verdict = v["verdict"].as_str().unwrap();
+    let seulement_sources_vides = verdict == "INCOMPLET"
+        && v["rapport"]["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["anomalies"].as_array().unwrap())
+            .all(|a| a["code"] == "SOURCE_SANS_ENREGISTREMENT");
     assert!(
-        ["INTEGRE", "AVEC_AVERTISSEMENTS"].contains(&v["verdict"].as_str().unwrap()),
+        ["INTEGRE", "AVEC_AVERTISSEMENTS"].contains(&verdict) || seulement_sources_vides,
         "{v}"
     );
     let (err, v) = appeler(&client, "archive_verifier", json!({ "nom": "../hors.zip" })).await;
