@@ -9,6 +9,8 @@ import {titreErreur, type ErreurIpc} from '../ipc/contrat';
  */
 export function RefusDemarrage({refus, repertoire}: {refus: ErreurIpc; repertoire: string}) {
   const altere = refus.code === 'BASE_ALTEREE';
+  // INV-INALT-09, TECH-HORO-01 : aucune écriture antérieure au dernier enregistrement fiscal.
+  const horlogeReculee = refus.code === 'HORLOGE_RECULEE';
   return (
     <VStack align="center" padding={6}>
       <Card padding={6} maxWidth={720}>
@@ -21,6 +23,13 @@ export function RefusDemarrage({refus, repertoire}: {refus: ErreurIpc; repertoir
               (chaînage SHA-512 et signatures) n'est plus vérifiée. Le poste refuse de fonctionner.
               Ne supprimez ni ne déplacez aucun fichier et contactez le support : les données
               restent conservées pour le contrôle.
+            </Text>
+          ) : horlogeReculee ? (
+            <Text>
+              L'horloge de ce poste indique une heure antérieure au dernier enregistrement fiscal.
+              Aucune date n'est corrigée automatiquement : remettez le poste à l'heure (heure
+              réseau) puis relancez l'application. L'anomalie est inscrite au journal des
+              événements.
             </Text>
           ) : (
             <Text>

@@ -482,7 +482,8 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
             .collect();
         let mut ev = EvenementJet::nouveau(
             CodeJet::ClotureEffectuee,
-            banc::h(jour, 22),
+            // Chronologie (TECH-HORO-01) : le miroir suit ses clôtures (cascade à 9 h, Z à 22 h).
+            banc::h(jour, if decl == "CASCADE" { 9 } else { 22 }),
             jour,
             b.source.clone(),
             "Caisse 1",

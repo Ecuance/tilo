@@ -372,3 +372,129 @@ async fn reprise_apres_redemarrage_du_serveur() {
         .unwrap();
     assert_eq!(accepte(&r), (4, 6, false));
 }
+
+fn ticket_date(n: i64, horodatage: &str) -> Vec<u8> {
+    use tilo_fiscal::canon::{self, ValeurCanonique};
+    canon::encoder(&ValeurCanonique::objet([
+        ("t", ValeurCanonique::chaine("TICKET")),
+        ("v", ValeurCanonique::Entier(1)),
+        ("numero", ValeurCanonique::Entier(n)),
+        ("montant_ttc", ValeurCanonique::Entier(n * 125)),
+        ("date_metier", ValeurCanonique::chaine("2027-01-15")),
+        ("horodatage", ValeurCanonique::chaine(horodatage)),
+    ]))
+    .unwrap()
+}
+
+/// INV-INALT-09, TECH-HORO-01 : un lot dont les horodatages reculent dans la chaîne de la source
+/// (au-delà de la tolérance de la politique, 120 s), par rapport au lot précédent ou à
+/// l'intérieur du lot, est rejeté sans rien écrire, mis en quarantaine et inscrit au JET serveur
+/// (`ANOMALIE_INTEGRITE`, invariant INV-INALT-09).
+#[tokio::test]
+async fn horodatage_recule_rejete_et_inscrit_au_jet() {
+    use tilo_fiscal::jet::{CodeJet, EvenementJet, VersionLogicielle};
+    use tilo_fiscal::numerotation::Siren;
+    use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+    use tilo_fiscal::temps::Horodatage;
+    use tilo_store_pg::ChaineServeur;
+
+    let Some((depot, _)) = base_neuve().await else {
+        return;
+    };
+    let srv = ChaineServeur::nouvelle(
+        SourceId::nouveau("SRV-E01").unwrap(),
+        "Serveur",
+        Siren::nouveau("123456789").unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap();
+    depot.enroler_serveur(&srv).await.unwrap();
+    let recu = Horodatage::depuis_rfc3339("2027-01-15T12:00:00.000Z").unwrap();
+    let poste = Poste::nouveau("P-E01-P03");
+    let mut etat = poste.enroler(&depot).await;
+
+    let lot1 = vec![
+        poste.sceller(&mut etat, ticket_date(1, "2027-01-15T10:00:00.000Z")),
+        poste.sceller(&mut etat, ticket_date(2, "2027-01-15T10:05:00.000Z")),
+    ];
+    let issue = depot
+        .ingerer_lot_contresigne(&poste.source, &lot1, b"{}", &srv, recu)
+        .await
+        .unwrap();
+    assert_eq!(accepte(&issue.resultat), (1, 2, false));
+
+    // Recul d'une minute : dans la tolérance, accepté.
+    let lot2 = vec![poste.sceller(&mut etat, ticket_date(3, "2027-01-15T10:04:00.000Z"))];
+    let issue = depot
+        .ingerer_lot_contresigne(&poste.source, &lot2, b"{}", &srv, recu)
+        .await
+        .unwrap();
+    assert_eq!(accepte(&issue.resultat), (3, 3, false));
+
+    // Recul d'une heure par rapport au dernier enregistrement accepté : rejeté.
+    let mut etat_bis = etat.clone();
+    let lot3 = vec![poste.sceller(&mut etat_bis, ticket_date(4, "2027-01-15T09:04:00.000Z"))];
+    let issue = depot
+        .ingerer_lot_contresigne(&poste.source, &lot3, b"{\"lot\":3}", &srv, recu)
+        .await
+        .unwrap();
+    match &issue.resultat {
+        ResultatLot::Invalide { seq, invariant, .. } => {
+            assert_eq!(*seq, Some(4));
+            assert_eq!(*invariant, "INV-INALT-09");
+        }
+        autre => panic!("attendu Invalide, obtenu {autre:?}"),
+    }
+    assert!(issue.accuse.is_none());
+
+    // Recul à l'intérieur d'un lot : rejeté aussi, rien n'est écrit.
+    let lot4 = vec![
+        poste.sceller(&mut etat, ticket_date(4, "2027-01-15T10:30:00.000Z")),
+        poste.sceller(&mut etat, ticket_date(5, "2027-01-15T10:00:00.000Z")),
+    ];
+    let issue = depot
+        .ingerer_lot_contresigne(&poste.source, &lot4, b"{\"lot\":4}", &srv, recu)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            &issue.resultat,
+            ResultatLot::Invalide {
+                seq: Some(5),
+                invariant: "INV-INALT-09",
+                ..
+            }
+        ),
+        "{:?}",
+        issue.resultat
+    );
+    assert_eq!(
+        depot
+            .tete(&poste.source)
+            .await
+            .unwrap()
+            .unwrap()
+            .dernier_seq,
+        3
+    );
+    assert_eq!(nb_quarantaine(&depot).await, 2);
+
+    // Deux ANOMALIE_INTEGRITE (INV-INALT-09) dans la chaîne serveur.
+    let mut anomalies = 0;
+    let mut seq = 1;
+    while let Some(enr) = depot.lire_enregistrement("SRV-E01", seq).await.unwrap() {
+        if let Ok(ev) = EvenementJet::depuis_canon(&enr.canon)
+            && ev.code == CodeJet::AnomalieIntegrite
+        {
+            assert_eq!(
+                ev.details.get("invariant_id").and_then(|v| v.en_chaine()),
+                Some("INV-INALT-09")
+            );
+            anomalies += 1;
+        }
+        seq += 1;
+    }
+    assert_eq!(anomalies, 2);
+}

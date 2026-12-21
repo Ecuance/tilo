@@ -330,7 +330,13 @@ impl<M: ModeCloture> Banc<M> {
         ContexteCloture {
             declenchement,
             operateur: None,
-            horodatage: h(date, 22),
+            // Chronologie de la chaîne (TECH-HORO-01) : une clôture en cascade est émise juste avant
+            // l'écriture qui la déclenche (ventes du banc à 10 h, connexions à 8 h) ; un Z manuel
+            // est fait en fin de journée.
+            horodatage: match declenchement {
+                Declenchement::Cascade => h(date, 9),
+                _ => h(date, 22),
+            },
             tz_min: 60,
             version_logicielle: version(),
             referentiel_hash: None,

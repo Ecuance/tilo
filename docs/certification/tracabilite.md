@@ -6,9 +6,9 @@ Exigences définies dans [obligations-caisse.md](../legal/obligations-caisse.md)
 
 | Indicateur | Valeur |
 |---|---|
-| Exigences définies | 130 |
-| citées dans le code | 47 |
-| citées dans les tests | 20 |
+| Exigences définies | 131 |
+| citées dans le code | 48 |
+| citées dans les tests | 21 |
 | citées nulle part hors du document légal | 15 |
 
 | Exigence | Libellé | Code | Tests | Docs |
@@ -127,6 +127,7 @@ Exigences définies dans [obligations-caisse.md](../legal/obligations-caisse.md)
 | TECH-CONS-02 | Pérennité : formats ouverts, algorithmes standard, clés publiques de vérification archivées avec l'archive,… | — | — | 2 |
 | TECH-ECOLE-01 | Mode école ou test : même chaîne de sécurité, drapeau « fictif » signé, opérateur enregistré, filigrane « S… | — | — | 6 |
 | TECH-EINV-01 | Export des agrégats journaliers B2C par taux de TVA et des données d'encaissement vers une plateforme agréé… | — | — | 2 |
+| TECH-HORO-01 | Pas d'écriture fiscale antérieure au dernier enregistrement de sa chaîne : un enregistrement (ticket, règle… | [apps/tilo-poste/ui/src/ecrans/RefusDemarrage.tsx](../../apps/tilo-poste/ui/src/ecrans/RefusDemarrage.tsx)<br>[crates/tilo-fiscal/src/chaine/chronologie.rs](../../crates/tilo-fiscal/src/chaine/chronologie.rs)<br>[crates/tilo-fiscal/src/jet/mod.rs](../../crates/tilo-fiscal/src/jet/mod.rs)<br>[crates/tilo-poste-noyau/src/chaine.rs](../../crates/tilo-poste-noyau/src/chaine.rs)<br>[crates/tilo-poste-noyau/src/erreurs.rs](../../crates/tilo-poste-noyau/src/erreurs.rs)<br>[crates/tilo-store-pg/src/lib.rs](../../crates/tilo-store-pg/src/lib.rs) | [crates/tilo-fiscal/tests/jet.rs](../../crates/tilo-fiscal/tests/jet.rs)<br>[crates/tilo-poste-noyau/tests/horloge.rs](../../crates/tilo-poste-noyau/tests/horloge.rs)<br>[crates/tilo-store-pg/tests/ingestion.rs](../../crates/tilo-store-pg/tests/ingestion.rs)<br>[tools/tilo-verify/tests/cli.rs](../../tools/tilo-verify/tests/cli.rs) | 4 |
 | TECH-JET-01 | Journal des événements techniques chaîné : démarrage et arrêt, mise à jour, changement de paramètre fiscal,… | [apps/tilo-backoffice/src/http/handlers/edition_catalogue.rs](../../apps/tilo-backoffice/src/http/handlers/edition_catalogue.rs)<br>[apps/tilo-backoffice/src/http/handlers/imports_catalogue.rs](../../apps/tilo-backoffice/src/http/handlers/imports_catalogue.rs)<br>[apps/tilo-backoffice/src/services/catalogue.rs](../../apps/tilo-backoffice/src/services/catalogue.rs)<br>[apps/tilo-backoffice/src/services/consultation.rs](../../apps/tilo-backoffice/src/services/consultation.rs)<br>[apps/tilo-backoffice/src/services/politique_fiscale.rs](../../apps/tilo-backoffice/src/services/politique_fiscale.rs)<br>[apps/tilo-backoffice/src/services/registre.rs](../../apps/tilo-backoffice/src/services/registre.rs)<br>[apps/tilo-mcp/src/borne.rs](../../apps/tilo-mcp/src/borne.rs)<br>[apps/tilo-mcp/src/gestion.rs](../../apps/tilo-mcp/src/gestion.rs)<br>[apps/tilo-mcp/src/lib.rs](../../apps/tilo-mcp/src/lib.rs)<br>[apps/tilo-mcp/src/organisation.rs](../../apps/tilo-mcp/src/organisation.rs)<br>[apps/tilo-serveur/src/bin/tilo-catalogue.rs](../../apps/tilo-serveur/src/bin/tilo-catalogue.rs)<br>[crates/tilo-archivage/src/production.rs](../../crates/tilo-archivage/src/production.rs)<br>… et 14 autres | [crates/tilo-poste-noyau/tests/encaissement.rs](../../crates/tilo-poste-noyau/tests/encaissement.rs) | 14 |
 | TECH-JET-02 | L'échec d'écriture du JET bloque l'opération sensible (vente, correction, tiroir, duplicata, clôture, param… | [apps/tilo-backoffice/src/services/exports.rs](../../apps/tilo-backoffice/src/services/exports.rs)<br>[crates/tilo-store-pg/src/archivage.rs](../../crates/tilo-store-pg/src/archivage.rs)<br>[crates/tilo-store-pg/src/export.rs](../../crates/tilo-store-pg/src/export.rs) | — | 8 |
 | TECH-MULTI-01 | Multi-tenant (SaaS) : chaînes, cumuls, clés et archives séparés par assujetti et par établissement. | — | — | 2 |

@@ -94,6 +94,7 @@ export const TITRES_ERREURS: Record<string, string> = {
   RECONSTRUCTION_IMPOSSIBLE: "Ticket d'origine non reconstructible",
   CATALOGUE: 'Article inconnu',
   HORLOGE: 'Horloge indisponible',
+  HORLOGE_RECULEE: "Horloge reculée : caisse bloquée jusqu'à la remise à l'heure",
   CONFIGURATION: 'Configuration invalide',
   BLOQUE: 'Poste bloqué : redémarrage requis',
   VERROU: 'Erreur interne',

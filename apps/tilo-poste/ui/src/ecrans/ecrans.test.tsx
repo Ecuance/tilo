@@ -122,6 +122,23 @@ describe('Démarrage', () => {
     expect(tilo).not.toHaveBeenCalled();
   });
 
+  it("refus de démarrer quand l'horloge a reculé : remise à l'heure demandée, aucune opération", async () => {
+    const {client, tilo} = transportFactice({
+      demarrage: demarrage({
+        pret: false,
+        refus: {
+          code: 'HORLOGE_RECULEE',
+          message: "horloge du poste reculée de 3600 s par rapport au dernier enregistrement fiscal",
+        },
+      }),
+    });
+    avec(client, <App horsTauriAutorise />);
+    expect(await screen.findByRole('heading', {name: 'Démarrage refusé'})).toBeInTheDocument();
+    expect(screen.getByText("Horloge reculée : caisse bloquée jusqu'à la remise à l'heure")).toBeInTheDocument();
+    expect(screen.getByText(/remettez le poste à l'heure/)).toBeInTheDocument();
+    expect(tilo).not.toHaveBeenCalled();
+  });
+
   it('demande la connexion quand aucun opérateur et signale les clés de développement', async () => {
     const {client} = transportFactice({});
     avec(client, <App horsTauriAutorise />);

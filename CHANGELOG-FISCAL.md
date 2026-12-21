@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `b1cf29f43a852aa1e50d9a0c4445549cf29557c9c796cc76aa89241dc5cefc8572ae213af5e622982a4ddff962f4b242b242e853c97ef82fa371257ea17c1f73`
+Empreinte du périmètre (SHA-512) : `f36b9efed681242f21e232dbaa7fae9e4586160fb20a6dd3d93e25e0240e60f8e911739317beeaace0f4dd503edb162eb243fcb44e6b10e071ff9e43d8604763`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -43,6 +43,11 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   (`TILO_JUSTIFICATION_REF`) ou de la configuration du poste ; code autorisé dans la chaîne `SRV-A`.
 - Version logicielle des chaînes serveur : version de livraison commune à tous les binaires serveur
   (D-STO-18), qui supprime l'alternance de `VERSION_LOGICIEL` entre serveur, back-office et MCP.
+- Chronologie des chaînes (TECH-HORO-01, INV-INALT-09) : toute écriture antidatée au-delà de la
+  tolérance de la politique est refusée au poste (`HORLOGE_RECULEE`, JET `HORLOGE_ANOMALIE`,
+  blocage jusqu'au retour de l'horloge, aucune date corrigée), rejetée et mise en quarantaine à
+  l'ingestion serveur, signalée par `tilo-verify` sur tous les types d'enregistrement. Critères
+  touchés : **inaltérabilité** et **sécurisation**.
 - Portée d'établissements des articles (D-CAT-31) : champ `etablissements` de la version d'article
   dans le canon `REF_VERSION` (omis quand il est vide : canons existants inchangés), règle normative
   unique `tilo_referentiel::modele::portee_vise`, jeu publié d'un établissement sans les articles
