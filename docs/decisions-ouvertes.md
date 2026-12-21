@@ -19,7 +19,7 @@
 | **proposée** | une option est formellement soumise à l'utilisateur, avec ses conséquences (souvent : rédaction de l'ADR ou de la PR en brouillon) | équipe projet |
 | **tranchée** | l'utilisateur a choisi ; le choix est reporté (voir § 1.2) et la ligne du registre garde la trace (date, option, référence) | utilisateur |
 
-Au 2026-12-18, toutes les lignes du § 2 sont **ouvertes**, sauf mention contraire. Une décision ouverte peut être **utilisée provisoirement avec son option par défaut** pour avancer le code, à condition que ce choix reste réversible (paramètre, canon non figé). Ce n'est pas le cas des décisions qui figent un format (`canon_v = 1`, `code_v = 1`, `FR-TILO-ARCHIVE/1`) : elles doivent être **tranchées avant le gel**.
+Une ligne du § 2 est **ouverte** tant que sa colonne « Défaut recommandé » ne porte pas « **Tranché le … : option …** » ; les compteurs à jour sont en tête du § 2. Une décision ouverte peut être **utilisée provisoirement avec son option par défaut** pour avancer le code, à condition que ce choix reste réversible (paramètre, canon non figé). Ce n'est pas le cas des décisions qui figent un format (`canon_v = 1`, `code_v = 1`, `FR-TILO-ARCHIVE/1`) : elles doivent être **tranchées avant le gel**.
 
 ### 1.2 Comment trancher
 
@@ -38,7 +38,23 @@ Les identifiants d'origine sont conservés (D-CLO-xx, D-Axx, D-INA-xx). Les déc
 
 ## 2. Tableau de synthèse
 
-**105 décisions ouvertes** (après fusion des doublons, § 3 ; 28 en lot 1, 47 en lot 2, 30 en lot 3) et **2 décisions de MS déjà tranchées** (§ 2.2). Colonne « Bloquant noyau » : bloquant pour initialiser le workspace et coder `tilo-domain` / `tilo-fiscal` (y compris les canons qu'ils sérialisent). **Mise à jour du 2026-12-18 :** les 28 décisions du lot 1 sont tranchées (voir § 6) ; il reste 77 décisions ouvertes (lots 2 et 3). **Mise à jour du 2026-12-19 :** ajout de 47 décisions D-CAT et D-REF (§ 2.4), dont 1 doublon fusionné (D-CAT-19 dans D-REF-14) : **151 décisions** au total après fusion (42 en lot 1, 77 en lot 2, 32 en lot 3), dont 28 tranchées ; il reste **123 décisions ouvertes** (14 en lot 1, 77 en lot 2, 32 en lot 3). Le lot 1 est donc **rouvert** par 14 décisions D-CAT / D-REF qui touchent le canon `TICKET`, le catalogue JET ou les calculs de `tilo-domain`. **Mise à jour du 2026-12-19 (validation de l'ADR 0004) :** D-IHM-01, D-IHM-02, D-IHM-03 (lot 2) et D-IHM-04 (lot 3) sont tranchées : **151 décisions**, dont **32 tranchées** ; il reste **119 décisions ouvertes** (14 en lot 1, 74 en lot 2, 31 en lot 3). **Mise à jour du 2026-12-19 (second facteur) :** D-REF-06 (lot 2) est tranchée (option b, ES256 toléré pour l'ouverture de session) : **151 décisions**, dont **33 tranchées** ; il reste **118 décisions ouvertes** (14 en lot 1, 73 en lot 2, 31 en lot 3). **Mise à jour du 2026-12-21 (pilotage par l'IA) :** ajout de D-MCP-02, tranchée le jour même par l'utilisateur : **154 décisions** (avec D-MCP-01 et D-DEP-01), dont **34 tranchées** ; il reste **120 décisions ouvertes** (14 / 74 / 32). **Mise à jour du 2026-12-21 (borne de table, ADR 0005) :** ajout de D-BOR-01 à 07, dont 4 tranchées par délégation : **161 décisions**, dont **38 tranchées** ; il reste **123 décisions ouvertes** (14 / 76 / 33).
+Compteurs **générés** à partir des tables ci-dessous par `bun scripts/compter-decisions.mjs --ecrire` (contrôle : `--verifier`) ; l'historique des révisions est au § 8. Colonne « Bloquant noyau » : bloquant pour initialiser le workspace et coder `tilo-domain` / `tilo-fiscal` (y compris les canons qu'ils sérialisent). Le lot 1, tranché le 2026-12-18 (§ 6), a été **rouvert** le 2026-12-19 par des décisions D-CAT / D-REF qui touchent le canon `TICKET`, le catalogue JET ou les calculs de `tilo-domain`. Le décideur d'une décision tranchée est l'**utilisateur**, ou l'assistant sur **délégation** explicite de l'utilisateur (mention « *(délégation)* » dans la ligne).
+
+<!-- compteurs:debut (généré par bun scripts/compter-decisions.mjs --ecrire, ne pas éditer) -->
+
+| Compteur | Total | Lot 1 | Lot 2 | Lot 3 |
+|---|---|---|---|---|
+| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **161** | 42 | 85 | 34 |
+| dont tranchées | **38** | 28 | 9 | 1 |
+| dont **ouvertes** | **123** | 14 | 76 | 33 |
+| Décisions de MS déjà tranchées (§ 2.2, hors lot) | 2 | — | — | — |
+
+| Décideur des décisions tranchées | Nombre | Décisions |
+|---|---|---|
+| utilisateur | 22 | D-CERT-04, D-STO-06, D-STO-09, D-STO-13, D-INA-01, D-INA-10, D-CLO-05, D-CLO-06, D-CLO-10, D-IHM-01, D-IHM-02, D-IHM-03, D-IHM-04, D-MET-02, D-MET-04, D-MET-09, D-MET-14, D-MET-21, D-ARB-01, D-ARB-02, D-REF-06, D-MCP-02 |
+| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 16 | D-CERT-01, D-CERT-02, D-CERT-03, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07 |
+
+<!-- compteurs:fin -->
 
 ### 2.1 Décisions ouvertes
 
@@ -179,7 +195,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 
 ### 2.4 Décisions du catalogue et du référentiel (D-CAT, D-REF)
 
-*Ajouté le 2026-12-19.* Décisions issues de [schema-catalogue-prix.md](conception/schema-catalogue-prix.md) § 12 (CAT, **D-CAT-01 à 30** ; D-CAT-01 à 07 reprennent l'étude [contraintes-catalogue-prix.md](etudes/contraintes-catalogue-prix.md) § 11.1, la recommandation de CAT prévalant) et de [schema-referentiel.md](conception/schema-referentiel.md) § 12 (REF, **D-REF-01 à 17**). Toutes sont **ouvertes**. Elles ont la même structure que le § 2.1, avec une colonne « Qui tranche » ; la colonne « Bloquant noyau » indique l'**impact sur un canon** (`TICKET`, catalogue JET `code_v`) ou sur une règle de calcul de `tilo-domain`. D-CAT-19 est fusionnée dans D-REF-14 (même question, § 3). Les points à vérifier de CAT (§ 13.1), de REF (§ 14.1) et de l'étude (VC-01 à VC-14) ne sont pas encore numérotés en V-xx.
+*Ajouté le 2026-12-19.* Décisions issues de [schema-catalogue-prix.md](conception/schema-catalogue-prix.md) § 12 (CAT, **D-CAT-01 à 30** ; D-CAT-01 à 07 reprennent l'étude [contraintes-catalogue-prix.md](etudes/contraintes-catalogue-prix.md) § 11.1, la recommandation de CAT prévalant) et de [schema-referentiel.md](conception/schema-referentiel.md) § 12 (REF, **D-REF-01 à 17**). Toutes étaient **ouvertes** à leur ajout ; le statut à jour est dans chaque ligne (« Tranché le … ») et dans les compteurs du § 2. Elles ont la même structure que le § 2.1, avec une colonne « Qui tranche » ; la colonne « Bloquant noyau » indique l'**impact sur un canon** (`TICKET`, catalogue JET `code_v`) ou sur une règle de calcul de `tilo-domain`. D-CAT-19 est fusionnée dans D-REF-14 (même question, § 3). Les points à vérifier de CAT (§ 13.1), de REF (§ 14.1) et de l'étude (VC-01 à VC-14) ne sont pas encore numérotés en V-xx.
 
 | ID | Domaine | Intitulé | Options | Défaut recommandé | Impact | Bloquant noyau (impact canon) | Lot | Qui tranche | Dépendances | Source |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -815,3 +831,4 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 | 2026-12-19 | serveur MCP | ajout de D-MCP-01 (compte de service du serveur MCP d'administration face à D-REF-06), ouverte, lot 2 ; compteurs : 152 décisions, 33 tranchées, 119 ouvertes (14 / 74 / 31) |
 | 2026-12-19 | images Docker | ajout de D-DEP-01 (signature des images de conteneur : cosign keyless écarté, ECDSA P-256 interdit par l'ADR 0001), ouverte, lot 3 ; compteurs : 153 décisions, 33 tranchées, 120 ouvertes (14 / 74 / 32) |
 | 2026-12-21 | D-MCP-02 tranchée | ajout de D-MCP-02 (validation des paramètres fiscaux par mandat de l'agent), tranchée le 2026-12-21 par l'utilisateur (option b) ; lien avec D-MCP-01 ; compteurs : 154 décisions, 34 tranchées, 120 ouvertes (14 / 74 / 32) |
+| 2026-12-21 | compteurs générés | le paragraphe de compteurs empilés du § 2 est remplacé par un bloc généré (`bun scripts/compter-decisions.mjs --ecrire`, contrôle `--verifier`), avec le décideur de chaque décision tranchée (utilisateur ou délégation IA) ; mention « toutes ouvertes » du § 1.1 et du § 2.4 corrigée ; compteurs : 161 décisions, 38 tranchées (22 utilisateur, 16 délégation), 123 ouvertes (14 / 76 / 33) |
