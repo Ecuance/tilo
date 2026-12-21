@@ -10,7 +10,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13) : propriétaire, 
 
 [dependencies]
 tilo-domain.workspace = true
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 thiserror.workspace = true
 
 [dev-dependencies]

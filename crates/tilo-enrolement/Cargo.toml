@@ -9,7 +9,7 @@ publish.workspace = true
 license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 # Certificats clients mTLS des postes (MIT OR Apache-2.0) ; x509-parser : lecture de l'autorité
 # fournie par l'exploitant (nom distinctif de l'émetteur).
 rcgen = { workspace = true, features = ["x509-parser"] }

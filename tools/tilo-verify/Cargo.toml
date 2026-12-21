@@ -26,6 +26,8 @@ p384 = { workspace = true, features = ["ecdsa", "pkcs8"] }
 sha2.workspace = true
 
 [dev-dependencies]
+# Fixtures signées par les tests (signataires aws-lc-rs) ; jamais dans l'outil livré.
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tempfile.workspace = true
 
 [lints]

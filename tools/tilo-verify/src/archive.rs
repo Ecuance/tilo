@@ -689,7 +689,8 @@ fn controler_signature(
     match r {
         Ok(()) => {
             constat.controles.push(format!(
-                "{quoi} : ML-DSA-87 et ECDSA P-384 vérifiées (aws-lc-rs ET RustCrypto)"
+                "{quoi} : ML-DSA-87 et ECDSA P-384 vérifiées ({})",
+                tilo_fiscal::signature::IMPLEMENTATIONS_VERIFICATION
             ));
             Ok(())
         }

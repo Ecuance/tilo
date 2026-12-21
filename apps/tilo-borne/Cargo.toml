@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 tilo-domain.workspace = true
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-referentiel.workspace = true
 tilo-api-types.workspace = true
 tilo-tls.workspace = true

@@ -7,13 +7,17 @@
 //!   Ed25519, HashML-DSA, SLH-DSA… sont interdits par l'ADR 0001).
 //! - On signe un **TBS** structuré qui contient le hash de l'enregistrement, jamais le canon brut.
 //!
-//! Implémentation de production : `aws-lc-rs` (API ML-DSA stabilisée, aucune fonctionnalité
-//! `unstable` requise). Contre-vérification indépendante : RustCrypto (`ml-dsa`, `p384`).
+//! Implémentation de production : `aws-lc-rs` (fonctionnalité `aws-lc` ; API ML-DSA stabilisée,
+//! aucune fonctionnalité `unstable` requise). Contre-vérification indépendante : RustCrypto
+//! (`ml-dsa`, `p384`). Sans la fonctionnalité `aws-lc` (`tilo-verify` construit seul, sources
+//! de l'archive), seuls les vérificateurs RustCrypto existent : aucun signataire.
 
+#[cfg(feature = "aws-lc")]
 mod aws_lc;
 mod croisee;
 mod rustcrypto;
 
+#[cfg(feature = "aws-lc")]
 pub use aws_lc::{
     DocumentPkcs8, SignataireEcdsaP384, SignataireMlDsa87, VerificateurEcdsaP384AwsLc,
     VerificateurMlDsa87AwsLc,
@@ -279,8 +283,17 @@ pub trait Verificateur: Send + Sync {
     ) -> Result<(), ErreurVerification>;
 }
 
+/// Implémentations de vérification de cette construction, pour les rapports.
+#[cfg(feature = "aws-lc")]
+pub const IMPLEMENTATIONS_VERIFICATION: &str = "aws-lc-rs ET RustCrypto";
+/// Implémentations de vérification de cette construction, pour les rapports.
+#[cfg(not(feature = "aws-lc"))]
+pub const IMPLEMENTATIONS_VERIFICATION: &str =
+    "RustCrypto (implémentation indépendante de la production)";
+
 /// Vérificateurs par défaut : pour chaque algorithme, `aws-lc-rs` **et** RustCrypto doivent
-/// accepter la signature (vérification différentielle, MS § 12.5, décision D-STO-06).
+/// accepter la signature (vérification différentielle, MS § 12.5, décision D-STO-06). Sans la
+/// fonctionnalité `aws-lc`, RustCrypto seul (implémentation indépendante de la production).
 #[must_use]
 pub fn verificateurs_croises() -> Vec<VerificateurCroise> {
     vec![

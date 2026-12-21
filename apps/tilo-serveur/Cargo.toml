@@ -9,7 +9,7 @@ publish.workspace = true
 license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-api-types.workspace = true
 tilo-tls.workspace = true
 tilo-store-pg.workspace = true

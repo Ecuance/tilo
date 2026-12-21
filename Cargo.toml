@@ -39,7 +39,7 @@ publish = false
 [workspace.dependencies]
 # Crates internes
 tilo-domain = { path = "crates/tilo-domain" }
-tilo-fiscal = { path = "crates/tilo-fiscal" }
+tilo-fiscal = { path = "crates/tilo-fiscal", default-features = false }
 tilo-api-types = { path = "crates/tilo-api-types" }
 tilo-store-pg = { path = "crates/tilo-store-pg" }
 tilo-scellement = { path = "crates/tilo-scellement" }

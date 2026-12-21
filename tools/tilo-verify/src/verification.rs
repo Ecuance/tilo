@@ -39,8 +39,9 @@ pub struct Options {
 }
 
 /// Implémentations utilisées, pour le rapport.
-pub const IMPLEMENTATIONS: &str =
-    "aws-lc-rs ET RustCrypto (accord des deux exigé) ; ML-DSA-87 (0x0101) et ECDSA P-384 (0x0201)";
+/// Construit seul (sans la fonctionnalité `aws-lc` de `tilo-fiscal`), l'outil vérifie avec
+/// RustCrypto seul, indépendamment de l'implémentation qui a produit les preuves.
+pub const IMPLEMENTATIONS: &str = tilo_fiscal::signature::IMPLEMENTATIONS_VERIFICATION;
 
 fn anomalie_chaine(
     a: tilo_fiscal::chaine::Anomalie,

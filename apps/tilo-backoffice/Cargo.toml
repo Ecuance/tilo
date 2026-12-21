@@ -27,7 +27,7 @@ base64.workspace = true
 # Identifiants des nouveaux objets du catalogue (UUID v4) ; MIT OR Apache-2.0.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v4"] }
 hex.workspace = true
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
 serde.workspace = true
