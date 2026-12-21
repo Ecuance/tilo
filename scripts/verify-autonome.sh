@@ -33,6 +33,8 @@ cp "$racine/Cargo.lock" "$racine/rust-toolchain.toml" "$dest/"
 awk '
   /^members[[:space:]]*=/ { print "members = [\"crates/tilo-fiscal\", \"tools/tilo-verify\"]"; next }
   /^exclude[[:space:]]*=/ { next }
+  /^default-members[[:space:]]*=/ { saute = ($0 !~ /\]/); next }
+  saute { if ($0 ~ /\]/) saute = 0; next }
   /path[[:space:]]*=/ && $1 != "tilo-fiscal" { next }
   { print }
 ' "$racine/Cargo.toml" > "$dest/Cargo.toml"
@@ -44,5 +46,9 @@ if grep -n 'LicenseRef-Tilo-Proprietaire' "$dest"/crates/*/Cargo.toml "$dest"/to
 fi
 
 cd "$dest"
+# Lock propre au sous-workspace (mêmes versions que le lock global, entrées inutiles élaguées) :
+# ensuite, cargo build --locked fonctionne (D-A09).
+cargo metadata --offline --format-version 1 >/dev/null 2>&1 || cargo metadata --format-version 1 >/dev/null
+if [ "${TILO_SANS_BUILD:-}" = "1" ]; then exit 0; fi
 cargo build --release -p tilo-verify "$@"
 ls -l target/release/tilo-verify* | head -n 5

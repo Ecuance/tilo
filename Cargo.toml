@@ -19,6 +19,7 @@ default-members = [
     "crates/tilo-store-pg",
     "crates/tilo-sync",
     "crates/tilo-tls",
+    "crates/tilo-version",
     "apps/tilo-backoffice",
     "apps/tilo-borne",
     "apps/tilo-mcp",
