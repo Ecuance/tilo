@@ -21,7 +21,7 @@ ticket.
 | `src/tls.rs` | HTTPS TLS 1.3, ML-KEM-1024 et AES-256-GCM seulement (ADR 0001) |
 | `ui/` | PWA React 19 + Astryx (bun, Vite, Vitest) : **aucun calcul**, affichage des valeurs de Rust |
 
-Persistance : schéma `borne` de `tilo-store-pg` (migration `0004_borne_table.sql`), en ajout seul.
+Persistance : schéma `borne` de `tilo-store-pg` (migration `0005_borne_table.sql`), en ajout seul.
 Côté caisse : file `GET /v1/etablissements/{etab}/commandes-table` de `tilo-serveur` (mTLS),
 lue par `tilo-sync` ; écran « Tables » du poste (reprendre et encaisser, en préparation, servie,
 annuler, demandes traitées).
