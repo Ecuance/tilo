@@ -17,7 +17,8 @@ dest="${1:?usage : $0 <dossier-vide> [arguments de cargo build]}"
 shift
 mkdir -p "$dest"
 dest="$(cd "$dest" && pwd)"
-if [ -n "$(ls -A "$dest")" ]; then
+# Seul un target/ restauré par le cache de la CI est admis dans le dossier de destination.
+if [ -n "$(ls -A "$dest" | grep -vx target)" ]; then
   echo "erreur : $dest n'est pas vide" >&2
   exit 1
 fi

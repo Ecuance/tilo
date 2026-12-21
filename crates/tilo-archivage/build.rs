@@ -113,18 +113,26 @@ fn lock_autonome(
     std::fs::write(dossier.join("Cargo.toml"), manifeste)?;
     std::fs::copy(racine.join("Cargo.lock"), dossier.join("Cargo.lock"))?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let resultat = std::process::Command::new(cargo)
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--offline",
-            "--manifest-path",
-        ])
-        .arg(dossier.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", dossier.join("target"))
-        .stdout(std::process::Stdio::null())
-        .output()?;
+    let metadata = |hors_ligne: bool| {
+        let mut commande = std::process::Command::new(&cargo);
+        commande.args(["metadata", "--format-version", "1"]);
+        if hors_ligne {
+            commande.arg("--offline");
+        }
+        commande
+            .arg("--manifest-path")
+            .arg(dossier.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", dossier.join("target"))
+            .stdout(std::process::Stdio::null())
+            .output()
+    };
+    // Hors ligne d'abord ; si le cache local ne contient pas les manifestes de dépendances propres à
+    // d'autres plateformes (image Docker préparée par cargo-chef pour Linux seulement), lecture en
+    // ligne : les versions et sommes de contrôle restent celles du lock global, rien ne change.
+    let mut resultat = metadata(true)?;
+    if !resultat.status.success() {
+        resultat = metadata(false)?;
+    }
     if !resultat.status.success() {
         return Err(format!(
             "Cargo.lock du sous-workspace tilo-fiscal + tilo-verify impossible à générer : {}",
