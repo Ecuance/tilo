@@ -22,24 +22,28 @@ http = ["rmcp/transport-streamable-http-server", "dep:axum"]
 # Production d'archive d'exercice par tilo-archivage (TSA, clés SRV-A) ; sans elle, l'outil
 # archive_produire répond « non disponible ».
 archivage = ["dep:tilo-archivage", "dep:reqwest"]
+# Démonstration seulement (jamais dans un binaire livré) : autorité des postes créée à la volée et
+# SIRET fictif à l'enrôlement (tilo-enrolement/pki-dev).
+pki-dev = ["tilo-enrolement/pki-dev"]
 
 [dependencies]
 # Couche services, modèles et configuration du back-office (bibliothèque `app`) : aucune
 # logique métier dupliquée ici.
-tilo-backoffice = { path = "../tilo-backoffice" }
+tilo-backoffice.workspace = true
 laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
 # SDK MCP officiel (Apache-2.0). Sans `chrono` (RUSTSEC-2026-0543) ni `skill-digest`.
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
 tilo-fiscal.workspace = true
-# Dossiers de poste de démonstration (clés, certificat mTLS, configuration) : poste_enroler.
-tilo-api-types = { workspace = true, features = ["pki-dev"] }
+# Enrôlement des postes (clés, certificat mTLS, configuration) : poste_enroler. Code de
+# production : la PKI de démonstration (pki-dev) n'est activée que par la fonctionnalité du même nom.
+tilo-enrolement.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
 # Contrôle d'intégrité : vérification complète d'un export ou d'une archive (même code que le
 # contrôleur ; propriétaire → open source : permis).
-tilo-verify = { path = "../../tools/tilo-verify" }
-# Bornes de commande à table (F-RES-12) : URL et QR code des jetons (propriétaire → propriétaire).
-tilo-borne = { path = "../tilo-borne" }
+tilo-verify.workspace = true
+# QR code des jetons de borne (F-RES-12, module qr), SVG sans dépendance d'image ; MIT OR Apache-2.0.
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -48,7 +52,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-std", "
 tracing.workspace = true
 tracing-subscriber.workspace = true
 axum = { workspace = true, optional = true }
-tilo-archivage = { path = "../../crates/tilo-archivage", optional = true }
+tilo-archivage = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -56,6 +60,8 @@ rmcp = { version = "3.16.0", default-features = false, features = ["base64", "ma
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "io-util", "sync"] }
 tempfile.workspace = true
+# Autorité de démonstration et SIRET fictif déposés par les tests (jamais dans le binaire).
+tilo-enrolement = { workspace = true, features = ["pki-dev"] }
 
 [lints]
 workspace = true

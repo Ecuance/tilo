@@ -28,6 +28,7 @@ tilo-sync.workspace = true
 tilo-referentiel.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tilo-api-types.workspace = true
+tilo-tls.workspace = true
 rustls.workspace = true
 # Génération des clés logicielles de développement (ADR 0001 : ML-DSA-87, ECDSA P-384).
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }

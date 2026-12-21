@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use tilo_api_types::pki_dev::{AutoriteDev, DossierPoste, EtablissementFichier, PreparationPoste};
+use tilo_enrolement::{AutoriteEnrolement, DossierPoste, EtablissementFichier, PreparationPoste};
 use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
@@ -75,7 +75,7 @@ async fn enroler(serveur: &ServeurSimule, racine: &Path, code: &str, profil: Pro
     .valider()
     .unwrap();
     let source = fiche.source().unwrap();
-    let autorite = AutoriteDev::charger_ou_creer(racine).unwrap();
+    let autorite = AutoriteEnrolement::charger_ou_creer(racine).unwrap();
     let (spki_pq, spki_cl) = serveur.serveur.spki_publics();
     let aujourd_hui = maintenant().en_rfc3339();
     let (pq, cl) = DossierPoste::nouveau(racine, source.as_str())

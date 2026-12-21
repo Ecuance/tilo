@@ -10,20 +10,10 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-fiscal.workspace = true
+tilo-domain.workspace = true
 serde.workspace = true
 base64.workspace = true
 thiserror.workspace = true
-rustls.workspace = true
-rustls-webpki.workspace = true
-# PKI et dossiers de poste de démonstration (fonctionnalité pki-dev) : rcgen (MIT OR Apache-2.0)
-rcgen = { workspace = true, optional = true }
-aws-lc-rs = { workspace = true, optional = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
-serde_json = { workspace = true, optional = true }
-
-[features]
-default = []
-# Autorité de démonstration et dossiers de poste (serveur MCP, simulateur) : jamais en production.
-pki-dev = ["dep:rcgen", "dep:aws-lc-rs", "dep:serde_json"]
 
 [dev-dependencies]
 serde_json.workspace = true

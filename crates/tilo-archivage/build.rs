@@ -46,10 +46,20 @@ fn manifeste_autonome(racine: &str) -> String {
          # archivage.md § 14.6) : seuls tilo-fiscal et tilo-verify (Apache-2.0 OR MIT) sont fournis.\n",
     );
     let mut section = String::new();
+    // Tableau multiligne ignoré (`default-members` : membres absents du workspace autonome).
+    let mut ignore_tableau = false;
     for ligne in racine.lines() {
         let t = ligne.trim_start();
+        if ignore_tableau {
+            ignore_tableau = !t.starts_with(']');
+            continue;
+        }
         if t.starts_with('[') {
             section = t.to_owned();
+        }
+        if section == "[workspace]" && t.starts_with("default-members") {
+            ignore_tableau = !t.trim_end().ends_with(']');
+            continue;
         }
         if section == "[workspace]" && t.starts_with("members") {
             sortie.push_str("members = [\"crates/tilo-fiscal\", \"tools/tilo-verify\"]\n");

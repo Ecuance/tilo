@@ -33,16 +33,11 @@ ts = ["dep:ts-rs"]
 tempfile.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
-tilo-serveur = { path = "../../apps/tilo-serveur" }
-# Borne de commande à table (F-RES-12) : calcul de la borne comparé à celui du poste.
-tilo-borne = { path = "../../apps/tilo-borne" }
-tilo-store-pg.workspace = true
-rcgen.workspace = true
-rustls.workspace = true
-sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+# Synchronisation, référentiel et borne contre le serveur réel : tests/tilo-e2e (aucune
+# dépendance vers apps/).
 rusqlite.workspace = true
 # Vérification de bout en bout de l'export de contrôle (outil Apache-2.0 OR MIT).
-tilo-verify = { path = "../../tools/tilo-verify" }
+tilo-verify.workspace = true
 
 [lints]
 workspace = true

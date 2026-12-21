@@ -19,12 +19,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
+# Tests de bout en bout contre le serveur réel : tests/tilo-e2e (aucune dépendance vers apps/).
 [dev-dependencies]
-tilo-serveur = { path = "../../apps/tilo-serveur" }
-tilo-store-pg.workspace = true
-rcgen.workspace = true
-axum.workspace = true
-sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 
 [lints]

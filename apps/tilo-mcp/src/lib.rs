@@ -29,6 +29,7 @@ pub mod gestion;
 pub mod http;
 pub mod organisation;
 pub mod parametres;
+pub mod qr;
 pub mod serveur;
 
 pub use serveur::ServeurMcp;

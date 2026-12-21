@@ -5,13 +5,15 @@
 //! preuve reste le canon, le hash et les signatures, recalculés et vérifiés par le serveur
 //! (LEG-INALT-01, ADR 0001). Les octets binaires sont en base64 standard, les empreintes en
 //! hexadécimal minuscule.
+//!
+//! Types d'échange **seuls** : la configuration TLS est dans `tilo-tls`, l'enrôlement des postes
+//! dans `tilo-enrolement`.
 
-pub mod commandes_table;
 pub mod referentiel;
-pub mod tls;
 
-#[cfg(feature = "pki-dev")]
-pub mod pki_dev;
+/// Commandes à table (F-RES-12) : types définis dans `tilo-domain` (partagés avec
+/// `tilo-store-pg`, qui ne dépend pas du protocole), réexportés ici pour le transport.
+pub use tilo_domain::commandes_table;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;

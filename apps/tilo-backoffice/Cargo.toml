@@ -40,15 +40,9 @@ tracing.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net"] }
 tempfile.workspace = true
-# Bout en bout : publication lue par un poste (tilo-sync) via le serveur réel en mTLS.
-tilo-serveur = { path = "../tilo-serveur" }
-tilo-sync.workspace = true
-tilo-api-types.workspace = true
-tilo-domain.workspace = true
-rcgen.workspace = true
-rustls.workspace = true
+# Publication lue par un poste via le serveur réel en mTLS : tests/tilo-e2e (backoffice_edition).
 # Bout en bout : exports attestés vérifiés par tilo-verify (F-FIS-13 ; Apache-2.0 OR MIT).
-tilo-verify = { path = "../../tools/tilo-verify" }
+tilo-verify.workspace = true
 
 [lints]
 workspace = true

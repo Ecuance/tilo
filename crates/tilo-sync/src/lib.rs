@@ -4,7 +4,7 @@
 //!   reçus). Le poste la tient dans sa base locale (outbox SQLite, MS § 3.7, branchement à venir
 //!   avec `tilo-store-local`) ; [`FileMemoire`] sert aux tests.
 //! - [`ClientSync`] : client HTTPS mTLS (TLS 1.3, ML-KEM-1024, certificat ECDSA P-384 du poste,
-//!   configuration [`tilo_api_types::tls`]) qui envoie les lots **dans l'ordre**, vérifie
+//!   configuration `tilo-tls`) qui envoie les lots **dans l'ordre**, vérifie
 //!   l'accusé `ACCUSE_RECEPTION` signé du serveur **avant** de l'enregistrer
 //!   ([`tilo_fiscal::accuse::verifier_accuse`]), renvoie à partir du numéro attendu sur 409
 //!   (trou côté serveur, par exemple après restauration), s'arrête avec une erreur typée sur
@@ -161,7 +161,7 @@ impl core::fmt::Debug for ClientSync {
 
 impl ClientSync {
     /// Construit le client avec une configuration TLS déjà prête (voir
-    /// [`tilo_api_types::tls::config_client`] : autorité du serveur et certificat du poste).
+    /// `tilo_tls::config_client` : autorité du serveur et certificat du poste).
     pub fn nouveau(config: ConfigSync, tls: rustls::ClientConfig) -> Result<Self, ErreurSync> {
         if config.taille_lot == 0 || config.taille_lot > TAILLE_MAX_LOT {
             return Err(ErreurSync::Configuration(format!(

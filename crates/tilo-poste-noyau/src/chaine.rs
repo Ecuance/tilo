@@ -8,6 +8,7 @@ use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
 use tilo_fiscal::cloture::{ClotureScellee, Exercice, Niveau};
 use tilo_fiscal::domaine::Mode;
+use tilo_fiscal::hachage::en_hex;
 use tilo_fiscal::jet::{
     CodeJet, EvenementJet, RefOperateur, RefSession, VersionLogicielle, sceller_evenement,
 };
@@ -74,15 +75,6 @@ pub(crate) struct Chaine<M: ModeCloture> {
     /// Espèces comptées à la dernière fermeture avec comptage (écart de fond, JET
     /// `SESSION_OUVERTE`).
     pub(crate) dernier_compte_especes: Option<i64>,
-}
-
-/// Hexadécimal minuscule (identifiants de clés dans le JET).
-fn hex(octets: &[u8]) -> String {
-    use core::fmt::Write as _;
-    octets.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 /// Prend en compte un enregistrement dans le moteur de clôture, puis ouvre l'exercice suivant
@@ -322,7 +314,10 @@ impl<M: ModeCloture> Chaine<M> {
                             "alg_id",
                             ValeurCanonique::Entier(i64::from(c.alg_id().code())),
                         ),
-                        ("key_id", ValeurCanonique::chaine(&hex(c.key_id().octets()))),
+                        (
+                            "key_id",
+                            ValeurCanonique::chaine(&en_hex(c.key_id().octets())),
+                        ),
                     ])
                 })
                 .collect(),

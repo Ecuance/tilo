@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use tilo_api_types::pki_dev::AutoriteDev;
+use tilo_enrolement::AutoriteEnrolement;
 use tilo_serveur::EtatServeur;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tokio::sync::oneshot;
@@ -46,13 +46,12 @@ impl ServeurSimule {
         racine_postes: &Path,
     ) -> Result<Self, ErreurSimulation> {
         depot.enroler_serveur(&serveur).await?;
-        let autorite = AutoriteDev::charger_ou_creer(racine_postes).map_err(srv)?;
+        let autorite = AutoriteEnrolement::charger_ou_creer(racine_postes).map_err(srv)?;
         let (chaine, cle) = autorite
             .certificat_serveur(serveur.source_id().as_str())
             .map_err(srv)?;
         let config = Arc::new(
-            tilo_api_types::tls::config_serveur(chaine, cle, autorite.racines().map_err(srv)?)
-                .map_err(srv)?,
+            tilo_tls::config_serveur(chaine, cle, autorite.racines().map_err(srv)?).map_err(srv)?,
         );
         let ecouteur = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await

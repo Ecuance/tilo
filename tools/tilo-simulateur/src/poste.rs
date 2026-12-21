@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tilo_api_types::pki_dev::{ConfigPosteFichier, DossierPoste, SyncFichier};
 use tilo_domain::catalogue::{Canal, RegimeConsommation, TerritoireTva};
 use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement};
 use tilo_domain::valeurs::{Code, Libelle};
+use tilo_enrolement::{ConfigPosteFichier, DossierPoste, SyncFichier};
 use tilo_fiscal::cloture::{Exercice, ParametresCloture};
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::hachage::sha512;
@@ -194,7 +194,7 @@ fn client(
         .collect::<Result<Vec<_>, _>>()
         .map_err(conf)?;
     let cle = PrivateKeyDer::from_pem_slice(&lire(&sync.cle_poste)?).map_err(conf)?;
-    let tls = tilo_api_types::tls::config_client(racines, chaine, cle).map_err(conf)?;
+    let tls = tilo_tls::config_client(racines, chaine, cle).map_err(conf)?;
     let mut config = ConfigSync::nouvelle(
         url,
         SourceId::nouveau(&sync.serveur_id).map_err(conf)?,
@@ -275,7 +275,7 @@ fn config_poste(
     f: &ConfigPosteFichier,
     version: VersionLogicielle,
 ) -> Result<ConfigPoste, ErreurSimulation> {
-    let exercice = |e: &tilo_api_types::pki_dev::ExerciceFichier| {
+    let exercice = |e: &tilo_enrolement::ExerciceFichier| {
         Ok::<_, ErreurSimulation>(Exercice {
             id: e.id.clone(),
             debut: date(&e.debut)?,
@@ -385,7 +385,7 @@ impl PosteSimule {
             tracing::warn!(%source, serveur = %serveur.serveur.source_id(), "poste rattaché à la chaîne de son établissement");
         }
         let config = dossier.lire_config().map_err(conf)?;
-        let pe = |e: tilo_api_types::pki_dev::ErreurPki| poste_err(&source, e);
+        let pe = |e: tilo_enrolement::ErreurPki| poste_err(&source, e);
         let (pq, cl) = dossier.charger_cles("reel").map_err(pe)?;
         let (fpq, fcl) = dossier.charger_cles("formation").map_err(pe)?;
         let signataires = Arc::new(SignatairesLogiciels::depuis(pq, cl));

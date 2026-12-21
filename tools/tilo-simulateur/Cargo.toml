@@ -11,15 +11,19 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 [dependencies]
 tilo-domain.workspace = true
 tilo-fiscal.workspace = true
-tilo-api-types = { workspace = true, features = ["pki-dev"] }
+tilo-api-types.workspace = true
+tilo-tls.workspace = true
+# PKI de démonstration (autorité auto-signée, certificat du serveur de développement) : outil de
+# simulation, jamais livré.
+tilo-enrolement = { workspace = true, features = ["pki-dev"] }
 tilo-store-pg.workspace = true
 tilo-store-local.workspace = true
 tilo-sync.workspace = true
 tilo-poste-noyau.workspace = true
 tilo-referentiel.workspace = true
-tilo-serveur = { path = "../../apps/tilo-serveur" }
+tilo-serveur.workspace = true
 # Vérification de l'export de contrôle (outil Apache-2.0 OR MIT, sans dépendance propriétaire).
-tilo-verify = { path = "../tilo-verify" }
+tilo-verify.workspace = true
 clap = { workspace = true, features = ["derive", "env"] }
 serde.workspace = true
 serde_json.workspace = true

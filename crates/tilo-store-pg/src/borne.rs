@@ -14,13 +14,13 @@
 
 use aws_lc_rs::rand::{SecureRandom as _, SystemRandom};
 use sqlx::Row;
-use tilo_api_types::commandes_table::{
+use tilo_domain::commandes_table::{
     ChangementEtatDto, CommandeTableDto, DemandeTableDto, EtatCommandeTable, FileCommandesTableDto,
     LIGNES_MAX_COMMANDE, LigneCommandeTableDto, NatureDemandeTable, RefTicketDto,
 };
 use tilo_fiscal::auteur::AuteurAction;
 use tilo_fiscal::canon::ValeurCanonique;
-use tilo_fiscal::hachage::sha512;
+use tilo_fiscal::hachage::{en_hex, sha512};
 use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::temps::Horodatage;
 
@@ -55,10 +55,6 @@ fn aleatoire<const N: usize>() -> Result<[u8; N], ErreurDepot> {
     Ok(octets)
 }
 
-fn hex(octets: &[u8]) -> String {
-    octets.iter().map(|o| format!("{o:02x}")).collect()
-}
-
 /// UUID version 4 (aléa `aws-lc-rs`), forme textuelle canonique.
 fn uuid_v4() -> Result<String, ErreurDepot> {
     let mut o = aleatoire::<16>()?;
@@ -68,7 +64,7 @@ fn uuid_v4() -> Result<String, ErreurDepot> {
     if let Some(b) = o.get_mut(8) {
         *b = (*b & 0x3f) | 0x80;
     }
-    let h = hex(&o);
+    let h = en_hex(&o);
     Ok(format!(
         "{}-{}-{}-{}-{}",
         h.get(0..8).unwrap_or_default(),
@@ -263,8 +259,8 @@ impl DepotPg {
             return Err(refus("libellé obligatoire, 80 caractères au plus"));
         }
         let borne_id = uuid_v4()?;
-        let prefixe = hex(&aleatoire::<8>()?);
-        let jeton = format!("{PREFIXE_JETON}{prefixe}_{}", hex(&aleatoire::<32>()?));
+        let prefixe = en_hex(&aleatoire::<8>()?);
+        let jeton = format!("{PREFIXE_JETON}{prefixe}_{}", en_hex(&aleatoire::<32>()?));
         let empreinte_jeton = sha512(jeton.as_bytes());
         let contenu = serde_json::json!({
             "borne_id": borne_id,
@@ -776,8 +772,8 @@ mod tests {
         assert_eq!(id.as_bytes()[14], b'4');
         let jeton = format!(
             "{PREFIXE_JETON}{}_{}",
-            hex(&aleatoire::<8>().unwrap()),
-            hex(&aleatoire::<32>().unwrap())
+            en_hex(&aleatoire::<8>().unwrap()),
+            en_hex(&aleatoire::<32>().unwrap())
         );
         assert!(decouper_jeton(&jeton).is_some());
         assert!(decouper_jeton("tilo_borne_abc_def").is_none());

@@ -1172,7 +1172,12 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     let (err, v) = appeler(
         &client,
         "etablissement_creer",
-        json!({ "code": code, "enseigne": "Pizzeria (test)", "adresse": "1 rue du Test, 75000 Paris" }),
+        json!({
+            "code": code,
+            "enseigne": "Pizzeria (test)",
+            "adresse": "1 rue du Test, 75000 Paris",
+            "siret": tilo_enrolement::dev::siret_fictif("123456789"),
+        }),
     )
     .await;
     assert!(!err, "{v}");
@@ -1196,6 +1201,18 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     )
     .await;
     assert!(err);
+
+    // Production : l'autorité des postes est fournie, jamais créée par le serveur MCP.
+    let (err, v) = appeler(
+        &client,
+        "poste_enroler",
+        json!({ "code": "P01", "etablissement": code, "libelle": "Caisse salle", "role": "SALLE" }),
+    )
+    .await;
+    assert!(err, "{v}");
+    assert!(!postes.path().join("autorite").exists());
+    // Autorité de démonstration déposée par le test (tilo-enrolement, pki-dev en dev-dependency).
+    tilo_enrolement::AutoriteEnrolement::charger_ou_creer(postes.path()).unwrap();
 
     // Enrôlement d'une caisse de salle.
     let (err, v) = appeler(

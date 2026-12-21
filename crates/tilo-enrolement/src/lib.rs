@@ -1,17 +1,25 @@
-//! PKI et dossiers de poste **de démonstration** (fonctionnalité `pki-dev`) : aucune valeur
-//! probante, jamais en exploitation réelle, jamais dans le dépôt.
+//! # tilo-enrolement — enrôlement des postes de caisse (code de production)
 //!
-//! - [`AutoriteDev`] : autorité de certification ECDSA P-384 / SHA-384 (seul algorithme TLS admis,
-//!   ADR 0001), conservée dans `<racine>/autorite/` ; elle signe les certificats clients mTLS des
-//!   postes (CN = `source_id`, MS § 7.2 étape 1) **et** le certificat du serveur de développement.
-//!   Une seule autorité pour les deux rôles : simplification de démonstration (en production, PKI
-//!   des postes et PKI du serveur distinctes, MS § 7.1).
+//! Extrait de l'ancienne fonctionnalité `pki-dev` de `tilo-api-types` : ce qui sert à enrôler un
+//! poste **en exploitation** (serveur MCP d'administration, outil d'enrôlement) est ici, sans
+//! fonctionnalité ; la PKI **de démonstration** (autorité auto-signée créée à la volée, certificat
+//! du serveur de développement, SIRET fictif) reste derrière la fonctionnalité `pki-dev`
+//! (module [`dev`]), activée seulement par le simulateur et les dev-dependencies, jamais par un
+//! binaire livré (`cargo tree -e features`).
+//!
+//! - [`AutoriteEnrolement`] : autorité de certification ECDSA P-384 / SHA-384 des postes (seul
+//!   algorithme TLS admis, ADR 0001), lue dans `<racine>/autorite/` (`ca.pem`, `ca.cle.pem`) ;
+//!   elle signe les certificats clients mTLS des postes (CN = `source_id`, MS § 7.2 étape 1). En
+//!   production, elle est **fournie** par l'exploitant (PKI des postes, MS § 7.1) : jamais créée.
 //! - [`DossierPoste`] : répertoire de données d'un poste enrôlé (`<racine>/<source>/`), au format
-//!   du poste Tauri (`tilo-poste.json`, `cles-developpement/`) : clés de signature ML-DSA-87
-//!   (graine) et ECDSA P-384 (PKCS#8) de la chaîne réelle et de la chaîne de formation (clés
-//!   distinctes, CLAUDE.md règle 4), certificat client, clés publiques du serveur.
+//!   du poste Tauri (`tilo-poste.json`, `cles-developpement/`) : clés logicielles de signature
+//!   ML-DSA-87 (graine) et ECDSA P-384 (PKCS#8) de la chaîne réelle et de la chaîne de formation
+//!   (clés distinctes, CLAUDE.md règle 4), certificat client, clés publiques du serveur.
 //!
 //! Une clé qui a signé n'est jamais régénérée : les fichiers sont créés en `create_new`.
+
+#[cfg(feature = "pki-dev")]
+pub mod dev;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -27,20 +35,23 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::{Deserialize, Serialize};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 
-/// Nom commun de l'autorité de démonstration.
-pub const NOM_AUTORITE: &str = "Tilo autorite de demonstration (aucune valeur probante)";
-
 /// Sous-répertoire des clés de signature (format du poste Tauri).
 pub const DOSSIER_CLES: &str = "cles-developpement";
 
 /// Fichier de configuration du poste (format du poste Tauri).
 pub const FICHIER_CONFIG: &str = "tilo-poste.json";
 
-const LISEZMOI: &str = "CLES DE DEMONSTRATION TILO - AUCUNE VALEUR PROBANTE\n\
-Generees par l'outil d'enrolement de demonstration (serveur MCP Tilo). Ne pas utiliser en\n\
-exploitation reelle. Ne jamais les copier dans le depot.\n";
+const LISEZMOI: &str = "CLES LOGICIELLES DE SIGNATURE TILO\n\
+Generees par l'outil d'enrolement (tilo-enrolement). Ne jamais les copier dans le depot ni les\n\
+regenerer : une cle qui a signe est conservee (verification des chaines dans le temps).\n";
 
-/// Erreur de la PKI ou d'un dossier de démonstration.
+/// Avertissement déposé à côté d'une autorité de démonstration (fonctionnalité `pki-dev`).
+#[cfg(feature = "pki-dev")]
+pub(crate) const LISEZMOI_AUTORITE: &str = "AUTORITE DE DEMONSTRATION TILO - AUCUNE VALEUR PROBANTE\n\
+Generee par la PKI de demonstration (tilo-enrolement, fonctionnalite pki-dev). Ne pas utiliser en\n\
+exploitation reelle. Ne jamais la copier dans le depot.\n";
+
+/// Erreur de l'autorité d'enrôlement ou d'un dossier de poste.
 #[derive(Debug, thiserror::Error)]
 pub enum ErreurPki {
     /// Fichier illisible ou impossible à écrire.
@@ -59,14 +70,14 @@ pub enum ErreurPki {
     Dossier(String),
 }
 
-fn fichier(chemin: &Path, e: impl ToString) -> ErreurPki {
+pub(crate) fn fichier(chemin: &Path, e: impl ToString) -> ErreurPki {
     ErreurPki::Fichier {
         chemin: chemin.display().to_string(),
         detail: e.to_string(),
     }
 }
 
-fn crypto(e: impl ToString) -> ErreurPki {
+pub(crate) fn crypto(e: impl ToString) -> ErreurPki {
     ErreurPki::Crypto(e.to_string())
 }
 
@@ -89,69 +100,72 @@ fn lire(chemin: &Path) -> Result<Vec<u8>, ErreurPki> {
     std::fs::read(chemin).map_err(|e| fichier(chemin, e))
 }
 
-fn lire_texte(chemin: &Path) -> Result<String, ErreurPki> {
+pub(crate) fn lire_texte(chemin: &Path) -> Result<String, ErreurPki> {
     std::fs::read_to_string(chemin).map_err(|e| fichier(chemin, e))
 }
 
-fn parametres(cn: &str, sans: &[String]) -> Result<CertificateParams, ErreurPki> {
+pub(crate) fn parametres(cn: &str, sans: &[String]) -> Result<CertificateParams, ErreurPki> {
     let mut p = CertificateParams::new(sans.to_vec()).map_err(crypto)?;
     p.distinguished_name.push(DnType::CommonName, cn);
     p.key_identifier_method = KeyIdMethod::Sha512;
     Ok(p)
 }
 
-fn parametres_autorite() -> Result<CertificateParams, ErreurPki> {
-    let mut p = parametres(NOM_AUTORITE, &[])?;
+/// Paramètres d'émetteur de l'autorité (nom commun `cn` lu dans son certificat).
+pub(crate) fn parametres_autorite(cn: &str) -> Result<CertificateParams, ErreurPki> {
+    let mut p = parametres(cn, &[])?;
     p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     Ok(p)
 }
 
-/// Autorité de certification de démonstration (ECDSA P-384 / SHA-384).
-pub struct AutoriteDev {
-    repertoire: PathBuf,
-    cle: KeyPair,
-    certificat_pem: String,
+/// Autorité de certification des postes (ECDSA P-384 / SHA-384).
+pub struct AutoriteEnrolement {
+    pub(crate) repertoire: PathBuf,
+    pub(crate) cle: KeyPair,
+    pub(crate) certificat_pem: String,
+    pub(crate) certificat_der: CertificateDer<'static>,
 }
 
-impl core::fmt::Debug for AutoriteDev {
+impl core::fmt::Debug for AutoriteEnrolement {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("AutoriteDev")
+        f.debug_struct("AutoriteEnrolement")
             .field("repertoire", &self.repertoire)
             .finish_non_exhaustive()
     }
 }
 
-impl AutoriteDev {
+impl AutoriteEnrolement {
     /// Sous-répertoire de l'autorité dans la racine des dossiers de poste.
     pub const DOSSIER: &'static str = "autorite";
 
-    /// Charge l'autorité de `<racine>/autorite/` (`ca.pem`, `ca.cle.pem`), ou la crée. Un jeu
-    /// incomplet (un seul des deux fichiers) est refusé.
-    pub fn charger_ou_creer(racine: &Path) -> Result<Self, ErreurPki> {
+    /// Charge l'autorité **fournie** dans `<racine>/autorite/` (`ca.pem`, `ca.cle.pem`). Elle
+    /// n'est jamais créée ici (PKI des postes de l'exploitant, MS § 7.1) : absente ou incomplète,
+    /// l'enrôlement est refusé. Autorité de démonstration créée à la volée : [`dev`]
+    /// (fonctionnalité `pki-dev`, jamais dans un binaire livré).
+    pub fn charger(racine: &Path) -> Result<Self, ErreurPki> {
         let repertoire = racine.join(Self::DOSSIER);
         let cert = repertoire.join("ca.pem");
         let cle = repertoire.join("ca.cle.pem");
-        match (cert.exists(), cle.exists()) {
-            (true, true) => {}
-            (false, false) => {
-                let paire = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).map_err(crypto)?;
-                let certificat = parametres_autorite()?.self_signed(&paire).map_err(crypto)?;
-                ecrire_nouveau(&cle, paire.serialize_pem().as_bytes())?;
-                ecrire_nouveau(&cert, certificat.pem().as_bytes())?;
-                ecrire_nouveau(&repertoire.join("LISEZMOI.txt"), LISEZMOI.as_bytes())?;
-            }
-            _ => {
-                return Err(ErreurPki::Dossier(format!(
-                    "autorité incomplète dans {} : refus de la régénérer",
-                    repertoire.display()
-                )));
-            }
+        if !cert.exists() || !cle.exists() {
+            return Err(ErreurPki::Dossier(format!(
+                "autorité d'enrôlement des postes absente ou incomplète dans {} (ca.pem et \
+                 ca.cle.pem, ECDSA P-384) : la fournir (PKI des postes, MS § 7.1)",
+                repertoire.display()
+            )));
         }
         let cle = KeyPair::from_pem(&lire_texte(&cle)?).map_err(crypto)?;
-        Ok(AutoriteDev {
+        let certificat_pem = lire_texte(&cert)?;
+        let certificat_der = CertificateDer::from_pem_slice(certificat_pem.as_bytes())
+            .map_err(crypto)?
+            .into_owned();
+        // Émetteur lu dans le certificat fourni (nom distinctif, identifiant de clé) : contrôlé
+        // dès le chargement.
+        Issuer::from_ca_cert_der(&certificat_der, &cle).map_err(crypto)?;
+        Ok(AutoriteEnrolement {
             repertoire,
             cle,
-            certificat_pem: lire_texte(&cert)?,
+            certificat_pem,
+            certificat_der,
         })
     }
 
@@ -174,27 +188,11 @@ impl AutoriteDev {
     /// sa clé PKCS#8.
     pub fn emettre_pem(&self, cn: &str, sans: &[String]) -> Result<(String, String), ErreurPki> {
         let paire = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).map_err(crypto)?;
-        let emetteur = Issuer::new(parametres_autorite()?, &self.cle);
+        let emetteur = Issuer::from_ca_cert_der(&self.certificat_der, &self.cle).map_err(crypto)?;
         let certificat = parametres(cn, sans)?
             .signed_by(&paire, &emetteur)
             .map_err(crypto)?;
         Ok((certificat.pem(), paire.serialize_pem()))
-    }
-
-    /// Certificat du serveur de développement (CN `SRV-…`, noms `127.0.0.1` et `localhost`),
-    /// créé au premier appel dans `<racine>/autorite/serveur-<cn>.pem` puis relu.
-    pub fn certificat_serveur(
-        &self,
-        cn: &str,
-    ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), ErreurPki> {
-        let cert = self.repertoire.join(format!("serveur-{cn}.pem"));
-        let cle = self.repertoire.join(format!("serveur-{cn}.cle.pem"));
-        if !cert.exists() || !cle.exists() {
-            let (c, k) = self.emettre_pem(cn, &["127.0.0.1".to_owned(), "localhost".to_owned()])?;
-            ecrire_nouveau(&cle, k.as_bytes())?;
-            ecrire_nouveau(&cert, c.as_bytes())?;
-        }
-        charger_certificat(&cert, &cle)
     }
 }
 
@@ -407,7 +405,11 @@ impl DossierPoste {
     }
 
     /// Écrit le certificat client signé par `autorite` (CN = `source`) s'il est absent.
-    pub fn ecrire_certificat(&self, autorite: &AutoriteDev, source: &str) -> Result<(), ErreurPki> {
+    pub fn ecrire_certificat(
+        &self,
+        autorite: &AutoriteEnrolement,
+        source: &str,
+    ) -> Result<(), ErreurPki> {
         if self.certificat().exists() && self.cle_certificat().exists() {
             return Ok(());
         }
@@ -489,7 +491,7 @@ impl DossierPoste {
     /// Renvoie les signataires de la chaîne réelle (clés publiques à enrôler).
     pub fn preparer(
         &self,
-        autorite: &AutoriteDev,
+        autorite: &AutoriteEnrolement,
         p: &PreparationPoste,
     ) -> Result<(SignataireMlDsa87, SignataireEcdsaP384), ErreurPki> {
         if self.cles_presentes("reel") || self.config().exists() {
@@ -624,32 +626,6 @@ impl DossierPoste {
     }
 }
 
-/// SIRET fictif de démonstration : SIREN suivi du plus petit NIC qui satisfait la clé de Luhn.
-#[must_use]
-pub fn siret_fictif(siren: &str) -> String {
-    for nic in 0..100_000u32 {
-        let candidat = format!("{siren}{nic:05}");
-        let somme: u32 = candidat
-            .bytes()
-            .rev()
-            .enumerate()
-            .map(|(i, c)| {
-                let d = u32::from(c.saturating_sub(b'0'));
-                if i % 2 == 1 {
-                    let x = d * 2;
-                    if x > 9 { x - 9 } else { x }
-                } else {
-                    d
-                }
-            })
-            .sum();
-        if somme.is_multiple_of(10) {
-            return candidat;
-        }
-    }
-    format!("{siren}00000")
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -657,31 +633,24 @@ mod tests {
     use tilo_fiscal::signature::Signataire as _;
 
     #[test]
-    fn autorite_dossier_et_certificats() {
+    fn autorite_absente_refusee_en_production() {
         let dir = tempfile::tempdir().unwrap();
-        let a = AutoriteDev::charger_ou_creer(dir.path()).unwrap();
-        let b = AutoriteDev::charger_ou_creer(dir.path()).unwrap();
-        assert_eq!(
-            a.certificat_pem, b.certificat_pem,
-            "autorité relue, jamais régénérée"
+        let e = AutoriteEnrolement::charger(dir.path()).unwrap_err();
+        assert!(matches!(e, ErreurPki::Dossier(_)), "{e}");
+        assert!(
+            !dir.path().join(AutoriteEnrolement::DOSSIER).exists(),
+            "jamais créée hors pki-dev"
         );
+    }
+
+    #[test]
+    fn cles_jamais_ecrasees() {
+        let dir = tempfile::tempdir().unwrap();
         let d = DossierPoste::nouveau(dir.path(), "P-PIZZ-P01");
         let (pq, cl) = d.generer_cles("reel").unwrap();
         assert!(d.generer_cles("reel").is_err(), "jamais d'écrasement");
         let (pq2, cl2) = d.charger_cles("reel").unwrap();
         assert_eq!(pq.key_id(), pq2.key_id());
         assert_eq!(cl.key_id(), cl2.key_id());
-        d.ecrire_certificat(&b, "P-PIZZ-P01").unwrap();
-        let (chaine, cle) = charger_certificat(&d.certificat(), &d.cle_certificat()).unwrap();
-        // Le certificat émis par l'autorité relue est accepté par une configuration TLS.
-        let (srv, cle_srv) = a.certificat_serveur("SRV-DEV").unwrap();
-        assert!(crate::tls::config_client(a.racines().unwrap(), chaine, cle).is_ok());
-        assert!(crate::tls::config_serveur(srv, cle_srv, b.racines().unwrap()).is_ok());
-    }
-
-    #[test]
-    fn siret_fictif_luhn() {
-        assert_eq!(siret_fictif("000000000"), "00000000000000");
-        assert_eq!(siret_fictif("123456789").len(), 14);
     }
 }

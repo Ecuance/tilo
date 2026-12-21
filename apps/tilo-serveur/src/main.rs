@@ -92,7 +92,7 @@ fn config_tls() -> Result<rustls::ServerConfig, String> {
             .add(certificat.map_err(|e| format!("{ca} : {e}"))?)
             .map_err(|e| format!("{ca} : {e}"))?;
     }
-    tilo_api_types::tls::config_serveur(chaine, cle, racines).map_err(|e| e.to_string())
+    tilo_tls::config_serveur(chaine, cle, racines).map_err(|e| e.to_string())
 }
 
 async fn demarrer() -> Result<(), String> {

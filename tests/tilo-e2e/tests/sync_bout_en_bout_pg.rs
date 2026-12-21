@@ -8,6 +8,7 @@
     clippy::indexing_slicing
 )]
 
+#[path = "commun_sync/mod.rs"]
 mod commun;
 
 use std::sync::Arc;

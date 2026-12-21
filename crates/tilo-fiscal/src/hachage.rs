@@ -108,6 +108,13 @@ impl core::fmt::Debug for Empreinte512 {
     }
 }
 
+/// Encode des octets en hexadécimal minuscule (MS § 4.1 règle 7) : forme unique des empreintes,
+/// identifiants de clé et jetons dans tout Tilo (une seule implémentation, pas de copie locale).
+#[must_use]
+pub fn en_hex(octets: &[u8]) -> String {
+    crate::hex::encoder(octets)
+}
+
 /// Calcule l'empreinte SHA-512 de `donnees` (implémentation `aws-lc-rs`).
 #[must_use]
 pub fn sha512(donnees: &[u8]) -> Empreinte512 {

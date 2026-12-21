@@ -119,14 +119,12 @@ impl Pki {
         let (chaine, cle) = self
             .ca_serveur
             .emettre(SERVEUR, vec!["127.0.0.1".to_owned()]);
-        Arc::new(
-            tilo_api_types::tls::config_serveur(chaine, cle, self.ca_postes.racines()).unwrap(),
-        )
+        Arc::new(tilo_tls::config_serveur(chaine, cle, self.ca_postes.racines()).unwrap())
     }
 
     pub fn config_poste(&self, source: &str) -> rustls::ClientConfig {
         let (chaine, cle) = self.ca_postes.emettre(source, Vec::new());
-        tilo_api_types::tls::config_client(self.ca_serveur.racines(), chaine, cle).unwrap()
+        tilo_tls::config_client(self.ca_serveur.racines(), chaine, cle).unwrap()
     }
 }
 

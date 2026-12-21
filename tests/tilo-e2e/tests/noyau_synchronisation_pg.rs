@@ -10,6 +10,7 @@
     clippy::indexing_slicing
 )]
 
+#[path = "../../../crates/tilo-poste-noyau/tests/commun/mod.rs"]
 mod commun;
 
 use std::net::SocketAddr;
@@ -177,8 +178,7 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     let addr: SocketAddr = ecouteur.local_addr().unwrap();
     drop(ecouteur);
     let (chaine_poste, cle_poste) = ca_postes.emettre(POSTE, Vec::new());
-    let tls =
-        tilo_api_types::tls::config_client(ca_serveur.racines(), chaine_poste, cle_poste).unwrap();
+    let tls = tilo_tls::config_client(ca_serveur.racines(), chaine_poste, cle_poste).unwrap();
     let mut config = ConfigSync::nouvelle(&format!("https://{addr}"), id_srv, trousseau);
     config.taille_lot = 3;
     config.tentatives_max = 1;
@@ -213,9 +213,8 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
         exiger_mtls: true,
     });
     let (chaine_srv, cle_srv) = ca_serveur.emettre(SERVEUR, vec!["127.0.0.1".to_owned()]);
-    let config_srv = Arc::new(
-        tilo_api_types::tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap(),
-    );
+    let config_srv =
+        Arc::new(tilo_tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap());
     let ecouteur = tokio::net::TcpListener::bind(addr).await.unwrap();
     let depot_test = DepotPg::connecter(&url_test).await.unwrap();
     let _srv = tokio::spawn(async move {

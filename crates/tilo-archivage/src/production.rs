@@ -17,7 +17,7 @@ use tilo_fiscal::archive::{
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::domaine::Mode;
-use tilo_fiscal::hachage::{Empreinte512, sha512};
+use tilo_fiscal::hachage::{Empreinte512, en_hex, sha512};
 use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::numerotation::{NatureSource, NumDoc};
 use tilo_fiscal::sceau::{Sceau, SignatureManifeste, ligne_sha512sum};
@@ -143,10 +143,6 @@ fn ch(t: &str) -> ValeurCanonique {
 
 fn motif(e: &ErreurArchivage) -> String {
     e.to_string().chars().take(1000).collect()
-}
-
-fn hex(octets: &[u8]) -> String {
-    octets.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn ecrire_nouveau(chemin: &Path, octets: &[u8]) -> Result<(), ErreurArchivage> {
@@ -449,7 +445,7 @@ async fn etapes<H: Horodateur>(
             .iter()
             .map(|s| SignatureSceau {
                 alg_id: s.alg_id.code(),
-                key_id: hex(s.key_id.octets()),
+                key_id: en_hex(s.key_id.octets()),
                 valeur_sha512: s.valeur_sha512(),
             })
             .collect(),

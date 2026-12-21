@@ -1,5 +1,5 @@
 //! Service HTTPS à authentification mutuelle (MS § 7.1) : TLS 1.3, groupes ML-KEM-1024 et
-//! certificats ECDSA P-384 (configuration : [`tilo_api_types::tls`]).
+//! certificats ECDSA P-384 (configuration : [`tilo_tls`]).
 //!
 //! Chaque connexion acceptée porte le certificat client vérifié par `rustls` (chaîne jusqu'à
 //! l'autorité des postes) ; son CN est la `source_id` du poste, injectée dans chaque requête

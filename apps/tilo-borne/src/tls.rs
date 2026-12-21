@@ -1,6 +1,6 @@
 //! HTTPS de la borne : TLS 1.3 seul, échange de clés **ML-KEM-1024** (groupes
 //! `SECP384R1MLKEM1024` et `MLKEM1024`), AES-256-GCM, certificat serveur ECDSA P-384 : fournisseur
-//! `tilo_api_types::tls::fournisseur` restreint à l'ADR 0001. Pas de certificat client : la
+//! `tilo_tls::fournisseur` restreint à l'ADR 0001. Pas de certificat client : la
 //! borne s'authentifie par son jeton (en-tête `Authorization`).
 //!
 //! Compatibilité des navigateurs : voir D-BOR-03 (le navigateur de la tablette ou du téléphone
@@ -25,7 +25,7 @@ pub fn config_serveur(
     chaine: Vec<CertificateDer<'static>>,
     cle: PrivateKeyDer<'static>,
 ) -> Result<ServerConfig, rustls::Error> {
-    let mut config = ServerConfig::builder_with_provider(tilo_api_types::tls::fournisseur())
+    let mut config = ServerConfig::builder_with_provider(tilo_tls::fournisseur())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_single_cert(chaine, cle)?;

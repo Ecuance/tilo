@@ -22,7 +22,6 @@
 pub mod api;
 pub mod calcul;
 pub mod catalogue;
-pub mod qr;
 pub mod statique;
 pub mod tls;
 
