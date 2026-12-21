@@ -20,7 +20,7 @@ use tilo_referentiel::modele::{
     ContenuListe, ContenuPrix, ContenuPromotion, ContenuRegleTva, ContenuTaux, Domaine, EntreeTva,
     MethodeReference, ModeQuantite, NatureArticle, NatureOperation, PeriodePrix, PeriodeTaux,
     PrixReferencePromotion, Regime, Territoire, TypeListe, Unite, ValeurPromotion,
-    VersionCatalogue,
+    VersionCatalogue, normaliser_portee,
 };
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
 
@@ -175,6 +175,9 @@ pub struct DonneesArticle {
     pub actif: bool,
     /// Codes-barres.
     pub codes_barres: Vec<String>,
+    /// Portée d'établissements (codes ; D-CAT-31) : `Some(vec![])` = tous les établissements ;
+    /// `None` = portée de la version précédente (tous, pour une création).
+    pub etablissements: Option<Vec<String>>,
     /// Date d'effet (`AAAA-MM-JJ`, défaut : aujourd'hui).
     pub effet: Option<String>,
 }
@@ -186,6 +189,7 @@ pub fn version_article(
     d: &DonneesArticle,
     maintenant_ms: i64,
 ) -> Result<VersionScellee, ErreurSaisie> {
+    let mut portee_precedente: Vec<String> = Vec::new();
     let (id, numero) = match id {
         None => {
             let deja = versions.iter().any(
@@ -200,10 +204,11 @@ pub fn version_article(
             let Some(derniere) = derniere_version(versions, Domaine::Article, id) else {
                 return Err(refus("article inconnu"));
             };
-            if let Contenu::Article(a) = &derniere.version.contenu
-                && a.code != d.code.trim()
-            {
-                return Err(refus("le code d'un article est figé (CAT § 4.2)"));
+            if let Contenu::Article(a) = &derniere.version.contenu {
+                if a.code != d.code.trim() {
+                    return Err(refus("le code d'un article est figé (CAT § 4.2)"));
+                }
+                portee_precedente.clone_from(&a.etablissements);
             }
             (
                 id.to_owned(),
@@ -242,6 +247,10 @@ pub fn version_article(
         prix_libre: d.prix_libre,
         actif: d.actif,
         codes_barres,
+        etablissements: match &d.etablissements {
+            Some(codes) => normaliser_portee(codes)?,
+            None => portee_precedente,
+        },
     });
     version(
         id,
@@ -250,6 +259,135 @@ pub fn version_article(
         effet(d.effet.as_deref(), maintenant_ms)?,
         contenu,
     )
+}
+
+/// Réservation en lot (D-CAT-31) : sélection des catégories par code exact, par UUID ou par
+/// préfixe de code terminé par `*` (`EP_*`), sous-catégories comprises.
+pub fn categories_selectionnees(
+    versions: &[VersionScellee],
+    selecteur: &str,
+) -> Result<BTreeSet<String>, ErreurSaisie> {
+    let selecteur = selecteur.trim();
+    if selecteur.is_empty() || selecteur == "*" {
+        return Err(refus(
+            "catégorie : code, UUID ou préfixe terminé par * (« EP_* ») attendu",
+        ));
+    }
+    // Dernière version de chaque catégorie : (code, parent).
+    let mut categories: BTreeMap<&str, (&str, Option<&str>)> = BTreeMap::new();
+    for v in versions {
+        if let Contenu::Categorie(c) = &v.version.contenu
+            && derniere_version(versions, Domaine::Categorie, &v.version.id)
+                .is_some_and(|d| d.version.version == v.version.version)
+        {
+            categories.insert(&v.version.id, (&c.code, c.parent.as_deref()));
+        }
+    }
+    let correspond = |id: &str, code: &str| match selecteur.strip_suffix('*') {
+        Some(prefixe) => code.starts_with(prefixe),
+        None => code == selecteur || id == selecteur,
+    };
+    let mut retenues: BTreeSet<String> = categories
+        .iter()
+        .filter(|(id, (code, _))| correspond(id, code))
+        .map(|(id, _)| (*id).to_owned())
+        .collect();
+    if retenues.is_empty() {
+        return Err(refus(format!(
+            "aucune catégorie ne correspond à « {selecteur} »"
+        )));
+    }
+    // Sous-catégories (profondeur bornée : CAT § 5, 4 niveaux).
+    for _ in 0..PROFONDEUR_MAX_CATEGORIES {
+        let filles: Vec<String> = categories
+            .iter()
+            .filter(|(id, (_, parent))| {
+                parent.is_some_and(|p| retenues.contains(p)) && !retenues.contains(**id)
+            })
+            .map(|(id, _)| (*id).to_owned())
+            .collect();
+        if filles.is_empty() {
+            break;
+        }
+        retenues.extend(filles);
+    }
+    Ok(retenues)
+}
+
+/// Bilan d'une réservation en lot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reservation {
+    /// Catégories retenues (codes).
+    pub categories: Vec<String>,
+    /// Articles qui reçoivent une nouvelle version (codes).
+    pub articles: Vec<String>,
+    /// Articles déjà dans la portée demandée (aucune version créée).
+    pub inchanges: Vec<String>,
+}
+
+/// Réservation en lot des articles d'une sélection de catégories à des établissements
+/// (D-CAT-31) : une **nouvelle version** de chaque article dont la portée diffère (ajout seul,
+/// LEG-INALT-01), contenu inchangé hormis la portée ; `etablissements` vide lève la réservation.
+/// Les articles retirés reçoivent aussi la portée (cohérence de l'historique publié).
+pub fn versions_reservation(
+    versions: &[VersionScellee],
+    selecteur: &str,
+    etablissements: &[String],
+    effet_saisi: Option<&str>,
+    maintenant_ms: i64,
+) -> Result<(Vec<VersionScellee>, Reservation), ErreurSaisie> {
+    let portee = normaliser_portee(etablissements)?;
+    let categories = categories_selectionnees(versions, selecteur)?;
+    let effet = effet(effet_saisi, maintenant_ms)?;
+    let mut nouvelles = Vec::new();
+    let mut bilan = Reservation {
+        categories: Vec::new(),
+        articles: Vec::new(),
+        inchanges: Vec::new(),
+    };
+    for v in versions {
+        match &v.version.contenu {
+            Contenu::Categorie(c) if categories.contains(&v.version.id) => {
+                if !bilan.categories.contains(&c.code) {
+                    bilan.categories.push(c.code.clone());
+                }
+            }
+            Contenu::Article(_) => {}
+            _ => continue,
+        }
+        let Some(derniere) = derniere_version(versions, Domaine::Article, &v.version.id) else {
+            continue;
+        };
+        if derniere.version.version != v.version.version {
+            continue;
+        }
+        let Contenu::Article(a) = &derniere.version.contenu else {
+            continue;
+        };
+        if !categories.contains(&a.categorie) {
+            continue;
+        }
+        if a.etablissements == portee {
+            bilan.inchanges.push(a.code.clone());
+            continue;
+        }
+        let contenu = Contenu::Article(ContenuArticle {
+            etablissements: portee.clone(),
+            ..a.clone()
+        });
+        nouvelles.push(version(
+            v.version.id.clone(),
+            prochaine_version(versions, Domaine::Article, &v.version.id)?,
+            maintenant_ms,
+            effet.clone(),
+            contenu,
+        )?);
+        bilan.articles.push(a.code.clone());
+    }
+    bilan.categories.sort();
+    bilan.articles.sort();
+    bilan.inchanges.sort();
+    Ok((nouvelles, bilan))
 }
 
 /// Code d'objet du catalogue (`^[A-Z0-9_-]{1,40}$`, contrainte des tables de versions).
@@ -1103,6 +1241,69 @@ mod tests {
     }
 
     const MAINTENANT_MS: i64 = 1_798_761_600_000; // 2027-01-01T00:00:00Z
+
+    #[test]
+    fn reservation_en_lot_d_une_categorie_d_cat_31() {
+        let mut versions = catalogue();
+        let etabs = vec!["E01".to_owned()];
+        let r = versions_reservation(&versions, "BOISSONS", &etabs, None, MAINTENANT_MS);
+        let Ok((nouvelles, bilan)) = r else {
+            panic!("réservation refusée : {r:?}")
+        };
+        assert_eq!(bilan.categories, ["BOISSONS"]);
+        assert_eq!(bilan.articles, ["BIERE", "CAFE"]);
+        assert!(nouvelles.iter().all(|v| v.version.version == 2
+            && matches!(&v.version.contenu, Contenu::Article(a) if a.etablissements == etabs)));
+        versions.extend(nouvelles);
+        // Rejouée : rien de nouveau ; préfixe : même sélection.
+        let r = versions_reservation(&versions, "BOI*", &etabs, None, MAINTENANT_MS);
+        let Ok((nouvelles, bilan)) = r else {
+            panic!("réservation refusée : {r:?}")
+        };
+        assert!(nouvelles.is_empty());
+        assert_eq!(bilan.inchanges, ["BIERE", "CAFE"]);
+        // Nouvelle version d'article sans portée précisée : portée conservée.
+        let Some(cafe) = versions
+            .iter()
+            .find(|v| matches!(&v.version.contenu, Contenu::Article(a) if a.code == "CAFE"))
+        else {
+            panic!("café absent")
+        };
+        let Contenu::Article(a) = &cafe.version.contenu else {
+            panic!("article attendu")
+        };
+        let d = DonneesArticle {
+            code: a.code.clone(),
+            libelle: "Café serré".to_owned(),
+            libelle_ticket: None,
+            categorie: a.categorie.clone(),
+            classe_fiscale: a.classe_fiscale.clone(),
+            nature: "STANDARD".to_owned(),
+            nature_operation: "BIEN".to_owned(),
+            unite: "PIECE".to_owned(),
+            mode_quantite: "ENTIERE".to_owned(),
+            prix_libre: false,
+            actif: true,
+            codes_barres: Vec::new(),
+            etablissements: None,
+            effet: None,
+        };
+        let id = cafe.version.id.clone();
+        let v = version_article(&versions, Some(&id), &d, MAINTENANT_MS);
+        assert!(
+            matches!(&v, Ok(v) if v.version.version == 3
+                && matches!(&v.version.contenu, Contenu::Article(a) if a.etablissements == etabs)),
+            "{v:?}"
+        );
+        // Portée explicite invalide ou sélection vide : refus.
+        let invalide = DonneesArticle {
+            etablissements: Some(vec!["e01".to_owned()]),
+            ..d
+        };
+        assert!(version_article(&versions, Some(&id), &invalide, MAINTENANT_MS).is_err());
+        assert!(versions_reservation(&versions, "*", &etabs, None, MAINTENANT_MS).is_err());
+        assert!(versions_reservation(&versions, "AUCUNE", &etabs, None, MAINTENANT_MS).is_err());
+    }
 
     fn categorie(code: &str, parent: Option<&str>) -> DonneesCategorie {
         DonneesCategorie {

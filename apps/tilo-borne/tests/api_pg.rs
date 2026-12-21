@@ -331,10 +331,12 @@ fn catalogue_deux_etablissements() -> FichierCatalogue {
         json!({"id": id(n), "version": 1, "valide_depuis": "2026-12-01T00:00:00.000Z",
                "effet": "2026-12-01", "contenu": contenu})
     };
+    // Articles de l'épicerie réservés à E02 (portée d'établissements, D-CAT-31).
     let article = |code: &str| {
         json!({"article": {"code": code, "libelle": code, "categorie": id("013"),
             "classe_fiscale": id("103"), "nature": "STANDARD", "nature_operation": "BIEN",
-            "unite": "PIECE", "mode_quantite": "ENTIERE", "prix_libre": false, "actif": true}})
+            "unite": "PIECE", "mode_quantite": "ENTIERE", "prix_libre": false, "actif": true,
+            "etablissements": ["E02"]}})
     };
     let prix = |liste: &str, article: &str, montant: i64| {
         json!({"prix": {"liste": id(liste), "article": id(article), "actif": true,
@@ -351,9 +353,9 @@ fn catalogue_deux_etablissements() -> FichierCatalogue {
     FichierCatalogue::depuis_json(v.to_string().as_bytes()).unwrap()
 }
 
-/// La carte d'un établissement n'affiche pas les catégories d'un autre établissement (articles
-/// tarifés dans les seules listes de l'autre établissement), et respecte la liste de prix de
-/// l'établissement quand elle existe (F-RES-12).
+/// La carte d'un établissement n'affiche pas les articles réservés à un autre établissement
+/// (portée publiée dans le jeu signé, D-CAT-31) ni leur catégorie, et respecte la liste de prix
+/// de l'établissement quand elle existe (F-RES-12).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn carte_filtree_par_etablissement_pg() {
     let Some(depot) = base_neuve(1).await else {

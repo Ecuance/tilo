@@ -22,6 +22,7 @@ interface Article {
   prix_libre: boolean;
   actif: boolean;
   codes_barres?: string[];
+  etablissements?: string[];
 }
 
 interface Props {
@@ -49,6 +50,7 @@ export default function ArticlePage({references, article, prix, historique}: Pro
     prix_libre: article?.prix_libre ?? false,
     actif: article?.actif ?? true,
     codes_barres: (article?.codes_barres ?? []).join(' '),
+    etablissements: (article?.etablissements ?? []).join(' '),
     effet: '',
     liste: references.listes[0]?.valeur ?? '',
     prix: '',
@@ -70,6 +72,7 @@ export default function ArticlePage({references, article, prix, historique}: Pro
             form.transform((d) => ({
               ...d,
               codes_barres: d.codes_barres.split(/[\s,;]+/).filter(Boolean),
+              etablissements: d.etablissements.split(/[\s,;]+/).filter(Boolean).map((e) => e.toUpperCase()),
               effet: d.effet || null,
               liste: article ? null : d.liste || null,
               prix: article ? null : d.prix || null,
@@ -105,6 +108,12 @@ export default function ArticlePage({references, article, prix, historique}: Pro
               label="Codes-barres GS1 (séparés par des espaces)"
               value={form.data.codes_barres}
               onChange={(v) => form.setData('codes_barres', v)}
+            />
+            <TextInput
+              label="Réservé aux établissements (codes séparés par des espaces ; vide : tous)"
+              value={form.data.etablissements}
+              onChange={(v) => form.setData('etablissements', v)}
+              status={erreurs.etablissements ? {type: 'error', message: erreurs.etablissements} : undefined}
             />
             <ChampCase libelle="Prix libre" valeur={form.data.prix_libre} onChange={(v) => form.setData('prix_libre', v)} />
             <ChampCase libelle="Actif" valeur={form.data.actif} onChange={(v) => form.setData('actif', v)} />

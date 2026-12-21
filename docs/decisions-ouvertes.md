@@ -44,15 +44,15 @@ Compteurs **générés** à partir des tables ci-dessous par `bun scripts/compte
 
 | Compteur | Total | Lot 1 | Lot 2 | Lot 3 |
 |---|---|---|---|---|
-| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **162** | 42 | 86 | 34 |
-| dont tranchées | **39** | 28 | 10 | 1 |
+| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **163** | 42 | 87 | 34 |
+| dont tranchées | **40** | 28 | 11 | 1 |
 | dont **ouvertes** | **123** | 14 | 76 | 33 |
 | Décisions de MS déjà tranchées (§ 2.2, hors lot) | 2 | — | — | — |
 
 | Décideur des décisions tranchées | Nombre | Décisions |
 |---|---|---|
 | utilisateur | 22 | D-CERT-04, D-STO-06, D-STO-09, D-STO-13, D-INA-01, D-INA-10, D-CLO-05, D-CLO-06, D-CLO-10, D-IHM-01, D-IHM-02, D-IHM-03, D-IHM-04, D-MET-02, D-MET-04, D-MET-09, D-MET-14, D-MET-21, D-ARB-01, D-ARB-02, D-REF-06, D-MCP-02 |
-| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 17 | D-CERT-01, D-CERT-02, D-CERT-03, D-STO-18, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07 |
+| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 18 | D-CERT-01, D-CERT-02, D-CERT-03, D-STO-18, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-CAT-31, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07 |
 
 <!-- compteurs:fin -->
 
@@ -229,6 +229,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | D-CAT-28 | Catalogue | Rupture temporaire | a) donnée C sans JET ; b) version d'article (`actif`) | **a)** | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
 | D-CAT-29 | Fiscalité | Régime de la marge (biens d'occasion) | a) hors MVP, classe non activable ; b) dès le MVP | **a)** jusqu'à avis | C | non | 3 | expert-comptable | lié D-CAT-24 | [CAT § 12](conception/schema-catalogue-prix.md), étude B § 2.6 |
 | D-CAT-30 | Prix | Paliers de quantité | a) quantité de la ligne + règle `PALIER_QUANTITE` ; b) cumul du panier dans la liste | **a)** | P | non | 2 | utilisateur | — | [CAT § 12](conception/schema-catalogue-prix.md) |
+| D-CAT-31 | Catalogue | Articles réservés à certains établissements (épicerie `EP_*` absente de la pizzeria) | a) portée d'établissements **sur la version d'article**, dans le canon signé (vide = tous), règle normative unique `tilo_referentiel::modele::portee_vise` ; b) déduite des listes de prix (un article n'est vendable que là où une liste le tarife) ; c) filtre propre à chaque IHM (borne, grille) | **Tranché le 2026-12-21 (délégation) : a)** : la portée est datée et versionnée comme le reste de l'article (ajout seul, une réservation = une nouvelle version, effet programmable), publiée dans le jeu signé (`REFERENTIEL_PUBLIE`) ; le jeu d'un établissement ne contient pas les articles réservés ailleurs ni leurs prix ; le poste (grille et saisie), la borne et le serveur appliquent la même règle à la version en vigueur (refus `HorsPortee`, et `NonDiffuse` de `tilo-domain`) ; b) écartée : la liste `BASE` vise tous les établissements, c) écartée : contournement par IHM (supprimé dans la borne). Diffusion par **canal** (`article_diffusion.canal`) non couverte au MVP. Touche la sécurisation (contenu du référentiel signé, CLAUDE.md règle 10) | S, C | non | 2 | utilisateur | D-CAT-10, D-CAT-20 | [CAT § 2.6 et § 5.3 bis](conception/schema-catalogue-prix.md) |
 | D-REF-01 | RGPD | Identité civile des utilisateurs | a) hors référentiel (`metier.utilisateur_identite`), seul `nom_affiche` versionné ; b) dans `utilisateur_version` | **a)** | RGPD, C | non | 2 | utilisateur, DPO | D-MET-15, D-STO-09, D-MET-19 | [REF § 12](conception/schema-referentiel.md) |
 | D-REF-02 | Poste | Lecture du référentiel sur le poste | a) cache typé `referentiel.db` vérifié contre `ref_version` ; b) tables typées dans le fichier fiscal ; c) lecture du JSON | **a)** | S, P | non | 2 | utilisateur | MS § 3.7 | [REF § 12](conception/schema-referentiel.md) |
 | D-REF-03 | JET | Valeur de domaine JET `SECURISATION` | a) ajouter au champ `domaine` ; b) réutiliser `PARAMETRE` | **a)** | C | **oui** (catalogue JET `code_v = 1`) | 1 | utilisateur, certificateur | D-INA-02, D-CERT-02 | [REF § 12](conception/schema-referentiel.md) |
@@ -834,3 +835,4 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 | 2026-12-19 | images Docker | ajout de D-DEP-01 (signature des images de conteneur : cosign keyless écarté, ECDSA P-256 interdit par l'ADR 0001), ouverte, lot 3 ; compteurs : 153 décisions, 33 tranchées, 120 ouvertes (14 / 74 / 32) |
 | 2026-12-21 | D-MCP-02 tranchée | ajout de D-MCP-02 (validation des paramètres fiscaux par mandat de l'agent), tranchée le 2026-12-21 par l'utilisateur (option b) ; lien avec D-MCP-01 ; compteurs : 154 décisions, 34 tranchées, 120 ouvertes (14 / 74 / 32) |
 | 2026-12-21 | compteurs générés | le paragraphe de compteurs empilés du § 2 est remplacé par un bloc généré (`bun scripts/compter-decisions.mjs --ecrire`, contrôle `--verifier`), avec le décideur de chaque décision tranchée (utilisateur ou délégation IA) ; mention « toutes ouvertes » du § 1.1 et du § 2.4 corrigée ; compteurs : 161 décisions, 38 tranchées (22 utilisateur, 16 délégation), 123 ouvertes (14 / 76 / 33) |
+| 2026-12-21 | D-CAT-31 tranchée | ajout de D-CAT-31 (portée d'établissements des articles, publiée dans le jeu signé), tranchée par délégation (option a) ; compteurs régénérés |

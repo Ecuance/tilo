@@ -116,6 +116,24 @@ pub struct Article {
     pub actif: Option<bool>,
     /// Codes-barres GS1.
     pub codes_barres: Option<Vec<String>>,
+    /// Établissements où l'article est vendable (codes `[A-Z0-9]{1,16}`, ex. `["EPIC"]` ;
+    /// D-CAT-31). `[]` : tous les établissements. Absent : portée de la version précédente
+    /// (tous pour une création).
+    pub etablissements: Option<Vec<String>>,
+    /// Date d'effet (`AAAA-MM-JJ`, jamais passée ; défaut : aujourd'hui).
+    pub effet: Option<String>,
+}
+
+/// Réservation en lot des articles d'une ou plusieurs catégories à des établissements.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReservationCategorie {
+    /// Catégorie : code exact (`EP_PATES`), UUID, ou préfixe de code terminé par `*`
+    /// (`EP_*` : toutes les catégories dont le code commence par `EP_`) ; sous-catégories
+    /// comprises.
+    pub categorie: String,
+    /// Établissements où ces articles sont vendables (codes, ex. `["EPIC"]`) ; `[]` lève la
+    /// réservation (vendables partout).
+    pub etablissements: Vec<String>,
     /// Date d'effet (`AAAA-MM-JJ`, jamais passée ; défaut : aujourd'hui).
     pub effet: Option<String>,
 }

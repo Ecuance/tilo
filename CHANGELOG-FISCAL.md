@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `713609a9e6464d0e2557416abf13aa25dc2cabd91703a78ed349070d3a994d10a1eb37d54e12dc94a9fe8a4a6bd024439667ae93273c0462e2ac7e0efe6475dc`
+Empreinte du périmètre (SHA-512) : `b1cf29f43a852aa1e50d9a0c4445549cf29557c9c796cc76aa89241dc5cefc8572ae213af5e622982a4ddff962f4b242b242e853c97ef82fa371257ea17c1f73`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -43,6 +43,12 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   (`TILO_JUSTIFICATION_REF`) ou de la configuration du poste ; code autorisé dans la chaîne `SRV-A`.
 - Version logicielle des chaînes serveur : version de livraison commune à tous les binaires serveur
   (D-STO-18), qui supprime l'alternance de `VERSION_LOGICIEL` entre serveur, back-office et MCP.
+- Portée d'établissements des articles (D-CAT-31) : champ `etablissements` de la version d'article
+  dans le canon `REF_VERSION` (omis quand il est vide : canons existants inchangés), règle normative
+  unique `tilo_referentiel::modele::portee_vise`, jeu publié d'un établissement sans les articles
+  réservés ailleurs, migration `0006_portee_articles.sql` (table dérivée en ajout seul). Critère
+  touché : **sécurisation** (contenu du référentiel signé par `REFERENTIEL_PUBLIE`) ; aucun changement
+  de chaînage, de signature, de canon des tickets ni de format d'archive.
 
 Critères touchés : **sécurisation** (contenu de l'événement JET `VERSION_LOGICIEL`, version inscrite
 dans chaque enregistrement des chaînes serveur) et **archivage** (ces enregistrements figurent dans les

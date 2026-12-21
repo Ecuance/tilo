@@ -5,6 +5,10 @@
 //! appliquées hors ligne par le poste lui-même : à chaque ligne, la sélection des versions en
 //! vigueur est recalculée à l'instant d'ajout (CAT § 2.3) et l'instantané `tilo-domain` mis en
 //! cache par sélection. Toute la résolution reste en Rust (D-CAT-03 a).
+//!
+//! Portée d'établissements (D-CAT-31) : un article réservé à d'autres établissements n'est ni
+//! proposé dans la grille ni accepté à la saisie (règle normative de `tilo-referentiel`,
+//! appliquée à la version de l'article en vigueur à l'instant de la ligne, hors ligne compris).
 
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -179,6 +183,9 @@ impl Catalogue for CatalogueReferentiel {
             .par_code
             .get(code_article)
             .ok_or_else(|| ErreurNoyau::Catalogue(format!("article {code_article} inconnu")))?;
+        // D-CAT-31 : refus d'un article hors de la portée de l'établissement du poste.
+        calc.verifier_portee(code_article, &self.parametres.etablissement)
+            .map_err(|e| ErreurNoyau::Catalogue(e.to_string()))?;
         tilo_domain::catalogue::resoudre_ligne(
             &calc.instantane,
             &ctx,
@@ -194,7 +201,8 @@ impl Catalogue for CatalogueReferentiel {
     }
 
     /// Articles du jeu appliqué résolus pour une unité : les articles non vendables à l'instant
-    /// (inactifs, sans prix en vigueur, prix libre) ne sont pas proposés.
+    /// (inactifs, hors de la portée de l'établissement, sans prix en vigueur, prix libre) ne sont
+    /// pas proposés.
     fn articles(
         &self,
         instant: &InstantPoste,
@@ -202,7 +210,10 @@ impl Catalogue for CatalogueReferentiel {
     ) -> Result<Vec<LigneResolue>, ErreurNoyau> {
         let (calc, ctx, ligne) = self.preparer(instant, regime)?;
         let mut lignes = Vec::with_capacity(calc.par_code.len());
-        for article in calc.par_code.values() {
+        for (code, article) in &calc.par_code {
+            if !calc.dans_portee(code, &self.parametres.etablissement) {
+                continue;
+            }
             let demande = DemandeLigne {
                 article: *article,
                 quantite: Quantite::UNE,

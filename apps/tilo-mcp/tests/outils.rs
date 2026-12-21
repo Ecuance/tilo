@@ -533,6 +533,121 @@ async fn un_gestionnaire_edite_le_catalogue_avec_un_jet_d_auteur_mcp(app: Applic
     client.cancel().await.unwrap();
 }
 
+/// Portée d'établissements des articles (D-CAT-31) : paramètre `etablissements` à la création,
+/// conservé par une nouvelle version qui ne le précise pas ; réservation en lot d'une sélection
+/// de catégories (préfixe `*`, sous-catégories comprises), idempotente ; saisies invalides
+/// refusées sans écriture.
+#[laravel::test(app = app_signee)]
+async fn un_gestionnaire_reserve_des_categories_a_un_etablissement(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let (_, refs) = appeler(&client, "catalogue_references", json!({})).await;
+    let classe = refs["classes"][0]["valeur"].as_str().unwrap().to_owned();
+    let prefixe = format!("RES{}", compte.id);
+
+    // Catégorie et sous-catégorie.
+    let (err, v) = appeler(
+        &client,
+        "categorie_creer",
+        json!({ "code": format!("{prefixe}_EPICERIE"), "libelle": "Épicerie" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let racine = v["id"].as_str().unwrap().to_owned();
+    let (err, v) = appeler(
+        &client,
+        "categorie_creer",
+        json!({ "code": format!("SOUS{}", compte.id), "libelle": "Pâtes", "parent": racine }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let sous = v["id"].as_str().unwrap().to_owned();
+
+    let article = |code: String, categorie: &str, etabs: Option<Value>| {
+        let mut a = json!({
+            "code": code, "libelle": "Produit d'épicerie", "categorie": categorie,
+            "classe_fiscale": classe, "nature": "STANDARD", "nature_operation": "BIEN",
+            "unite": "PIECE", "mode_quantite": "ENTIERE",
+        });
+        if let Some(e) = etabs {
+            a["etablissements"] = e;
+        }
+        a
+    };
+    let (err, v) = appeler(
+        &client,
+        "article_creer",
+        article(format!("{prefixe}-HUILE"), &racine, Some(json!(["E02"]))),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let huile = v["id"].as_str().unwrap().to_owned();
+    let (err, v) = appeler(
+        &client,
+        "article_creer",
+        article(format!("{prefixe}-PATES"), &sous, None),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let pates = v["id"].as_str().unwrap().to_owned();
+    let portee = |fiche: &Value| fiche["article"]["etablissements"].clone();
+    let (_, f) = appeler(&client, "article_detail", json!({ "id": huile })).await;
+    assert_eq!(portee(&f), json!(["E02"]), "{f}");
+    let (_, f) = appeler(&client, "article_detail", json!({ "id": pates })).await;
+    assert!(portee(&f).is_null(), "portée vide omise : {f}");
+
+    // Nouvelle version sans `etablissements` : portée précédente conservée.
+    let mut modif = article(format!("{prefixe}-HUILE"), &racine, None);
+    modif["id"] = json!(huile);
+    modif["libelle"] = json!("Huile d'olive");
+    let (err, v) = appeler(&client, "article_modifier", modif).await;
+    assert!(!err, "{v}");
+    let (_, f) = appeler(&client, "article_detail", json!({ "id": huile })).await;
+    assert_eq!(portee(&f), json!(["E02"]), "{f}");
+    assert_eq!(f["article"]["version"], 2);
+
+    // Réservation en lot (préfixe, sous-catégorie comprise) : une version par article.
+    let reserver = json!({ "categorie": format!("{prefixe}_*"), "etablissements": ["E01"] });
+    let (err, v) = appeler(&client, "categorie_reserver", reserver.clone()).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["versions_inscrites"], 2, "{v}");
+    assert_eq!(v["categories"].as_array().unwrap().len(), 2, "{v}");
+    for id in [&huile, &pates] {
+        let (_, f) = appeler(&client, "article_detail", json!({ "id": id })).await;
+        assert_eq!(portee(&f), json!(["E01"]), "{f}");
+    }
+    // Rejouée : rien à écrire (idempotente).
+    let (err, v) = appeler(&client, "categorie_reserver", reserver).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["versions_inscrites"], 0, "{v}");
+    assert_eq!(v["inchanges"].as_array().unwrap().len(), 2, "{v}");
+
+    // Saisies invalides : refusées, rien d'écrit.
+    for p in [
+        json!({ "categorie": format!("{prefixe}_*"), "etablissements": ["e01"] }),
+        json!({ "categorie": "INCONNUE-XYZ", "etablissements": ["E01"] }),
+        json!({ "categorie": "*", "etablissements": ["E01"] }),
+    ] {
+        let (err, v) = appeler(&client, "categorie_reserver", p).await;
+        assert!(err, "{v}");
+        assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{v}");
+    }
+
+    // Levée de la réservation : vendables partout.
+    let (err, v) = appeler(
+        &client,
+        "categorie_reserver",
+        json!({ "categorie": format!("{prefixe}_EPICERIE"), "etablissements": [] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["versions_inscrites"], 2, "{v}");
+    let (_, f) = appeler(&client, "article_detail", json!({ "id": pates })).await;
+    assert!(portee(&f).is_null(), "{f}");
+    client.cancel().await.unwrap();
+}
+
 #[laravel::test(app = app_signee)]
 async fn un_gestionnaire_cree_categories_et_listes_de_prix_en_ajout_seul(app: Application) {
     let _verrou = CATALOGUE.lock().await;

@@ -269,6 +269,122 @@ async fn exclusion_de_periodes_btree_gist_pg() {
     );
 }
 
+fn serveur_de(source: &str) -> ChaineServeur {
+    ChaineServeur::nouvelle(
+        SourceId::nouveau(source).unwrap(),
+        "Serveur",
+        Siren::nouveau("123456789").unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap()
+}
+
+/// Portée d'établissements des articles (D-CAT-31) : la réservation est une nouvelle version
+/// (ajout seul), sa colonne dérivée `article_etablissement` est écrite dans la même
+/// transaction et protégée par trigger ; le jeu publié pour un autre établissement ne contient
+/// ni l'article ni ses prix, celui de l'établissement visé le contient.
+#[tokio::test]
+async fn portee_d_etablissements_publiee_pg() {
+    let Some((depot, _)) = base_neuve().await else {
+        return;
+    };
+    let (e01, e02) = (serveur_de("SRV-E01"), serveur_de("SRV-E02"));
+    depot.enroler_serveur(&e01).await.unwrap();
+    depot.enroler_serveur(&e02).await.unwrap();
+    let mut versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    let maintenant = t("2027-01-10T09:00:00.000Z");
+    // Café réservé à E02 par une version 2 (effet le jour même).
+    let cafe = versions
+        .iter()
+        .find(|v| matches!(&v.version.contenu, Contenu::Article(a) if a.code == "CAFE"))
+        .cloned()
+        .unwrap();
+    let mut v2 = cafe.version.clone();
+    v2.version = 2;
+    v2.valide_depuis = "2027-01-10T09:00:00.000Z".to_owned();
+    v2.effet = "2027-01-10".to_owned();
+    if let Contenu::Article(a) = &mut v2.contenu {
+        a.etablissements = vec!["E02".to_owned()];
+    }
+    versions.push(VersionScellee::nouvelle(v2).unwrap());
+    depot
+        .importer_catalogue(&e01, &versions, &auteur_test(), &validateurs(), maintenant)
+        .await
+        .unwrap();
+    let portee: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT version, etablissement FROM referentiel.article_etablissement \
+         WHERE article_id = $1::uuid ORDER BY version, etablissement",
+    )
+    .bind(&cafe.version.id)
+    .fetch_all(depot.pool())
+    .await
+    .unwrap();
+    assert_eq!(portee, [(2, "E02".to_owned())]);
+    for sql in [
+        "UPDATE referentiel.article_etablissement SET etablissement = 'E01'",
+        "DELETE FROM referentiel.article_etablissement",
+        "TRUNCATE referentiel.article_etablissement",
+    ] {
+        assert!(
+            sqlx::query(sql).execute(depot.pool()).await.is_err(),
+            "{sql}"
+        );
+    }
+    // Ligne fille hors de la transaction de sa version : refusée (I-CAT-02).
+    assert!(
+        sqlx::query(
+            "INSERT INTO referentiel.article_etablissement (article_id, version, etablissement) \
+             VALUES ($1::uuid, 2, 'E03')",
+        )
+        .bind(&cafe.version.id)
+        .execute(depot.pool())
+        .await
+        .is_err()
+    );
+
+    let contient_cafe = |jeu: &JeuCatalogue| {
+        jeu.versions().iter().any(|v| match &v.version.contenu {
+            Contenu::Article(a) => a.code == "CAFE",
+            Contenu::Prix(p) => p.article == cafe.version.id,
+            _ => false,
+        })
+    };
+    for (srv, etab, attendu) in [(&e01, "E01", false), (&e02, "E02", true)] {
+        let p = depot
+            .publier_catalogue_etablissement(srv, etab, "POSTE", maintenant, None, &auteur_test())
+            .await
+            .unwrap();
+        let manifeste = depot
+            .manifeste_jeu(etab, &p.jeu_hash)
+            .await
+            .unwrap()
+            .unwrap();
+        let cles: Vec<(String, String, u32)> =
+            tilo_fiscal::referentiel::decoder_manifeste(&manifeste)
+                .unwrap()
+                .into_iter()
+                .map(|m| (m.domaine, m.objet_id, m.version))
+                .collect();
+        let canons: BTreeMap<(String, String, u32), Vec<u8>> = depot
+            .versions_catalogue(&cles)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(d, i, n, c)| ((d, i, n), c))
+            .collect();
+        let jeu = JeuCatalogue::recu(&manifeste, &p.jeu_hash, &canons).unwrap();
+        assert_eq!(contient_cafe(&jeu), attendu, "{etab}");
+        let d = tilo_fiscal::temps::DateMetier::depuis_texte("2027-01-10").unwrap();
+        assert_eq!(
+            jeu.article_vendable("CAFE", etab, maintenant.ms_unix(), d)
+                .is_ok(),
+            attendu
+        );
+    }
+}
+
 /// Auteur des écritures de test (LEG-INALT-02).
 fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
     tilo_fiscal::auteur::AuteurAction::nouveau(
