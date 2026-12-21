@@ -1,0 +1,41 @@
+[package]
+name = "tilo-e2e"
+description = "Tests de bout en bout Tilo : postes (tilo-sync, tilo-poste-noyau) et back-office contre le serveur réel (tilo-serveur) et la borne (tilo-borne), en mTLS sur PostgreSQL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+# Crate de tests seulement : les bibliothèques (crates/) ne dépendent jamais des binaires (apps/),
+# même en dev-dependency ; les scénarios qui en ont besoin vivent ici.
+[dev-dependencies]
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-domain.workspace = true
+tilo-api-types.workspace = true
+tilo-tls.workspace = true
+tilo-referentiel.workspace = true
+tilo-store-pg.workspace = true
+tilo-store-local.workspace = true
+tilo-sync.workspace = true
+tilo-poste-noyau.workspace = true
+tilo-serveur.workspace = true
+# Borne de commande à table (F-RES-12) : calcul de la borne comparé à celui du poste.
+tilo-borne.workspace = true
+# Back-office (bibliothèque `app`) : édition du catalogue lue par un poste.
+tilo-backoffice.workspace = true
+laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
+coset = { version = "0.4.2", features = ["std"] }
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
+rcgen.workspace = true
+rustls.workspace = true
+axum.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+rusqlite.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "net", "time", "sync"] }
+
+[lints]
+workspace = true

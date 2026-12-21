@@ -2,9 +2,13 @@
 //!
 //! `hash_alg = 1` = SHA-512 (FIPS 180-4), seul algorithme admis. SHA-256, SHA-1, MD5 et CRC sont
 //! interdits pour l'intégrité (CLAUDE.md, critère cryptographique). Implémentation de production :
-//! `aws-lc-rs` ; les tests la recoupent avec `sha2` (RustCrypto) et des vecteurs connus.
+//! `aws-lc-rs` (fonctionnalité `aws-lc`) ; sans elle (`tilo-verify` construit seul), `sha2`
+//! (RustCrypto). Les tests recoupent les deux et des vecteurs connus.
 
+#[cfg(feature = "aws-lc")]
 use aws_lc_rs::digest;
+#[cfg(not(feature = "aws-lc"))]
+use sha2::Digest as _;
 
 /// Taille d'une empreinte SHA-512 en octets.
 pub const TAILLE_EMPREINTE: usize = 64;
@@ -108,12 +112,27 @@ impl core::fmt::Debug for Empreinte512 {
     }
 }
 
-/// Calcule l'empreinte SHA-512 de `donnees` (implémentation `aws-lc-rs`).
+/// Encode des octets en hexadécimal minuscule (MS § 4.1 règle 7) : forme unique des empreintes,
+/// identifiants de clé et jetons dans tout Tilo (une seule implémentation, pas de copie locale).
+#[must_use]
+pub fn en_hex(octets: &[u8]) -> String {
+    crate::hex::encoder(octets)
+}
+
+/// Calcule l'empreinte SHA-512 de `donnees` (`aws-lc-rs` avec la fonctionnalité `aws-lc`,
+/// RustCrypto `sha2` sinon).
 #[must_use]
 pub fn sha512(donnees: &[u8]) -> Empreinte512 {
+    #[cfg(feature = "aws-lc")]
     let condensat = digest::digest(&digest::SHA512, donnees);
+    #[cfg(feature = "aws-lc")]
+    let condensat: &[u8] = condensat.as_ref();
+    #[cfg(not(feature = "aws-lc"))]
+    let condensat = sha2::Sha512::digest(donnees);
+    #[cfg(not(feature = "aws-lc"))]
+    let condensat: &[u8] = condensat.as_slice();
     let mut octets = [0u8; TAILLE_EMPREINTE];
-    for (destination, origine) in octets.iter_mut().zip(condensat.as_ref()) {
+    for (destination, origine) in octets.iter_mut().zip(condensat) {
         *destination = *origine;
     }
     Empreinte512(octets)

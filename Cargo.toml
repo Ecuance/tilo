@@ -1,8 +1,32 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "apps/tilo-poste/src-tauri", "tools/*"]
+members = ["crates/*", "apps/*", "apps/tilo-poste/src-tauri", "tools/*", "tests/*"]
 # references/ (sources tierces, clean room) n'est JAMAIS membre du workspace.
 exclude = ["references", "apps/tilo-poste"]
+# Membres construits par défaut (`cargo build`, `cargo test` sans `--workspace`) : tout sauf
+# l'application Tauri du poste (WebView2 / WebKitGTK requis). La CI passe `--workspace`.
+default-members = [
+    "crates/tilo-api-types",
+    "crates/tilo-archivage",
+    "crates/tilo-domain",
+    "crates/tilo-enrolement",
+    "crates/tilo-fiscal",
+    "crates/tilo-peripheriques",
+    "crates/tilo-poste-noyau",
+    "crates/tilo-referentiel",
+    "crates/tilo-scellement",
+    "crates/tilo-store-local",
+    "crates/tilo-store-pg",
+    "crates/tilo-sync",
+    "crates/tilo-tls",
+    "apps/tilo-backoffice",
+    "apps/tilo-borne",
+    "apps/tilo-mcp",
+    "apps/tilo-serveur",
+    "tools/tilo-simulateur",
+    "tools/tilo-verify",
+    "tests/tilo-e2e",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,7 +39,7 @@ publish = false
 [workspace.dependencies]
 # Crates internes
 tilo-domain = { path = "crates/tilo-domain" }
-tilo-fiscal = { path = "crates/tilo-fiscal" }
+tilo-fiscal = { path = "crates/tilo-fiscal", default-features = false }
 tilo-api-types = { path = "crates/tilo-api-types" }
 tilo-store-pg = { path = "crates/tilo-store-pg" }
 tilo-scellement = { path = "crates/tilo-scellement" }
@@ -25,6 +49,14 @@ tilo-poste-noyau = { path = "crates/tilo-poste-noyau" }
 tilo-referentiel = { path = "crates/tilo-referentiel" }
 tilo-peripheriques = { path = "crates/tilo-peripheriques" }
 tilo-poste = { path = "apps/tilo-poste/src-tauri" }
+tilo-tls = { path = "crates/tilo-tls" }
+tilo-enrolement = { path = "crates/tilo-enrolement" }
+tilo-archivage = { path = "crates/tilo-archivage" }
+tilo-serveur = { path = "apps/tilo-serveur" }
+tilo-borne = { path = "apps/tilo-borne" }
+tilo-backoffice = { path = "apps/tilo-backoffice" }
+# Vérificateur remis à l'administration (Apache-2.0 OR MIT) : ne dépend que de tilo-fiscal.
+tilo-verify = { path = "tools/tilo-verify" }
 
 # Outils (tilo-verify : CLI, Apache-2.0 OR MIT)
 clap = "4.6.10"

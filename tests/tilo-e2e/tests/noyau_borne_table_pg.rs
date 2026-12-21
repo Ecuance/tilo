@@ -11,6 +11,7 @@
     clippy::indexing_slicing
 )]
 
+#[path = "../../../crates/tilo-poste-noyau/tests/commun/mod.rs"]
 mod commun;
 
 use std::sync::Arc;
@@ -254,9 +255,8 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
         exiger_mtls: true,
     });
     let (chaine_srv, cle_srv) = ca_serveur.emettre(SERVEUR, vec!["127.0.0.1".to_owned()]);
-    let config_srv = Arc::new(
-        tilo_api_types::tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap(),
-    );
+    let config_srv =
+        Arc::new(tilo_tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap());
     let _srv = tokio::spawn(async move {
         tilo_serveur::tls::servir(ecouteur, config_srv, routeur, std::future::pending())
             .await
@@ -264,7 +264,7 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
     });
     let client = |cn: &str| {
         let (chaine, cle) = ca_postes.emettre(cn, Vec::new());
-        let tls = tilo_api_types::tls::config_client(ca_serveur.racines(), chaine, cle).unwrap();
+        let tls = tilo_tls::config_client(ca_serveur.racines(), chaine, cle).unwrap();
         let mut config = ConfigSync::nouvelle(
             &format!("https://{addr}"),
             id_srv.clone(),

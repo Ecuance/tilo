@@ -1,4 +1,7 @@
-//! Configuration TLS commune au poste et au serveur (MS § 7.1, ADR 0001).
+//! # tilo-tls — configuration TLS commune au poste, au serveur et à la borne (MS § 7.1, ADR 0001)
+//!
+//! Extrait de `tilo-api-types` (qui ne porte plus que les types d'échange) : seule crate qui
+//! fixe le fournisseur `rustls` restreint à l'ADR 0001.
 //!
 //! - **TLS 1.3 uniquement**, suite `TLS13_AES_256_GCM_SHA384` seule ;
 //! - échange de clés **uniquement** `SECP384R1MLKEM1024` (hybride P-384 + ML-KEM-1024) puis

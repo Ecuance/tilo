@@ -12,6 +12,7 @@
     missing_docs
 )]
 
+#[path = "../../../apps/tilo-backoffice/tests/commun/mod.rs"]
 mod commun;
 
 use std::collections::BTreeSet;
@@ -536,16 +537,15 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
         exiger_mtls: true,
     });
     let (chaine_srv, cle_srv) = ca_serveur.emettre(SERVEUR, vec!["127.0.0.1".to_owned()]);
-    let config_srv = Arc::new(
-        tilo_api_types::tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap(),
-    );
+    let config_srv =
+        Arc::new(tilo_tls::config_serveur(chaine_srv, cle_srv, ca_postes.racines()).unwrap());
     let _srv = tokio::spawn(async move {
         tilo_serveur::tls::servir(ecouteur, config_srv, routeur, std::future::pending())
             .await
             .unwrap();
     });
     let (chaine, cle) = ca_postes.emettre("P-E01-P01", Vec::new());
-    let tls = tilo_api_types::tls::config_client(ca_serveur.racines(), chaine, cle).unwrap();
+    let tls = tilo_tls::config_client(ca_serveur.racines(), chaine, cle).unwrap();
     let mut config = ConfigSync::nouvelle(&format!("https://{addr}"), id_srv, trousseau);
     config.tentatives_max = 1;
     config.delai_requete = Duration::from_secs(10);

@@ -7,9 +7,10 @@
 //! fiscale ; l'agent ne l'inscrit que sous la politique `AGENT_MANDATE` (mention du mandat au
 //! JET), sinon refus `POLITIQUE_HUMAIN`.
 //!
-//! `poste_enroler` prépare aussi le **dossier de démonstration** du poste, hors dépôt
+//! `poste_enroler` prépare aussi le **dossier** du poste (`tilo-enrolement`), hors dépôt
 //! (`TILO_MCP_POSTES_REPERTOIRE`) : clés de signature ML-DSA-87 + ECDSA P-384 (chaîne réelle et
-//! formation, clés distinctes), certificat client mTLS signé par l'autorité de démonstration,
+//! formation, clés distinctes), certificat client mTLS signé par l'autorité des postes (fournie
+//! dans `<répertoire>/autorite/` ; créée à la volée seulement avec la fonctionnalité `pki-dev`),
 //! clés publiques du serveur et `tilo-poste.json` : le poste Tauri ou le simulateur démarrent
 //! dessus sans autre manipulation. Aucune clé n'est jamais renvoyée à l'agent.
 
@@ -18,9 +19,8 @@ use std::path::PathBuf;
 use app::services::politique_fiscale::{self, POLITIQUE_V};
 use app::services::registre::maintenant;
 use serde_json::{Value, json};
-use tilo_api_types::pki_dev::{
-    AutoriteDev, DossierPoste, EtablissementFichier, PreparationPoste, cles_chaine_serveur,
-    siret_fictif,
+use tilo_enrolement::{
+    AutoriteEnrolement, DossierPoste, EtablissementFichier, PreparationPoste, cles_chaine_serveur,
 };
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::Signataire as _;
@@ -41,8 +41,38 @@ fn vide(o: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn pki(e: tilo_api_types::pki_dev::ErreurPki) -> ErreurOutil {
-    ErreurOutil::Technique(format!("dossier de démonstration : {e}"))
+fn pki(e: tilo_enrolement::ErreurPki) -> ErreurOutil {
+    ErreurOutil::Technique(format!("dossier de poste : {e}"))
+}
+
+/// Autorité des postes (`<racine>/autorite/`) : fournie par l'exploitant en production (jamais
+/// créée) ; créée à la volée seulement avec la fonctionnalité de démonstration `pki-dev`, que
+/// n'active aucun binaire livré.
+fn autorite_postes(racine: &std::path::Path) -> Result<AutoriteEnrolement, ErreurOutil> {
+    #[cfg(feature = "pki-dev")]
+    let autorite = AutoriteEnrolement::charger_ou_creer(racine);
+    #[cfg(not(feature = "pki-dev"))]
+    let autorite = AutoriteEnrolement::charger(racine);
+    autorite.map_err(|e| match e {
+        tilo_enrolement::ErreurPki::Dossier(d) => ErreurOutil::Indisponible(d),
+        autre => pki(autre),
+    })
+}
+
+/// SIRET imprimé sur les tickets : celui de l'établissement, exigé en production ; SIRET fictif
+/// (clé de Luhn) seulement avec la fonctionnalité de démonstration `pki-dev`.
+fn siret_etablissement(siret: Option<String>, siren: &Siren) -> Result<String, ErreurOutil> {
+    match siret {
+        Some(s) => Ok(s),
+        #[cfg(feature = "pki-dev")]
+        None => Ok(tilo_enrolement::dev::siret_fictif(siren.as_str())),
+        #[cfg(not(feature = "pki-dev"))]
+        None => Err(ErreurOutil::Saisie(format!(
+            "SIRET de l'établissement requis pour enrôler un poste (SIREN {}) : le renseigner \
+             sur l'établissement",
+            siren.as_str()
+        ))),
+    }
 }
 
 /// Politique exigée pour inscrire une donnée d'organisation (D-MCP-02).
@@ -316,7 +346,7 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
 
     // 1. Dossier de démonstration (hors dépôt) : jamais d'écrasement d'une clé existante.
     let dossier = DossierPoste::nouveau(&racine, source.as_str());
-    let autorite = AutoriteDev::charger_ou_creer(&racine).map_err(pki)?;
+    let autorite = autorite_postes(&racine)?;
     let propre = chaine_etablissement(&ctx, &registre, &fiche.etablissement).await?;
     let chaine_etab = propre.as_ref().unwrap_or(serveur);
     let (spki_pq, spki_cl) = chaine_etab.spki_publics();
@@ -330,11 +360,7 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
                 libelle: fiche.libelle.clone(),
                 etablissement: EtablissementFichier {
                     siren: siren.as_str().to_owned(),
-                    siret: etablissement
-                        .fiche
-                        .siret
-                        .clone()
-                        .unwrap_or_else(|| siret_fictif(siren.as_str())),
+                    siret: siret_etablissement(etablissement.fiche.siret.clone(), &siren)?,
                     nom: etablissement.fiche.enseigne.clone(),
                     adresse: etablissement.fiche.adresse.clone(),
                 },
@@ -349,7 +375,7 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
             },
         )
         .map_err(|e| match e {
-            tilo_api_types::pki_dev::ErreurPki::Dossier(d) => ErreurOutil::Saisie(d),
+            tilo_enrolement::ErreurPki::Dossier(d) => ErreurOutil::Saisie(d),
             autre => pki(autre),
         })?;
 

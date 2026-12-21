@@ -16,7 +16,7 @@ Un restaurateur veut que le client commande depuis sa table, sans ressaisie par 
 3. **Commande non fiscale** (TECH-RES-01) : catégorie C, schéma `borne` en **ajout seul** (triggers), numéro d'affichage non fiscal. États `RECUE → PRISE_EN_CHARGE → EN_PREPARATION → SERVIE → ENCAISSEE | ANNULEE`, en avant seulement ; `ENCAISSEE` cite le ticket (TECH-RES-02).
 4. **Encaissement par un poste** : file en lecture sur `tilo-serveur` (mTLS, postes réels de l'établissement seulement), lue par `tilo-sync` ; le poste reprend la commande dans un panier vide en **rejouant** les lignes sur son catalogue (TECH-RES-03), puis encaisse normalement : ticket chaîné et doublement signé. Reprise interdite en mode formation.
 5. **Administration par l'IA** : outils MCP `borne_enregistrer` (une borne par table, jeton, URL, QR SVG), `bornes_lister`, `borne_revoquer` (`confirmer = true`) ; droit `CATALOGUE_GERER` ; JET `PARAM_MODIFIE` (table `borne.borne`) dans la même transaction.
-6. **Transport** : HTTPS natif TLS 1.3 avec les seuls groupes ML-KEM-1024 et AES-256-GCM (`tilo_api_types::tls`). HTTP clair seulement en boucle locale (développement).
+6. **Transport** : HTTPS natif TLS 1.3 avec les seuls groupes ML-KEM-1024 et AES-256-GCM (crate `tilo-tls`). HTTP clair seulement en boucle locale (développement).
 7. **Paiement à table : V2**. Une borne avec fonction de règlement entre dans le champ (LEG-CHAMP-04) : elle sera un poste virtuel enrôlé (chaîne, clés, JET), F-ENC-19.
 
 ## Conséquences

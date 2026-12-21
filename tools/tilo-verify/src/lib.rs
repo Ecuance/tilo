@@ -8,8 +8,11 @@
 //! La vérification elle-même n'est **pas** réimplémentée ici : elle est déléguée à
 //! [`tilo_fiscal::chaine::verifier_chaine`] (chaînage, hash, signatures, politiques ;
 //! INV-INALT-01, INV-INALT-03, INV-INALT-10, LEG-SECU) et à [`tilo_fiscal::jet::verifier_journal`]
-//! (INV-INALT-09, INV-INALT-14). Les signatures sont vérifiées par **deux implémentations
-//! indépendantes** (`aws-lc-rs` et RustCrypto), qui doivent toutes deux accepter (MS § 12.5).
+//! (INV-INALT-09, INV-INALT-14). Construit seul (`cargo build -p tilo-verify`, sources de
+//! l'archive), l'outil n'active pas la fonctionnalité `aws-lc` de `tilo-fiscal` : tout passe par
+//! RustCrypto, implémentation indépendante de celle qui a produit les preuves (archivage.md § 14).
+//! Lié à une crate de production (archiveur, contrôleur), il exige l'accord de `aws-lc-rs` et de
+//! RustCrypto (MS § 12.5).
 //!
 //! Licence : Apache-2.0 OR MIT (ADR 0003, D-STO-13). Ne dépend que de `tilo-fiscal` (même
 //! licence) et de crates génériques permissives.

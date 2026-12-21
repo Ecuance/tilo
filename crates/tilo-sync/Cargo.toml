@@ -9,7 +9,7 @@ publish.workspace = true
 license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-api-types.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
@@ -19,12 +19,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
+# Tests de bout en bout contre le serveur réel : tests/tilo-e2e (aucune dépendance vers apps/).
 [dev-dependencies]
-tilo-serveur = { path = "../../apps/tilo-serveur" }
-tilo-store-pg.workspace = true
-rcgen.workspace = true
-axum.workspace = true
-sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 
 [lints]

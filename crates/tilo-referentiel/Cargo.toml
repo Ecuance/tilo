@@ -10,7 +10,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-domain.workspace = true
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

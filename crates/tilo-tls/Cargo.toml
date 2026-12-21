@@ -1,0 +1,17 @@
+[package]
+name = "tilo-tls"
+description = "Configuration TLS 1.3 + mTLS de Tilo (MS § 7.1, ADR 0001) : AES-256-GCM, SECP384R1MLKEM1024 / MLKEM1024, certificats ECDSA P-384 seuls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+rustls.workspace = true
+rustls-webpki.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

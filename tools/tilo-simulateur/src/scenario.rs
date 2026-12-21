@@ -665,7 +665,7 @@ pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport,
     for f in &fiches {
         let source = tilo_fiscal::numerotation::SourceId::nouveau(&f.source)
             .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?;
-        let dossier = tilo_api_types::pki_dev::DossierPoste::nouveau(&p.racine_postes, &f.source);
+        let dossier = tilo_enrolement::DossierPoste::nouveau(&p.racine_postes, &f.source);
         let config = dossier
             .lire_config()
             .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?;

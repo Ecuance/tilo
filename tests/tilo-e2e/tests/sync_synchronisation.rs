@@ -8,6 +8,7 @@
     clippy::indexing_slicing
 )]
 
+#[path = "commun_sync/mod.rs"]
 mod commun;
 
 use std::sync::Arc;
@@ -219,7 +220,7 @@ async fn refuse_en_tls(tls: rustls::ClientConfig, pki_serveur: &Pki) {
 #[tokio::test]
 async fn mtls_refuse_sans_certificat_ou_hors_politique() {
     let pki = Pki::nouvelle();
-    let fournisseur = tilo_api_types::tls::fournisseur();
+    let fournisseur = tilo_tls::fournisseur();
 
     // Sans certificat client.
     let sans_cert = rustls::ClientConfig::builder_with_provider(fournisseur.clone())
@@ -232,7 +233,7 @@ async fn mtls_refuse_sans_certificat_ou_hors_politique() {
     // Certificat d'une autorité inconnue du serveur.
     let autre_ca = Autorite::nouvelle("CA pirate");
     let (chaine, cle) = autre_ca.emettre(POSTE, Vec::new());
-    let pirate = tilo_api_types::tls::config_client(pki.ca_serveur.racines(), chaine, cle).unwrap();
+    let pirate = tilo_tls::config_client(pki.ca_serveur.racines(), chaine, cle).unwrap();
     refuse_en_tls(pirate, &pki).await;
 
     // Certificat ECDSA P-256 de la bonne autorité (ADR 0001 : P-256 interdit).

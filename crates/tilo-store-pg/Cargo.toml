@@ -9,10 +9,10 @@ publish.workspace = true
 license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
-tilo-fiscal.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-referentiel.workspace = true
-# Types d'échange des commandes à table (F-RES-12).
-tilo-api-types.workspace = true
+# Commandes à table (F-RES-12) : types de tilo-domain, sans dépendance au protocole d'échange.
+tilo-domain.workspace = true
 # Aléa des jetons et identifiants de borne (ADR 0001).
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde_json.workspace = true
@@ -23,7 +23,7 @@ tracing.workspace = true
 [dev-dependencies]
 tilo-referentiel.workspace = true
 tempfile.workspace = true
-tilo-verify = { path = "../../tools/tilo-verify" } # test de bout en bout de l'export (archivage.md § 14)
+tilo-verify.workspace = true # test de bout en bout de l'export (archivage.md § 14)
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 
 [lints]

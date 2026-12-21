@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use tilo_api_types::pki_dev::{cles_chaine_serveur, cles_chaine_serveur_presentes};
+use tilo_enrolement::{cles_chaine_serveur, cles_chaine_serveur_presentes};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::DateMetier;

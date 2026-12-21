@@ -1,5 +1,5 @@
 //! Construction du client de synchronisation (`tilo-sync`) à partir de la configuration :
-//! TLS 1.3 + mTLS, groupes ML-KEM-1024 (`tilo_api_types::tls`, ADR 0001), accusés vérifiés
+//! TLS 1.3 + mTLS, groupes ML-KEM-1024 (`tilo_tls`, ADR 0001), accusés vérifiés
 //! avec le trousseau du serveur (ML-DSA-87 + ECDSA P-384, MS § 7.1-7.3).
 
 use std::path::Path;
@@ -46,8 +46,7 @@ pub fn construire_client(repertoire: &Path, cfg: &ConfigSyncFichier) -> Result<C
     .map_err(|e| format!("certificat_poste : {e}"))?;
     let cle = PrivateKeyDer::from_pem_slice(&lire(repertoire, &cfg.cle_poste, "cle_poste")?)
         .map_err(|e| format!("cle_poste : {e}"))?;
-    let tls =
-        tilo_api_types::tls::config_client(racines, chaine, cle).map_err(|e| e.to_string())?;
+    let tls = tilo_tls::config_client(racines, chaine, cle).map_err(|e| e.to_string())?;
 
     let mut trousseau = Trousseau::new();
     for (alg, chemin, role) in [

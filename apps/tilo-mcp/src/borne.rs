@@ -139,8 +139,8 @@ pub async fn enregistrer(ctx: Contexte, p: EnregistrementBornes) -> Result<Value
             .map_err(erreur_depot)?;
         let (url, qr) = match &base {
             Some(b) => {
-                let url = tilo_borne::qr::url_borne(b, &e.jeton);
-                let svg = tilo_borne::qr::qr_svg(&url).map_err(ErreurOutil::Technique)?;
+                let url = crate::qr::url_borne(b, &e.jeton);
+                let svg = crate::qr::qr_svg(&url).map_err(ErreurOutil::Technique)?;
                 (Some(url), Some(svg))
             }
             None => (None, None),

@@ -13,6 +13,7 @@
 
 pub mod calcul;
 pub mod catalogue;
+pub mod commandes_table;
 pub mod erreurs;
 pub mod identifiants;
 pub mod reglement;

@@ -17,7 +17,7 @@ ticket.
 | `src/calcul.rs` | Carte et panier calculés par `tilo-domain` / `tilo-referentiel` sur le jeu publié (canal `CAISSE`, régime `SUR_PLACE`, journée locale) |
 | `src/catalogue.rs` | Cache du jeu publié par établissement, rechargé et revérifié quand la publication change |
 | `src/api.rs` | API JSON (`/api/borne`, `/api/carte`, `/api/panier`, `/api/commandes`, `/api/demandes`), jeton en `Authorization: Bearer`, en-têtes de sécurité, `no-store` |
-| `src/qr.rs` | URL `<base>/#jeton=…` et QR code SVG (utilisés par l'outil MCP `borne_enregistrer`) |
+| `apps/tilo-mcp/src/qr.rs` | URL `<base>/#jeton=…` et QR code SVG, produits par l'outil MCP `borne_enregistrer` (module du MCP depuis l'assainissement des frontières) |
 | `src/tls.rs` | HTTPS TLS 1.3, ML-KEM-1024 et AES-256-GCM seulement (ADR 0001) |
 | `ui/` | PWA React 19 + Astryx (bun, Vite, Vitest) : **aucun calcul**, affichage des valeurs de Rust |
 

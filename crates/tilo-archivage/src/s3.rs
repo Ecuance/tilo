@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use aws_lc_rs::{digest, hmac};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use tilo_fiscal::hachage::en_hex;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 
 use crate::ErreurArchivage;
@@ -27,12 +28,8 @@ fn depot(detail: impl Into<String>) -> ErreurArchivage {
     ErreurArchivage::Depot(detail.into())
 }
 
-fn hex(octets: &[u8]) -> String {
-    octets.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn sha256_hex(octets: &[u8]) -> String {
-    hex(digest::digest(&digest::SHA256, octets).as_ref())
+    en_hex(digest::digest(&digest::SHA256, octets).as_ref())
 }
 
 /// Identifiants S3 (clé d'accès, secret, région).
@@ -126,7 +123,7 @@ pub fn autorisation_sigv4(
     Ok(format!(
         "AWS4-HMAC-SHA256 Credential={}/{portee}, SignedHeaders={signes}, Signature={}",
         ids.cle_acces,
-        hex(signature.as_ref())
+        en_hex(signature.as_ref())
     ))
 }
 

@@ -1,0 +1,33 @@
+[package]
+name = "tilo-enrolement"
+description = "Enrôlement des postes de caisse Tilo (production) : autorité des postes fournie, dossier de poste, clés logicielles ML-DSA-87 + ECDSA P-384 ; PKI de démonstration derrière la fonctionnalité pki-dev"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+# Certificats clients mTLS des postes (MIT OR Apache-2.0) ; x509-parser : lecture de l'autorité
+# fournie par l'exploitant (nom distinctif de l'émetteur).
+rcgen = { workspace = true, features = ["x509-parser"] }
+rustls.workspace = true
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[features]
+default = []
+# PKI de démonstration (autorité auto-signée créée à la volée, certificat du serveur de
+# développement, SIRET fictif) : simulateur et dev-dependencies seulement, jamais un binaire livré.
+pki-dev = []
+
+[dev-dependencies]
+tempfile.workspace = true
+tilo-tls.workspace = true
+
+[lints]
+workspace = true
