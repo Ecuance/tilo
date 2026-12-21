@@ -25,7 +25,7 @@ Il comprend un serveur de stockage en ajout seul (source de vérité fiscale), d
 | `tools/` | outils : `tilo-verify` (vérification d'intégrité, en cours), `tilo-simulateur` (service de restaurant simulé de bout en bout) |
 | `docs/` | exigences légales, études, conception, décisions d'architecture (ADR), registre des décisions |
 
-Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales).
+Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales). Schémas d'architecture : [docs/architecture.md](docs/architecture.md) (diagrammes Mermaid).
 
 ## Démarrage rapide (Docker, démonstration)
 
