@@ -6798,6 +6798,7 @@ dependencies = [
  "tilo-store-pg",
  "tilo-sync",
  "tilo-tls",
+ "tilo-tpe",
  "tilo-verify",
  "tilo-version",
  "tokio",

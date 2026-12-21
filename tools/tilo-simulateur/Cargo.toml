@@ -21,6 +21,8 @@ tilo-store-pg.workspace = true
 tilo-store-local.workspace = true
 tilo-sync.workspace = true
 tilo-poste-noyau.workspace = true
+# TPE simulé servi en TILO-TPE-SIM/1 (mode --tpe, F-PAI-04).
+tilo-tpe.workspace = true
 tilo-referentiel.workspace = true
 tilo-serveur.workspace = true
 # Scénario « service à table » : routeur de la borne servi en boucle locale, client HTTP de son API.

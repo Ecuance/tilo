@@ -7,6 +7,7 @@ import {invoke, isTauri} from '@tauri-apps/api/core';
 
 import {extraire} from './contrat';
 import type {
+  ActionTpe,
   AutorisationDto,
   ComptageDto,
   FiltreTicketsDto,
@@ -73,6 +74,8 @@ export function creerClient(t: Transport) {
     // `commande` : identifiant du panier (VuePanier.commande), une relance rend le même ticket (F-ENC-16).
     valider: async (reglements: ReglementDto[], commande: string | null = null) =>
       extraire(await tilo({type: 'VALIDER', reglements, commande}), 'TICKET'),
+    // TPE intégré (F-PAI-04) : paiement, reprise, annulation ; tentatives scellées par Rust.
+    tpe: async (action: ActionTpe) => extraire(await tilo({type: 'TPE', action}), 'TPE'),
     // Prix modifié à la volée (F-ENC-07) : accord d'un responsable pour un caissier.
     modifierPrix: async (num: number, pu: number, motif: string, responsable: AutorisationDto | null = null) =>
       extraire(await tilo({type: 'MODIFIER_PRIX', num, pu, motif, responsable}), 'PANIER'),

@@ -123,6 +123,16 @@ export function transportFactice(options: {
         return {type: 'ARTICLES', donnees: grille};
       case 'LISTE_CLOTURES':
         return {type: 'CLOTURES', donnees: []};
+      case 'TPE':
+        return {
+          type: 'TPE',
+          donnees: {
+            terminal: {integre: false, code: null, protocole: null, mode_test: false},
+            paiement: null,
+            reconciliations: [],
+            tentatives: [],
+          },
+        };
       default:
         return {type: 'OK'};
     }
