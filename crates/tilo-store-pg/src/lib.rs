@@ -243,6 +243,12 @@ impl ChaineServeur {
         })
     }
 
+    /// Version logicielle de la chaîne serveur (semver + hash de build, CLAUDE.md règle 10).
+    #[must_use]
+    pub const fn version(&self) -> &VersionLogicielle {
+        &self.version
+    }
+
     /// Source serveur.
     #[must_use]
     pub const fn source_id(&self) -> &SourceId {

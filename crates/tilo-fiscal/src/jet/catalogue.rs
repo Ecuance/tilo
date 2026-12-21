@@ -165,7 +165,10 @@ catalogue! {
     RapportX = "RAPPORT_X", "impression ou affichage d'un rapport X", [I], [P, S], [], Some("seq_fin_couvert ca_ttc sha512_contenu");
     // 6.4.6 Paramètres, référentiel, horloge
     ParamModifie = "PARAM_MODIFIE", "nouvelle version d'une donnée de référence non fiscale", [I], [S, A, P], [], Some("domaine table id version hash_contenu resume_diff auteur");
-    ParamFiscalModifie = "PARAM_FISCAL_MODIFIE", "nouvelle version d'une donnée de référence fiscale", [A], [S, A], [], Some("domaine table id version hash_contenu resume_diff auteur effet_au validateurs");
+    // validation? (D-MCP-02) : objet { mode = MANDAT, politique, politique_v, mention,
+    // empreinte_proposition } d'une validation par mandat d'un agent ; absent pour la double
+    // validation (validateurs[2]) et pour les événements antérieurs (rétrocompatibilité).
+    ParamFiscalModifie = "PARAM_FISCAL_MODIFIE", "nouvelle version d'une donnée de référence fiscale", [A], [S, A], [], Some("domaine table id version hash_contenu resume_diff auteur effet_au validateurs validation?");
     // Hypothèse : jeu_precedent facultatif (absent lors de la première application) ;
     // publication_ref et bascules_futures_nb : compléments de schema-catalogue-prix § 8.3.
     ReferentielApplique = "REFERENTIEL_APPLIQUE", "application d'un jeu de référentiel", [I], [P, W], [], Some("hash_jeu nb_versions jeu_precedent? publication_ref? bascules_futures_nb?");

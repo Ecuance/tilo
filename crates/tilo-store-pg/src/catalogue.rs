@@ -16,7 +16,7 @@
 //! (CAT § 8.1 règle 2) ; tant que le serveur ne tient qu'une chaîne, tout est inscrit dans
 //! `SRV-<etab>`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{Postgres, Row, Transaction};
 use tilo_fiscal::auteur::AuteurAction;
@@ -41,6 +41,39 @@ pub struct BilanImport {
     pub inserees: usize,
     /// Versions déjà présentes à l'identique (ignorées).
     pub deja_presentes: usize,
+    /// Position (`seq`) du premier JET inscrit dans la chaîne serveur, s'il y en a un.
+    pub jet_premier: Option<u64>,
+    /// Position (`seq`) du dernier JET inscrit dans la chaîne serveur, s'il y en a un.
+    pub jet_dernier: Option<u64>,
+}
+
+/// Mention inscrite au JET d'une validation par mandat (D-MCP-02).
+pub const MENTION_MANDAT: &str = "validation par mandat (politique AGENT_MANDATE)";
+
+/// Validation par mandat d'un agent (D-MCP-02, REF § 1.5) : le compte de service qui a proposé
+/// les versions fiscales les valide lui-même, parce que l'exploitant a activé la politique
+/// `AGENT_MANDATE`. Le chemin d'écriture est inchangé (ajout seul, JET `PARAM_FISCAL_MODIFIE`
+/// dans la même transaction) ; seul le contrôle « deux validateurs distincts » est remplacé par
+/// la trace du mandat (champ `validation` du JET).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MandatValidation {
+    /// Auteur inscrit comme unique validateur (`MCP:<compte>`).
+    pub mandataire: String,
+    /// Politique en vigueur (`AGENT_MANDATE`).
+    pub politique: String,
+    /// Version de la politique de validation.
+    pub politique_v: u32,
+    /// Empreinte (SHA-512 hexadécimal) de la proposition validée, par empreinte de version.
+    pub empreintes_proposition: BTreeMap<String, String>,
+}
+
+/// Mode de validation des versions fiscales d'un import.
+#[derive(Clone, Copy, Debug)]
+pub enum ValidationFiscale<'a> {
+    /// Double validation : deux identifiants distincts (REF § 1.5, D-STO-10).
+    Validateurs(&'a [String]),
+    /// Validation par mandat d'un agent (D-MCP-02).
+    Mandat(&'a MandatValidation),
 }
 
 /// Aperçu (lecture seule) du jeu que publierait [`DepotPg::publier_catalogue`] à un instant :
@@ -127,6 +160,27 @@ impl DepotPg {
         validateurs: &[String],
         maintenant: Horodatage,
     ) -> Result<BilanImport, ErreurDepot> {
+        self.importer_catalogue_valide(
+            serveur,
+            versions,
+            auteur,
+            ValidationFiscale::Validateurs(validateurs),
+            maintenant,
+        )
+        .await
+    }
+
+    /// Comme [`DepotPg::importer_catalogue`], avec le mode de validation explicite : double
+    /// validation, ou mandat d'un agent (D-MCP-02) inscrit au JET de chaque version fiscale
+    /// (`validation` : mode, politique, mention, empreinte de la proposition).
+    pub async fn importer_catalogue_valide(
+        &self,
+        serveur: &ChaineServeur,
+        versions: &[VersionScellee],
+        auteur: &AuteurAction,
+        validation: ValidationFiscale<'_>,
+        maintenant: Horodatage,
+    ) -> Result<BilanImport, ErreurDepot> {
         let mut triees: Vec<&VersionScellee> = versions.iter().collect();
         triees.sort_by(|a, b| {
             (a.version.domaine(), &a.version.id, a.version.version).cmp(&(
@@ -136,11 +190,36 @@ impl DepotPg {
             ))
         });
         let fiscal = triees.iter().any(|v| v.version.domaine().est_fiscal());
-        if fiscal && (validateurs.len() != 2 || validateurs.first() == validateurs.get(1)) {
-            return Err(refus(
-                "donnée fiscale : deux validateurs distincts exigés (REF § 1.5)",
-            ));
-        }
+        let validateurs: Vec<String> = match validation {
+            ValidationFiscale::Validateurs(v) => {
+                if fiscal && (v.len() != 2 || v.first() == v.get(1)) {
+                    return Err(refus(
+                        "donnée fiscale : deux validateurs distincts exigés (REF § 1.5)",
+                    ));
+                }
+                v.to_vec()
+            }
+            ValidationFiscale::Mandat(m) => {
+                if m.mandataire.trim().is_empty() || m.politique != "AGENT_MANDATE" {
+                    return Err(refus(
+                        "validation par mandat : mandataire et politique AGENT_MANDATE exigés \
+                         (D-MCP-02)",
+                    ));
+                }
+                if let Some(v) = triees.iter().find(|v| {
+                    v.version.domaine().est_fiscal()
+                        && !m.empreintes_proposition.contains_key(&v.hash.en_hex())
+                }) {
+                    return Err(refus(format!(
+                        "validation par mandat : {} {} v{} sans proposition (D-MCP-02)",
+                        v.version.domaine().code(),
+                        v.version.id,
+                        v.version.version
+                    )));
+                }
+                vec![m.mandataire.clone()]
+            }
+        };
         let mut tx = self.pool.begin().await?;
         let mut etat = self.etat_serveur(&mut tx, serveur).await?;
         let mut bilan = BilanImport::default();
@@ -205,6 +284,26 @@ impl DepotPg {
                             .collect(),
                     ),
                 ));
+                if let ValidationFiscale::Mandat(m) = validation {
+                    let empreinte = m
+                        .empreintes_proposition
+                        .get(&v.hash.en_hex())
+                        .map(String::as_str)
+                        .unwrap_or_default();
+                    details.push((
+                        "validation",
+                        ValeurCanonique::objet([
+                            ("mode", ValeurCanonique::chaine("MANDAT")),
+                            ("politique", ValeurCanonique::chaine(&m.politique)),
+                            (
+                                "politique_v",
+                                ValeurCanonique::Entier(i64::from(m.politique_v)),
+                            ),
+                            ("mention", ValeurCanonique::chaine(MENTION_MANDAT)),
+                            ("empreinte_proposition", ValeurCanonique::chaine(empreinte)),
+                        ]),
+                    ));
+                }
                 CodeJet::ParamFiscalModifie
             } else {
                 CodeJet::ParamModifie
@@ -219,6 +318,9 @@ impl DepotPg {
             )
             .await?;
             bilan.inserees = bilan.inserees.saturating_add(1);
+            let seq = jet.en_tete.seq.get();
+            bilan.jet_premier.get_or_insert(seq);
+            bilan.jet_dernier = Some(seq);
         }
         tx.commit().await?;
         tracing::info!(

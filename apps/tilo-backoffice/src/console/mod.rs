@@ -9,7 +9,8 @@ use laravel::model::create;
 use crate::models::{Compte, Role};
 use crate::services::{jetons, mots_de_passe};
 
-/// Crée un compte back-office (mot de passe saisi masqué, haché en Argon2id).
+/// Crée un compte back-office (mot de passe saisi masqué, ou lu dans `TILO_MOT_DE_PASSE` pour
+/// un amorçage non interactif ; haché en Argon2id).
 #[command("compte:creer")]
 pub async fn creer_compte(
     /// Identifiant de connexion.
@@ -25,7 +26,12 @@ pub async fn creer_compte(
         console.error("Rôle inconnu : ADMIN, GESTIONNAIRE, COMPTABLE, CONTROLEUR ou LECTEUR.");
         return Ok(1);
     };
-    let mot_de_passe = console.password("Mot de passe ?").required(true).await?;
+    // Amorçage non interactif (Docker, base de développement) : mot de passe lu dans la
+    // variable TILO_MOT_DE_PASSE, jamais en argument de ligne de commande (historique, ps).
+    let mot_de_passe = match std::env::var("TILO_MOT_DE_PASSE") {
+        Ok(m) if !m.is_empty() => m,
+        _ => console.password("Mot de passe ?").required(true).await?,
+    };
     if mot_de_passe.chars().count() < mots_de_passe::LONGUEUR_MIN {
         console.error(format!(
             "Mot de passe trop court ({} caractères minimum).",

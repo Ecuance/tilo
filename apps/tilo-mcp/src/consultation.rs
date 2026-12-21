@@ -66,7 +66,9 @@ pub async fn identite(ctx: Contexte) -> Result<Value, ErreurOutil> {
             "origine_jet": ctx.auteur(),
             "publication_catalogue": ctx.config.publication.code(),
             "gestion_comptes": ctx.config.gestion_comptes.code(),
-            "validation_parametres_fiscaux": "HUMAIN_AU_BACKOFFICE",
+            "validation_parametres_fiscaux": ctx.config.validation_fiscale.code(),
+            "validation_parametres_fiscaux_explication": ctx.config.validation_fiscale.explication(),
+            "validation_parametres_fiscaux_variable": crate::config::VAR_POLITIQUE,
             "second_facteur": "NON_APPLICABLE_A_L_AGENT (D-REF-06, D-MCP-01)",
         },
         "registre_configure": registre.is_some(),
@@ -431,6 +433,51 @@ pub async fn references(ctx: Contexte) -> Result<Value, ErreurOutil> {
     ))
 }
 
+/// Listes de prix (dernière version de chaque liste) : type, base, priorité, établissements et
+/// nombre de séries de prix rattachées.
+pub async fn listes_prix(ctx: Contexte) -> Result<Value, ErreurOutil> {
+    use tilo_referentiel::edition::derniere_version;
+    use tilo_referentiel::modele::{Contenu, Domaine};
+
+    ctx.exiger(Droit::BackofficeAcces)?;
+    let registre = registre().await?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let ids: BTreeSet<&str> = versions
+        .iter()
+        .filter(|v| v.version.domaine() == Domaine::ListePrix)
+        .map(|v| v.version.id.as_str())
+        .collect();
+    let mut listes = Vec::new();
+    for id in ids {
+        let Some(d) = derniere_version(&versions, Domaine::ListePrix, id) else {
+            continue;
+        };
+        let Contenu::ListePrix(l) = &d.version.contenu else {
+            continue;
+        };
+        let series: BTreeSet<&str> = versions
+            .iter()
+            .filter(|v| matches!(&v.version.contenu, Contenu::Prix(p) if p.liste == id))
+            .map(|v| v.version.id.as_str())
+            .collect();
+        listes.push(json!({
+            "id": id,
+            "code": l.code,
+            "libelle": l.libelle,
+            "type_liste": l.type_liste,
+            "base_prix": l.base_prix,
+            "priorite": l.priorite,
+            "actif": l.actif,
+            "etablissements": l.etablissements,
+            "devise": "EUR",
+            "version": d.version.version,
+            "effet": d.version.effet,
+            "series_de_prix": series.len(),
+        }));
+    }
+    Ok(json!({ "listes": listes }))
+}
+
 /// Fiche d'un article (dernière version, prix, historique).
 pub async fn article(ctx: Contexte, p: IdArticle) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
@@ -455,9 +502,17 @@ pub async fn promotions(ctx: Contexte) -> Result<Value, ErreurOutil> {
 pub async fn propositions(ctx: Contexte) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
     let vues = catalogue::propositions(ctx.identite.compte.id).await?;
+    let (en_attente, journal) = catalogue::lots(ctx.identite.compte.id).await?;
+    let politique = ctx.config.validation_fiscale;
     Ok(json!({
+        "politique": politique.code(),
+        "lots_en_attente": en_json(&en_attente)?,
+        "journal": en_json(&journal)?,
         "propositions": en_json(&vues)?,
-        "validation": "par un autre gestionnaire, au back-office (/catalogue/propositions), après second facteur",
+        "validation": match politique {
+            crate::config::PolitiqueValidation::AgentMandate => "propositions_valider (lot entier, confirmer = true), par mandat",
+            crate::config::PolitiqueValidation::Humain => "une décision humaine par lot au back-office (/catalogue/propositions), après second facteur",
+        },
     }))
 }
 

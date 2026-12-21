@@ -187,6 +187,56 @@ pub struct Promotion {
     pub annonce_reduction: Option<bool>,
 }
 
+/// Création d'une catégorie d'articles.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreationCategorie {
+    /// Code figé (`[A-Z0-9_-]`, 40 caractères au plus), recopié sur les lignes de ticket.
+    pub code: String,
+    /// Libellé affiché (80 caractères au plus).
+    pub libelle: String,
+    /// Catégorie parente (UUID, voir catalogue_references) ; vide : catégorie racine.
+    pub parent: Option<String>,
+    /// Ordre d'affichage (entier positif).
+    pub ordre: Option<u16>,
+    /// Date d'effet (`AAAA-MM-JJ`, jamais passée ; défaut : aujourd'hui).
+    pub effet: Option<String>,
+}
+
+/// Nouvelle version d'une catégorie (le code reste figé).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ModificationCategorie {
+    /// Identifiant (UUID) de la catégorie.
+    pub id: String,
+    /// Nouveau libellé.
+    pub libelle: String,
+    /// Catégorie parente (UUID) ; vide : catégorie racine.
+    pub parent: Option<String>,
+    /// Ordre d'affichage.
+    pub ordre: Option<u16>,
+    /// Date d'effet (`AAAA-MM-JJ`, jamais passée ; défaut : aujourd'hui).
+    pub effet: Option<String>,
+}
+
+/// Création d'une liste de prix.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreationListe {
+    /// Code figé (`[A-Z0-9_-]`, 40 caractères au plus), par exemple `BASE` ou `ETAB-E01`.
+    pub code: String,
+    /// Libellé (jamais le nom d'une personne).
+    pub libelle: String,
+    /// `BASE` (une seule, TTC, priorité 0) ou `ETABLISSEMENT` ; défaut : `BASE` sans
+    /// établissement, `ETABLISSEMENT` sinon.
+    pub type_liste: Option<String>,
+    /// Base des prix : `TTC` (défaut) ou `HT`.
+    pub base: Option<String>,
+    /// Établissements visés (codes, voir catalogue_references) ; obligatoires hors `BASE`.
+    pub etablissements: Option<Vec<String>>,
+    /// Priorité (0 à 999) ; défaut : 0 pour `BASE`, 10 sinon.
+    pub priorite: Option<i32>,
+    /// Devise : `EUR` seule (défaut).
+    pub devise: Option<String>,
+}
+
 /// Proposition de classe fiscale.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PropositionClasse {
@@ -198,6 +248,9 @@ pub struct PropositionClasse {
     pub actif: Option<bool>,
     /// Date d'effet (`AAAA-MM-JJ`, jamais passée).
     pub effet: Option<String>,
+    /// Lot (opération cohérente, par exemple « TVA restauration ») : les propositions d'un même
+    /// lot sont décidées ensemble, en une fois.
+    pub lot: Option<String>,
 }
 
 /// Proposition de taux de TVA.
@@ -219,6 +272,70 @@ pub struct PropositionTaux {
     pub vatex: Option<String>,
     /// Mention légale.
     pub mention: Option<String>,
+    /// Lot (opération cohérente, par exemple « TVA restauration ») : les propositions d'un même
+    /// lot sont décidées ensemble, en une fois.
+    pub lot: Option<String>,
+}
+
+/// Entrée de la matrice de TVA.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EntreeMatrice {
+    /// Classe fiscale (UUID, déjà validée).
+    pub classe: String,
+    /// Régime : `SUR_PLACE`, `A_EMPORTER`, `LIVRAISON` ou `SANS_OBJET`.
+    pub regime: String,
+    /// Code de taux (`NORMAL`, `INTERMEDIAIRE`, `REDUIT`…), série déjà validée.
+    pub code_taux: String,
+    /// Surcharge VATEX.
+    pub vatex: Option<String>,
+    /// Surcharge de mention.
+    pub mention: Option<String>,
+}
+
+/// Proposition de matrice de TVA (classe × régime → code de taux) d'un territoire.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PropositionRegleTva {
+    /// Territoire : `METROPOLE` (défaut), `CORSE`, `DOM_GMR`, `DOM_GM`.
+    pub territoire: Option<String>,
+    /// Date d'effet (`AAAA-MM-JJ`, jamais passée ; défaut : aujourd'hui).
+    pub effet: Option<String>,
+    /// Entrées (re)définies à partir de l'effet ; les autres entrées sont reprises. La matrice
+    /// obtenue doit couvrir chaque classe active × les quatre régimes.
+    pub entrees: Vec<EntreeMatrice>,
+    /// Lot (opération cohérente, par exemple « TVA restauration ») : les propositions d'un même
+    /// lot sont décidées ensemble, en une fois.
+    pub lot: Option<String>,
+}
+
+/// Sélection de propositions de l'agent en attente (au moins un critère).
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct SelectionPropositions {
+    /// Propositions (identifiants, voir propositions_lister).
+    pub ids: Option<Vec<u64>>,
+    /// Lot entier (libellé donné à la proposition, voir propositions_lister).
+    pub lot: Option<String>,
+    /// Toutes les propositions de l'agent en attente.
+    pub toutes: Option<bool>,
+}
+
+/// Validation de propositions par mandat (politique `AGENT_MANDATE`).
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct ValidationPropositions {
+    /// Propositions visées.
+    #[serde(flatten)]
+    pub selection: SelectionPropositions,
+    /// Doit valoir `true` : versions fiscales inscrites en ajout seul, irréversible.
+    pub confirmer: Option<bool>,
+}
+
+/// Refus (retrait) de propositions de l'agent.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct RefusPropositions {
+    /// Propositions visées.
+    #[serde(flatten)]
+    pub selection: SelectionPropositions,
+    /// Motif (inscrit dans la décision).
+    pub motif: String,
 }
 
 /// Confirmation d'une action irréversible.

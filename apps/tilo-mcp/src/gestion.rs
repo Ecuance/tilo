@@ -6,15 +6,21 @@
 //!
 //! Garde-fous (D-MCP-01) : aucun outil de suppression, de modification d'une vente validée, de
 //! contournement du chaînage ni de SQL libre ; les paramètres fiscaux (classes, taux) ne sont que
-//! **proposés** (validation humaine au back-office, REF § 1.5) ; publication et archivage exigent
+//! **proposés** (décision humaine par lot au back-office, REF § 1.5), sauf politique
+//! `AGENT_MANDATE` explicitement activée (D-MCP-02 : l'agent valide alors ses propres
+//! propositions par `propositions_valider`, avec la mention du mandat au JET) ; publication et archivage exigent
 //! `confirmer = true` et, pour la publication, l'autorisation explicite de l'exploitant ; la
 //! gestion des comptes (hors désactivation) est désactivée par défaut.
 
-use app::models::{Compte, Droit, Role};
+use app::models::{Compte, DecisionProposition, Droit, Proposition, Role};
 use app::services::catalogue;
-use app::services::edition::{self, DonneesArticle, DonneesPrix, DonneesPromotion, DonneesTaux};
+use app::services::edition::{
+    self, DonneesArticle, DonneesCategorie, DonneesEntreeTva, DonneesListe, DonneesPrix,
+    DonneesPromotion, DonneesRegleTva, DonneesTaux,
+};
 use app::services::exports::{self, Exports};
 use app::services::mots_de_passe;
+use app::services::politique_fiscale;
 use app::services::registre::maintenant;
 use laravel::hash::PasswordHash;
 use laravel::model::{create, update};
@@ -28,12 +34,14 @@ use tilo_referentiel::modele::ValeurPromotion;
 use tilo_store_pg::catalogue::BilanImport;
 
 use crate::archivage::DemandeArchive;
+use crate::config::{PolitiqueValidation, VAR_POLITIQUE};
 use crate::contexte::{Contexte, exiger_confirmation, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    Article, ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCompte,
-    EtatCompte, ModificationArticle, ProductionArchive, Promotion, PropositionClasse,
-    PropositionTaux,
+    Article, ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCategorie,
+    CreationCompte, CreationListe, EtatCompte, ModificationArticle, ModificationCategorie,
+    ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
+    RefusPropositions, SelectionPropositions, ValidationPropositions,
 };
 
 fn vide(o: Option<&str>) -> Option<String> {
@@ -171,6 +179,94 @@ pub async fn prix_changer(ctx: Contexte, p: ChangementPrix) -> Result<Value, Err
     Ok(bilan(&b, "prix", &p.article))
 }
 
+/// Crée une catégorie (version 1, JET `PARAM_MODIFIE` d'auteur MCP) ; à publier ensuite.
+pub async fn categorie_creer(ctx: Contexte, p: CreationCategorie) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let donnees = DonneesCategorie {
+        code: p.code.clone(),
+        libelle: p.libelle.clone(),
+        parent: vide(p.parent.as_deref()),
+        ordre: p.ordre,
+        effet: vide(p.effet.as_deref()),
+    };
+    let v = edition::version_categorie(&versions, None, &donnees, maintenant()?.ms_unix())?;
+    let id = v.version.id.clone();
+    let b = ecrire(&ctx, &[v]).await?;
+    Ok(bilan(&b, "categorie", &id))
+}
+
+/// Nouvelle version d'une catégorie (libellé, parent, ordre ; code figé), l'ancienne restant
+/// dans l'historique (ajout seul, LEG-INALT-01).
+pub async fn categorie_modifier(
+    ctx: Contexte,
+    p: ModificationCategorie,
+) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let code = match tilo_referentiel::edition::derniere_version(
+        &versions,
+        tilo_referentiel::modele::Domaine::Categorie,
+        &p.id,
+    )
+    .map(|v| &v.version.contenu)
+    {
+        Some(tilo_referentiel::modele::Contenu::Categorie(c)) => c.code.clone(),
+        _ => {
+            return Err(ErreurOutil::Introuvable(format!(
+                "catégorie {} inconnue",
+                p.id
+            )));
+        }
+    };
+    let donnees = DonneesCategorie {
+        code,
+        libelle: p.libelle.clone(),
+        parent: vide(p.parent.as_deref()),
+        ordre: p.ordre,
+        effet: vide(p.effet.as_deref()),
+    };
+    let v = edition::version_categorie(&versions, Some(&p.id), &donnees, maintenant()?.ms_unix())?;
+    let b = ecrire(&ctx, &[v]).await?;
+    Ok(bilan(&b, "categorie", &p.id))
+}
+
+/// Crée une liste de prix (version 1) : `BASE` unique en TTC, ou liste d'établissement.
+pub async fn liste_prix_creer(ctx: Contexte, p: CreationListe) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    ctx.exiger(Droit::PrixGerer)?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let etablissements = p.etablissements.clone().unwrap_or_default();
+    let type_liste = vide(p.type_liste.as_deref()).unwrap_or_else(|| {
+        if etablissements.iter().all(|e| e.trim().is_empty()) {
+            "BASE".to_owned()
+        } else {
+            "ETABLISSEMENT".to_owned()
+        }
+    });
+    let donnees = DonneesListe {
+        code: p.code.clone(),
+        libelle: p.libelle.clone(),
+        priorite: p
+            .priorite
+            .unwrap_or(if type_liste == "BASE" { 0 } else { 10 }),
+        type_liste,
+        base_prix: vide(p.base.as_deref()).unwrap_or_else(|| "TTC".to_owned()),
+        etablissements,
+        devise: vide(p.devise.as_deref()).unwrap_or_else(|| "EUR".to_owned()),
+    };
+    let v = edition::version_liste(&versions, &donnees, maintenant()?.ms_unix())?;
+    let id = v.version.id.clone();
+    let b = ecrire(&ctx, &[v]).await?;
+    Ok(bilan(&b, "liste_prix", &id))
+}
+
 /// Crée une promotion (prix de référence 30 jours calculé et figé en Rust, LEG-CAT-11).
 pub async fn promotion_creer(ctx: Contexte, p: Promotion) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
@@ -219,6 +315,7 @@ pub async fn promotion_creer(ctx: Contexte, p: Promotion) -> Result<Value, Erreu
 async fn proposer(
     ctx: &Contexte,
     nature: &str,
+    lot: Option<&str>,
     v: VersionScellee,
     tout: &[VersionScellee],
 ) -> Result<Value, ErreurOutil> {
@@ -226,6 +323,7 @@ async fn proposer(
         ctx.identite.compte.id,
         &ctx.auteur(),
         nature,
+        lot,
         std::slice::from_ref(&v),
         tout,
     )
@@ -236,8 +334,12 @@ async fn proposer(
         "proposition": id,
         "nature": nature,
         "resume": edition::libelle(tout, &v.version),
+        "lot": lot,
         "statut": "EN_ATTENTE",
-        "validation": "par un autre gestionnaire, au back-office, après second facteur (double validation REF § 1.5) ; rien n'est inscrit au registre avant",
+        "validation": match ctx.config.validation_fiscale {
+            PolitiqueValidation::AgentMandate => "politique AGENT_MANDATE : valider le lot entier par propositions_valider (confirmer = true) ; rien n'est inscrit au registre avant",
+            PolitiqueValidation::Humain => "politique HUMAIN : une décision humaine par lot au back-office (/catalogue/propositions), après second facteur ; rien n'est inscrit au registre avant",
+        },
     }))
 }
 
@@ -256,7 +358,7 @@ pub async fn classe_proposer(ctx: Contexte, p: PropositionClasse) -> Result<Valu
         p.effet.as_deref(),
         maintenant()?.ms_unix(),
     )?;
-    proposer(&ctx, "CLASSE_FISCALE", v, &versions).await
+    proposer(&ctx, "CLASSE_FISCALE", p.lot.as_deref(), v, &versions).await
 }
 
 /// Propose un changement de taux de TVA (non rétroactif).
@@ -277,7 +379,193 @@ pub async fn taux_proposer(ctx: Contexte, p: PropositionTaux) -> Result<Value, E
         mention: p.mention.clone(),
     };
     let v = edition::version_taux(&versions, &donnees, maintenant()?.ms_unix())?;
-    proposer(&ctx, "TAUX_TVA", v, &versions).await
+    proposer(&ctx, "TAUX_TVA", p.lot.as_deref(), v, &versions).await
+}
+
+/// Propose une nouvelle version de la matrice de TVA d'un territoire (classe × régime → code de
+/// taux) : paramètre fiscal, double validation humaine au back-office (TECH-CAT-02, TECH-CAT-04).
+pub async fn regle_tva_proposer(
+    ctx: Contexte,
+    p: PropositionRegleTva,
+) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    ctx.exiger(Droit::ParamFiscalProposer)?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let donnees = DonneesRegleTva {
+        territoire: vide(p.territoire.as_deref()).unwrap_or_else(|| "METROPOLE".to_owned()),
+        effet: vide(p.effet.as_deref()),
+        entrees: p
+            .entrees
+            .iter()
+            .map(|e| DonneesEntreeTva {
+                classe: e.classe.clone(),
+                regime: e.regime.clone(),
+                code_taux: e.code_taux.clone(),
+                vatex: e.vatex.clone(),
+                mention: e.mention.clone(),
+            })
+            .collect(),
+    };
+    let v = edition::version_regle_tva(&versions, &donnees, maintenant()?.ms_unix())?;
+    proposer(&ctx, "REGLE_TVA", p.lot.as_deref(), v, &versions).await
+}
+
+/// Propositions en attente de l'agent visées par `s` (au moins un critère) ; les propositions
+/// d'autres comptes citées par identifiant sont écartées avec leur motif.
+async fn propositions_visees(
+    ctx: &Contexte,
+    s: &SelectionPropositions,
+) -> Result<(Vec<Proposition>, Vec<Value>), ErreurOutil> {
+    let ids = s.ids.clone().unwrap_or_default();
+    let lot = vide(s.lot.as_deref());
+    let toutes = s.toutes.unwrap_or(false);
+    if ids.is_empty() && lot.is_none() && !toutes {
+        return Err(ErreurOutil::Saisie(
+            "préciser ids, lot ou toutes = true (voir propositions_lister)".to_owned(),
+        ));
+    }
+    let compte_id = ctx.identite.compte.id;
+    let candidats = if ids.is_empty() {
+        let mut liste = Vec::new();
+        for p in Proposition::query()
+            .filter(Proposition::compte_id.eq(compte_id))
+            .order_by(Proposition::id.asc())
+            .get()
+            .await?
+        {
+            let decidee = DecisionProposition::query()
+                .filter(DecisionProposition::proposition_id.eq(p.id))
+                .exists()
+                .await?;
+            if !decidee {
+                liste.push(p);
+            }
+        }
+        liste
+    } else {
+        catalogue::en_attente(&ids)
+            .await?
+            .map_err(ErreurOutil::Saisie)?
+    };
+    let mut retenues = Vec::new();
+    let mut ecartees = Vec::new();
+    for p in candidats {
+        if lot
+            .as_deref()
+            .is_some_and(|l| catalogue::libelle_lot(&p) != l)
+        {
+            continue;
+        }
+        if p.compte_id == compte_id {
+            retenues.push(p);
+        } else {
+            ecartees.push(json!({
+                "proposition": p.id,
+                "motif": "proposition d'un autre compte : décision humaine au back-office",
+            }));
+        }
+    }
+    if retenues.is_empty() {
+        return Err(ErreurOutil::Introuvable(
+            "aucune proposition de l'agent en attente pour cette sélection".to_owned(),
+        ));
+    }
+    Ok((retenues, ecartees))
+}
+
+/// Valide par mandat (politique `AGENT_MANDATE`, D-MCP-02) des propositions de l'agent, lot par
+/// lot, chaque lot en une seule écriture (ajout seul, JET `PARAM_FISCAL_MODIFIE` d'auteur
+/// `MCP:<compte>` avec la mention du mandat et l'empreinte de la proposition). En politique
+/// `HUMAIN`, refus structuré expliquant l'activation.
+pub async fn propositions_valider(
+    ctx: Contexte,
+    p: ValidationPropositions,
+) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    if ctx.config.validation_fiscale != PolitiqueValidation::AgentMandate {
+        return Err(ErreurOutil::PolitiqueHumain(format!(
+            "politique de validation fiscale HUMAIN (défaut, double validation REF § 1.5) : \
+             l'agent propose, un humain décide au back-office. Pour que l'agent valide ses \
+             propres propositions, l'exploitant définit {VAR_POLITIQUE}=AGENT_MANDATE puis \
+             redémarre le serveur MCP (D-MCP-02)."
+        )));
+    }
+    exiger_confirmation(p.confirmer, "validation par mandat des paramètres fiscaux")?;
+    let (propositions, ecartees) = propositions_visees(&ctx, &p.selection).await?;
+    let registre = registre().await?;
+    let auteur = ctx.auteur_action()?;
+    // La politique en vigueur est tracée avant toute validation par mandat (au démarrage
+    // normalement ; ici si l'inscription avait échoué ou si un autre serveur l'a changée).
+    politique_fiscale::tracer_si_changee(
+        &registre,
+        PolitiqueValidation::AgentMandate,
+        &auteur,
+        ctx.operateur(),
+    )
+    .await?;
+    let decideur = catalogue::Decideur::Mandat {
+        compte_id: ctx.identite.compte.id,
+        mandataire: ctx.auteur(),
+    };
+    let mut lots: Vec<(String, Vec<Proposition>)> = Vec::new();
+    for prop in propositions {
+        let libelle = catalogue::libelle_lot(&prop);
+        match lots.iter_mut().find(|(l, _)| *l == libelle) {
+            Some((_, ps)) => ps.push(prop),
+            None => lots.push((libelle, vec![prop])),
+        }
+    }
+    let mut resultats = Vec::new();
+    for (libelle, ps) in &lots {
+        let refs: Vec<&Proposition> = ps.iter().collect();
+        let resume = catalogue::resume_lot(&refs);
+        match catalogue::valider_lot(&registre, ps, &decideur, &auteur).await? {
+            Ok(bilan) => resultats.push(json!({
+                "lot": libelle,
+                "resume": resume,
+                "statut": "VALIDEE",
+                "bilan": bilan,
+            })),
+            Err(motif) => resultats.push(json!({
+                "lot": libelle,
+                "resume": resume,
+                "statut": "REFUSEE_PAR_LE_REFERENTIEL",
+                "motif": motif,
+                "propositions": ps.iter().map(|p| p.id).collect::<Vec<_>>(),
+            })),
+        }
+    }
+    tracing::info!(auteur = %ctx.auteur(), lots = lots.len(), "MCP : validation par mandat");
+    Ok(json!({
+        "politique": PolitiqueValidation::AgentMandate.code(),
+        "mention": tilo_store_pg::catalogue::MENTION_MANDAT,
+        "lots": resultats,
+        "ecartees": ecartees,
+        "a_publier": true,
+    }))
+}
+
+/// Refuse (retire) des propositions de l'agent en attente ; rien n'est écrit au registre fiscal.
+pub async fn propositions_refuser(
+    ctx: Contexte,
+    p: RefusPropositions,
+) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    let motif = p.motif.trim();
+    if motif.chars().count() < 3 {
+        return Err(ErreurOutil::Saisie(
+            "motif obligatoire (3 caractères au moins)".to_owned(),
+        ));
+    }
+    let (propositions, ecartees) = propositions_visees(&ctx, &p.selection).await?;
+    catalogue::refuser_lot(&propositions, ctx.identite.compte.id, &ctx.auteur(), motif).await?;
+    Ok(json!({
+        "refusees": propositions.iter().map(|p| p.id).collect::<Vec<_>>(),
+        "ecartees": ecartees,
+        "registre": "rien n'a été inscrit au registre fiscal",
+    }))
 }
 
 /// Publie le jeu courant (JET `REFERENTIEL_PUBLIE` doublement signé) : autorisation de

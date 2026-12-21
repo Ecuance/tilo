@@ -1,5 +1,6 @@
+import {useState} from 'react';
 import {useForm} from '@inertiajs/react';
-import {Banner, Button, Card, Heading, Text, TextArea, TextInput, VStack} from '@astryxdesign/core';
+import {CheckboxInput, Banner, Button, Card, Heading, Text, TextArea, TextInput, VStack} from '@astryxdesign/core';
 
 import {Gabarit} from '../../composants/Gabarit';
 
@@ -8,6 +9,7 @@ import {Gabarit} from '../../composants/Gabarit';
  * données fiscales (classes, taux, règles de TVA) exigent un second validateur distinct.
  */
 export default function Import() {
+  const [afficherMdp, setAfficherMdp] = useState(false);
   const {data, setData, post, processing, errors} = useForm({
     catalogue: '',
     second_validateur: '',
@@ -56,11 +58,12 @@ export default function Import() {
             />
             <TextInput
               label="Mot de passe du second validateur"
-              type="password"
+              type={afficherMdp ? 'text' : 'password'}
               value={data.mot_de_passe_validateur}
               onChange={(v) => setData('mot_de_passe_validateur', v)}
               autoComplete="off"
             />
+            <CheckboxInput label="Afficher le mot de passe" value={afficherMdp} onChange={setAfficherMdp} />
             <Button type="submit" label="Importer" variant="primary" isLoading={processing} />
           </VStack>
         </form>

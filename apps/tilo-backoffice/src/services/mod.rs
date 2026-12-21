@@ -8,6 +8,7 @@ pub mod exports;
 pub mod format;
 pub mod jetons;
 pub mod mots_de_passe;
+pub mod politique_fiscale;
 pub mod registre;
 pub mod second_facteur;
 pub mod tableau;

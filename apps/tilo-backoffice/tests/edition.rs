@@ -393,6 +393,74 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
     assert_eq!(refus.decision, "REFUSEE");
     assert!(!versions().await.iter().any(|v| matches!(&v.version.contenu, Contenu::TauxTva(t) if t.periodes.iter().any(|p| p.taux_bp == 2100))));
 
+    // Lot (D-MCP-02) : deux classes proposées par A, une seule décision de B pour le lot entier,
+    // inscrit en une écriture (JET PARAM_FISCAL_MODIFIE, deux validateurs).
+    for code in ["CLASSE_LOT_1", "CLASSE_LOT_2"] {
+        app.post("/catalogue/propositions/classes")
+            .acting_as(&a)
+            .with_session(session_verifiee(&a))
+            .json(json!({ "code": code, "actif": false }))
+            .await
+            .assert_redirect_to("/catalogue/propositions");
+    }
+    let lot: Vec<u64> = Proposition::query()
+        .filter(Proposition::compte_id.eq(a.id))
+        .filter(Proposition::nature.eq("CLASSE_FISCALE"))
+        .get()
+        .await?
+        .iter()
+        .filter(|p| p.resume.contains("CLASSE_LOT_"))
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(lot.len(), 2);
+    // L'auteur ne décide pas de son propre lot.
+    app.post("/catalogue/lots/acceptation")
+        .acting_as(&a)
+        .with_session(session_verifiee(&a))
+        .json(json!({ "ids": lot }))
+        .await
+        .assert_redirect_to("/catalogue/propositions");
+    assert!(
+        !DecisionProposition::query()
+            .filter(DecisionProposition::proposition_id.eq(lot[0]))
+            .exists()
+            .await?
+    );
+    app.post("/catalogue/lots/acceptation")
+        .acting_as(&b)
+        .with_session(session_verifiee(&b))
+        .json(json!({ "ids": lot }))
+        .await
+        .assert_redirect_to("/catalogue/propositions");
+    let mut traces = Vec::new();
+    for id in &lot {
+        let d = DecisionProposition::query()
+            .filter(DecisionProposition::proposition_id.eq(*id))
+            .first()
+            .await?
+            .unwrap();
+        assert_eq!(d.decision, "VALIDEE");
+        assert_eq!(d.validateur, b.identifiant);
+        assert_eq!(d.mandat, Some(false));
+        traces.push((d.jet_source.clone(), d.jet_premier, d.jet_dernier));
+    }
+    assert!(traces[0].1.is_some());
+    assert_eq!(traces[0], traces[1], "une seule écriture pour le lot");
+    for code in ["CLASSE_LOT_1", "CLASSE_LOT_2"] {
+        assert!(
+            versions()
+                .await
+                .iter()
+                .any(|v| matches!(&v.version.contenu, Contenu::ClasseFiscale(c) if c.code == code))
+        );
+    }
+    app.get("/catalogue/propositions")
+        .acting_as(&b)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Catalogue/Propositions");
+
     // Aperçu puis publication signée.
     app.get("/catalogue/apercu")
         .acting_as(&a)

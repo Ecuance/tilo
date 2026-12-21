@@ -6,22 +6,41 @@ import {Gabarit} from '../../composants/Gabarit';
 import {ChampCase, ChampChoix, ChampDate} from '../../composants/Champs';
 import type {References} from '../../types-edition';
 
-interface Proposition {
-  id: number;
+interface TraceJet {
+  source: string;
+  premier: number;
+  dernier: number;
+}
+
+interface Lot {
+  libelle: string;
   auteur: string;
-  nature: string;
   resume: string;
-  empreinte: string;
+  details: string[];
+  ids: number[];
   creee: string;
-  decision: string | null;
-  validateur: string | null;
-  motif: string | null;
+  statut: 'EN_ATTENTE' | 'VALIDEE' | 'REFUSEE';
   peut_decider: boolean;
+  decision_par: string | null;
+  decidee_le: string | null;
+  mandat: boolean;
+  mention: string | null;
+  motif: string | null;
+  jet: TraceJet | null;
+}
+
+interface Politique {
+  code: 'HUMAIN' | 'AGENT_MANDATE';
+  explication: string;
+  variable: string;
+  trace: {politique: string; version: number; source: string; seq: number; horodatage: string | null; auteur: string | null} | null;
 }
 
 interface Props {
   references: References;
-  propositions: Proposition[];
+  politique: Politique;
+  lots: Lot[];
+  journal: Lot[];
   classes: {id: string; code: string; actif: boolean; version: number}[];
   taux: {libelle: string; periodes: {debut: string; fin: string | null; taux: string}[]}[];
 }
@@ -32,53 +51,122 @@ const CODES_TAUX = ['NORMAL', 'INTERMEDIAIRE', 'REDUIT', 'PARTICULIER', 'SPECIFI
 const TERRITOIRES = ['METROPOLE', 'CORSE', 'DOM_GMR', 'DOM_GM'].map((v) => ({valeur: v, libelle: v}));
 const CATEGORIES = ['S', 'Z', 'E', 'AE', 'K', 'G', 'O'].map((v) => ({valeur: v, libelle: v}));
 
+/** Lien vers la trace JET (journal) d'une décision. */
+function LienJet({jet}: {jet: TraceJet | null}) {
+  if (!jet) return null;
+  return (
+    <Link href={`/journal/${jet.source}/${jet.premier}`}>
+      JET {jet.source} n° {jet.premier}
+      {jet.dernier !== jet.premier ? ` à ${jet.dernier}` : ''}
+    </Link>
+  );
+}
+
+/** Détail repliable des propositions d'un lot (consultation seulement, jamais ligne à ligne). */
+function Detail({lot}: {lot: Lot}) {
+  return (
+    <details>
+      <summary>Voir le détail ({lot.details.length})</summary>
+      <ul>
+        {lot.details.map((d, i) => (
+          <li key={i}>{d}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Une opération proposée par l'IA : récapitulatif et une seule décision pour tout le lot. */
+function DecisionLot({lot}: {lot: Lot}) {
+  const [motif, setMotif] = useState('');
+  return (
+    <Card padding={4}>
+      <VStack gap={2}>
+        <Heading level={3}>
+          {lot.auteur.startsWith('MCP:') ? "L'IA propose" : `${lot.auteur} propose`} : {lot.libelle}
+        </Heading>
+        <Text>{lot.resume}</Text>
+        <Text color="secondary">Proposé le {lot.creee}</Text>
+        <Detail lot={lot} />
+        {lot.peut_decider ? (
+          <HStack gap={2}>
+            <Button label="Accepter" variant="primary" onClick={() => router.post('/catalogue/lots/acceptation', {ids: lot.ids})} />
+            <TextInput label="Motif du refus" value={motif} onChange={setMotif} />
+            <Button label="Refuser" variant="secondary" onClick={() => router.post('/catalogue/lots/refus', {ids: lot.ids, motif})} />
+          </HStack>
+        ) : (
+          <Text color="secondary">Proposé par vous : la décision revient à un autre gestionnaire.</Text>
+        )}
+      </VStack>
+    </Card>
+  );
+}
+
+/** Entrée du journal « ce que l'IA a changé ». */
+function EntreeJournal({lot}: {lot: Lot}) {
+  const accepte = lot.statut === 'VALIDEE';
+  return (
+    <Card padding={4}>
+      <VStack gap={2}>
+        <HStack gap={2}>
+          <Text weight="bold">
+            {lot.libelle} {accepte ? 'paramétré' : 'refusé'} : {lot.resume}
+          </Text>
+          {lot.mandat && <Badge label="Mandat IA" />}
+        </HStack>
+        <Text color="secondary">
+          Par {lot.decision_par ?? lot.auteur} le {lot.decidee_le ?? lot.creee}
+          {lot.mention && ` — ${lot.mention}`}
+          {!accepte && lot.motif && ` — motif : ${lot.motif}`}
+        </Text>
+        <HStack gap={3}>
+          <LienJet jet={lot.jet} />
+          <Detail lot={lot} />
+        </HStack>
+      </VStack>
+    </Card>
+  );
+}
+
 /**
- * Paramètres fiscaux (classes, taux) : proposition par un gestionnaire, validation par un autre
- * (double validation, REF § 1.5). Rien n'est écrit au registre avant la validation.
+ * Paramètres fiscaux pilotés par l'IA (D-MCP-02). Jamais de validation ligne à ligne :
+ * - politique AGENT_MANDATE : aucune action demandée, journal lisible des changements de l'IA ;
+ * - politique HUMAIN : une seule décision (Accepter / Refuser) par opération cohérente.
+ * Rien n'est écrit au registre avant la décision ; toute correction est une nouvelle version.
  */
-export default function Propositions({propositions, classes, taux}: Props) {
+export default function Propositions({politique, lots, journal, classes, taux}: Props) {
   const classe = useForm({id: '', code: '', actif: true, effet: ''});
   const tauxForm = useForm({code_taux: 'NORMAL', territoire: 'METROPOLE', debut: '', fin: '', taux: '', categorie: 'S', vatex: '', mention: ''});
-  const [motifs, setMotifs] = useState<Record<number, string>>({});
   const erreurs = {...classe.errors, ...tauxForm.errors} as Record<string, string | undefined>;
+  const mandat = politique.code === 'AGENT_MANDATE';
   return (
     <Gabarit titre="Paramètres fiscaux">
       <HStack gap={3}>
-        <Heading level={1}>Paramètres fiscaux — double validation</Heading>
+        <Heading level={1}>{mandat ? "Paramètres fiscaux — ce que l'IA a changé" : 'Paramètres fiscaux'}</Heading>
         <Button label="Retour au catalogue" variant="secondary" href="/catalogue" as={Link} />
       </HStack>
+      <Banner
+        status="info"
+        title={`Politique en vigueur : ${mandat ? "validation par mandat de l'IA" : 'double validation humaine'}`}
+        description={`${politique.explication} (${politique.variable}${politique.trace ? `, inscrite au JET n° ${politique.trace.seq}` : ', valeur par défaut'})`}
+      />
       {erreurs.formulaire && <Banner status="error" title={erreurs.formulaire} />}
-      <Heading level={2}>Propositions</Heading>
-      {propositions.length === 0 && <Text>Aucune proposition.</Text>}
-      {propositions.map((p) => (
-        <Card key={p.id} padding={4}>
-          <VStack gap={2}>
-            <HStack gap={2}>
-              <Text weight="bold">
-                n° {p.id} — {p.nature}
-              </Text>
-              {p.decision ? <Badge label={p.decision === 'VALIDEE' ? 'Validée' : 'Refusée'} /> : <Badge label="En attente" />}
-            </HStack>
-            <Text>{p.resume}</Text>
-            <Text color="secondary">
-              Proposée par {p.auteur} le {p.creee} — empreinte <span className="empreinte">{p.empreinte}…</span>
-              {p.validateur && ` — décision de ${p.validateur}`}
-              {p.motif && ` : ${p.motif}`}
-            </Text>
-            {p.peut_decider && (
-              <HStack gap={2}>
-                <Button label="Valider" variant="primary" onClick={() => router.post(`/catalogue/propositions/${p.id}/validation`)} />
-                <TextInput label="Motif du refus" value={motifs[p.id] ?? ''} onChange={(v) => setMotifs({...motifs, [p.id]: v})} />
-                <Button
-                  label="Refuser"
-                  variant="secondary"
-                  onClick={() => router.post(`/catalogue/propositions/${p.id}/refus`, {motif: motifs[p.id] ?? ''})}
-                />
-              </HStack>
-            )}
-          </VStack>
-        </Card>
+      {lots.length > 0 && (
+        <>
+          <Heading level={2}>{mandat ? 'Décisions en attente (propositions humaines)' : 'À décider'}</Heading>
+          {lots.map((l) => (
+            <DecisionLot key={l.ids.join('-')} lot={l} />
+          ))}
+        </>
+      )}
+      {!mandat && lots.length === 0 && <Text>Aucune décision en attente.</Text>}
+      <Heading level={2}>{mandat ? 'Journal des changements' : 'Historique'}</Heading>
+      {journal.length === 0 && <Text>Aucun changement.</Text>}
+      {journal.map((l) => (
+        <EntreeJournal key={l.ids.join('-')} lot={l} />
       ))}
+      <details>
+        <summary>Saisie manuelle (exceptionnelle)</summary>
       <Card padding={4}>
         <form
           onSubmit={(e) => {
@@ -142,6 +230,7 @@ export default function Propositions({propositions, classes, taux}: Props) {
           </form>
         </VStack>
       </Card>
+      </details>
     </Gabarit>
   );
 }

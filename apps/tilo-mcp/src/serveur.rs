@@ -20,10 +20,11 @@ use crate::config::ConfigMcp;
 use crate::contexte::{Contexte, ORIGINE, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCompte, Enregistrement,
-    EtatCompte, FiltresClotures, FiltresJet, FiltresListe, IdArticle, ModificationArticle, Periode,
-    ProductionArchive, Promotion, PropositionClasse, PropositionTaux, Seuil, SourceFacultative,
-    VerificationArchive,
+    ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCategorie,
+    CreationCompte, CreationListe, Enregistrement, EtatCompte, FiltresClotures, FiltresJet,
+    FiltresListe, IdArticle, ModificationArticle, ModificationCategorie, Periode,
+    ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
+    RefusPropositions, Seuil, SourceFacultative, ValidationPropositions, VerificationArchive,
 };
 use crate::{consultation, diagnostic, gestion};
 
@@ -31,8 +32,9 @@ use crate::{consultation, diagnostic, gestion};
 pub const INSTRUCTIONS: &str = "Serveur d'administration de Tilo (caisse conforme CGI art. 286 I 3° bis). \
 Vous agissez sous l'identité d'un compte back-office (outil identite). Données fiscales en ajout seul : \
 aucune suppression ni modification d'une vente validée ; toute écriture crée une nouvelle version, \
-inscrite au JET avec l'auteur MCP:<compte>. Classes fiscales et taux : proposition seulement, \
-validée par un humain au back-office. Publication et archivage : confirmer=true après relecture \
+inscrite au JET avec l'auteur MCP:<compte>. Classes fiscales, taux et matrice de TVA : proposition \
+groupée en lot (paramètre lot), puis une seule décision par lot : par un humain au back-office \
+(politique HUMAIN, défaut) ou par propositions_valider (politique AGENT_MANDATE, voir identite). Publication et archivage : confirmer=true après relecture \
 (catalogue_apercu). Montants saisis en euros (« 1,80 »), jamais de flottant.";
 
 /// Erreur de démarrage.
@@ -86,7 +88,10 @@ impl ServeurMcp {
         let ctx = serveur.contexte(identite);
         serveur
             .app
-            .scope(async move || journaliser_connexion(&ctx).await)
+            .scope(async move || {
+                journaliser_connexion(&ctx).await;
+                journaliser_politique(&ctx).await;
+            })
             .await;
         Ok(serveur)
     }
@@ -170,6 +175,41 @@ async fn journaliser_connexion(ctx: &Contexte) {
         }
         Err(e) => {
             tracing::warn!(compte = %ctx.identite.compte.identifiant, motif = %e, "session MCP ouverte sans JET (chaîne serveur indisponible)")
+        }
+    }
+}
+
+/// Inscrit au JET (`PARAM_MODIFIE`) la politique de validation fiscale si elle a changé depuis
+/// la dernière inscrite (D-MCP-02) ; sans chaîne serveur, une politique `AGENT_MANDATE` reste
+/// inopérante (la validation par mandat réessaie l'inscription et échoue sans elle).
+async fn journaliser_politique(ctx: &Contexte) {
+    let politique = ctx.config.validation_fiscale;
+    let resultat = async {
+        let registre = registre().await?;
+        let enr = app::services::politique_fiscale::tracer_si_changee(
+            &registre,
+            politique,
+            &ctx.auteur_action()?,
+            ctx.operateur(),
+        )
+        .await?;
+        Ok::<_, ErreurOutil>(enr.map(|e| e.en_tete.seq.get()))
+    }
+    .await;
+    match resultat {
+        Ok(Some(seq)) => {
+            tracing::info!(
+                politique = politique.code(),
+                seq,
+                "politique de validation fiscale changée (JET PARAM_MODIFIE)"
+            );
+        }
+        Ok(None) => tracing::info!(
+            politique = politique.code(),
+            "politique de validation fiscale inchangée"
+        ),
+        Err(e) => {
+            tracing::warn!(politique = politique.code(), motif = %e, "politique de validation fiscale non inscrite au JET");
         }
     }
 }
@@ -408,6 +448,20 @@ impl ServeurMcp {
             .await
     }
 
+    /// Listes de prix : code, libellé, type, base TTC/HT, priorité, établissements, séries de prix.
+    #[tool(
+        name = "liste_prix_consulter",
+        annotations(
+            title = "Listes de prix",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn liste_prix_consulter(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("liste_prix_consulter", consultation::listes_prix)
+            .await
+    }
+
     /// Fiche d'un article : dernière version, prix datés, historique des versions.
     #[tool(
         name = "article_detail",
@@ -499,6 +553,65 @@ impl ServeurMcp {
             .await
     }
 
+    /// Crée une catégorie d'articles (code figé, libellé, parent, ordre) ; à publier ensuite.
+    #[tool(
+        name = "categorie_creer",
+        annotations(
+            title = "Créer une catégorie",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn categorie_creer(
+        &self,
+        Parameters(p): Parameters<CreationCategorie>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("categorie_creer", move |c| gestion::categorie_creer(c, p))
+            .await
+    }
+
+    /// Nouvelle version d'une catégorie (libellé, parent, ordre ; code figé) ; à publier ensuite.
+    #[tool(
+        name = "categorie_modifier",
+        annotations(
+            title = "Nouvelle version de catégorie",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn categorie_modifier(
+        &self,
+        Parameters(p): Parameters<ModificationCategorie>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("categorie_modifier", move |c| {
+            gestion::categorie_modifier(c, p)
+        })
+        .await
+    }
+
+    /// Crée une liste de prix (BASE unique en TTC, ou liste d'établissement ; EUR) ; à publier.
+    #[tool(
+        name = "liste_prix_creer",
+        annotations(
+            title = "Créer une liste de prix",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn liste_prix_creer(
+        &self,
+        Parameters(p): Parameters<CreationListe>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("liste_prix_creer", move |c| gestion::liste_prix_creer(c, p))
+            .await
+    }
+
     /// Nouvelle version d'un article (l'ancienne reste dans l'historique) ; à publier ensuite.
     #[tool(
         name = "article_modifier",
@@ -556,7 +669,50 @@ impl ServeurMcp {
             .await
     }
 
-    /// Propose une classe fiscale : rien n'est inscrit avant validation humaine au back-office.
+    /// Valide par mandat un lot entier (ids, lot ou toutes) de propositions de l'agent :
+    /// politique AGENT_MANDATE seulement (sinon refus POLITIQUE_HUMAIN) ; confirmer=true.
+    #[tool(
+        name = "propositions_valider",
+        annotations(
+            title = "Valider des propositions fiscales (mandat)",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn propositions_valider(
+        &self,
+        Parameters(p): Parameters<ValidationPropositions>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("propositions_valider", move |c| {
+            gestion::propositions_valider(c, p)
+        })
+        .await
+    }
+
+    /// Refuse (retire) des propositions de l'agent en attente ; rien n'est inscrit au registre.
+    #[tool(
+        name = "propositions_refuser",
+        annotations(
+            title = "Refuser des propositions fiscales",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn propositions_refuser(
+        &self,
+        Parameters(p): Parameters<RefusPropositions>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("propositions_refuser", move |c| {
+            gestion::propositions_refuser(c, p)
+        })
+        .await
+    }
+
+    /// Propose une classe fiscale : rien n'est inscrit avant la décision sur son lot.
     #[tool(
         name = "classe_fiscale_proposer",
         annotations(
@@ -577,7 +733,7 @@ impl ServeurMcp {
         .await
     }
 
-    /// Propose un taux de TVA : rien n'est inscrit avant validation humaine au back-office.
+    /// Propose un taux de TVA : rien n'est inscrit avant la décision sur son lot.
     #[tool(
         name = "taux_proposer",
         annotations(
@@ -594,6 +750,28 @@ impl ServeurMcp {
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("taux_proposer", move |c| gestion::taux_proposer(c, p))
             .await
+    }
+
+    /// Propose la matrice de TVA d'un territoire (classe × régime → code de taux), totale pour
+    /// chaque classe active ; rien n'est inscrit avant la décision sur son lot.
+    #[tool(
+        name = "regle_tva_proposer",
+        annotations(
+            title = "Proposer la matrice de TVA",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn regle_tva_proposer(
+        &self,
+        Parameters(p): Parameters<PropositionRegleTva>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("regle_tva_proposer", move |c| {
+            gestion::regle_tva_proposer(c, p)
+        })
+        .await
     }
 
     /// Publie le jeu courant pour les postes (JET REFERENTIEL_PUBLIE signé) ; confirmer=true.

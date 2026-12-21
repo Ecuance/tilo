@@ -50,7 +50,7 @@ reqwest = { workspace = true, optional = true }
 [dev-dependencies]
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "client", "transport-io"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "io-util"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "io-util", "sync"] }
 tempfile.workspace = true
 
 [lints]

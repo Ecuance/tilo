@@ -9,6 +9,9 @@ pub enum ErreurOutil {
     /// Droit manquant (mêmes droits que le back-office, REF § 9.1) ou politique MCP.
     #[error("{0}")]
     Refus(String),
+    /// Validation par l'agent refusée : politique `HUMAIN` en vigueur (D-MCP-02).
+    #[error("{0}")]
+    PolitiqueHumain(String),
     /// Confirmation explicite exigée (`confirmer = true`).
     #[error("{0}")]
     Confirmation(String),
@@ -32,6 +35,7 @@ impl ErreurOutil {
     pub const fn code(&self) -> &'static str {
         match self {
             ErreurOutil::Refus(_) => "REFUS",
+            ErreurOutil::PolitiqueHumain(_) => "POLITIQUE_HUMAIN",
             ErreurOutil::Confirmation(_) => "CONFIRMATION_REQUISE",
             ErreurOutil::Saisie(_) => "SAISIE_INVALIDE",
             ErreurOutil::Introuvable(_) => "INTROUVABLE",
@@ -43,7 +47,21 @@ impl ErreurOutil {
     /// Corps structuré rendu à l'agent.
     #[must_use]
     pub fn en_json(&self) -> serde_json::Value {
-        json!({ "erreur": self.code(), "message": self.to_string() })
+        match self {
+            ErreurOutil::PolitiqueHumain(_) => json!({
+                "erreur": self.code(),
+                "message": self.to_string(),
+                "politique": "HUMAIN",
+                "activation": {
+                    "variable": crate::config::VAR_POLITIQUE,
+                    "valeur": "AGENT_MANDATE",
+                    "effet": "au redémarrage du serveur MCP, changement inscrit au JET (PARAM_MODIFIE)",
+                    "decision": "D-MCP-02",
+                },
+                "alternative": "décision humaine au back-office (/catalogue/propositions), une fois par lot",
+            }),
+            _ => json!({ "erreur": self.code(), "message": self.to_string() }),
+        }
     }
 }
 

@@ -28,9 +28,43 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   contrôlés (écart provisoire à D-CAT-27 : portés par la version d'article) ; promotions annoncées
   avec **prix de référence 30 jours** calculé et figé en Rust (LEG-CAT-11 ; chaînes de réductions
   et périssables non calculées). **Aperçu** du jeu avant publication (`/catalogue/apercu`).
-- **Double validation** des paramètres fiscaux (`/catalogue/propositions`) : un gestionnaire
-  propose une classe fiscale ou un taux, un autre valide ; les versions figées (empreinte SHA-512)
-  ne sont écrites qu'à la validation, avec les deux validateurs au JET `PARAM_FISCAL_MODIFIE`.
+  Catégories (code, libellé, parent, ordre), listes de prix (`BASE` TTC unique, établissement)
+  et matrice de TVA : services `version_categorie`, `version_liste` et `version_regle_tva`
+  (proposition, double validation) exposés par le serveur MCP ; **pas encore de formulaire** au
+  back-office (écart provisoire : créer par `tilo-mcp` ou par import de fichier). Une proposition
+  de matrice (`REGLE_TVA`) se décide sur `/catalogue/propositions` comme une classe ou un taux.
+- **Paramètres fiscaux pilotés par l'IA** (`/catalogue/propositions`, D-MCP-02) : les versions
+  figées (empreinte SHA-512) ne sont écrites qu'à la décision, en une transaction par lot, avec leur
+  JET `PARAM_FISCAL_MODIFIE`. La page affiche la **politique en vigueur** (dernière trace JET de
+  `TILO_MCP_VALIDATION_FISCALE`) :
+  - `AGENT_MANDATE` : **aucune action demandée** ; la page est un **journal lisible** de « ce que
+    l'IA a changé », regroupé par opération (« TVA restauration paramétré : 3 taux, 5 classes
+    fiscales, 1 matrice de TVA »), avec l'auteur, la date, la mention du mandat et le lien vers la
+    trace JET (`/journal/<source>/<seq>`) ;
+  - `HUMAIN` (défaut) : **une seule décision par lot** — un récapitulatif « l'IA propose : TVA
+    restauration » et un bouton Accepter / Refuser (`POST /catalogue/lots/acceptation`,
+    `/catalogue/lots/refus`), après second facteur, par un autre compte que l'auteur (double
+    validation, validateurs au JET : l'auteur puis ce compte).
+
+  La saisie manuelle d'une classe ou d'un taux reste disponible, repliée (cas exceptionnel).
+
+### Principe d'ergonomie : l'IA pilote, le commerçant ne valide pas ligne à ligne
+
+Décision de l'utilisateur (2026-12-21) : « l'objectif du projet est un site simple par pilotage
+IA ; les opérations manuelles et répétitives ne doivent pas avoir lieu ». Une liste de lignes à
+valider une à une est un non-sens ergonomique. Règles pour toute page du back-office :
+
+1. L'IA regroupe son travail en **opérations cohérentes** (lots) ; l'écran présente l'opération
+   (ce qu'elle change, en une phrase), jamais la liste brute des enregistrements.
+2. Quand l'exploitant a délégué (politique `AGENT_MANDATE`), l'écran **rend compte** (journal
+   lisible, lien vers la preuve JET) et ne demande rien.
+3. Quand une décision humaine est exigée, elle est **unique par opération** (Accepter / Refuser),
+   le détail restant consultable mais replié.
+4. Revenir en arrière se fait par une **nouvelle version** (ajout seul, LEG-INALT-01), jamais par
+   une suppression ; un bouton « annuler ce changement » par lot est une évolution prévue, non livrée.
+
+## Périmètre (suite)
+
 - **Consultation et reporting fiscal en lecture seule** (droit `LECTURE_FISCALE`) : tickets filtrés
   par source et journée (F-BO-01) ; clôtures Z / M / exercice filtrées par niveau et derniers
   **grands totaux perpétuels** lus dans les clôtures signées (F-BO-03) ; **JET filtrable** par source,

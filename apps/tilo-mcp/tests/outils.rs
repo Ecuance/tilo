@@ -28,7 +28,7 @@ use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
 use tilo_mcp::ServeurMcp;
 use tilo_mcp::archivage::{Archivage, ArchivageIndisponible};
-use tilo_mcp::config::{Autorisation, ConfigMcp};
+use tilo_mcp::config::{Autorisation, ConfigMcp, PolitiqueValidation};
 use tilo_store_pg::{ChaineServeur, DepotPg};
 
 const SERVEUR: &str = "SRV-E01";
@@ -41,6 +41,10 @@ struct Banc {
 }
 
 static BANC: OnceLock<Banc> = OnceLock::new();
+
+/// Sérialise les tests qui écrivent ou publient le catalogue du registre partagé : une
+/// publication « identique » ne doit pas voir les versions inscrites par un test concurrent.
+static CATALOGUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn maintenant() -> Horodatage {
     let ms = std::time::SystemTime::now()
@@ -287,6 +291,14 @@ async fn un_lecteur_consulte_et_ne_peut_rien_ecrire(app: Application) {
         ("integrite_controler", json!({})),
         ("catalogue_publier", json!({ "confirmer": true })),
         (
+            "categorie_creer",
+            json!({ "code": "LECTEUR", "libelle": "Refusée" }),
+        ),
+        (
+            "liste_prix_creer",
+            json!({ "code": "LECTEUR", "libelle": "Refusée", "etablissements": ["E01"] }),
+        ),
+        (
             "compte_desactiver",
             json!({ "identifiant": "x", "motif": "test" }),
         ),
@@ -373,6 +385,7 @@ fn id_de(references: &Value, cle: &str, libelle: &str) -> String {
 
 #[laravel::test(app = app_signee)]
 async fn un_gestionnaire_edite_le_catalogue_avec_un_jet_d_auteur_mcp(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
     let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
     let client = connecter(&app, &jeton).await;
     let auteur = format!("MCP:{}", compte.identifiant);
@@ -530,6 +543,204 @@ async fn un_gestionnaire_edite_le_catalogue_avec_un_jet_d_auteur_mcp(app: Applic
     let (err, v) = appeler(&client, "catalogue_publier", json!({ "confirmer": true })).await;
     assert!(!err, "{v}");
     assert_eq!(v["nouvelle"], false);
+    client.cancel().await.unwrap();
+}
+
+#[laravel::test(app = app_signee)]
+async fn un_gestionnaire_cree_categories_et_listes_de_prix_en_ajout_seul(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let auteur = format!("MCP:{}", compte.identifiant);
+    let outils = client.list_all_tools().await.unwrap();
+    for nom in [
+        "categorie_creer",
+        "categorie_modifier",
+        "liste_prix_creer",
+        "liste_prix_consulter",
+    ] {
+        let outil = outils.iter().find(|t| t.name == nom).unwrap();
+        let a = outil.annotations.as_ref().unwrap();
+        let lecture = nom.ends_with("consulter");
+        assert_eq!(a.read_only_hint, Some(lecture), "{nom}");
+        if !lecture {
+            assert_eq!(a.destructive_hint, Some(false), "{nom}");
+        }
+    }
+
+    // Catégorie racine puis sous-catégorie (code figé, libellé, ordre).
+    let code = format!("RESTO-{}", compte.id);
+    let (err, v) = appeler(
+        &client,
+        "categorie_creer",
+        json!({ "code": code, "libelle": "Restauration", "ordre": 1 }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["versions_inscrites"], 1);
+    let racine = v["id"].as_str().unwrap().to_owned();
+    let (err, v) = appeler(
+        &client,
+        "categorie_creer",
+        json!({ "code": format!("{code}-PLATS"), "libelle": "Plats", "parent": racine, "ordre": 2 }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let enfant = v["id"].as_str().unwrap().to_owned();
+    for (args, motif) in [
+        (
+            json!({ "code": code, "libelle": "Doublon" }),
+            "code en double",
+        ),
+        (
+            json!({ "code": "minuscules", "libelle": "X" }),
+            "code invalide",
+        ),
+        (
+            json!({ "code": format!("{code}-X"), "libelle": "" }),
+            "libellé vide",
+        ),
+        (
+            json!({ "code": format!("{code}-Y"), "libelle": "Y", "parent": "00000000-0000-4000-8000-00000000ffff" }),
+            "parent inconnu",
+        ),
+    ] {
+        let (err, v) = appeler(&client, "categorie_creer", args).await;
+        assert!(err, "{motif}");
+        assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{motif} : {v}");
+    }
+    // Nouvelle version (v2) ; cycle refusé ; catégorie inconnue introuvable.
+    let (err, v) = appeler(
+        &client,
+        "categorie_modifier",
+        json!({ "id": racine, "libelle": "Restauration (carte)", "ordre": 5 }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(
+        &client,
+        "categorie_modifier",
+        json!({ "id": racine, "libelle": "Cycle", "parent": enfant }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{v}");
+    let (err, v) = appeler(
+        &client,
+        "categorie_modifier",
+        json!({ "id": "00000000-0000-4000-8000-00000000fffe", "libelle": "X" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "INTROUVABLE", "{v}");
+    let (_, refs) = appeler(&client, "catalogue_references", json!({})).await;
+    assert_eq!(
+        id_de(&refs, "categories", "Restauration (carte)"),
+        racine,
+        "{refs}"
+    );
+
+    // Listes de prix : établissement (TTC, EUR) ; seconde BASE, devise étrangère refusées.
+    let code_liste = format!("ETAB-{}", compte.id);
+    let (err, v) = appeler(
+        &client,
+        "liste_prix_creer",
+        json!({ "code": code_liste, "libelle": "Terrasse", "etablissements": ["E01"] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let liste = v["id"].as_str().unwrap().to_owned();
+    for (args, motif) in [
+        (
+            json!({ "code": format!("B-{}", compte.id), "libelle": "Base bis" }),
+            "BASE unique",
+        ),
+        (
+            json!({ "code": format!("U-{}", compte.id), "libelle": "Dollars", "etablissements": ["E01"], "devise": "USD" }),
+            "devise",
+        ),
+        (
+            json!({ "code": format!("C-{}", compte.id), "libelle": "Canal", "type_liste": "CANAL", "etablissements": ["E01"] }),
+            "type hors MVP",
+        ),
+    ] {
+        let (err, v) = appeler(&client, "liste_prix_creer", args).await;
+        assert!(err, "{motif}");
+        assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{motif} : {v}");
+    }
+    let (err, v) = appeler(&client, "liste_prix_consulter", json!({})).await;
+    assert!(!err, "{v}");
+    let creee = v["listes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == liste.as_str())
+        .unwrap();
+    assert_eq!(creee["type_liste"], "ETABLISSEMENT");
+    assert_eq!(creee["base_prix"], "TTC");
+    assert_eq!(creee["priorite"], 10);
+    assert_eq!(creee["etablissements"], json!(["E01"]));
+    assert_eq!(creee["libelle"], "Terrasse");
+
+    // JET PARAM_MODIFIE d'auteur MCP:<compte> pour la catégorie et la liste.
+    let (_, page) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "PARAM_MODIFIE" }),
+    )
+    .await;
+    let (mut categorie_vue, mut liste_vue) = (false, false);
+    for l in page["elements"].as_array().unwrap() {
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": l["seq"] }),
+        )
+        .await;
+        let texte = d.to_string();
+        if texte.contains(&auteur) {
+            categorie_vue |= texte.contains(&racine);
+            liste_vue |= texte.contains(&liste);
+        }
+    }
+    assert!(categorie_vue && liste_vue, "JET d'auteur {auteur} manquant");
+    // Matrice de TVA : proposition seulement (double validation), rien n'est écrit au registre.
+    let classe = id_de(&refs, "classes", "BOISSON");
+    let (err, v) = appeler(
+        &client,
+        "regle_tva_proposer",
+        json!({ "entrees": [
+            { "classe": classe, "regime": "A_EMPORTER", "code_taux": "INTERMEDIAIRE" }
+        ] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["statut"], "EN_ATTENTE");
+    assert_eq!(v["nature"], "REGLE_TVA");
+    for (entree, motif) in [
+        (
+            json!({ "classe": "00000000-0000-4000-8000-00000000fffd", "regime": "SUR_PLACE", "code_taux": "NORMAL" }),
+            "classe inconnue",
+        ),
+        (
+            json!({ "classe": classe, "regime": "SUR_PLACE", "code_taux": "PARTICULIER" }),
+            "série de taux absente",
+        ),
+    ] {
+        let (err, v) = appeler(
+            &client,
+            "regle_tva_proposer",
+            json!({ "entrees": [entree] }),
+        )
+        .await;
+        assert!(err, "{motif}");
+        assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{motif} : {v}");
+    }
+
+    // Le jeu reste cohérent et publiable (aperçu sans erreur).
+    let (err, v) = appeler(&client, "catalogue_apercu", json!({})).await;
+    assert!(!err, "{v}");
+    assert!(v["erreur"].is_null(), "{v}");
     client.cancel().await.unwrap();
 }
 
@@ -719,4 +930,206 @@ fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
         false,
     )
     .unwrap()
+}
+
+/// D-MCP-02 : validation par l'agent refusée en politique HUMAIN (refus structuré), acceptée en
+/// AGENT_MANDATE (lot entier en un appel, JET d'auteur MCP:<compte> avec la mention du mandat et
+/// l'empreinte de la proposition) ; la politique est inscrite au JET au démarrage.
+#[laravel::test(app = app_signee)]
+async fn la_validation_par_l_agent_suit_la_politique(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let auteur = format!("MCP:{}", compte.identifiant);
+    let lot = format!("TVA test {}", compte.id);
+
+    // Politique HUMAIN (défaut) : propositions en lot, validation par l'agent refusée.
+    let client = connecter(&app, &jeton).await;
+    let (_, id) = appeler(&client, "identite", json!({})).await;
+    assert_eq!(id["politique"]["validation_parametres_fiscaux"], "HUMAIN");
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        let (err, v) = appeler(
+            &client,
+            "classe_fiscale_proposer",
+            json!({ "code": format!("CL-LOT-{}-{i}", compte.id), "lot": lot, "actif": false }),
+        )
+        .await;
+        assert!(!err, "{v}");
+        assert_eq!(v["lot"], lot.as_str());
+        ids.push(v["proposition"].as_u64().unwrap());
+    }
+    let (err, v) = appeler(
+        &client,
+        "propositions_valider",
+        json!({ "lot": lot, "confirmer": true }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "POLITIQUE_HUMAIN", "{v}");
+    assert_eq!(v["activation"]["variable"], "TILO_MCP_VALIDATION_FISCALE");
+    assert_eq!(v["activation"]["valeur"], "AGENT_MANDATE");
+    for id in &ids {
+        assert!(
+            !app::models::DecisionProposition::query()
+                .filter(app::models::DecisionProposition::proposition_id.eq(*id))
+                .exists()
+                .await
+                .unwrap()
+        );
+    }
+    client.cancel().await.unwrap();
+
+    // Politique AGENT_MANDATE : tracée au démarrage, lot validé en un appel.
+    let config = ConfigMcp {
+        validation_fiscale: PolitiqueValidation::AgentMandate,
+        ..ConfigMcp::default()
+    };
+    let client = connecter_avec(
+        &app,
+        &jeton,
+        config,
+        Arc::new(ArchivageIndisponible(String::new())),
+    )
+    .await;
+    let (_, page) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "PARAM_MODIFIE" }),
+    )
+    .await;
+    let mut tracee = false;
+    for l in page["elements"].as_array().unwrap() {
+        if l["operateur"].as_str() != Some(auteur.as_str()) {
+            continue;
+        }
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": l["seq"] }),
+        )
+        .await;
+        let t = d.to_string();
+        if t.contains("mcp.politique_validation_fiscale")
+            && t.contains("AGENT_MANDATE")
+            && t.contains("version_logicielle")
+        {
+            tracee = true;
+            break;
+        }
+    }
+    assert!(
+        tracee,
+        "politique AGENT_MANDATE non inscrite au JET au démarrage"
+    );
+
+    let (err, v) = appeler(&client, "propositions_valider", json!({ "lot": lot })).await;
+    assert!(err);
+    assert_eq!(erreur(&v), "CONFIRMATION_REQUISE");
+    let (err, v) = appeler(
+        &client,
+        "propositions_valider",
+        json!({ "lot": lot, "confirmer": true }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let resultat = &v["lots"][0];
+    assert_eq!(resultat["statut"], "VALIDEE", "{v}");
+    assert_eq!(resultat["bilan"]["inserees"], 2);
+    assert_eq!(resultat["bilan"]["mandat"], true);
+    let premier = resultat["bilan"]["jet"]["premier"].clone();
+    let (_, d) = appeler(
+        &client,
+        "jet_detail",
+        json!({ "source": SERVEUR, "seq": premier }),
+    )
+    .await;
+    let texte = d.to_string();
+    assert!(texte.contains("PARAM_FISCAL_MODIFIE"), "{d}");
+    assert!(texte.contains(&auteur), "{d}");
+    assert!(
+        texte.contains("validation par mandat (politique AGENT_MANDATE)"),
+        "{d}"
+    );
+    let empreintes: Vec<String> = {
+        let mut e = Vec::new();
+        for id in &ids {
+            let p = Proposition::query()
+                .filter(Proposition::id.eq(*id))
+                .first()
+                .await
+                .unwrap()
+                .unwrap();
+            e.push(p.empreinte);
+        }
+        e
+    };
+    assert!(empreintes.iter().any(|e| texte.contains(e.as_str())), "{d}");
+    for id in &ids {
+        let decision = app::models::DecisionProposition::query()
+            .filter(app::models::DecisionProposition::proposition_id.eq(*id))
+            .first()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision.decision, "VALIDEE");
+        assert_eq!(decision.validateur, auteur);
+        assert_eq!(decision.mandat, Some(true));
+    }
+
+    // « Tout valider » : toutes les propositions de l'agent en attente, en un appel.
+    let (err, v) = appeler(
+        &client,
+        "classe_fiscale_proposer",
+        json!({ "code": format!("CL-TOUT-B-{}", compte.id), "actif": false }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(
+        &client,
+        "classe_fiscale_proposer",
+        json!({ "code": format!("CL-TOUT-{}", compte.id), "actif": false }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(
+        &client,
+        "propositions_valider",
+        json!({ "toutes": true, "confirmer": true }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert!(
+        v["lots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["statut"] == "VALIDEE"),
+        "{v}"
+    );
+    let (err, v) = appeler(
+        &client,
+        "propositions_valider",
+        json!({ "toutes": true, "confirmer": true }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "INTROUVABLE");
+
+    // Refus (retrait) d'une proposition de l'agent : rien n'est inscrit.
+    let (_, v) = appeler(
+        &client,
+        "classe_fiscale_proposer",
+        json!({ "code": format!("CL-REFUS-{}", compte.id), "lot": "Retrait", "actif": false }),
+    )
+    .await;
+    let retiree = v["proposition"].as_u64().unwrap();
+    let (err, v) = appeler(
+        &client,
+        "propositions_refuser",
+        json!({ "ids": [retiree], "motif": "Doublon" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["refusees"][0], retiree);
+    client.cancel().await.unwrap();
 }

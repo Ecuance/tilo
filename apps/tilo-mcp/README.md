@@ -31,8 +31,9 @@ registre) : aucune règle fiscale ni aucun SQL fiscal n'est réécrit ici.
 L'agent ne peut pas présenter de clé WebAuthn. Le jeton tient lieu de facteur de possession non
 interactif ; en contrepartie, par défaut :
 
-- les **paramètres fiscaux** (classe fiscale, taux) sont seulement **proposés** : la validation
-  reste humaine, au back-office, avec second facteur (double validation inchangée) ;
+- les **paramètres fiscaux** (classe fiscale, taux, matrice de TVA) sont **proposés**, groupés en
+  **lots** (paramètre `lot`, par exemple « TVA restauration ») ; la décision dépend de la politique
+  `TILO_MCP_VALIDATION_FISCALE` (D-MCP-02, ci-dessous) ;
 - la **publication du catalogue** est **interdite** ; `TILO_MCP_PUBLICATION=AUTORISEE` l'active
   (elle exige en plus `confirmer: true`) ;
 - la **création de comptes, le changement de rôle et la réactivation** sont interdits ;
@@ -42,21 +43,54 @@ interactif ; en contrepartie, par défaut :
 
 Voir [D-MCP-01](../../docs/decisions-ouvertes.md) (ouverte).
 
-## Outils (37)
+### Validation des paramètres fiscaux (D-MCP-02, tranchée le 2026-12-21)
+
+Décision de l'utilisateur : « l'objectif du projet est un site simple par pilotage IA ; les
+opérations manuelles et répétitives ne doivent pas avoir lieu ». La double validation humaine
+est un choix de conception (D-STO-10), pas une obligation légale.
+
+| `TILO_MCP_VALIDATION_FISCALE` | Effet |
+|---|---|
+| `HUMAIN` (défaut, toute autre valeur) | l'agent propose ; un humain accepte ou refuse **chaque lot en une décision** au back-office (`/catalogue/propositions`). `propositions_valider` répond `POLITIQUE_HUMAIN` avec la marche à suivre (`activation.variable`, `activation.valeur`). |
+| `AGENT_MANDATE` | l'agent valide **ses propres** propositions par mandat : `propositions_valider` (`ids`, `lot` ou `toutes`, `confirmer: true`) écrit chaque lot en une transaction, par le même chemin que le back-office (versions en ajout seul, JET `PARAM_FISCAL_MODIFIE` d'auteur `MCP:<compte>`, champ `validation` avec la mention « validation par mandat (politique AGENT_MANDATE) » et l'empreinte de la proposition). Les propositions d'un humain restent à la double validation. |
+
+Chaque changement de politique effectif au démarrage est inscrit au JET (`PARAM_MODIFIE`, table
+`mcp.politique_validation_fiscale`, politique avant et après, `politique_v`, version
+logicielle) ; l'outil `identite` affiche la politique en vigueur. `propositions_refuser`
+retire des propositions de l'agent (rien n'est écrit au registre). **Ce changement touche le
+contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (CLAUDE.md règle 10).**
+
+## Outils (44)
 
 | Famille | Outils | Droit requis |
 |---|---|---|
 | Identité | `identite` | — |
 | Consultation fiscale | `tickets_lister`, `ticket_detail`, `clotures_lister`, `cloture_detail`, `grands_totaux`, `jet_lister` (filtres source, journée, code, gravité), `jet_detail`, `jet_codes`, `synchronisation_etat`, `archives_lister`, `tableau_de_bord` | `LECTURE_FISCALE` |
 | Référentiel | `referentiel_consulter`, `comptes_lister` (sans secret) | `BACKOFFICE_ACCES`, `UTILISATEUR_GERER` |
-| Catalogue (lecture) | `catalogue_consulter`, `catalogue_references`, `article_detail`, `promotions_lister`, `propositions_lister`, `catalogue_apercu` | `BACKOFFICE_ACCES` / gestionnaire |
-| Catalogue (écriture, ajout seul) | `article_creer`, `article_modifier`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, publication : gestionnaire + autorisation + `confirmer` |
+| Catalogue (lecture) | `catalogue_consulter`, `catalogue_references`, `liste_prix_consulter`, `article_detail`, `promotions_lister`, `propositions_lister`, `catalogue_apercu` | `BACKOFFICE_ACCES` / gestionnaire |
+| Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
 | Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
 | Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat` | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
 
+Précisions sur les outils ajoutés :
+
+- `categorie_creer` / `categorie_modifier` : code figé (`[A-Z0-9_-]`, 40 caractères), libellé
+  (80 caractères), parent facultatif (sans cycle, 4 niveaux au plus), ordre ; la modification est
+  une nouvelle version (l'ancienne reste dans l'historique).
+- `liste_prix_creer` : `BASE` unique, en TTC et de priorité 0 (I-CAT-20, LEG-CAT-08), ou
+  `ETABLISSEMENT` (au moins un établissement, priorité 10 par défaut) ; devise `EUR` seule.
+  Les autres types (canal, zone, groupe de clients…) ne sont pas publiés dans le MVP.
+- `regle_tva_proposer` : **proposition** d'une nouvelle version de la matrice de TVA d'un
+  territoire (classe × régime → code de taux), sans écriture avant la double validation. Les
+  entrées non redéfinies sont reprises à partir de l'effet (I-CAT-06) ; la matrice obtenue doit
+  être totale pour chaque classe active (TECH-CAT-02, I-CAT-17). Les classes et séries de taux
+  citées doivent déjà être **validées** : ordre de mise en place d'un catalogue neuf = taux et
+  classes proposés puis validés, puis matrice proposée puis validée, puis articles et prix, puis
+  publication (une classe active sans matrice bloque la publication).
+
 Chaque outil d'écriture porte les annotations MCP (`readOnlyHint`, `destructiveHint`,
-`idempotentHint`). Les erreurs sont structurées : `REFUS`, `CONFIRMATION_REQUISE`,
+`idempotentHint`). Les erreurs sont structurées : `REFUS`, `POLITIQUE_HUMAIN`, `CONFIRMATION_REQUISE`,
 `SAISIE_INVALIDE`, `INTROUVABLE`, `INDISPONIBLE`, `ERREUR_TECHNIQUE`.
 
 **Absents par construction** : suppression ou modification d'une vente validée, contournement du
@@ -74,6 +108,7 @@ Mêmes variables que le back-office (`DATABASE_URL`, `TILO_DATABASE_URL`, `TILO_
 | `TILO_MCP_JETON` | jeton de service (obligatoire) | — |
 | `TILO_MCP_PUBLICATION` | `AUTORISEE` pour permettre `catalogue_publier` | interdite |
 | `TILO_MCP_GESTION_COMPTES` | `AUTORISEE` pour créer, changer de rôle, réactiver | interdite |
+| `TILO_MCP_VALIDATION_FISCALE` | `AGENT_MANDATE` : l'agent valide ses propositions fiscales par mandat (D-MCP-02) | `HUMAIN` |
 | `TILO_MCP_ARCHIVES_REPERTOIRE` | répertoire des archives vérifiables par `archive_verifier` | — |
 | `TILO_MCP_HTTP_ADRESSE` | adresse du mode HTTP (boucle locale seulement) | `127.0.0.1:8765` |
 
@@ -106,7 +141,7 @@ claude mcp add --scope local --transport http tilo-admin http://127.0.0.1:8765/m
 TILO_TEST_DATABASE_URL=… cargo test -p tilo-mcp   # client rmcp en mémoire, base tilo_mcp_fiscal_<pid>
 ```
 
-Couverture : lecture et refus d'écriture d'un lecteur, rôle plafond et révocation immédiate,
+Couverture : politique de validation fiscale (refus `POLITIQUE_HUMAIN` en `HUMAIN` ; en `AGENT_MANDATE`, politique tracée au démarrage, lot validé en un appel avec JET d'auteur `MCP:<compte>`, mention du mandat et empreinte de la proposition, `toutes`, retrait), lecture et refus d'écriture d'un lecteur, catégories (code figé, cycle refusé) et listes de prix (BASE unique, EUR) avec JET d'auteur MCP, proposition de matrice de TVA, rôle plafond et révocation immédiate,
 édition du catalogue avec JET d'auteur MCP, gestion des comptes bornée et journalisée, export de
 contrôle attesté (enregistrement `EXPORT` et miroir JET d'auteur `MCP:<compte>`, visible dans
 l'export suivant) puis contrôle d'intégrité `INTEGRE`. La publication du catalogue inscrit l'auteur

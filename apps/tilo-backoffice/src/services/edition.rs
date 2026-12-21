@@ -15,10 +15,11 @@ use tilo_referentiel::edition::{
 };
 use tilo_referentiel::import::FichierCatalogue;
 use tilo_referentiel::modele::{
-    CategorieUntdid, CodeTaux, Contenu, ContenuArticle, ContenuClasse, ContenuPrix,
-    ContenuPromotion, ContenuTaux, Domaine, MethodeReference, ModeQuantite, NatureArticle,
-    NatureOperation, PeriodePrix, PeriodeTaux, PrixReferencePromotion, Territoire, Unite,
-    ValeurPromotion, VersionCatalogue,
+    Base, CategorieUntdid, CodeTaux, Contenu, ContenuArticle, ContenuCategorie, ContenuClasse,
+    ContenuListe, ContenuPrix, ContenuPromotion, ContenuRegleTva, ContenuTaux, Domaine, EntreeTva,
+    MethodeReference, ModeQuantite, NatureArticle, NatureOperation, PeriodePrix, PeriodeTaux,
+    PrixReferencePromotion, Regime, Territoire, TypeListe, Unite, ValeurPromotion,
+    VersionCatalogue,
 };
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
 
@@ -246,6 +247,222 @@ pub fn version_article(
         numero,
         maintenant_ms,
         effet(d.effet.as_deref(), maintenant_ms)?,
+        contenu,
+    )
+}
+
+/// Code d'objet du catalogue (`^[A-Z0-9_-]{1,40}$`, contrainte des tables de versions).
+fn code_objet(texte: &str) -> Result<String, ErreurSaisie> {
+    let code = texte.trim().to_owned();
+    let valide = (1..=40).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if valide {
+        Ok(code)
+    } else {
+        Err(refus(format!(
+            "code « {} » : 1 à 40 caractères [A-Z0-9_-]",
+            code
+        )))
+    }
+}
+
+/// Libellé obligatoire, 80 caractères au plus (CAT § 5).
+fn libelle_obligatoire(texte: &str) -> Result<String, ErreurSaisie> {
+    let libelle = texte.trim().to_owned();
+    if libelle.is_empty() || libelle.chars().count() > 80 {
+        return Err(refus("libellé obligatoire, 80 caractères au plus"));
+    }
+    Ok(libelle)
+}
+
+/// Profondeur maximale de l'arborescence des catégories (CAT § 5, `categorie_version`).
+pub const PROFONDEUR_MAX_CATEGORIES: usize = 4;
+
+/// Catégorie saisie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DonneesCategorie {
+    /// Code (figé après création).
+    pub code: String,
+    /// Libellé affiché.
+    pub libelle: String,
+    /// Catégorie parente (UUID).
+    pub parent: Option<String>,
+    /// Ordre d'affichage.
+    pub ordre: Option<u16>,
+    /// Date d'effet (`AAAA-MM-JJ`, défaut : aujourd'hui).
+    pub effet: Option<String>,
+}
+
+fn parent_de(versions: &[VersionScellee], id: &str) -> Option<String> {
+    match derniere_version(versions, Domaine::Categorie, id).map(|v| &v.version.contenu) {
+        Some(Contenu::Categorie(c)) => c.parent.clone(),
+        _ => None,
+    }
+}
+
+/// Nouvelle version d'une catégorie (`id = None` : création, version 1). Le code est figé ;
+/// le parent doit exister, sans cycle et sans dépasser [`PROFONDEUR_MAX_CATEGORIES`] niveaux.
+pub fn version_categorie(
+    versions: &[VersionScellee],
+    id: Option<&str>,
+    d: &DonneesCategorie,
+    maintenant_ms: i64,
+) -> Result<VersionScellee, ErreurSaisie> {
+    let code = code_objet(&d.code)?;
+    let (id, numero) = match id.filter(|i| !i.is_empty()) {
+        None => {
+            if versions
+                .iter()
+                .any(|v| matches!(&v.version.contenu, Contenu::Categorie(c) if c.code == code))
+            {
+                return Err(refus(format!("catégorie {code} déjà existante")));
+            }
+            (nouvel_id(), 1)
+        }
+        Some(id) => {
+            let Some(derniere) = derniere_version(versions, Domaine::Categorie, id) else {
+                return Err(refus("catégorie inconnue"));
+            };
+            if let Contenu::Categorie(c) = &derniere.version.contenu
+                && c.code != code
+            {
+                return Err(refus("le code d'une catégorie est figé (CAT § 5)"));
+            }
+            (
+                id.to_owned(),
+                prochaine_version(versions, Domaine::Categorie, id)?,
+            )
+        }
+    };
+    let parent = d
+        .parent
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned);
+    if let Some(p) = &parent {
+        if !existe(versions, Domaine::Categorie, p) {
+            return Err(refus("catégorie parente inconnue"));
+        }
+        // Remontée des ancêtres : ni cycle, ni profondeur excessive.
+        let mut profondeur = 2usize;
+        let mut courant = Some(p.clone());
+        while let Some(c) = courant {
+            if c == id {
+                return Err(refus("une catégorie ne peut pas être sa propre ancêtre"));
+            }
+            if profondeur > PROFONDEUR_MAX_CATEGORIES {
+                return Err(refus(format!(
+                    "arborescence limitée à {PROFONDEUR_MAX_CATEGORIES} niveaux"
+                )));
+            }
+            courant = parent_de(versions, &c);
+            profondeur = profondeur.saturating_add(1);
+        }
+    }
+    let contenu = Contenu::Categorie(ContenuCategorie {
+        code,
+        parent,
+        libelle: Some(libelle_obligatoire(&d.libelle)?),
+        ordre: d.ordre,
+    });
+    version(
+        id,
+        numero,
+        maintenant_ms,
+        effet(d.effet.as_deref(), maintenant_ms)?,
+        contenu,
+    )
+}
+
+/// Liste de prix saisie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DonneesListe {
+    /// Code (figé).
+    pub code: String,
+    /// Libellé (jamais le nom d'une personne, TECH-CAT-22).
+    pub libelle: String,
+    /// Type : `BASE` ou `ETABLISSEMENT` (seuls publiés dans le MVP).
+    pub type_liste: String,
+    /// Base des prix : `TTC` ou `HT`.
+    pub base_prix: String,
+    /// Priorité (0 à 999).
+    pub priorite: i32,
+    /// Établissements visés (codes) ; obligatoires pour une liste d'établissement.
+    pub etablissements: Vec<String>,
+    /// Devise (`EUR` seule utilisable, REF § 7.1).
+    pub devise: String,
+}
+
+/// Nouvelle liste de prix (version 1). Une seule liste `BASE`, en TTC et de priorité 0
+/// (I-CAT-20, CP-05 ; prix affichés TTC, LEG-CAT-08) ; une liste d'établissement vise au moins un
+/// établissement.
+pub fn version_liste(
+    versions: &[VersionScellee],
+    d: &DonneesListe,
+    maintenant_ms: i64,
+) -> Result<VersionScellee, ErreurSaisie> {
+    let code_liste = code_objet(&d.code)?;
+    if versions
+        .iter()
+        .any(|v| matches!(&v.version.contenu, Contenu::ListePrix(l) if l.code == code_liste))
+    {
+        return Err(refus(format!("liste de prix {code_liste} déjà existante")));
+    }
+    if d.devise.trim() != "EUR" {
+        return Err(refus("devise : EUR seule utilisable (REF § 7.1)"));
+    }
+    let type_liste = code::<TypeListe>(d.type_liste.trim(), "type de liste")?;
+    let base_prix = code::<Base>(d.base_prix.trim(), "base des prix")?;
+    if !(0..=999).contains(&d.priorite) {
+        return Err(refus("priorité entre 0 et 999"));
+    }
+    let etablissements: BTreeSet<String> = d
+        .etablissements
+        .iter()
+        .map(|e| e.trim().to_owned())
+        .filter(|e| !e.is_empty())
+        .collect();
+    match type_liste {
+        TypeListe::Base => {
+            if base_prix != Base::Ttc || d.priorite != 0 || !etablissements.is_empty() {
+                return Err(refus(
+                    "liste BASE : prix TTC, priorité 0, sans établissement (CP-05, LEG-CAT-08)",
+                ));
+            }
+            if versions.iter().any(|v| {
+                matches!(&v.version.contenu, Contenu::ListePrix(l) if l.type_liste == TypeListe::Base)
+            }) {
+                return Err(refus("une seule liste BASE (I-CAT-20)"));
+            }
+        }
+        TypeListe::Etablissement => {
+            if etablissements.is_empty() {
+                return Err(refus("liste d'établissement : au moins un établissement"));
+            }
+        }
+        _ => {
+            return Err(refus(
+                "type de liste : BASE ou ETABLISSEMENT (seuls publiés dans le MVP)",
+            ));
+        }
+    }
+    let contenu = Contenu::ListePrix(ContenuListe {
+        code: code_liste,
+        libelle: Some(libelle_obligatoire(&d.libelle)?),
+        type_liste,
+        base_prix,
+        priorite: d.priorite,
+        actif: true,
+        etablissements: etablissements.into_iter().collect(),
+    });
+    version(
+        nouvel_id(),
+        1,
+        maintenant_ms,
+        effet(None, maintenant_ms)?,
         contenu,
     )
 }
@@ -557,6 +774,174 @@ pub fn version_taux(
     )
 }
 
+/// Entrée saisie de la matrice de TVA (classe × régime → code de taux), à partir de l'effet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DonneesEntreeTva {
+    /// Classe fiscale (UUID).
+    pub classe: String,
+    /// Régime : `SUR_PLACE`, `A_EMPORTER`, `LIVRAISON`, `SANS_OBJET`.
+    pub regime: String,
+    /// Code de taux (`NORMAL`, `INTERMEDIAIRE`, `REDUIT`…).
+    pub code_taux: String,
+    /// Surcharge VATEX.
+    pub vatex: Option<String>,
+    /// Surcharge de mention.
+    pub mention: Option<String>,
+}
+
+/// Changement de la matrice de TVA d'un territoire saisi.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DonneesRegleTva {
+    /// Territoire (`METROPOLE`…).
+    pub territoire: String,
+    /// Date d'effet (`AAAA-MM-JJ`, jamais passée ; défaut : aujourd'hui).
+    pub effet: Option<String>,
+    /// Entrées (re)définies à partir de l'effet.
+    pub entrees: Vec<DonneesEntreeTva>,
+}
+
+/// Nouvelle version de la matrice de TVA du territoire (portée `TERRITOIRE`) : paramètre fiscal,
+/// double validation (TECH-CAT-04). Les entrées existantes sont reprises à partir de l'effet
+/// (non-rétroactivité, I-CAT-06) sauf les couples (classe, régime) redéfinis, qui prennent le code
+/// saisi. La matrice obtenue doit rester **totale** pour chaque classe active (TECH-CAT-02,
+/// I-CAT-17) ; les classes et les séries de taux citées doivent déjà être inscrites (validées).
+pub fn version_regle_tva(
+    versions: &[VersionScellee],
+    d: &DonneesRegleTva,
+    maintenant_ms: i64,
+) -> Result<VersionScellee, ErreurSaisie> {
+    let territoire: Territoire = code(d.territoire.trim(), "territoire")?;
+    let effet_texte = effet(d.effet.as_deref(), maintenant_ms)?;
+    if d.entrees.is_empty() {
+        return Err(refus("au moins une entrée de matrice"));
+    }
+    let mut nouvelles: Vec<EntreeTva> = Vec::with_capacity(d.entrees.len());
+    for e in &d.entrees {
+        let classe = e.classe.trim().to_owned();
+        if !existe(versions, Domaine::ClasseFiscale, &classe) {
+            return Err(refus(format!(
+                "classe fiscale {classe} inconnue (une classe proposée doit d'abord être validée)"
+            )));
+        }
+        let regime: Regime = code(e.regime.trim(), "régime")?;
+        let code_taux: CodeTaux = code(e.code_taux.trim(), "code de taux")?;
+        let serie_existe = versions.iter().any(|v| {
+            matches!(&v.version.contenu, Contenu::TauxTva(t) if t.code_taux == code_taux && t.territoire == territoire)
+        });
+        if !serie_existe {
+            return Err(refus(format!(
+                "taux {} inconnu dans le territoire (un taux proposé doit d'abord être validé)",
+                e.code_taux.trim()
+            )));
+        }
+        if nouvelles
+            .iter()
+            .any(|n| n.classe == classe && n.regime == regime)
+        {
+            return Err(refus(format!(
+                "entrée {classe} × {} en double",
+                e.regime.trim()
+            )));
+        }
+        nouvelles.push(EntreeTva {
+            classe,
+            regime,
+            debut: effet_texte.clone(),
+            fin: None,
+            code_taux,
+            vatex: e.vatex.clone().filter(|v| !v.trim().is_empty()),
+            mention: e.mention.clone().filter(|m| !m.trim().is_empty()),
+        });
+    }
+    let serie = versions
+        .iter()
+        .filter(|v| {
+            matches!(&v.version.contenu, Contenu::RegleTva(r) if r.portee == "TERRITOIRE" && r.territoire == territoire)
+        })
+        .max_by_key(|v| v.version.version);
+    let (id, numero, existantes) = match serie {
+        Some(s) => (
+            s.version.id.clone(),
+            prochaine_version(versions, Domaine::RegleTva, &s.version.id)?,
+            match &s.version.contenu {
+                Contenu::RegleTva(r) => r.entrees.clone(),
+                _ => Vec::new(),
+            },
+        ),
+        None => (nouvel_id(), 1, Vec::new()),
+    };
+    // Reprise des entrées non redéfinies, rognées à [effet, ∞) (I-CAT-06).
+    let mut entrees: Vec<EntreeTva> = Vec::new();
+    for e in existantes {
+        if nouvelles
+            .iter()
+            .any(|n| n.classe == e.classe && n.regime == e.regime)
+        {
+            continue;
+        }
+        if e.fin.as_ref().is_some_and(|f| *f <= effet_texte) {
+            continue;
+        }
+        entrees.push(EntreeTva {
+            debut: e.debut.clone().max(effet_texte.clone()),
+            ..e
+        });
+    }
+    entrees.extend(nouvelles);
+    entrees.sort_by(|a, b| (&a.classe, a.regime, &a.debut).cmp(&(&b.classe, b.regime, &b.debut)));
+    // Totalité pour chaque classe active (dernière version) et chaque régime : une entrée ouverte.
+    let regimes = [
+        Regime::SurPlace,
+        Regime::AEmporter,
+        Regime::Livraison,
+        Regime::SansObjet,
+    ];
+    let mut manquantes = Vec::new();
+    let classes: BTreeSet<&str> = versions
+        .iter()
+        .filter(|v| v.version.domaine() == Domaine::ClasseFiscale)
+        .map(|v| v.version.id.as_str())
+        .collect();
+    for id_classe in classes {
+        let Some(Contenu::ClasseFiscale(c)) =
+            derniere_version(versions, Domaine::ClasseFiscale, id_classe)
+                .map(|v| &v.version.contenu)
+        else {
+            continue;
+        };
+        if !c.actif {
+            continue;
+        }
+        for regime in regimes {
+            let couverte = entrees
+                .iter()
+                .any(|e| e.classe == id_classe && e.regime == regime && e.fin.is_none());
+            if !couverte {
+                let r = serde_json::to_string(&regime).unwrap_or_default();
+                manquantes.push(format!("{} × {}", c.code, r.trim_matches('"')));
+            }
+        }
+    }
+    if !manquantes.is_empty() {
+        return Err(refus(format!(
+            "matrice incomplète (TECH-CAT-02, I-CAT-17) : {}",
+            manquantes.join(", ")
+        )));
+    }
+    version(
+        id,
+        numero,
+        maintenant_ms,
+        effet_texte,
+        Contenu::RegleTva(ContenuRegleTva {
+            portee: "TERRITOIRE".to_owned(),
+            territoire,
+            actif: true,
+            entrees,
+        }),
+    )
+}
+
 /// Sérialise des versions (proposition) et calcule leur empreinte : SHA-512 de la concaténation
 /// des `hash_contenu`, revérifiée à la validation.
 pub fn figer(versions: &[VersionScellee]) -> Result<(String, String), ErreurSaisie> {
@@ -674,16 +1059,19 @@ pub fn references(versions: &[VersionScellee], etablissement: Option<&str>) -> R
             libelle,
         };
         match &v.version.contenu {
-            Contenu::Categorie(c) => r.categories.push(choix(c.code.clone())),
+            Contenu::Categorie(c) => r.categories.push(choix(match &c.libelle {
+                Some(l) => format!("{} — {l}", c.code),
+                None => c.code.clone(),
+            })),
             Contenu::ClasseFiscale(c) if c.actif => r.classes.push(choix(c.code.clone())),
             Contenu::ListePrix(l) if l.actif => {
-                r.listes.push(choix(format!(
-                    "{} ({})",
-                    l.code,
-                    serde_json::to_string(&l.type_liste)
-                        .unwrap_or_default()
-                        .trim_matches('"')
-                )));
+                let type_liste = serde_json::to_string(&l.type_liste).unwrap_or_default();
+                r.listes.push(choix(match &l.libelle {
+                    Some(libelle) => {
+                        format!("{} ({}) — {libelle}", l.code, type_liste.trim_matches('"'))
+                    }
+                    None => format!("{} ({})", l.code, type_liste.trim_matches('"')),
+                }));
             }
             Contenu::Article(a) => r
                 .articles
@@ -703,8 +1091,179 @@ pub fn references(versions: &[VersionScellee], etablissement: Option<&str>) -> R
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use super::*;
+
+    fn catalogue() -> Vec<VersionScellee> {
+        tilo_referentiel::exemple::catalogue_test()
+            .and_then(|f| f.versions_scellees())
+            .unwrap_or_default()
+    }
+
+    const MAINTENANT_MS: i64 = 1_798_761_600_000; // 2027-01-01T00:00:00Z
+
+    fn categorie(code: &str, parent: Option<&str>) -> DonneesCategorie {
+        DonneesCategorie {
+            code: code.to_owned(),
+            libelle: format!("Libellé {code}"),
+            parent: parent.map(str::to_owned),
+            ordre: Some(3),
+            effet: None,
+        }
+    }
+
+    #[test]
+    fn categorie_creee_puis_versionnee_code_fige_sans_cycle() {
+        let mut versions = catalogue();
+        let racine = version_categorie(&versions, None, &categorie("PLATS", None), MAINTENANT_MS)
+            .map_err(|e| e.0);
+        assert!(racine.is_ok(), "{racine:?}");
+        let Ok(racine) = racine else { return };
+        let id_racine = racine.version.id.clone();
+        versions.push(racine);
+        assert!(
+            version_categorie(&versions, None, &categorie("PLATS", None), MAINTENANT_MS).is_err(),
+            "code en double"
+        );
+        assert!(
+            version_categorie(&versions, None, &categorie("plats", None), MAINTENANT_MS).is_err()
+        );
+        let enfant = version_categorie(
+            &versions,
+            None,
+            &categorie("PLATS-CHAUDS", Some(&id_racine)),
+            MAINTENANT_MS,
+        );
+        let Ok(enfant) = enfant else {
+            panic!("enfant refusé")
+        };
+        let id_enfant = enfant.version.id.clone();
+        versions.push(enfant);
+        // Cycle : la racine ne peut pas devenir fille de sa fille.
+        assert!(
+            version_categorie(
+                &versions,
+                Some(&id_racine),
+                &categorie("PLATS", Some(&id_enfant)),
+                MAINTENANT_MS
+            )
+            .is_err()
+        );
+        // Code figé.
+        assert!(
+            version_categorie(
+                &versions,
+                Some(&id_racine),
+                &categorie("AUTRE", None),
+                MAINTENANT_MS
+            )
+            .is_err()
+        );
+        let v2 = version_categorie(
+            &versions,
+            Some(&id_racine),
+            &categorie("PLATS", None),
+            MAINTENANT_MS,
+        );
+        assert_eq!(v2.map(|v| v.version.version).ok(), Some(2));
+    }
+
+    #[test]
+    fn liste_de_prix_base_unique_ttc_et_devise_eur() {
+        let versions = catalogue();
+        let liste = |type_liste: &str, base: &str, etabs: &[&str], devise: &str| DonneesListe {
+            code: "ETAB-E03".to_owned(),
+            libelle: "Établissement 3".to_owned(),
+            type_liste: type_liste.to_owned(),
+            base_prix: base.to_owned(),
+            priorite: if type_liste == "BASE" { 0 } else { 10 },
+            etablissements: etabs.iter().map(|e| (*e).to_owned()).collect(),
+            devise: devise.to_owned(),
+        };
+        assert!(
+            version_liste(
+                &versions,
+                &liste("ETABLISSEMENT", "TTC", &["E03"], "EUR"),
+                MAINTENANT_MS
+            )
+            .is_ok()
+        );
+        // Le catalogue de test a déjà une liste BASE (I-CAT-20).
+        assert!(
+            version_liste(&versions, &liste("BASE", "TTC", &[], "EUR"), MAINTENANT_MS).is_err()
+        );
+        assert!(version_liste(&[], &liste("BASE", "HT", &[], "EUR"), MAINTENANT_MS).is_err());
+        assert!(version_liste(&[], &liste("BASE", "TTC", &[], "EUR"), MAINTENANT_MS).is_ok());
+        assert!(
+            version_liste(
+                &versions,
+                &liste("ETABLISSEMENT", "TTC", &[], "EUR"),
+                MAINTENANT_MS
+            )
+            .is_err()
+        );
+        assert!(
+            version_liste(
+                &versions,
+                &liste("ETABLISSEMENT", "TTC", &["E03"], "USD"),
+                MAINTENANT_MS
+            )
+            .is_err()
+        );
+        assert!(
+            version_liste(
+                &versions,
+                &liste("CANAL", "TTC", &["E03"], "EUR"),
+                MAINTENANT_MS
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn matrice_de_tva_totale_et_non_retroactive() {
+        let mut versions = catalogue();
+        let classe = version_classe(&versions, None, "NOUVELLE", true, None, MAINTENANT_MS);
+        let Ok(classe) = classe else {
+            panic!("classe refusée")
+        };
+        let id = classe.version.id.clone();
+        versions.push(classe);
+        let entree = |regime: &str| DonneesEntreeTva {
+            classe: id.clone(),
+            regime: regime.to_owned(),
+            code_taux: "INTERMEDIAIRE".to_owned(),
+            vatex: None,
+            mention: None,
+        };
+        let partielle = DonneesRegleTva {
+            territoire: "METROPOLE".to_owned(),
+            effet: None,
+            entrees: vec![entree("SUR_PLACE")],
+        };
+        let refus = version_regle_tva(&versions, &partielle, MAINTENANT_MS).map_err(|e| e.0);
+        assert!(
+            refus.as_ref().is_err_and(|m| m.contains("NOUVELLE")),
+            "{refus:?}"
+        );
+        let totale = DonneesRegleTva {
+            entrees: ["SUR_PLACE", "A_EMPORTER", "LIVRAISON", "SANS_OBJET"]
+                .into_iter()
+                .map(entree)
+                .collect(),
+            ..partielle
+        };
+        let v = version_regle_tva(&versions, &totale, MAINTENANT_MS);
+        let Ok(v) = v else { panic!("matrice refusée") };
+        assert_eq!(v.version.version, 2);
+        let Contenu::RegleTva(r) = &v.version.contenu else {
+            panic!("règle attendue")
+        };
+        // 16 entrées reprises (4 classes × 4 régimes) + 4 nouvelles, toutes depuis l'effet.
+        assert_eq!(r.entrees.len(), 20);
+        assert!(r.entrees.iter().all(|e| e.debut == v.version.effet));
+    }
 
     #[test]
     fn saisie_decimale_sans_flottant() {

@@ -94,6 +94,13 @@ Le `hash_contenu` est **calculé en Rust** (`tilo-referentiel`, sans I/O) ; la b
 2. Une **autre** personne titulaire de `PARAM_FISCAL_VALIDER` la valide ou la rejette (`referentiel.proposition_decision`).
 3. La validation insère la version (avec `auteur` = proposant, `valideur` = validateur, `proposition_id`) **et** scelle le JET `PARAM_FISCAL_MODIFIE` (`validateurs[2]`, `effet_au`) dans la même transaction. Le trigger `referentiel.exiger_double_validation` refuse toute version fiscale sans décision `VALIDEE` de même `hash_contenu`.
 4. Propositions et décisions sont en ajout seul (elles prouvent la séparation des tâches) ; un brouillon en cours d'édition vit dans `technique` et n'a aucune valeur.
+5. **Politique de validation (D-MCP-02, tranchée le 2026-12-21).** La double validation est un choix de conception (D-STO-10), non une obligation légale (BOI-TVA-DECLA-30-10-30 § 130). Une politique versionnée (`POLITIQUE_V`), fixée par `TILO_MCP_VALIDATION_FISCALE` dans l'environnement du serveur MCP, la module :
+   - `HUMAIN` (défaut) : étapes 1 à 3 inchangées ; l'agent MCP propose, un humain décide au back-office ;
+   - `AGENT_MANDATE` (activation explicite) : l'agent MCP valide **ses propres** propositions par mandat de l'exploitant (outil `propositions_valider`, `confirmer = true`). L'écriture suit exactement l'étape 3 (versions en ajout seul, JET `PARAM_FISCAL_MODIFIE` dans la même transaction) ; seul le contrôle « validateur ≠ proposeur / second facteur » est levé : `validateurs` ne contient que `MCP:<compte>` et le champ facultatif `validation` porte `mode = MANDAT`, la politique et sa version, la mention « validation par mandat (politique AGENT_MANDATE) » et l'empreinte de la proposition. Les propositions d'un humain restent soumises à la double validation ;
+   - chaque changement de politique effectif au démarrage du serveur MCP est inscrit au JET (`PARAM_MODIFIE`, domaine `PARAMETRE`, table `mcp.politique_validation_fiscale`, `version` = numéro du changement, `resume_diff` : avant, après, `politique_v`, version logicielle) ; une validation par mandat réinscrit la politique si la dernière trace diffère, et échoue sans chaîne serveur ;
+   - les propositions sont regroupées en **lots** (opération cohérente, par exemple « TVA restauration ») : une seule décision par lot, écrite en une transaction.
+
+   Écart provisoire : l'implémentation MVP tient propositions et décisions dans le schéma `backoffice` (`propositions`, `decisions_propositions`) et non dans `referentiel.proposition*` ; le trigger `exiger_double_validation` n'est pas encore installé. Ce changement touche le contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (CLAUDE.md règle 10).
 
 ### 1.6 Chaîne JET de rattachement
 

@@ -9,18 +9,18 @@
 //! politique, le second facteur vérifié (D-REF-06).
 
 use laravel::inertia::{self, Page, props};
-use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use tilo_referentiel::edition::derniere_version;
 use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
 
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
-use crate::models::{Compte, DecisionProposition, Proposition};
+use crate::models::{Compte, Proposition};
 use crate::services::auteur::auteur_session;
 use crate::services::catalogue::{self, FicheArticle};
 use crate::services::edition::{self, DonneesArticle, DonneesPrix, DonneesPromotion, DonneesTaux};
 use crate::services::format;
+use crate::services::politique_fiscale::{self, PolitiqueValidation};
 use crate::services::registre::{Registre, maintenant};
 use crate::services::second_facteur::SecondFacteur;
 
@@ -483,7 +483,26 @@ pub async fn propositions(
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let propositions = catalogue::propositions(compte.id).await?;
+    let (lots, journal) = catalogue::lots(compte.id).await?;
+    let tracee = politique_fiscale::derniere_tracee(&registre)
+        .await
+        .ok()
+        .flatten();
+    let code = tracee
+        .as_ref()
+        .map_or("HUMAIN", |t| t.politique.as_str())
+        .to_owned();
+    let explication = if code == PolitiqueValidation::AgentMandate.code() {
+        PolitiqueValidation::AgentMandate.explication()
+    } else {
+        PolitiqueValidation::Humain.explication()
+    };
+    let politique = serde_json::json!({
+        "code": code,
+        "explication": explication,
+        "variable": politique_fiscale::VAR_POLITIQUE,
+        "trace": tracee,
+    });
     let classes: Vec<serde_json::Value> = versions
         .iter()
         .filter_map(|v| match &v.version.contenu {
@@ -519,7 +538,7 @@ pub async fn propositions(
         .collect();
     Ok(inertia::render(
         "Catalogue/Propositions",
-        props! { references, propositions, classes, taux },
+        props! { references, politique, lots, journal, classes, taux },
     ))
 }
 
@@ -565,6 +584,7 @@ pub async fn proposer_classe(
         compte.id,
         &compte.identifiant,
         "CLASSE_FISCALE",
+        None,
         &[v],
         &versions,
     )
@@ -639,7 +659,16 @@ pub async fn proposer_taux(
         Ok(v) => v,
         Err(e) => invalid!(formulaire => e.0),
     };
-    match catalogue::proposer(compte.id, &compte.identifiant, "TAUX_TVA", &[v], &versions).await? {
+    match catalogue::proposer(
+        compte.id,
+        &compte.identifiant,
+        "TAUX_TVA",
+        None,
+        &[v],
+        &versions,
+    )
+    .await?
+    {
         Ok(_) => {
             inertia::flash(
                 "succes",
@@ -651,15 +680,41 @@ pub async fn proposer_taux(
     }
 }
 
-async fn deja_decidee(p: &Proposition) -> laravel::Result<bool> {
-    DecisionProposition::query()
-        .filter(DecisionProposition::proposition_id.eq(p.id))
-        .exists()
-        .await
+/// Valide un lot (en une écriture) au nom du compte connecté, après second facteur : versions
+/// en ajout seul, JET `PARAM_FISCAL_MODIFIE` avec deux validateurs (l'auteur puis ce compte,
+/// REF § 1.5), une décision par proposition.
+async fn valider_ids(
+    registre: &Registre,
+    session: &Session,
+    compte: &Compte,
+    ids: &[u64],
+) -> laravel::Result<Redirect> {
+    let propositions = match catalogue::en_attente(ids).await? {
+        Ok(p) => p,
+        Err(m) => {
+            inertia::flash("erreur", m)?;
+            return Ok(Redirect::to("/catalogue/propositions"));
+        }
+    };
+    let decideur = catalogue::Decideur::Humain {
+        compte_id: compte.id,
+        identifiant: compte.identifiant.clone(),
+    };
+    let auteur = auteur_session(session, compte)?;
+    match catalogue::valider_lot(registre, &propositions, &decideur, &auteur).await? {
+        Ok(bilan) => inertia::flash(
+            "succes",
+            format!(
+                "Accepté : {} version(s) inscrite(s), {} déjà présente(s) (à publier).",
+                bilan.inserees, bilan.deja_presentes
+            ),
+        )?,
+        Err(motif) => inertia::flash("erreur", format!("Écriture refusée : {motif}"))?,
+    }
+    Ok(Redirect::to("/catalogue/propositions"))
 }
 
-/// Valide une proposition : écrit ses versions avec deux validateurs distincts (auteur et
-/// validateur), JET `PARAM_FISCAL_MODIFIE` (REF § 1.5, TECH-JET-01), puis inscrit la décision.
+/// Valide une seule proposition (lot d'une proposition).
 pub async fn valider(
     registre: Inject<Registre>,
     service: Inject<SecondFacteur>,
@@ -668,52 +723,7 @@ pub async fn valider(
     proposition: Proposition,
 ) -> laravel::Result<Redirect> {
     exiger_ecriture(&registre, &service, &session, &compte)?;
-    if proposition.compte_id == compte.id {
-        inertia::flash(
-            "erreur",
-            "Double validation : l'auteur ne peut pas valider sa propre proposition.",
-        )?;
-        return Ok(Redirect::to("/catalogue/propositions"));
-    }
-    if deja_decidee(&proposition).await? {
-        inertia::flash("erreur", "Proposition déjà décidée.")?;
-        return Ok(Redirect::to("/catalogue/propositions"));
-    }
-    let versions = match edition::relire(&proposition.versions, &proposition.empreinte) {
-        Ok(v) => v,
-        Err(e) => {
-            inertia::flash("erreur", format!("Proposition refusée : {}", e.0))?;
-            return Ok(Redirect::to("/catalogue/propositions"));
-        }
-    };
-    // Auteur inscrit au JET : le compte qui valide et inscrit (second facteur de sa session) ;
-    // validateurs : l'auteur de la proposition puis ce compte (REF § 1.5).
-    let validateurs = vec![proposition.auteur.clone(), compte.identifiant.clone()];
-    let auteur = auteur_session(&session, &compte)?;
-    match catalogue::ecrire(&registre, &versions, &auteur, &validateurs).await? {
-        Ok(bilan) => {
-            let bilan = format!(
-                "{} version(s) inscrite(s), {} déjà présente(s)",
-                bilan.inserees, bilan.deja_presentes
-            );
-            create!(DecisionProposition {
-                proposition_id: proposition.id,
-                compte_id: compte.id,
-                validateur: &compte.identifiant,
-                decision: "VALIDEE",
-                motif: Some(bilan.clone()),
-            })
-            .await?;
-            inertia::flash(
-                "succes",
-                format!("Proposition validée : {bilan} (à publier)."),
-            )?;
-        }
-        Err(motif) => {
-            inertia::flash("erreur", format!("Écriture refusée : {motif}"))?;
-        }
-    }
-    Ok(Redirect::to("/catalogue/propositions"))
+    valider_ids(&registre, &session, &compte, &[proposition.id]).await
 }
 
 /// Refus d'une proposition.
@@ -732,18 +742,60 @@ pub async fn refuser(
     Valid(form): Valid<FormRefus>,
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
-    if deja_decidee(&proposition).await? {
-        inertia::flash("erreur", "Proposition déjà décidée.")?;
-        return Ok(Redirect::to("/catalogue/propositions"));
-    }
-    create!(DecisionProposition {
-        proposition_id: proposition.id,
-        compte_id: compte.id,
-        validateur: &compte.identifiant,
-        decision: "REFUSEE",
-        motif: Some(form.motif.trim().to_owned()),
-    })
-    .await?;
-    inertia::flash("succes", "Proposition refusée.")?;
+    refuser_ids(&compte, &[proposition.id], &form.motif).await
+}
+
+async fn refuser_ids(compte: &Compte, ids: &[u64], motif: &str) -> laravel::Result<Redirect> {
+    let propositions = match catalogue::en_attente(ids).await? {
+        Ok(p) => p,
+        Err(m) => {
+            inertia::flash("erreur", m)?;
+            return Ok(Redirect::to("/catalogue/propositions"));
+        }
+    };
+    catalogue::refuser_lot(&propositions, compte.id, &compte.identifiant, motif).await?;
+    inertia::flash("succes", "Refusé : rien n'a été inscrit au registre.")?;
     Ok(Redirect::to("/catalogue/propositions"))
+}
+
+/// Décision sur un lot (une seule décision pour toute l'opération, D-MCP-02).
+#[laravel::input]
+#[validate(authenticated)]
+pub struct FormLot {
+    /// Propositions du lot.
+    #[validate(required)]
+    ids: Vec<u64>,
+}
+
+/// Accepte un lot entier en une décision (second facteur, double validation).
+pub async fn accepter_lot(
+    registre: Inject<Registre>,
+    service: Inject<SecondFacteur>,
+    session: Session,
+    Authenticated(compte): Authenticated<Compte>,
+    Valid(form): Valid<FormLot>,
+) -> laravel::Result<Redirect> {
+    exiger_ecriture(&registre, &service, &session, &compte)?;
+    valider_ids(&registre, &session, &compte, &form.ids).await
+}
+
+/// Refus d'un lot.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct FormRefusLot {
+    /// Propositions du lot.
+    #[validate(required)]
+    ids: Vec<u64>,
+    /// Motif.
+    #[validate(required, max_length(500))]
+    motif: String,
+}
+
+/// Refuse un lot entier en une décision (rien n'est écrit au registre fiscal).
+pub async fn refuser_lot(
+    Authenticated(compte): Authenticated<Compte>,
+    Valid(form): Valid<FormRefusLot>,
+) -> laravel::Result<Redirect> {
+    exiger_gestionnaire(&compte)?;
+    refuser_ids(&compte, &form.ids, &form.motif).await
 }

@@ -5,6 +5,8 @@
 //! REF § 1.5) et de la publication (`REFERENTIEL_PUBLIE` doublement signé). Les montants sont
 //! formatés en Rust.
 
+use std::collections::BTreeMap;
+
 use laravel::model::create;
 use serde::Serialize;
 use tilo_fiscal::auteur::AuteurAction;
@@ -12,11 +14,14 @@ use tilo_referentiel::VersionScellee;
 use tilo_referentiel::edition::derniere_version;
 use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
 use tilo_store_pg::ErreurDepot;
-use tilo_store_pg::catalogue::{ApercuCatalogue, BilanImport, PublicationCatalogue};
+use tilo_store_pg::catalogue::{
+    ApercuCatalogue, BilanImport, MandatValidation, PublicationCatalogue, ValidationFiscale,
+};
 
 use crate::models::{DecisionProposition, Proposition};
 use crate::services::edition::{self, References};
 use crate::services::format;
+use crate::services::politique_fiscale::{POLITIQUE_V, PolitiqueValidation};
 use crate::services::registre::{Registre, maintenant};
 
 /// Écrit des versions par le service commun ; `Err(motif)` pour un refus du référentiel.
@@ -66,9 +71,14 @@ pub async fn proposer(
     compte_id: u64,
     auteur: &str,
     nature: &str,
+    lot: Option<&str>,
     versions: &[VersionScellee],
     tout: &[VersionScellee],
 ) -> laravel::Result<Result<u64, String>> {
+    let lot = lot
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| l.chars().take(120).collect::<String>());
     let (json, empreinte) = match edition::figer(versions) {
         Ok(f) => f,
         Err(e) => return Ok(Err(e.0)),
@@ -89,6 +99,7 @@ pub async fn proposer(
         compte_id,
         auteur,
         nature,
+        lot: lot.as_deref(),
         resume: &resume,
         versions: &json,
         empreinte: &empreinte,
@@ -381,4 +392,384 @@ pub async fn propositions(compte_id: u64) -> laravel::Result<Vec<VueProposition>
             }
         })
         .collect())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lots de propositions : une seule décision par opération cohérente (D-MCP-02)
+// ---------------------------------------------------------------------------------------------
+
+/// Libellé du lot d'une proposition : le lot nommé par son auteur, sinon « auteur, jour ».
+#[must_use]
+pub fn libelle_lot(p: &Proposition) -> String {
+    match p.lot.as_deref().filter(|l| !l.trim().is_empty()) {
+        Some(l) => l.to_owned(),
+        None => {
+            let jour: String = p.created_at.to_string().chars().take(10).collect();
+            format!("Propositions du {jour}")
+        }
+    }
+}
+
+/// Clé de regroupement : même auteur et même lot.
+#[must_use]
+pub fn cle_lot(p: &Proposition) -> String {
+    format!("{}|{}", p.auteur, libelle_lot(p))
+}
+
+fn nom_nature(nature: &str, n: usize) -> String {
+    let pluriel = if n > 1 { "s" } else { "" };
+    match nature {
+        "CLASSE_FISCALE" => format!("{n} classe{pluriel} fiscale{pluriel}"),
+        "TAUX_TVA" => format!("{n} taux"),
+        "REGLE_TVA" => format!("{n} matrice{pluriel} de TVA"),
+        "FICHIER" => format!("{n} fichier{pluriel}"),
+        autre => format!("{n} {autre}"),
+    }
+}
+
+/// Résumé d'un lot par nature (« 3 taux, 5 classes fiscales, 1 matrice de TVA »).
+#[must_use]
+pub fn resume_lot(propositions: &[&Proposition]) -> String {
+    let mut natures: Vec<(String, usize)> = Vec::new();
+    for p in propositions {
+        match natures.iter_mut().find(|(n, _)| *n == p.nature) {
+            Some((_, c)) => *c = c.saturating_add(1),
+            None => natures.push((p.nature.clone(), 1)),
+        }
+    }
+    natures
+        .iter()
+        .map(|(n, c)| nom_nature(n, *c))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Trace JET d'une décision (lien vers le journal).
+#[derive(Clone, Debug, Serialize)]
+pub struct VueTraceJet {
+    /// Chaîne serveur.
+    pub source: String,
+    /// Premier JET.
+    pub premier: i64,
+    /// Dernier JET.
+    pub dernier: i64,
+}
+
+/// Lot de propositions présenté pour une décision unique, ou entrée du journal des changements.
+#[derive(Clone, Debug, Serialize)]
+pub struct VueLot {
+    /// Libellé (« TVA restauration »).
+    pub libelle: String,
+    /// Auteur (`MCP:<compte>` pour l'agent).
+    pub auteur: String,
+    /// Résumé par nature.
+    pub resume: String,
+    /// Détail lisible de chaque proposition.
+    pub details: Vec<String>,
+    /// Identifiants des propositions du lot.
+    pub ids: Vec<u64>,
+    /// Création de la première proposition.
+    pub creee: String,
+    /// `EN_ATTENTE`, `VALIDEE` ou `REFUSEE`.
+    pub statut: String,
+    /// Le compte courant peut décider (lot en attente proposé par un autre compte).
+    pub peut_decider: bool,
+    /// Auteur de la décision.
+    pub decision_par: Option<String>,
+    /// Date de la décision.
+    pub decidee_le: Option<String>,
+    /// Validation par mandat de l'agent.
+    pub mandat: bool,
+    /// Mention du mandat (JET).
+    pub mention: Option<String>,
+    /// Motif du refus ou bilan.
+    pub motif: Option<String>,
+    /// Trace JET de la validation.
+    pub jet: Option<VueTraceJet>,
+}
+
+/// Lots en attente et journal des lots décidés (cent dernières propositions), vus par le
+/// compte `compte_id`.
+pub async fn lots(compte_id: u64) -> laravel::Result<(Vec<VueLot>, Vec<VueLot>)> {
+    let liste = Proposition::query()
+        .order_by(Proposition::id.desc())
+        .limit(100)
+        .get()
+        .await?;
+    let decisions = DecisionProposition::query().get().await?;
+    let mut groupes: Vec<(String, Vec<&Proposition>, Option<&DecisionProposition>)> = Vec::new();
+    for p in &liste {
+        let d = decisions.iter().find(|d| d.proposition_id == p.id);
+        let cle = match d {
+            None => format!("{}|EN_ATTENTE", cle_lot(p)),
+            Some(d) => format!(
+                "{}|{}|{}|{}",
+                cle_lot(p),
+                d.decision,
+                d.validateur,
+                d.jet_premier.unwrap_or_default()
+            ),
+        };
+        match groupes.iter_mut().find(|(c, _, _)| *c == cle) {
+            Some((_, ps, _)) => ps.push(p),
+            None => groupes.push((cle, vec![p], d)),
+        }
+    }
+    let mut en_attente = Vec::new();
+    let mut journal = Vec::new();
+    for (_, mut ps, d) in groupes {
+        ps.sort_by_key(|p| p.id);
+        let Some(premiere) = ps.first().copied() else {
+            continue;
+        };
+        let mandat = d.and_then(|d| d.mandat).unwrap_or(false);
+        let vue = VueLot {
+            libelle: libelle_lot(premiere),
+            auteur: premiere.auteur.clone(),
+            resume: resume_lot(&ps),
+            details: ps.iter().map(|p| p.resume.clone()).collect(),
+            ids: ps.iter().map(|p| p.id).collect(),
+            creee: premiere.created_at.to_string(),
+            statut: d.map_or_else(|| "EN_ATTENTE".to_owned(), |d| d.decision.clone()),
+            peut_decider: d.is_none() && ps.iter().all(|p| p.compte_id != compte_id),
+            decision_par: d.map(|d| d.validateur.clone()),
+            decidee_le: d.map(|d| d.created_at.to_string()),
+            mandat,
+            mention: mandat.then(|| tilo_store_pg::catalogue::MENTION_MANDAT.to_owned()),
+            motif: d.and_then(|d| d.motif.clone()),
+            jet: d.and_then(|d| {
+                Some(VueTraceJet {
+                    source: d.jet_source.clone()?,
+                    premier: d.jet_premier?,
+                    dernier: d.jet_dernier.or(d.jet_premier)?,
+                })
+            }),
+        };
+        if d.is_none() {
+            en_attente.push(vue);
+        } else {
+            journal.push(vue);
+        }
+    }
+    Ok((en_attente, journal))
+}
+
+/// Qui décide d'un lot.
+#[derive(Clone, Debug)]
+pub enum Decideur {
+    /// Un humain du back-office, distinct de l'auteur (double validation, REF § 1.5).
+    Humain {
+        /// Compte.
+        compte_id: u64,
+        /// Identifiant (second validateur inscrit au JET).
+        identifiant: String,
+    },
+    /// L'agent MCP, sur ses propres propositions, par mandat (politique `AGENT_MANDATE`).
+    Mandat {
+        /// Compte de service.
+        compte_id: u64,
+        /// Auteur `MCP:<compte>` (seul validateur inscrit).
+        mandataire: String,
+    },
+}
+
+impl Decideur {
+    fn compte_id(&self) -> u64 {
+        match self {
+            Decideur::Humain { compte_id, .. } | Decideur::Mandat { compte_id, .. } => *compte_id,
+        }
+    }
+
+    fn nom(&self) -> &str {
+        match self {
+            Decideur::Humain { identifiant, .. } => identifiant,
+            Decideur::Mandat { mandataire, .. } => mandataire,
+        }
+    }
+}
+
+/// Bilan de la validation d'un lot.
+#[derive(Clone, Debug, Serialize)]
+pub struct BilanLot {
+    /// Propositions validées.
+    pub propositions: Vec<u64>,
+    /// Versions inscrites.
+    pub inserees: usize,
+    /// Versions déjà présentes.
+    pub deja_presentes: usize,
+    /// Trace JET (`PARAM_FISCAL_MODIFIE`).
+    pub jet: Option<VueTraceJet>,
+    /// Validation par mandat.
+    pub mandat: bool,
+}
+
+/// Propositions en attente parmi `ids` ; `Err(motif)` si l'une est inconnue ou décidée.
+pub async fn en_attente(ids: &[u64]) -> laravel::Result<Result<Vec<Proposition>, String>> {
+    let mut sortie = Vec::new();
+    for id in ids {
+        let Some(p) = Proposition::query()
+            .filter(Proposition::id.eq(*id))
+            .first()
+            .await?
+        else {
+            return Ok(Err(format!("proposition {id} inconnue")));
+        };
+        if DecisionProposition::query()
+            .filter(DecisionProposition::proposition_id.eq(*id))
+            .exists()
+            .await?
+        {
+            return Ok(Err(format!("proposition {id} déjà décidée")));
+        }
+        if !sortie.iter().any(|q: &Proposition| q.id == p.id) {
+            sortie.push(p);
+        }
+    }
+    sortie.sort_by_key(|p| p.id);
+    Ok(Ok(sortie))
+}
+
+/// Valide un lot en **une** écriture (une transaction, ajout seul, un JET
+/// `PARAM_FISCAL_MODIFIE` par version) puis inscrit une décision par proposition.
+/// Humain : auteur unique et distinct du décideur (validateurs : auteur puis décideur).
+/// Mandat : propositions du seul compte de service, JET avec la mention du mandat et
+/// l'empreinte de chaque proposition (D-MCP-02). `Err(motif)` : rien n'est écrit.
+pub async fn valider_lot(
+    registre: &Registre,
+    propositions: &[Proposition],
+    decideur: &Decideur,
+    auteur: &AuteurAction,
+) -> laravel::Result<Result<BilanLot, String>> {
+    let Some(premiere) = propositions.first() else {
+        return Ok(Err("aucune proposition en attente".to_owned()));
+    };
+    let mut versions = Vec::new();
+    let mut empreintes = BTreeMap::new();
+    for p in propositions {
+        match decideur {
+            Decideur::Humain { compte_id, .. } => {
+                if p.compte_id == *compte_id {
+                    return Ok(Err(format!(
+                        "double validation : l'auteur ne peut pas valider sa propre proposition \
+                         ({})",
+                        p.id
+                    )));
+                }
+                if p.auteur != premiere.auteur {
+                    return Ok(Err(
+                        "un lot ne réunit que les propositions d'un même auteur".to_owned(),
+                    ));
+                }
+            }
+            Decideur::Mandat { compte_id, .. } => {
+                if p.compte_id != *compte_id {
+                    return Ok(Err(format!(
+                        "proposition {} d'un autre compte : le mandat ne couvre que les \
+                         propositions de l'agent (validation humaine au back-office)",
+                        p.id
+                    )));
+                }
+            }
+        }
+        let vs = match edition::relire(&p.versions, &p.empreinte) {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(format!("proposition {} : {}", p.id, e.0))),
+        };
+        for v in &vs {
+            empreintes.insert(v.hash.en_hex(), p.empreinte.clone());
+        }
+        versions.extend(vs);
+    }
+    let serveur = registre.serveur()?;
+    registre.depot().enroler_serveur(serveur).await?;
+    let validateurs = vec![premiere.auteur.clone(), decideur.nom().to_owned()];
+    let mandat = match decideur {
+        Decideur::Mandat { mandataire, .. } => Some(MandatValidation {
+            mandataire: mandataire.clone(),
+            politique: PolitiqueValidation::AgentMandate.code().to_owned(),
+            politique_v: POLITIQUE_V,
+            empreintes_proposition: empreintes,
+        }),
+        Decideur::Humain { .. } => None,
+    };
+    let validation = match &mandat {
+        Some(m) => ValidationFiscale::Mandat(m),
+        None => ValidationFiscale::Validateurs(&validateurs),
+    };
+    let bilan = match registre
+        .depot()
+        .importer_catalogue_valide(serveur, &versions, auteur, validation, maintenant()?)
+        .await
+    {
+        Ok(b) => b,
+        Err(ErreurDepot::Referentiel(motif)) => return Ok(Err(motif)),
+        Err(e) => return Err(e.into()),
+    };
+    let source = serveur.source_id().as_str().to_owned();
+    let vers_i64 = |s: Option<u64>| s.and_then(|s| i64::try_from(s).ok());
+    let (premier, dernier) = (vers_i64(bilan.jet_premier), vers_i64(bilan.jet_dernier));
+    let mut texte = format!(
+        "{} version(s) inscrite(s), {} déjà présente(s)",
+        bilan.inserees, bilan.deja_presentes
+    );
+    if mandat.is_some() {
+        texte.push_str(" ; ");
+        texte.push_str(tilo_store_pg::catalogue::MENTION_MANDAT);
+    }
+    for p in propositions {
+        create!(DecisionProposition {
+            proposition_id: p.id,
+            compte_id: decideur.compte_id(),
+            validateur: decideur.nom(),
+            decision: "VALIDEE",
+            motif: Some(texte.clone()),
+            mandat: Some(mandat.is_some()),
+            jet_source: premier.map(|_| source.clone()),
+            jet_premier: premier,
+            jet_dernier: dernier,
+        })
+        .await?;
+    }
+    tracing::info!(
+        decideur = decideur.nom(),
+        propositions = propositions.len(),
+        inserees = bilan.inserees,
+        mandat = mandat.is_some(),
+        "lot de propositions fiscales validé"
+    );
+    Ok(Ok(BilanLot {
+        propositions: propositions.iter().map(|p| p.id).collect(),
+        inserees: bilan.inserees,
+        deja_presentes: bilan.deja_presentes,
+        jet: premier.map(|premier| VueTraceJet {
+            source,
+            premier,
+            dernier: dernier.unwrap_or(premier),
+        }),
+        mandat: mandat.is_some(),
+    }))
+}
+
+/// Refuse un lot (une décision par proposition, rien n'est écrit au registre fiscal).
+pub async fn refuser_lot(
+    propositions: &[Proposition],
+    compte_id: u64,
+    decideur: &str,
+    motif: &str,
+) -> laravel::Result<()> {
+    for p in propositions {
+        create!(DecisionProposition {
+            proposition_id: p.id,
+            compte_id,
+            validateur: decideur,
+            decision: "REFUSEE",
+            motif: Some(motif.trim().to_owned()),
+            mandat: None,
+            jet_source: None,
+            jet_premier: None,
+            jet_dernier: None,
+        })
+        .await?;
+    }
+    Ok(())
 }

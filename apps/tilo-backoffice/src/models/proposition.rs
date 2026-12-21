@@ -13,8 +13,11 @@ pub struct Proposition {
     pub compte_id: u64,
     /// Identifiant de l'auteur (inscrit au JET).
     pub auteur: String,
-    /// Nature (`CLASSE_FISCALE`, `TAUX_TVA`, `FICHIER`).
+    /// Nature (`CLASSE_FISCALE`, `TAUX_TVA`, `REGLE_TVA`, `FICHIER`).
     pub nature: String,
+    /// Lot (opération cohérente, par exemple « TVA restauration ») : une seule décision par
+    /// lot (D-MCP-02) ; vide : lot de l'auteur et du jour.
+    pub lot: Option<String>,
     /// Résumé lisible.
     pub resume: String,
     /// Versions proposées (JSON `FichierCatalogue`).
@@ -43,6 +46,14 @@ pub struct DecisionProposition {
     pub decision: String,
     /// Motif (refus) ou bilan (validation).
     pub motif: Option<String>,
+    /// Vrai pour une validation par mandat de l'agent (politique `AGENT_MANDATE`, D-MCP-02).
+    pub mandat: Option<bool>,
+    /// Chaîne serveur des JET `PARAM_FISCAL_MODIFIE` inscrits à la validation.
+    pub jet_source: Option<String>,
+    /// Premier JET inscrit (`seq`).
+    pub jet_premier: Option<i64>,
+    /// Dernier JET inscrit (`seq`).
+    pub jet_dernier: Option<i64>,
     /// Création.
     pub created_at: Timestamp,
     /// Modification.

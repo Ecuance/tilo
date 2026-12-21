@@ -5,7 +5,8 @@ Jeu de catalogue Tilo, **sans I/O**, partagé par le serveur (import, publicatio
 
 - `modele` : versions datées en ajout seul (catégories, classes fiscales, articles, séries de taux,
   matrice classe × régime × territoire, listes `BASE` et d'établissement, séries de prix,
-  promotions simples), canon `REF_VERSION` et `hash_contenu` SHA-512 ;
+  promotions simples), canon `REF_VERSION` et `hash_contenu` SHA-512 ; libellé et ordre des
+  catégories, libellé des listes (CAT § 5) facultatifs et omis du canon quand ils sont absents ;
 - `jeu` : jeu d'un établissement (versions en vigueur et futures), manifeste et racine de Merkle
   (`tilo_fiscal::referentiel`), réception **vérifiée** d'un jeu (I-CAT-25) ;
 - `instantane` : sélection à l'instant d'ajout de la ligne (bascules programmées appliquées hors

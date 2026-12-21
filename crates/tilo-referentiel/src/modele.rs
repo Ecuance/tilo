@@ -12,7 +12,9 @@
 //! diffusion restreinte, contributions et consignes.
 //!
 //! Champs ajoutés sans changer le canon des versions existantes : `codes_barres`,
-//! `annonce_reduction` et `prix_reference` sont omis du canon quand ils sont vides ou faux.
+//! `annonce_reduction` et `prix_reference` sont omis du canon quand ils sont vides ou faux ;
+//! `libelle` et `ordre` de la catégorie, `libelle` de la liste de prix (CAT § 5) sont omis
+//! quand ils sont absents.
 
 use serde::{Deserialize, Serialize};
 use tilo_domain::catalogue as dom;
@@ -212,6 +214,12 @@ pub struct ContenuCategorie {
     /// Catégorie parente (UUID).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// Libellé affiché (CAT § 5, `categorie_version.libelle`, 80 caractères au plus).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub libelle: Option<String>,
+    /// Ordre d'affichage (CAT § 5, `categorie_version.ordre`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordre: Option<u16>,
 }
 
 /// Classe fiscale.
@@ -333,6 +341,10 @@ pub struct ContenuRegleTva {
 pub struct ContenuListe {
     /// Code figé.
     pub code: String,
+    /// Libellé (CAT § 5, `liste_prix_version.libelle` ; jamais le nom d'une personne,
+    /// TECH-CAT-22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub libelle: Option<String>,
     /// Type.
     pub type_liste: TypeListe,
     /// Base.

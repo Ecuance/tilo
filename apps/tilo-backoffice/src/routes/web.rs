@@ -56,6 +56,12 @@ pub fn routes(route: &mut Router) {
             "/catalogue/propositions/{proposition}/refus",
             edition_catalogue::refuser,
         );
+        // Une seule décision par lot cohérent (D-MCP-02).
+        route.post(
+            "/catalogue/lots/acceptation",
+            edition_catalogue::accepter_lot,
+        );
+        route.post("/catalogue/lots/refus", edition_catalogue::refuser_lot);
         route.get("/compte/securite", securite::edit);
         route.post("/compte/securite/cles", securite::enroler);
         route.post("/compte/securite/codes", securite::regenerer_codes);
