@@ -696,52 +696,98 @@ mod tests {
         ]
     }
 
+    /// Applique une opération ; un refus laisse le panier inchangé (le résultat est ignoré,
+    /// comme à l'écran où l'opération refusée est simplement signalée).
+    fn appliquer(p: &mut Panier, o: Op) {
+        let _ = match o {
+            Op::Ajouter(a, q, pu) => {
+                let (code, bp) = [("CAFE", 1000), ("JUS", 550), ("MUG", 2000)][usize::from(a)];
+                let mut l = ligne(code, pu, bp);
+                l.quantite = Quantite::depuis_milliemes(q).unwrap();
+                p.ajouter(l).map(|_| ())
+            }
+            Op::Retirer(n) => p.supprimer(n, None),
+            Op::Prix(n, pu) => p.modifier_prix(
+                n,
+                Montant::depuis_centimes(pu).unwrap(),
+                Code::nouveau("GESTE").unwrap(),
+            ),
+            Op::RemiseLigne(n, bp) => p.remise_ligne(
+                n,
+                RemiseManuelle {
+                    type_remise: TypeRemiseLigne::Pourcent(bp),
+                    libelle: Libelle::nouveau("Remise").unwrap(),
+                    motif: None,
+                },
+            ),
+            Op::RemiseTicket(c) => p.ajouter_remise_ticket(RemiseTicket {
+                type_remise: TypeRemiseTicket::Montant(Montant::depuis_centimes(c).unwrap()),
+                libelle: Libelle::nouveau("Fidélité").unwrap(),
+                motif: None,
+            }),
+            Op::Exclure(n) => p.eligibilite_remise_ticket(n, false),
+        };
+    }
+
+    fn jouer(ops: Vec<Op>) -> Panier {
+        let mut p = Panier::nouveau(BasePrix::Ttc);
+        for o in ops {
+            appliquer(&mut p, o);
+        }
+        p
+    }
+
+    /// Fige, relit (aller-retour JSON) et rejoue : lignes, remises et totaux identiques.
+    fn verifier_rejeu(p: &Panier) {
+        if p.lignes().is_empty() {
+            return;
+        }
+        let fige = figer(p, entete()).unwrap();
+        let relu: PanierAttente =
+            serde_json::from_str(&serde_json::to_string(&fige).unwrap()).unwrap();
+        let rejoue = rejouer(&relu).unwrap();
+        assert_eq!(rejoue.lignes(), p.lignes());
+        assert_eq!(rejoue.remises_ticket(), p.remises_ticket());
+        assert_eq!(rejoue.totaux().unwrap(), p.totaux().unwrap());
+    }
+
+    /// Régression (F-ENC-09, TECH-STO-05) : une remise de ligne puis un prix ramené à 0 rendaient
+    /// la remise de ticket incalculable ; le panier accepté à la saisie n'était plus ni figé ni
+    /// rejoué (« remise de ticket impossible »). Le prix à 0 est désormais refusé et annulé.
+    #[test]
+    fn prix_a_zero_sous_remise_de_ticket_refuse_et_rejeu_fidele() {
+        let p = jouer(vec![
+            Op::Ajouter(0, 93, 4264),
+            Op::RemiseTicket(18),
+            Op::RemiseLigne(1, 8285),
+            Op::Prix(1, 0),
+        ]);
+        assert_eq!(p.lignes()[0].prix_reference, None, "prix à 0 refusé");
+        assert!(p.lignes()[0].remise_manuelle.is_some());
+        verifier_rejeu(&p);
+    }
+
+    /// Régression : panier vidé en gardant ses remises de ticket, puis ligne à 0 ajoutée.
+    #[test]
+    fn ajout_sous_remise_de_ticket_incalculable_refuse() {
+        let p = jouer(vec![
+            Op::Ajouter(0, 98, 7955),
+            Op::RemiseTicket(284),
+            Op::RemiseTicket(307),
+            Op::Retirer(1),
+            Op::Ajouter(0, 1, 0),
+        ]);
+        assert!(p.lignes().is_empty(), "ajout refusé");
+        assert_eq!(p.remises_ticket().len(), 2);
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
         /// F-ENC-09 : tout panier mis en attente est rejoué à l'identique (lignes, numéros,
         /// remises, totaux calculés par `tilo-domain`), après aller-retour JSON.
         #[test]
         fn tout_panier_en_attente_se_rejoue_a_l_identique(ops in proptest::collection::vec(op(), 1..20)) {
-            let mut p = Panier::nouveau(BasePrix::Ttc);
-            for o in ops {
-                let _ = match o {
-                    Op::Ajouter(a, q, pu) => {
-                        let (code, bp) = [("CAFE", 1000), ("JUS", 550), ("MUG", 2000)][usize::from(a)];
-                        let mut l = ligne(code, pu, bp);
-                        l.quantite = Quantite::depuis_milliemes(q).unwrap();
-                        p.ajouter(l).map(|_| ())
-                    }
-                    Op::Retirer(n) => p.supprimer(n, None),
-                    Op::Prix(n, pu) => p.modifier_prix(
-                        n,
-                        Montant::depuis_centimes(pu).unwrap(),
-                        Code::nouveau("GESTE").unwrap(),
-                    ),
-                    Op::RemiseLigne(n, bp) => p.remise_ligne(
-                        n,
-                        RemiseManuelle {
-                            type_remise: TypeRemiseLigne::Pourcent(bp),
-                            libelle: Libelle::nouveau("Remise").unwrap(),
-                            motif: None,
-                        },
-                    ),
-                    Op::RemiseTicket(c) => p.ajouter_remise_ticket(RemiseTicket {
-                        type_remise: TypeRemiseTicket::Montant(Montant::depuis_centimes(c).unwrap()),
-                        libelle: Libelle::nouveau("Fidélité").unwrap(),
-                        motif: None,
-                    }),
-                    Op::Exclure(n) => p.eligibilite_remise_ticket(n, false),
-                };
-            }
-            if !p.lignes().is_empty() {
-                let fige = figer(&p, entete()).unwrap();
-                let relu: PanierAttente =
-                    serde_json::from_str(&serde_json::to_string(&fige).unwrap()).unwrap();
-                let rejoue = rejouer(&relu).unwrap();
-                proptest::prop_assert_eq!(rejoue.lignes(), p.lignes());
-                proptest::prop_assert_eq!(rejoue.remises_ticket(), p.remises_ticket());
-                proptest::prop_assert_eq!(rejoue.totaux().unwrap(), p.totaux().unwrap());
-            }
+            verifier_rejeu(&jouer(ops));
         }
     }
 
