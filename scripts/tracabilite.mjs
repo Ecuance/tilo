@@ -1,0 +1,104 @@
+#!/usr/bin/env bun
+// Matrice de traçabilité des exigences (préparation de la certification, D-CERT-02 ; TECH-VERS-01 :
+// périmètre fiscal identifié) : pour chaque exigence LEG-* / TECH-* définie dans
+// docs/legal/obligations-caisse.md, les fichiers de code, de tests et de documentation qui la citent.
+//
+//   bun scripts/tracabilite.mjs              (ré)écrit docs/certification/tracabilite.md
+//   bun scripts/tracabilite.mjs --verifier   code de sortie 1 si la matrice n'est pas à jour
+//
+// Classement d'une citation : « tests » si le fichier est sous un dossier tests/, est un *.test.ts(x),
+// ou si la citation suit un #[cfg(test)] dans un fichier Rust ; « docs » pour le Markdown ; « code »
+// sinon. La matrice est déterministe (aucune date) : elle ne change que si les citations changent.
+
+import { writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { EXTENSIONS_TEXTE, MOTIF_EXIGENCE, OBLIGATIONS, RACINE, exigencesDefinies, fichiersSuivis, lire } from "./commun.mjs";
+
+export const MATRICE = "docs/certification/tracabilite.md";
+const MAX_LISTE = 12;
+
+function classer(f, ligneIndex, debutTests) {
+  if (f.endsWith(".md")) return "docs";
+  if (/(^|\/)tests\//.test(f) || /\.test\.tsx?$/.test(f)) return "tests";
+  if (f.endsWith(".rs") && debutTests >= 0 && ligneIndex > debutTests) return "tests";
+  return "code";
+}
+
+export function matrice(fichiers = fichiersSuivis()) {
+  const definies = exigencesDefinies();
+  const usages = new Map([...definies.keys()].map((id) => [id, { code: new Set(), tests: new Set(), docs: new Set() }]));
+  for (const f of fichiers) {
+    if (!EXTENSIONS_TEXTE.test(f) || f === MATRICE || f === OBLIGATIONS) continue;
+    const lignes = lire(f).split(/\r?\n/);
+    const debutTests = lignes.findIndex((l) => l.trim() === "#[cfg(test)]");
+    lignes.forEach((ligne, i) => {
+      for (const id of ligne.match(MOTIF_EXIGENCE) ?? []) {
+        usages.get(id)?.[classer(f, i, debutTests)].add(f);
+      }
+    });
+  }
+  const liste = (ensemble) => {
+    const tries = [...ensemble].sort();
+    if (!tries.length) return "—";
+    const vus = tries.slice(0, MAX_LISTE).map((f) => `[${f}](../../${f})`);
+    if (tries.length > MAX_LISTE) vus.push(`… et ${tries.length - MAX_LISTE} autres`);
+    return vus.join("<br>");
+  };
+  const ids = [...definies.keys()].sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
+  const avecCode = ids.filter((id) => usages.get(id).code.size).length;
+  const avecTests = ids.filter((id) => usages.get(id).tests.size).length;
+  const orphelines = ids.filter((id) => {
+    const u = usages.get(id);
+    return !u.code.size && !u.tests.size && !u.docs.size;
+  });
+  const libelle = (id) => {
+    const t = definies.get(id).replace(/\*\*/g, "").replace(/\|/g, "\\|");
+    return t.length > 110 ? t.slice(0, 107).trimEnd() + "…" : t;
+  };
+  const sortie = [
+    "# Matrice de traçabilité des exigences",
+    "",
+    "> **Fichier généré** par `bun scripts/tracabilite.mjs` : ne pas l'éditer à la main. Contrôle : `bun scripts/tracabilite.mjs --verifier` (aussi fait par `bun scripts/verifier-docs.mjs`).",
+    "",
+    `Exigences définies dans [obligations-caisse.md](../legal/obligations-caisse.md), avec les fichiers suivis par git qui les citent (CLAUDE.md : « citer l'identifiant d'exigence »). Une citation dans un dossier \`tests/\`, un \`*.test.ts(x)\` ou après \`#[cfg(test)]\` compte comme test. La présence d'une citation ne prouve pas la conformité : elle indique où la chercher.`,
+    "",
+    "| Indicateur | Valeur |",
+    "|---|---|",
+    `| Exigences définies | ${ids.length} |`,
+    `| citées dans le code | ${avecCode} |`,
+    `| citées dans les tests | ${avecTests} |`,
+    `| citées nulle part hors du document légal | ${orphelines.length} |`,
+    "",
+    "| Exigence | Libellé | Code | Tests | Docs |",
+    "|---|---|---|---|---|",
+    ...ids.map((id) => {
+      const u = usages.get(id);
+      return `| ${id} | ${libelle(id)} | ${liste(u.code)} | ${liste(u.tests)} | ${u.docs.size || "—"} |`;
+    }),
+    "",
+  ];
+  return sortie.join("\n");
+}
+
+function principal() {
+  const attendu = matrice();
+  if (process.argv[2] === "--verifier") {
+    let actuel = "";
+    try {
+      actuel = lire(MATRICE);
+    } catch {
+      // absente
+    }
+    if (actuel !== attendu) {
+      console.error(`${MATRICE} périmée : lancer bun scripts/tracabilite.mjs`);
+      process.exit(1);
+    }
+    console.log("matrice de traçabilité à jour");
+    return;
+  }
+  mkdirSync(dirname(join(RACINE, MATRICE)), { recursive: true });
+  writeFileSync(join(RACINE, MATRICE), attendu);
+  console.log(`${MATRICE} écrite`);
+}
+
+if (import.meta.main) principal();
