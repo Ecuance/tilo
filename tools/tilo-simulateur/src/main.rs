@@ -17,7 +17,9 @@ use tilo_enrolement::{cles_chaine_serveur, cles_chaine_serveur_presentes};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::DateMetier;
-use tilo_simulateur::{ErreurSimulation, Parametres, ServeurSimule, simuler};
+use tilo_simulateur::{
+    ErreurSimulation, Parametres, ParametresBorne, ServeurSimule, simuler, simuler_borne,
+};
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tracing_subscriber::EnvFilter;
 
@@ -64,6 +66,20 @@ struct Arguments {
     /// Rapport en JSON.
     #[arg(long)]
     json: bool,
+    /// Scénario « service à table » : commandes passées aux bornes (API HTTP), reprises et
+    /// encaissées par la caisse --poste, Z, export et tilo-verify.
+    #[arg(long)]
+    borne: bool,
+    /// URL d'une borne déjà lancée (ex. http://127.0.0.1:8445) ; défaut : borne servie par le
+    /// simulateur en boucle locale.
+    #[arg(long, requires = "borne")]
+    borne_url: Option<String>,
+    /// Caisse qui encaisse les commandes à table (scénario --borne).
+    #[arg(long, default_value = "P01")]
+    poste: String,
+    /// Nombre de tables équipées de bornes de démonstration (scénario --borne).
+    #[arg(long, default_value_t = 5)]
+    tables: u32,
 }
 
 fn variable(nom: &str) -> Result<String, ErreurSimulation> {
@@ -146,6 +162,27 @@ async fn executer(a: Arguments) -> Result<String, ErreurSimulation> {
     let etablissement = a.etablissement.trim().to_ascii_uppercase();
     let chaine = chaine_serveur(&racine, &etablissement)?;
     let serveur = ServeurSimule::demarrer(depot, chaine, &racine).await?;
+    if a.borne {
+        let parametres = ParametresBorne {
+            racine_postes: racine,
+            etablissement,
+            poste: a.poste.trim().to_ascii_uppercase(),
+            tables: a.tables,
+            graine: a.graine,
+            prefixe_categories: a.categories,
+            date_debut,
+            exports,
+            url_borne: a.borne_url,
+        };
+        let resultat = simuler_borne(&serveur, &parametres).await;
+        serveur.arreter().await;
+        let rapport = resultat?;
+        return if a.json {
+            serde_json::to_string_pretty(&rapport).map_err(conf)
+        } else {
+            Ok(rapport.en_texte())
+        };
+    }
     let parametres = Parametres {
         racine_postes: racine,
         etablissement,

@@ -19,7 +19,7 @@ use crate::serveur::ServeurSimule;
 use crate::{ErreurSimulation, Parametres};
 
 /// Fond de caisse d'ouverture : 150 € (5 billets de 20 €, 5 de 10 €).
-fn fond() -> ComptageDto {
+pub(crate) fn fond() -> ComptageDto {
     ComptageDto {
         coupures: vec![
             CoupureDto {
@@ -54,7 +54,7 @@ fn coupures(mut reste: i64) -> Vec<CoupureDto> {
     v
 }
 
-const fn hm(h: u32, m: u32) -> u32 {
+pub(crate) const fn hm(h: u32, m: u32) -> u32 {
     h * 60 + m
 }
 
@@ -120,7 +120,7 @@ impl Carte {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Paiement {
+pub(crate) enum Paiement {
     Cb,
     Especes { arrondi: bool },
     Mixte,
@@ -405,7 +405,7 @@ fn esp(montant: i64) -> ReglementDto {
     }
 }
 
-fn reglements(total: i64, p: Paiement, n: u64) -> Vec<ReglementDto> {
+pub(crate) fn reglements(total: i64, p: Paiement, n: u64) -> Vec<ReglementDto> {
     match p {
         Paiement::Cb => vec![cb(total, n)],
         Paiement::Especes { arrondi } => {
@@ -567,91 +567,94 @@ async fn journee(
 
     // Fermeture : rapport X, comptage exact du tiroir et des cartes, Z.
     for (poste, c) in postes.iter_mut().zip(compteurs) {
-        poste.regler(date, hm(23, 10))?;
-        let x = poste.noyau.rapport_x(false).map_err(|e| poste.erreur(e))?;
-        let attendu = x.especes.as_ref().map_or(0, |e| e.attendu);
-        let net = |moyen: &str| {
-            x.moyens
-                .iter()
-                .find(|m| m.moyen == moyen)
-                .map_or(0, |m| m.net)
-        };
-        poste.regler(date, hm(23, 12))?;
-        poste
-            .noyau
-            .fermer_session(
-                ComptageDto {
-                    coupures: coupures(attendu),
-                    autres: BTreeMap::from([("CB".to_owned(), net("CB"))]),
-                },
-                None,
-            )
-            .map_err(|e| {
-                poste.erreur(format!(
-                    "{e} (espèces attendues selon le X : {:?}, moyens : {:?})",
-                    x.especes, x.moyens
-                ))
-            })?;
-        poste.regler(date, hm(23, 15))?;
-        let clotures = poste.noyau.cloture_z(None).map_err(|e| poste.erreur(e))?;
-        let z = clotures
-            .iter()
-            .find(|c| c.niveau == "J")
-            .ok_or_else(|| poste.erreur("Z absent"))?;
-        rapport.postes.push(JourneePoste {
-            source: poste.source.as_str().to_owned(),
-            profil: poste.profil.code().to_owned(),
-            date: date.en_texte(),
-            ventes: c.ventes,
-            annulations: c.annulations,
-            retours: c.retours,
-            hors_ligne: x.tickets_hors_ligne,
-            ca: Montants {
-                ht: z.ca.ht,
-                tva: z.ca.tva,
-                ttc: z.ca.ttc,
-            },
-            tva: x
-                .tva
-                .iter()
-                .map(|t| TvaTaux {
-                    taux_bp: t.taux_bp,
-                    montants: Montants {
-                        ht: t.montants.ht,
-                        tva: t.montants.tva,
-                        ttc: t.montants.ttc,
-                    },
-                })
-                .collect(),
-            especes: net("ESPECES"),
-            cb: net("CB"),
-            z_numero: z.numero_niveau,
-            perpetuel_ttc: z.perpetuel_ttc,
-            clotures: clotures.iter().map(|c| c.niveau.clone()).collect(),
-        });
-        poste.noyau.deconnecter().map_err(|e| poste.erreur(e))?;
-        poste.synchroniser();
+        let j = fermer_journee(poste, date, (c.ventes, c.annulations, c.retours))?;
+        rapport.postes.push(j);
     }
     Ok(())
 }
 
-/// Simule `p.jours` journées de l'établissement `p.etablissement` sur ses postes enrôlés, avec le
-/// serveur `serveur`, puis contrôle chaque poste (`tilo-verify`, code 0 exigé).
-pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport, ErreurSimulation> {
-    if p.jours == 0 || p.couverts == 0 {
-        return Err(ErreurSimulation::Configuration(
-            "jours et couverts doivent être positifs".to_owned(),
-        ));
-    }
-    let fiches = serveur.depot.postes(Some(&p.etablissement)).await?;
-    if fiches.is_empty() {
-        return Err(ErreurSimulation::Configuration(format!(
-            "aucun poste enrôlé pour l'établissement {} (poste_enroler)",
-            p.etablissement
-        )));
-    }
-    // Première journée : jamais avant aujourd'hui, la mise en service ni le lendemain de la
-    // dernière activité d'un poste (aucun recul d'horloge, INV-INALT-14).
+/// Fermeture d'une journée sur un poste : rapport X, fermeture de session avec comptage exact du
+/// tiroir et des cartes, Z (et M / A en cascade), déconnexion, synchronisation déclenchée.
+pub(crate) fn fermer_journee(
+    poste: &mut PosteSimule,
+    date: DateMetier,
+    (ventes, annulations, retours): (u32, u32, u32),
+) -> Result<JourneePoste, ErreurSimulation> {
+    poste.regler(date, hm(23, 10))?;
+    let x = poste.noyau.rapport_x(false).map_err(|e| poste.erreur(e))?;
+    let attendu = x.especes.as_ref().map_or(0, |e| e.attendu);
+    let net = |moyen: &str| {
+        x.moyens
+            .iter()
+            .find(|m| m.moyen == moyen)
+            .map_or(0, |m| m.net)
+    };
+    poste.regler(date, hm(23, 12))?;
+    poste
+        .noyau
+        .fermer_session(
+            ComptageDto {
+                coupures: coupures(attendu),
+                autres: BTreeMap::from([("CB".to_owned(), net("CB"))]),
+            },
+            None,
+        )
+        .map_err(|e| {
+            poste.erreur(format!(
+                "{e} (espèces attendues selon le X : {:?}, moyens : {:?})",
+                x.especes, x.moyens
+            ))
+        })?;
+    poste.regler(date, hm(23, 15))?;
+    let clotures = poste.noyau.cloture_z(None).map_err(|e| poste.erreur(e))?;
+    let z = clotures
+        .iter()
+        .find(|c| c.niveau == "J")
+        .ok_or_else(|| poste.erreur("Z absent"))?;
+    let journee = JourneePoste {
+        source: poste.source.as_str().to_owned(),
+        profil: poste.profil.code().to_owned(),
+        date: date.en_texte(),
+        ventes,
+        annulations,
+        retours,
+        hors_ligne: x.tickets_hors_ligne,
+        ca: Montants {
+            ht: z.ca.ht,
+            tva: z.ca.tva,
+            ttc: z.ca.ttc,
+        },
+        tva: x
+            .tva
+            .iter()
+            .map(|t| TvaTaux {
+                taux_bp: t.taux_bp,
+                montants: Montants {
+                    ht: t.montants.ht,
+                    tva: t.montants.tva,
+                    ttc: t.montants.ttc,
+                },
+            })
+            .collect(),
+        especes: net("ESPECES"),
+        cb: net("CB"),
+        z_numero: z.numero_niveau,
+        perpetuel_ttc: z.perpetuel_ttc,
+        clotures: clotures.iter().map(|c| c.niveau.clone()).collect(),
+    };
+    poste.noyau.deconnecter().map_err(|e| poste.erreur(e))?;
+    poste.synchroniser();
+    Ok(journee)
+}
+
+/// Première journée simulable pour les postes `fiches` : jamais avant aujourd'hui, la mise en
+/// service ni le lendemain de la dernière activité d'un poste (aucun recul d'horloge,
+/// INV-INALT-14) ; au plus tôt `date_debut`.
+pub(crate) fn premiere_journee(
+    fiches: &[tilo_store_pg::organisation::PosteEnregistre],
+    racine_postes: &std::path::Path,
+    date_debut: Option<DateMetier>,
+) -> Result<DateMetier, ErreurSimulation> {
     let systeme = HorlogeSysteme {
         tz_min: 60,
         coupure_min: 240,
@@ -660,13 +663,13 @@ pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport,
         .maintenant()
         .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?
         .date_metier;
-    if let Some(d) = p.date_debut {
+    if let Some(d) = date_debut {
         debut = debut.max(d);
     }
-    for f in &fiches {
+    for f in fiches {
         let source = tilo_fiscal::numerotation::SourceId::nouveau(&f.source)
             .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?;
-        let dossier = tilo_enrolement::DossierPoste::nouveau(&p.racine_postes, &f.source);
+        let dossier = tilo_enrolement::DossierPoste::nouveau(racine_postes, &f.source);
         let config = dossier
             .lire_config()
             .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?;
@@ -681,29 +684,18 @@ pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport,
         }
     }
 
-    let mut postes = Vec::new();
-    for f in fiches {
-        let depart = instant_local(debut, hm(10, 30), 0, 60)?;
-        postes.push(PosteSimule::ouvrir(f, &p.racine_postes, serveur, depart).await?);
-    }
-    let mut alea = Alea::nouveau(p.graine);
-    let mut rapport = Rapport {
-        etablissement: p.etablissement.clone(),
-        graine: p.graine,
-        ..Rapport::default()
-    };
-    let mut date = debut;
-    for jour in 0..p.jours {
-        tracing::info!(date = %date.en_texte(), "journée simulée");
-        journee(&mut postes, date, jour, p, &mut alea, &mut rapport).await?;
-        rapport.journees.push(date.en_texte());
-        if jour + 1 < p.jours {
-            date = date
-                .lendemain()
-                .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?;
-        }
-    }
+    Ok(debut)
+}
 
+/// Fin de simulation : synchronisation finale (tout acquitté, têtes identiques côté serveur),
+/// puis export de contrôle et vérification `tilo-verify` de chaque poste (code 0 exigé).
+pub(crate) async fn finaliser(
+    serveur: &ServeurSimule,
+    postes: Vec<PosteSimule>,
+    exports: &std::path::Path,
+    date: DateMetier,
+    rapport: &mut Rapport,
+) -> Result<(), ErreurSimulation> {
     // Synchronisation finale : tout est acquitté, têtes identiques côté serveur.
     for poste in &postes {
         let etat = poste
@@ -728,14 +720,14 @@ pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport,
     }
 
     // Export de contrôle et vérification de chaque poste (code 0 exigé).
-    std::fs::create_dir_all(&p.exports)
-        .map_err(|e| ErreurSimulation::Controle(format!("{} : {e}", p.exports.display())))?;
+    std::fs::create_dir_all(exports)
+        .map_err(|e| ErreurSimulation::Controle(format!("{} : {e}", exports.display())))?;
     let horodatage = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     for poste in postes {
         let arrete = poste.arreter().await?;
-        let vers = p.exports.join(format!(
+        let vers = exports.join(format!(
             "{}-{}-{horodatage}",
             arrete.source,
             date.en_texte()
@@ -749,6 +741,49 @@ pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport,
         }
         rapport.controles.push(controle);
     }
+    Ok(())
+}
+
+/// Simule `p.jours` journées de l'établissement `p.etablissement` sur ses postes enrôlés, avec le
+/// serveur `serveur`, puis contrôle chaque poste (`tilo-verify`, code 0 exigé).
+pub async fn simuler(serveur: &ServeurSimule, p: &Parametres) -> Result<Rapport, ErreurSimulation> {
+    if p.jours == 0 || p.couverts == 0 {
+        return Err(ErreurSimulation::Configuration(
+            "jours et couverts doivent être positifs".to_owned(),
+        ));
+    }
+    let fiches = serveur.depot.postes(Some(&p.etablissement)).await?;
+    if fiches.is_empty() {
+        return Err(ErreurSimulation::Configuration(format!(
+            "aucun poste enrôlé pour l'établissement {} (poste_enroler)",
+            p.etablissement
+        )));
+    }
+    let debut = premiere_journee(&fiches, &p.racine_postes, p.date_debut)?;
+    let mut postes = Vec::new();
+    for f in fiches {
+        let depart = instant_local(debut, hm(10, 30), 0, 60)?;
+        postes.push(PosteSimule::ouvrir(f, &p.racine_postes, serveur, depart).await?);
+    }
+    let mut alea = Alea::nouveau(p.graine);
+    let mut rapport = Rapport {
+        etablissement: p.etablissement.clone(),
+        graine: p.graine,
+        ..Rapport::default()
+    };
+    let mut date = debut;
+    for jour in 0..p.jours {
+        tracing::info!(date = %date.en_texte(), "journée simulée");
+        journee(&mut postes, date, jour, p, &mut alea, &mut rapport).await?;
+        rapport.journees.push(date.en_texte());
+        if jour + 1 < p.jours {
+            date = date
+                .lendemain()
+                .map_err(|e| ErreurSimulation::Configuration(e.to_string()))?;
+        }
+    }
+
+    finaliser(serveur, postes, &p.exports, date, &mut rapport).await?;
     Ok(rapport)
 }
 
