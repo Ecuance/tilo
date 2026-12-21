@@ -11,6 +11,7 @@ target/
 docs/
 **/node_modules/
 apps/tilo-poste/ui/dist/
+apps/tilo-borne/ui/dist/
 apps/tilo-backoffice/public/build/
 apps/tilo-backoffice/public/hot
 apps/tilo-backoffice/storage/

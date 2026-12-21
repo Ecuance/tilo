@@ -1,0 +1,40 @@
+{
+  "name": "tilo-fronts",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Workspace bun des fronts Tilo (ADR 0004) : un seul bun.lock, versions communes dans le catalogue. bun install --frozen-lockfile à la racine ; jamais npm ni pnpm.",
+  "workspaces": {
+    "packages": [
+      "apps/tilo-poste/ui",
+      "apps/tilo-backoffice",
+      "apps/tilo-borne/ui",
+      "packages/outils-front"
+    ],
+    "catalog": {
+      "@astryxdesign/core": "0.7.29",
+      "@astryxdesign/theme-neutral": "0.7.29",
+      "@stylexjs/stylex": "0.19.2",
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "@testing-library/jest-dom": "8.0.0",
+      "@testing-library/react": "16.3.3",
+      "@testing-library/user-event": "14.6.15",
+      "@types/react": "19.3.4",
+      "@types/react-dom": "19.3.0",
+      "@vitejs/plugin-react": "6.3.1",
+      "happy-dom": "21.0.4",
+      "typescript": "7.1.2",
+      "vite": "8.4.4",
+      "vitest": "5.1.2"
+    }
+  },
+  "scripts": {
+    "build": "bun run --filter \"./apps/**\" build",
+    "test": "bun run --filter \"./apps/**\" test",
+    "licences": "bun run --filter \"./apps/**\" licences"
+  },
+  "engines": {
+    "bun": ">=1.4.3"
+  },
+  "packageManager": "bun@1.4.3"
+}

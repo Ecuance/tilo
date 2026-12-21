@@ -1,7 +1,8 @@
 # Fronts Tilo : bun est le gestionnaire de paquets et l'environnement d'exécution des scripts.
 [install]
 # `bun add` enregistre des versions exactes (politique de versions figées, ADR 0004) ;
-# bun.lock (texte) est versionné et la CI installe avec --frozen-lockfile.
+# Workspace bun de la racine : bun.lock unique (texte, versionné) à la racine du dépôt, la CI
+# installe avec --frozen-lockfile ; voir aussi bunfig.toml racine.
 exact = true
 
 [run]

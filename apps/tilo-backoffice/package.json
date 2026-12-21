@@ -9,29 +9,30 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "test": "vitest run",
-    "licences": "bun scripts/verifier-licences.mjs",
-    "licences:production": "bun scripts/verifier-licences.mjs --production",
+    "licences": "tilo-verifier-licences",
+    "licences:production": "tilo-verifier-licences --production",
     "audit": "bun audit --prod"
   },
   "dependencies": {
-    "@astryxdesign/core": "0.7.29",
-    "@astryxdesign/theme-neutral": "0.7.29",
+    "@astryxdesign/core": "catalog:",
+    "@astryxdesign/theme-neutral": "catalog:",
     "@inertiajs/react": "3.12.0",
-    "@stylexjs/stylex": "0.19.2",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "@stylexjs/stylex": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "8.0.0",
-    "@testing-library/react": "16.3.3",
-    "@types/react": "19.3.4",
-    "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
-    "happy-dom": "21.0.4",
+    "@testing-library/jest-dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@tilo/outils-front": "workspace:*",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "happy-dom": "catalog:",
     "laravel-vite-plugin": "3.2.1",
-    "typescript": "7.1.2",
-    "vite": "8.4.4",
-    "vitest": "5.1.2"
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "bun": ">=1.4.3"

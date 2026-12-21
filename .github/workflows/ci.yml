@@ -1,6 +1,14 @@
 # Intégration continue Tilo (CLAUDE.md, « Conventions de développement ») :
-# formatage, clippy -D warnings, tests (PostgreSQL 18 réel), cargo-deny, fronts (build, Vitest,
-# licences JS ; bun), compilation et tests Windows. Aucun secret requis, rien n'est publié.
+# formatage, clippy -D warnings, tests (PostgreSQL 18 réel), cargo-deny, garde-licences
+# (ADR 0003), build autonome de tilo-verify, fronts (workspace bun : build, Vitest, licences JS),
+# cohérence documentaire, compilation et tests Windows du poste. Aucun secret requis, rien n'est
+# publié.
+#
+# Filtres de chemins (dorny/paths-filter) : sur une PR, seuls les jobs concernés par les fichiers
+# modifiés tournent (aucun job lourd pour docs/** seul). Sur main et en lancement manuel, tout
+# tourne. Le job agrégé « CI OK » est toujours présent : c'est le seul check à exiger dans la
+# protection de branche (un job ignoré par filtre compte comme réussi, un échec ou une
+# annulation le fait échouer).
 name: CI
 
 on:
@@ -24,10 +32,72 @@ env:
   BUN_VERSION: "1.4.3"
   # Dépendances système Linux de Tauri 2 (apps/tilo-poste/src-tauri, membre du workspace).
   TAURI_DEPS_LINUX: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
+  # Caches Rust : sauvegardés depuis main seulement (les PR les relisent sans les écraser).
+  CACHE_RUST_SAUVER: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
+  changements:
+    name: Changements (filtres de chemins)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      # Hors PR (push sur main, lancement manuel) : tout est considéré comme modifié.
+      rust: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.rust == 'true' }}
+      front: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.front == 'true' || steps.filtre.outputs.front_bo == 'true' || steps.filtre.outputs.front_racine == 'true' }}
+      verify: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.verify == 'true' || steps.filtre.outputs.verify_racine == 'true' }}
+      docs: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.docs == 'true' }}
+    steps:
+      # Sur une PR, la liste des fichiers vient de l'API GitHub (pas d'extraction du dépôt).
+      - id: filtre
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # « every » : un fichier compte s'il vérifie TOUS les motifs d'un filtre (les motifs « ! »
+          # sont des exclusions) ; les fichiers commençant par un point sont pris en compte.
+          predicate-quantifier: every
+          filters: |
+            rust:
+              - '**'
+              - '!docs/**'
+              - '!**/*.md'
+              - '!apps/tilo-borne/ui/**'
+              - '!apps/tilo-backoffice/resources/js/**'
+              - '!packages/**'
+              - '!package.json'
+              - '!bun.lock'
+              - '!bunfig.toml'
+              - '!docker/**'
+              - '!docker-compose.yml'
+              - '!.dockerignore'
+              - '!.env.exemple'
+              - '!.github/dependabot.yml'
+              - '!.github/workflows/docker.yml'
+              - '!.github/workflows/poste-release.yml'
+              - '!.github/workflows/dependabot-automerge.yml'
+              - '!.github/CODEOWNERS'
+              - '!.github/pull_request_template.md'
+            front:
+              - '{apps/tilo-poste/ui,apps/tilo-borne/ui,packages}/**'
+              - '!**/*.md'
+            front_bo:
+              - 'apps/tilo-backoffice/{package.json,bunfig.toml,.npmrc,tsconfig.json,vite.config.ts,licences-exceptions.json,resources/js/**}'
+            front_racine:
+              - '{package.json,bun.lock,bunfig.toml,deny.toml,.github/workflows/ci.yml}'
+            verify:
+              - '{crates/tilo-fiscal,tools/tilo-verify}/**'
+              - '!**/*.md'
+            verify_racine:
+              - '{Cargo.toml,Cargo.lock,rust-toolchain.toml,scripts/verify-autonome.sh,scripts/garde-licences.mjs,.github/workflows/ci.yml}'
+            docs:
+              - '{docs/**,**/*.md,scripts/verifier-docs.mjs,.github/workflows/ci.yml}'
+
   fmt:
     name: Formatage
+    needs: changements
+    if: needs.changements.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,8 +108,92 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - run: cargo fmt --all --check
 
+  # Front du poste construit UNE fois (bun, workspace de la racine), testé, contrôlé (licences),
+  # puis transmis en artefact aux jobs Rust (clippy, tests, Windows) qui compilent tilo-poste.
+  front-poste:
+    name: Front (poste) et artefact ui/dist
+    needs: changements
+    if: needs.changements.outputs.rust == 'true' || needs.changements.outputs.front == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Cache des paquets bun
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: Dépendances (bun.lock figé, workspace)
+        run: bun install --frozen-lockfile
+      - name: Build (tsc + Vite)
+        working-directory: apps/tilo-poste/ui
+        run: bun run build
+      - name: Tests (Vitest, lancé par bun)
+        working-directory: apps/tilo-poste/ui
+        run: bun run test
+      - name: Licences des dépendances JS (liste blanche de deny.toml)
+        working-directory: apps/tilo-poste/ui
+        run: bun run licences
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: front-poste-dist
+          path: apps/tilo-poste/ui/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  front:
+    name: Front (${{ matrix.nom }})
+    needs: changements
+    if: needs.changements.outputs.front == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: back-office
+            dossier: apps/tilo-backoffice
+          - nom: borne
+            dossier: apps/tilo-borne/ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Cache des paquets bun
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: Dépendances (bun.lock figé, workspace)
+        run: bun install --frozen-lockfile --filter "./${{ matrix.dossier }}"
+      - name: Build (tsc + Vite)
+        working-directory: ${{ matrix.dossier }}
+        run: bun run build
+      - name: Tests (Vitest, lancé par bun)
+        working-directory: ${{ matrix.dossier }}
+        run: bun run test
+        env:
+          # laravel-vite-plugin refuse de démarrer quand CI est défini (garde contre le serveur
+          # HMR) ; Vitest n'en lance pas.
+          LARAVEL_BYPASS_ENV_CHECK: "1"
+      - name: Licences des dépendances JS (liste blanche de deny.toml)
+        working-directory: ${{ matrix.dossier }}
+        run: bun run licences
+
   clippy:
     name: Clippy
+    needs: [changements, front-poste]
+    if: needs.changements.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -51,25 +205,20 @@ jobs:
       - name: Toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - &setup-bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - &cache-bun-poste
-        name: Cache des paquets bun (poste)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          shared-key: linux-clippy
+          save-if: ${{ env.CACHE_RUST_SAUVER }}
+      - name: Front du poste construit (ui/dist, requis par tauri::generate_context!)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-poste-${{ hashFiles('apps/tilo-poste/ui/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-poste-
-      - &front-poste
-        name: Front du poste (ui/dist, requis par tauri::generate_context!)
-        working-directory: apps/tilo-poste/ui
-        run: bun install --frozen-lockfile && bun run build
+          name: front-poste-dist
+          path: apps/tilo-poste/ui/dist
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
     name: Tests (PostgreSQL 18)
+    needs: [changements, front-poste]
+    if: needs.changements.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
@@ -100,13 +249,20 @@ jobs:
       - name: Toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - *setup-bun
-      - *cache-bun-poste
-      - *front-poste
+        with:
+          shared-key: linux-test
+          save-if: ${{ env.CACHE_RUST_SAUVER }}
+      - name: Front du poste construit (ui/dist, requis par tauri::generate_context!)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: front-poste-dist
+          path: apps/tilo-poste/ui/dist
       - run: cargo test --workspace --locked
 
   deny:
     name: cargo-deny
+    needs: changements
+    if: needs.changements.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -119,23 +275,95 @@ jobs:
           command: check
           arguments: --all-features
 
-  front:
-    name: Front (${{ matrix.nom }})
+  # ADR 0003 : tilo-fiscal et tilo-verify (Apache-2.0 OR MIT) ne dépendent d'aucune crate
+  # propriétaire du workspace (graphe normal et build de cargo metadata).
+  garde-licences:
+    name: Garde-licences (ADR 0003)
+    needs: changements
+    if: needs.changements.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - nom: poste
-            dossier: apps/tilo-poste/ui
-          - nom: back-office
-            dossier: apps/tilo-backoffice
-          - nom: borne
-            dossier: apps/tilo-borne/ui
-    defaults:
-      run:
-        working-directory: ${{ matrix.dossier }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun scripts/garde-licences.mjs
+
+  # tilo-verify se construit avec ses seules sources open source, hors du workspace (ADR 0003).
+  verify-autonome:
+    name: tilo-verify autonome (hors workspace)
+    needs: changements
+    if: needs.changements.outputs.verify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: verify-autonome
+          workspaces: ${{ runner.temp }}/tilo-verify-autonome
+          save-if: ${{ env.CACHE_RUST_SAUVER }}
+      - run: scripts/verify-autonome.sh "$RUNNER_TEMP/tilo-verify-autonome"
+      - run: '"$RUNNER_TEMP/tilo-verify-autonome/target/release/tilo-verify" --version'
+
+  # Build reproductible de tilo-verify (outil remis à l'administration, vérifiable par des tiers) :
+  # deux constructions autonomes dans deux dossiers différents, empreintes SHA-512 comparées.
+  # Sur main seulement (et lancement manuel) : deux compilations release complètes, sans cache.
+  verify-reproductible:
+    name: tilo-verify reproductible (SHA-512)
+    needs: changements
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SOURCE_DATE_EPOCH: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: Deux constructions autonomes
+        run: |
+          set -eu
+          # Chemins de construction et du registre Cargo neutralisés dans le binaire.
+          registre="${CARGO_HOME:-$HOME/.cargo}"
+          for n in a b; do
+            dossier="$RUNNER_TEMP/repro-$n"
+            RUSTFLAGS="--remap-path-prefix=$dossier=/tilo --remap-path-prefix=$registre=/cargo" \
+              scripts/verify-autonome.sh "$dossier"
+          done
+      - name: Comparaison des empreintes SHA-512
+        run: |
+          set -eu
+          a="$(sha512sum "$RUNNER_TEMP/repro-a/target/release/tilo-verify" | cut -d' ' -f1)"
+          b="$(sha512sum "$RUNNER_TEMP/repro-b/target/release/tilo-verify" | cut -d' ' -f1)"
+          echo "construction a : $a"
+          echo "construction b : $b"
+          {
+            echo "### tilo-verify : build reproductible"
+            echo
+            echo "SHA-512 : \`$a\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$a" = "$b" ] || { echo "::error::tilo-verify n'est pas reproductible (SHA-512 différents)"; exit 1; }
+
+  # Cohérence documentaire (liens, identifiants LEG-*/TECH-*, registre des décisions) :
+  # scripts/verifier-docs.mjs, ignoré tant que le script n'existe pas.
+  docs:
+    name: Cohérence documentaire
+    needs: changements
+    if: needs.changements.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,29 +371,25 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - name: Cache des paquets bun
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ matrix.nom }}-${{ hashFiles(format('{0}/bun.lock', matrix.dossier)) }}
-          restore-keys: bun-${{ runner.os }}-${{ matrix.nom }}-
-      - name: Dépendances (bun.lock figé)
-        run: bun install --frozen-lockfile
-      - name: Build (tsc + Vite)
-        run: bun run build
-      - name: Tests (Vitest, lancé par bun)
-        run: bun run test
-        env:
-          # laravel-vite-plugin refuse de démarrer quand CI est défini (garde contre le serveur
-          # HMR) ; Vitest n'en lance pas.
-          LARAVEL_BYPASS_ENV_CHECK: "1"
-      - name: Licences des dépendances JS (liste blanche de deny.toml)
-        run: bun run licences
+      - name: bun scripts/verifier-docs.mjs
+        run: |
+          if [ -f scripts/verifier-docs.mjs ]; then
+            bun scripts/verifier-docs.mjs
+          else
+            echo "::notice::scripts/verifier-docs.mjs absent : contrôle documentaire ignoré."
+          fi
 
+  # Poste de caisse sous Windows (cible principale du poste) : seulement les paquets du poste et
+  # tilo-verify ; pas de PostgreSQL sur le runner (les tests PostgreSQL s'ignorent sans
+  # TILO_TEST_DATABASE_URL).
   windows:
-    name: Windows (build et tests)
+    name: Windows (poste, build et tests)
+    needs: [changements, front-poste]
+    if: needs.changements.outputs.rust == 'true'
     runs-on: windows-latest
     timeout-minutes: 75
+    env:
+      PAQUETS_POSTE: -p tilo-poste -p tilo-poste-noyau -p tilo-store-local -p tilo-peripheriques -p tilo-verify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,11 +398,53 @@ jobs:
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - *setup-bun
-      - *cache-bun-poste
-      - *front-poste
-      # Pas de PostgreSQL sur le runner Windows : les tests PostgreSQL des crates s'ignorent sans
-      # TILO_TEST_DATABASE_URL ; ceux du back-office et de tilo-mcp l'exigent : ils sont donc
-      # compilés mais testés seulement sous Linux (job Tests).
-      - run: cargo build --workspace --all-targets --locked
-      - run: cargo test --workspace --locked --exclude tilo-backoffice --exclude tilo-mcp
+        with:
+          shared-key: windows
+          save-if: ${{ env.CACHE_RUST_SAUVER }}
+      - name: Front du poste construit (ui/dist, requis par tauri::generate_context!)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: front-poste-dist
+          path: apps/tilo-poste/ui/dist
+      - name: Build
+        shell: bash
+        run: |
+          # shellcheck disable=SC2086 # liste de « -p » découpée en mots, voulu
+          cargo build --locked --all-targets $PAQUETS_POSTE
+      - name: Tests
+        shell: bash
+        run: |
+          # shellcheck disable=SC2086 # liste de « -p » découpée en mots, voulu
+          cargo test --locked $PAQUETS_POSTE
+
+  # Seul check à exiger dans la protection de branche : toujours présent, échoue si un job a
+  # échoué ou a été annulé (un job ignoré par les filtres de chemins compte comme réussi).
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs:
+      - changements
+      - fmt
+      - front-poste
+      - front
+      - clippy
+      - test
+      - deny
+      - garde-licences
+      - verify-autonome
+      - verify-reproductible
+      - docs
+      - windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Résultat agrégé
+        env:
+          RESULTATS: ${{ toJSON(needs.*.result) }}
+          ECHEC: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          echo "Résultats : $RESULTATS"
+          if [ "$ECHEC" = "true" ]; then
+            echo "::error::au moins un job a échoué ou a été annulé"
+            exit 1
+          fi
