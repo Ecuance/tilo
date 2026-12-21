@@ -1,0 +1,33 @@
+# Propriétaires du code (revue obligatoire) : périmètre fiscal, licences ouvertes, exigences
+# légales et décisions d'architecture (CLAUDE.md, ADR 0003, TECH-VERS-01 : périmètre fiscal isolé).
+# La dernière règle qui correspond l'emporte.
+
+# Crates fiscales et communes
+/crates/tilo-fiscal/        @jmorille
+/crates/tilo-domain/        @jmorille
+/crates/tilo-scellement/    @jmorille
+/crates/tilo-referentiel/   @jmorille
+/crates/tilo-store-pg/      @jmorille
+/crates/tilo-store-local/   @jmorille
+/crates/tilo-sync/          @jmorille
+/crates/tilo-api-types/     @jmorille
+/crates/tilo-archivage/     @jmorille
+/crates/tilo-poste-noyau/   @jmorille
+/crates/tilo-peripheriques/ @jmorille
+
+# Vérificateur d'intégrité remis à l'administration (Apache-2.0 OR MIT)
+/tools/tilo-verify/         @jmorille
+
+# Exigences légales et décisions d'architecture
+/docs/legal/                @jmorille
+/docs/adr/                  @jmorille
+
+# Migrations de schéma (tables fiscales en ajout seul, triggers de blocage)
+/crates/tilo-store-pg/migrations/          @jmorille
+/apps/tilo-backoffice/database/migrations/ @jmorille
+
+# Licences et gouvernance
+/LICENSE                    @jmorille
+/LICENSING.md               @jmorille
+/deny.toml                  @jmorille
+/.github/CODEOWNERS         @jmorille

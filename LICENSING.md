@@ -9,7 +9,7 @@ Ce dépôt est **public pour consultation uniquement**. Sa publication ne vaut p
 | `crates/tilo-fiscal` | noyau fiscal : canon, chaînage, signatures, politiques de vérification, JET | Apache-2.0 OR MIT |
 | `tools/tilo-verify` | outil de vérification d'intégrité remis au contrôleur et inclus en source dans les archives | Apache-2.0 OR MIT |
 
-Ces composants sont distribués, au choix de l'utilisateur, sous la licence Apache, version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) **ou** sous la licence MIT ([LICENSE-MIT](LICENSE-MIT)). Leur champ `license` dans `Cargo.toml` vaut `Apache-2.0 OR MIT`.
+Ces composants sont distribués, au choix de l'utilisateur, sous la licence Apache, version 2.0 **ou** sous la licence MIT. Les textes sont **dans chaque composant** : [crates/tilo-fiscal/LICENSE-APACHE](crates/tilo-fiscal/LICENSE-APACHE) et [crates/tilo-fiscal/LICENSE-MIT](crates/tilo-fiscal/LICENSE-MIT), [tools/tilo-verify/LICENSE-APACHE](tools/tilo-verify/LICENSE-APACHE) et [tools/tilo-verify/LICENSE-MIT](tools/tilo-verify/LICENSE-MIT) ; ils sont aussi recopiés dans chaque archive d'exercice avec les sources de l'outil (`outils/sources/`, archivage.md § 14.6). Leur champ `license` dans `Cargo.toml` vaut `Apache-2.0 OR MIT`, et chaque fichier source Rust porte l'en-tête `// SPDX-License-Identifier: Apache-2.0 OR MIT`.
 
 Sauf mention contraire explicite, toute contribution soumise pour inclusion dans ces composants est distribuée sous la même double licence, sans condition supplémentaire.
 
@@ -21,7 +21,11 @@ Toutes les autres crates (`tilo-domain`, `tilo-store-pg`, `tilo-api-types`, `til
 
 > Copyright © 2026 Ecuance. Tous droits réservés.
 
-Aucune licence d'utilisation, de copie, de modification ou de redistribution n'est accordée sur ces éléments. Leur champ `license` dans `Cargo.toml` vaut `LicenseRef-Tilo-Proprietaire`, avec `publish = false`.
+Aucune licence d'utilisation, de copie, de modification ou de redistribution n'est accordée sur ces éléments. Leur champ `license` dans `Cargo.toml` vaut `LicenseRef-Tilo-Proprietaire`, avec `publish = false`, et chaque fichier source Rust porte l'en-tête `// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire`. Le fichier [LICENSE](LICENSE) à la racine du dépôt le rappelle : la racine est propriétaire, les licences ouvertes ne valent que pour les deux dossiers ci-dessus.
+
+## Contributions et sécurité
+
+Contributions : [CONTRIBUTING.md](CONTRIBUTING.md) (acceptées sur `tilo-fiscal` et `tilo-verify` seulement). Vulnérabilités : [SECURITY.md](SECURITY.md).
 
 ## Dépendances tierces
 

@@ -9,5 +9,10 @@
 .env
 .claude/settings.local.json
 
+# Outils locaux des agents et de l'éditeur : jamais versionnés (CLAUDE.md, « Git et sauvegarde »).
+/.claude/
+/.mcp.json
+/.ignore
+
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/

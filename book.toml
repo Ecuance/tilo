@@ -1,0 +1,23 @@
+# Site de documentation de Tilo (mdBook) : configuration seulement, aucune publication automatique.
+# Construction locale : mdbook build (sortie dans target/book, ignorée par git) ; mdbook serve pour
+# la prévisualisation. La documentation est propriétaire (LICENSING.md).
+
+[book]
+title = "Tilo — documentation"
+description = "Caisse enregistreuse Rust conforme au CGI art. 286 I 3° bis : exigences, conception, décisions"
+authors = ["Projet Tilo"]
+language = "fr"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+# Ne jamais créer de page vide pour une entrée de SUMMARY.md sans fichier.
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/Ecuance/tilo"
+edit-url-template = "https://github.com/Ecuance/tilo/edit/main/{path}"
+no-section-label = true
+
+[output.html.search]
+enable = true

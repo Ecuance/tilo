@@ -5,7 +5,7 @@
 //! contre le trousseau du serveur ([`verifier_publication`] : chaîne `SRV-<etab>`, politique,
 //! double signature ML-DSA-87 + ECDSA P-384) ; le manifeste doit avoir la racine annoncée. Les
 //! canons ne sont que transportés : le poste en revérifie le SHA-512 et la racine du jeu
-//! (`tilo_referentiel::JeuCatalogue::recu`) avant de l'appliquer (TECH-SIG-01, LEG-SECU-01).
+//! (`tilo_referentiel::JeuCatalogue::recu`) avant de l'appliquer (TECH-STO-03, LEG-SECU-01).
 
 use std::collections::{BTreeMap, BTreeSet};
 
