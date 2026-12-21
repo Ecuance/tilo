@@ -22,8 +22,10 @@ use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{Signataire as _, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
+use tilo_poste_noyau::{Horloge as _, HorlogeSysteme};
 use tilo_referentiel::exemple::catalogue_test;
-use tilo_simulateur::{Parametres, ParametresBorne, ServeurSimule, simuler, simuler_borne};
+use tilo_simulateur::poste::PosteSimule;
+use tilo_simulateur::{Parametres, ParametresBorne, ServeurSimule, servir, simuler, simuler_borne};
 use tilo_store_pg::organisation::{
     FicheEtablissement, FichePoste, ProfilPoste, ValidationOrganisation,
 };
@@ -329,5 +331,79 @@ async fn service_a_table_par_la_borne_pg() {
             .iter()
             .all(|b| !b.active())
     );
+    serveur.arreter().await;
+}
+
+/// Mode `--servir` (serveur de démonstration de l'application de caisse) : serveur réel démarré
+/// sur un port libre, bilan de démarrage (URL, chaîne serveur, postes connus, URL des dossiers
+/// signalée si elle diffère), puis, pendant le service, une **synchronisation réelle** de la
+/// caisse P01 (référentiel publié, chaîne montante acquittée, file `commandes-table`), comme
+/// l'application Tauri ; arrêt propre ensuite (TECH-NUM-01, CLAUDE.md règle 8).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn servir_l_application_de_caisse_pg() {
+    let Some((serveur, racine)) = installation(2).await else {
+        return;
+    };
+    let fiche = serveur
+        .depot
+        .postes(Some("E01"))
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|f| f.code == "P01")
+        .unwrap();
+    let mut annonce = String::new();
+    let bilan = servir(
+        &serveur,
+        "E01",
+        racine.path(),
+        |a| annonce = a.en_texte(),
+        async {
+            let depart = HorlogeSysteme {
+                tz_min: 60,
+                coupure_min: 240,
+            }
+            .maintenant()
+            .unwrap();
+            let poste = PosteSimule::ouvrir(fiche, racine.path(), &serveur, depart)
+                .await
+                .unwrap();
+            let etat = poste
+                .attendre(
+                    "chaîne acquittée",
+                    std::time::Duration::from_secs(30),
+                    |e| e.en_attente_sync == 0,
+                )
+                .await
+                .unwrap();
+            poste.synchroniser_commandes_table().await.unwrap();
+            let tete = serveur.depot.tete(&poste.source).await.unwrap().unwrap();
+            assert!(tete.dernier_seq >= 1);
+            assert_eq!(tete.dernier_seq, etat.reel.tete.seq, "têtes identiques");
+            poste.arreter().await.unwrap();
+        },
+    )
+    .await
+    .unwrap();
+    eprintln!("{annonce}");
+    assert_eq!(bilan.url, serveur.url());
+    assert_eq!(bilan.source_serveur, SERVEUR);
+    assert_eq!(bilan.postes.len(), 3);
+    assert!(
+        bilan
+            .postes
+            .iter()
+            .all(|p| p.tete_serveur.is_some() && !p.bloquee)
+    );
+    assert!(bilan.postes.iter().all(|p| p.dossier.is_some()));
+    // Dossiers préparés pour https://127.0.0.1:8443 : écart signalé (port libre du test).
+    assert!(
+        bilan
+            .postes
+            .iter()
+            .all(|p| p.alertes.iter().any(|a| a.contains("url_serveur"))),
+        "{annonce}"
+    );
+    assert!(annonce.contains(&serveur.url()) && annonce.contains("P-E01-P01"));
     serveur.arreter().await;
 }

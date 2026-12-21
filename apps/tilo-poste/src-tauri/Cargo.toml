@@ -46,6 +46,9 @@ ts-rs.workspace = true
 tauri = { workspace = true, features = ["test"] }
 tempfile.workspace = true
 rusqlite.workspace = true
+# Dossier de poste enrôlé comme par l'outil MCP poste_enroler / le simulateur (PKI de
+# démonstration : tests seulement, jamais livré).
+tilo-enrolement = { workspace = true, features = ["pki-dev"] }
 
 [lints]
 workspace = true

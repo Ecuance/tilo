@@ -31,18 +31,35 @@ pub enum ErreurLancement {
     Tauri(#[from] tauri::Error),
 }
 
+/// Répertoire imposé par `TILO_POSTE_REPERTOIRE` (développement), s'il est renseigné.
+fn repertoire_impose() -> Option<std::path::PathBuf> {
+    std::env::var_os(config::VARIABLE_REPERTOIRE)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Démarre le noyau dans le répertoire de données de l'application, puis lance l'interface.
 /// Un refus de démarrer (base altérée…) n'empêche pas l'ouverture de la fenêtre : l'IHM
 /// l'affiche et aucune opération n'est possible.
 pub fn lancer() -> Result<(), ErreurLancement> {
     let application = tauri::Builder::default()
         .setup(|app| {
-            let service = match app.path().app_data_dir() {
-                Ok(dir) => ServicePoste::demarrer(&dir, OptionsDemarrage::application()),
-                Err(e) => ServicePoste::refuse(
-                    std::path::PathBuf::new(),
-                    erreurs::ErreurDemarrage::Repertoire(e.to_string()),
-                ),
+            let service = match repertoire_impose() {
+                // Développement : dossier de poste enrôlé ouvert sur place (jamais copié).
+                Some(dir) => match config::ConfigFichier::controler_repertoire_impose(&dir) {
+                    Ok(_) => {
+                        tracing::warn!(repertoire = %dir.display(), "répertoire de données imposé par {} (développement)", config::VARIABLE_REPERTOIRE);
+                        ServicePoste::demarrer(&dir, OptionsDemarrage::application())
+                    }
+                    Err(e) => ServicePoste::refuse(dir, e),
+                },
+                None => match app.path().app_data_dir() {
+                    Ok(dir) => ServicePoste::demarrer(&dir, OptionsDemarrage::application()),
+                    Err(e) => ServicePoste::refuse(
+                        std::path::PathBuf::new(),
+                        erreurs::ErreurDemarrage::Repertoire(e.to_string()),
+                    ),
+                },
             };
             app.manage(service);
             Ok(())
