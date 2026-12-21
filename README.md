@@ -19,13 +19,14 @@ Il comprend un serveur de stockage en ajout seul (source de vérité fiscale), d
 
 | Dossier | Contenu |
 |---|---|
-| `crates/` | bibliothèques : `tilo-domain` (montants, TVA), `tilo-fiscal` (chaînage, signatures, JET), `tilo-store-pg` (persistance PostgreSQL), `tilo-api-types` (types d'échange)… |
-| `apps/` | binaires : `tilo-serveur`, `tilo-backoffice`, `tilo-mcp`, `tilo-poste` |
+| `crates/` | 11 bibliothèques : `tilo-domain` (montants, TVA), `tilo-fiscal` (chaînage, signatures, JET), `tilo-scellement` (pont métier → fiscal, clôtures), `tilo-referentiel` (catalogue versionné), `tilo-api-types` (types d'échange), `tilo-store-pg` (registre PostgreSQL), `tilo-store-local` (SQLite du poste), `tilo-sync` (synchronisation), `tilo-archivage` (archive annuelle scellée), `tilo-poste-noyau` (service du poste), `tilo-peripheriques` (ESC/POS, tiroir) |
+| `apps/` | applications : `tilo-serveur` (serveur fiscal), `tilo-backoffice` (back-office web), `tilo-mcp` (administration par l'IA), `tilo-borne` (borne de commande à table, PWA `ui/`), `tilo-poste` (poste de caisse Tauri 2, `src-tauri/` + `ui/`) |
 | `docker/` | images de conteneur (`Dockerfile` multi-cibles) ; lancement rapide : `docker-compose.yml` |
-| `tools/` | outils : `tilo-verify` (vérification d'intégrité, en cours), `tilo-simulateur` (service de restaurant simulé de bout en bout) |
-| `docs/` | exigences légales, études, conception, décisions d'architecture (ADR), registre des décisions |
+| `tools/` | outils : `tilo-verify` (vérification d'intégrité remise à l'administration), `tilo-simulateur` (service de restaurant simulé de bout en bout) |
+| `docs/` | exigences légales, études, conception, décisions d'architecture ([index des ADR](docs/adr/README.md)), registre des décisions, [matrice de traçabilité](docs/certification/tracabilite.md) ; site mdBook (`book.toml`, `mdbook build`) |
+| `scripts/` | scripts bun : cohérence documentaire, matrice de traçabilité, compteurs du registre des décisions |
 
-Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales).
+Le workspace Cargo compte 18 membres (`cargo metadata`). Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md) ; signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
 
 ## Démarrage rapide (Docker, démonstration)
 
@@ -46,6 +47,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
+bun scripts/verifier-docs.mjs   # cohérence documentaire
 ```
 
 Ces contrôles, les tests PostgreSQL 18, les fronts JavaScript (gérés par **bun** : `bun install --frozen-lockfile`, build, Vitest, licences) et une compilation Windows sont exécutés par la CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) à chaque push sur `main` et sur chaque PR. Les images Docker sont construites et essayées (compose de bout en bout) sur chaque PR, puis publiées sur ghcr.io depuis `main` et les tags `v*` ([.github/workflows/docker.yml](.github/workflows/docker.yml)). Dependabot propose chaque semaine les mises à jour (Cargo, bun, actions, images Docker) ; les correctifs et versions mineures dont la CI est verte sont fusionnés automatiquement, les versions majeures restent à revue humaine.
