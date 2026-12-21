@@ -105,3 +105,12 @@ Avant tout audit ou évolution fiscale, vérifier la version en vigueur sur bofi
 - On ne commite qu'un état vérifié (`cargo fmt --check`, `clippy -D warnings`, `cargo test`). Messages en français, avec les identifiants d'exigence.
 - Avant tout push : aucun secret, aucune donnée personnelle, jamais `references/` ni les outils locaux (`.claude/`, `.mcp.json`, `.ignore`).
 - Quand plusieurs agents travaillent en parallèle dans le dépôt, un seul (l'agent principal) commite, après vérification de l'ensemble.
+
+## Boucle de développement rapide pour les agents
+
+Mesures et raisons : [docs/dev/productivite.md](docs/dev/productivite.md).
+
+- Pendant le travail : `scripts/verifier-rapide.sh` (fmt + clippy + tests des seuls paquets modifiés depuis `main`) ; `--dependants` pour inclure les paquets qui en dépendent, `-p <paquet>` pour en imposer un. Ou directement `cargo test -p <paquet>` : garder la même forme de commande (`-p` ou `--workspace`) dans un worktree, sinon cargo recompile une partie des dépendances.
+- Avant de commiter : la vérification complète de « Conventions de développement » reste exigée.
+- Tests PostgreSQL : toujours sous `tilo_essais_pg::verrou_cluster()` pour `CREATE DATABASE` (`creer_base_neuve`), les migrations et tout `ALTER ROLE` (plusieurs agents partagent la base pgrust). Bases orphelines : `cargo run -p tilo-essais-pg --bin tilo-nettoyer-bases-test -- --supprimer`, hors exécution de tests.
+- Un test instable est un défaut à corriger, jamais à relancer (`retries = 0` dans `.config/nextest.toml`).

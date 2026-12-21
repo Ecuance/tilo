@@ -1,0 +1,54 @@
+# Configuration de cargo-nextest (facultatif : `cargo test` reste la référence de la CI).
+# Mesures et raisons : docs/dev/productivite.md.
+#
+#   cargo nextest run --workspace            # profil par défaut (développement, agents)
+#   cargo nextest run --workspace -P ci      # profil CI
+#   cargo test --workspace --doc             # les doctests ne passent pas par nextest
+#
+# nextest lance un processus par test : les Mutex statiques des bancs d'essai ne sérialisent plus
+# rien. Les migrations et les rôles de cluster sont protégés entre processus par le verrou
+# consultatif de tilo-essais-pg ; les tests PostgreSQL sont en plus bornés en parallélisme pour ne
+# pas saturer la base de développement partagée (pgrust du homelab) quand plusieurs agents testent.
+
+[test-groups]
+# Tests sur PostgreSQL réel (une base créée et migrée par test ou par processus).
+postgres = { max-threads = 4 }
+# Back-office : le registre fiscal de test (tilo_backoffice_fiscal_test_<empreinte>) est partagé
+# par tous ses tests ; les copies Laravel sont gérées par verrous de fichiers.
+backoffice = { max-threads = 2 }
+
+[profile.default]
+# Code fiscal : aucun nouvel essai automatique. Un test instable est un défaut à corriger, pas à
+# masquer (CLAUDE.md : scénarios fiscaux exigés).
+retries = 0
+fail-fast = false
+# Signalé lent après 60 s, interrompu après 5 périodes (5 min) : un test bloqué ne retient pas
+# un agent indéfiniment.
+slow-timeout = { period = "60s", terminate-after = 5 }
+status-level = "fail"
+final-status-level = "slow"
+
+[[profile.default.overrides]]
+filter = 'package(tilo-backoffice)'
+test-group = 'backoffice'
+
+[[profile.default.overrides]]
+filter = '''
+    binary_id(tilo-store-pg::ingestion) | binary_id(tilo-store-pg::export)
+    | binary_id(tilo-store-pg::catalogue) | binary_id(tilo-archivage::archivage)
+    | binary_id(tilo-mcp::outils) | binary_id(tilo-serveur::api) | binary_id(tilo-borne::api_pg)
+    | binary_id(tilo-sync::bout_en_bout_pg) | binary_id(tilo-simulateur::journee_pg)
+    | binary_id(tilo-poste-noyau::borne_table_pg) | binary_id(tilo-poste-noyau::referentiel_pg)
+    | binary_id(tilo-poste-noyau::synchronisation_pg) | package(tilo-essais-pg)
+'''
+test-group = 'postgres'
+
+[profile.ci]
+retries = 0
+fail-fast = false
+slow-timeout = { period = "120s", terminate-after = 5 }
+status-level = "skip"
+final-status-level = "flaky"
+
+[profile.ci.junit]
+path = "junit.xml"
