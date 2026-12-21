@@ -8,7 +8,11 @@
 //! `<postes>/serveurs/`, sinon `TILO_SERVEUR_SOURCE`, `TILO_SERVEUR_LIBELLE` (facultative),
 //! `TILO_CLE_MLDSA87`, `TILO_CLE_ECDSA_P384` (PKCS#8 DER) ; `TILO_SIM_POSTES_REPERTOIRE` ou
 //! `TILO_MCP_POSTES_REPERTOIRE` pour la racine des dossiers de poste.
+//!
+//! `--servir` : serveur de démonstration longue durée pour l'application de caisse (mTLS sur
+//! `--ecoute`, `127.0.0.1:8443` par défaut), sans simulation, jusqu'à Ctrl-C.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -18,7 +22,7 @@ use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::DateMetier;
 use tilo_simulateur::{
-    ErreurSimulation, Parametres, ParametresBorne, ServeurSimule, simuler, simuler_borne,
+    ErreurSimulation, Parametres, ParametresBorne, ServeurSimule, servir, simuler, simuler_borne,
 };
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tracing_subscriber::EnvFilter;
@@ -80,6 +84,13 @@ struct Arguments {
     /// Nombre de tables équipées de bornes de démonstration (scénario --borne).
     #[arg(long, default_value_t = 5)]
     tables: u32,
+    /// Serveur de démonstration longue durée pour l'application de caisse : aucune simulation,
+    /// le serveur fiscal réel (mTLS) reste en écoute sur --ecoute jusqu'à Ctrl-C.
+    #[arg(long, conflicts_with_all = ["borne", "migrer_seulement"])]
+    servir: bool,
+    /// Adresse d'écoute du mode --servir (celle des dossiers de démonstration : url_serveur).
+    #[arg(long, default_value = "127.0.0.1:8443", requires = "servir")]
+    ecoute: SocketAddr,
 }
 
 fn variable(nom: &str) -> Result<String, ErreurSimulation> {
@@ -161,6 +172,28 @@ async fn executer(a: Arguments) -> Result<String, ErreurSimulation> {
     }
     let etablissement = a.etablissement.trim().to_ascii_uppercase();
     let chaine = chaine_serveur(&racine, &etablissement)?;
+    if a.servir {
+        let serveur = ServeurSimule::demarrer_sur(depot, chaine, &racine, a.ecoute).await?;
+        let arret = async {
+            if let Err(e) = tokio::signal::ctrl_c().await {
+                tracing::error!(erreur = %e, "signal Ctrl-C indisponible : arrêt");
+            }
+        };
+        let resultat = servir(
+            &serveur,
+            &etablissement,
+            &racine,
+            |accueil| {
+                // Bilan immédiat (le rapport final n'est écrit qu'à l'arrêt).
+                println!("{}", accueil.en_texte());
+            },
+            arret,
+        )
+        .await;
+        serveur.arreter().await;
+        let accueil = resultat?;
+        return Ok(format!("serveur {} arrêté proprement", accueil.url));
+    }
     let serveur = ServeurSimule::demarrer(depot, chaine, &racine).await?;
     if a.borne {
         let parametres = ParametresBorne {

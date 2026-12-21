@@ -28,6 +28,7 @@ pub mod rapport;
 pub mod relais;
 pub mod scenario;
 pub mod serveur;
+pub mod servir;
 
 use std::path::PathBuf;
 
@@ -37,6 +38,7 @@ pub use borne::{ParametresBorne, simuler_borne};
 pub use rapport::Rapport;
 pub use scenario::simuler;
 pub use serveur::ServeurSimule;
+pub use servir::{Accueil, PosteConnu, servir};
 
 /// Erreur du simulateur (messages en français).
 #[derive(Debug, thiserror::Error)]

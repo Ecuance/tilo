@@ -46,6 +46,19 @@ impl ServeurSimule {
         serveur: ChaineServeur,
         racine_postes: &Path,
     ) -> Result<Self, ErreurSimulation> {
+        let boucle = SocketAddr::from(([127, 0, 0, 1], 0));
+        Self::demarrer_sur(depot, serveur, racine_postes, boucle).await
+    }
+
+    /// Comme [`ServeurSimule::demarrer`], sur l'adresse `ecoute` (port 0 : port libre). Sert
+    /// le mode `--servir` (`127.0.0.1:8443`, l'URL des dossiers de démonstration). Le certificat
+    /// serveur émis par l'autorité de démonstration ne couvre que `127.0.0.1` et `localhost`.
+    pub async fn demarrer_sur(
+        depot: DepotPg,
+        serveur: ChaineServeur,
+        racine_postes: &Path,
+        ecoute: SocketAddr,
+    ) -> Result<Self, ErreurSimulation> {
         depot.enroler_serveur(&serveur).await?;
         let autorite = AutoriteEnrolement::charger_ou_creer(racine_postes).map_err(srv)?;
         let (chaine, cle) = autorite
@@ -54,9 +67,9 @@ impl ServeurSimule {
         let config = Arc::new(
             tilo_tls::config_serveur(chaine, cle, autorite.racines().map_err(srv)?).map_err(srv)?,
         );
-        let ecouteur = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let ecouteur = tokio::net::TcpListener::bind(ecoute)
             .await
-            .map_err(srv)?;
+            .map_err(|e| srv(format!("écoute sur {ecoute} impossible : {e}")))?;
         let adresse = ecouteur.local_addr().map_err(srv)?;
         let depot = Arc::new(depot);
         let serveur = Arc::new(serveur);
@@ -82,6 +95,12 @@ impl ServeurSimule {
             arret: Some(arret),
             tache,
         })
+    }
+
+    /// URL de base du serveur (`https://<adresse>`), à comparer à `url_serveur` des postes.
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("https://{}", self.adresse)
     }
 
     /// Arrête le serveur (connexions en cours terminées).

@@ -84,6 +84,8 @@ tilo-simulateur --courte --sans-coupure --json     # journée courte, rapport JS
 | `--courte` | — | Un seul service, quelques tickets (tests) |
 | `--migrer`, `--migrer-seulement` | — | Migrations du registre (développement) |
 | `--json` | — | Rapport JSON au lieu du texte |
+| `--servir` | — | Serveur de démonstration pour l'application de caisse, jusqu'à Ctrl-C (voir plus bas) |
+| `--ecoute` | `127.0.0.1:8443` | Adresse d'écoute de `--servir` |
 
 Rapport : par poste et par journée, tickets (ventes, annulations, retours, hors ligne), CA TTC,
 encaissements CB / espèces, Z (numéro, grand total perpétuel) ; TVA par taux (rapport X pris
@@ -157,6 +159,58 @@ ticket ; 6 demandes traitées (1 appel, 5 additions) ; carte : 10 catégories `P
 (les 8 catégories `EP_*` de l'épicerie écartées) ; Z n° 3 de P01 (CA 362,10 €, grand total
 perpétuel 2 745,70 €) ; têtes locale et serveur 90 ; `tilo-verify` : **code 0** (91
 enregistrements, 0 anomalie) ; 5 bornes de démonstration révoquées.
+
+## Servir l'application de caisse (`--servir`)
+
+Serveur de démonstration **longue durée** pour l'application Tauri du poste (`apps/tilo-poste`) :
+aucune simulation, le **même serveur fiscal réel** que pendant une simulation (`tilo-serveur`,
+PostgreSQL en ajout seul, TLS 1.3 + mTLS ML-KEM-1024, chaîne `SRV-<etab>` signée ML-DSA-87 +
+ECDSA P-384) reste en écoute jusqu'à **Ctrl-C** (arrêt propre : connexions en cours terminées).
+Il sert la synchronisation montante des postes (accusés signés, trous et divergences refusés,
+règle 8), la publication du référentiel (D-CAT-20) et la file `commandes-table` des bornes
+(F-RES-12).
+
+- Autorité : `<postes>/autorite/` (celle des dossiers de démonstration) ; certificat serveur émis
+  par elle pour `127.0.0.1` et `localhost` (`serveur-SRV-<etab>.pem`).
+- Clés de la chaîne serveur : `<postes>/serveurs/SRV-<etab>/cles-developpement/` (sinon variables
+  `TILO_SERVEUR_SOURCE` / `TILO_CLE_*`, comme la simulation).
+- `--ecoute` (défaut `127.0.0.1:8443`) doit correspondre à `url_serveur` des `tilo-poste.json`.
+- Au démarrage, le bilan donne l'URL, la chaîne serveur et les **postes connus** (fiche, tête
+  serveur, dossier) avec les incohérences détectées **sans rien réécrire** : `url_serveur` ou
+  `serveur_id` différents, synchronisation désactivée, dernière activité postérieure à
+  aujourd'hui.
+- Le simulateur n'ouvre **aucun** dossier de poste dans ce mode : la base locale appartient à
+  l'application. Ne pas lancer de simulation sur la même caisse pendant que l'application est
+  ouverte.
+
+```bash
+cargo build -p tilo-simulateur
+export TILO_DATABASE_URL="$(ssh -n -o BatchMode=yes docker@freya.home.loc cat arcane/projects/tilo-pgrust/tilo-database-url)"
+TILO_SIREN=000000000 ./target/debug/tilo-simulateur --etablissement PIZZ --servir --ecoute 127.0.0.1:8443
+```
+
+Puis, dans un autre terminal, l'application de la caisse P01 ouverte **sur place** dans son
+dossier de démonstration (variable de développement `TILO_POSTE_REPERTOIRE`, voir
+[apps/tilo-poste/README.md](../../apps/tilo-poste/README.md)) ; ne jamais copier le dossier :
+une copie de la base fourcherait la chaîne fiscale (règle 8) :
+
+```bash
+cd apps/tilo-poste/ui
+TILO_POSTE_REPERTOIRE="$HOME/.local/mcp/tilo-postes/P-PIZZ-P01" bun run tauri dev
+```
+
+Bornes (facultatif) : lancer `tilo-borne` à côté (même base, voir « Rejouer la démonstration ») ;
+la caisse relit la file `commandes-table` à chaque cycle de synchronisation.
+
+**Horloge** : une caisse dont les journées ont été **simulées en avance** (bilan : « dernière
+activité le … postérieure à aujourd'hui ») a une chaîne datée après l'horloge système de
+l'application. Ne pas y vendre avant cette date (jamais de recul d'horloge, INV-INALT-14) :
+enrôler plutôt une caisse neuve (`poste_enroler`) pour la démonstration en temps réel.
+
+Test : `tests/journee_pg.rs` (`servir_l_application_de_caisse_pg`) : serveur sur un port libre,
+bilan (3 postes, écart d'URL signalé), puis synchronisation réelle de la caisse P01 pendant le
+service (référentiel publié, chaîne acquittée, têtes identiques, file `commandes-table`), arrêt
+propre.
 
 ## Préalables (pilotage par l'agent, outils MCP)
 
