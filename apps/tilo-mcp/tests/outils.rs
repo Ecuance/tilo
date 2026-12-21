@@ -84,23 +84,14 @@ fn banc() -> &'static Banc {
                 .build()
                 .unwrap();
             rt.block_on(async move {
-                let pool = sqlx::PgPool::connect(&admin).await.unwrap();
-                let existe: Option<i32> =
-                    sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
-                        .bind(&nom)
-                        .fetch_optional(&pool)
-                        .await
-                        .unwrap();
-                if existe.is_none() {
-                    // Nom construit localement (pid) : aucune entrée externe.
-                    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
-                        .execute(&pool)
-                        .await
-                        .unwrap();
-                }
-                pool.close().await;
+                // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
+                let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
+                // Nom construit localement (pid) : base neuve, même si un processus mort de même pid
+                // en a laissé une (elle serait réutilisée avec ses anciennes données).
+                cluster.creer_base_neuve(&nom).await.unwrap();
                 let depot = DepotPg::connecter(&cible).await.unwrap();
                 depot.migrer().await.unwrap();
+                drop(cluster);
                 let serveur = ChaineServeur::nouvelle(
                     SourceId::nouveau(SERVEUR).unwrap(),
                     "Serveur Tilo",

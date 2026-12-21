@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex};
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use sqlx::postgres::PgPool;
 use tilo_archivage::production::{ParametresArchive, deposer_archive, produire_archive};
 use tilo_archivage::s3::{ClientS3, ConfigS3, IdentifiantsS3};
 use tilo_archivage::tsa::TsaSimulee;
@@ -49,18 +48,15 @@ async fn base_neuve() -> Option<DepotPg> {
         eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
         return None;
     };
-    let admin = PgPool::connect(&url).await.unwrap();
     let nom = format!(
         "tilo_ar_{}_{}",
         std::process::id(),
         COMPTEUR.fetch_add(1, Ordering::SeqCst)
     );
+    // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
+    let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
     // Nom construit localement (pid + compteur) : pas d'entrée externe.
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
+    cluster.creer_base_neuve(&nom).await.unwrap();
     let (base, _) = url.rsplit_once('/').unwrap();
     let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
     // Migrations sérialisées : les rôles PostgreSQL (CREATE ROLE) sont communs au serveur, deux

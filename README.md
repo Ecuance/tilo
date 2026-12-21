@@ -26,7 +26,7 @@ Il comprend un serveur de stockage en ajout seul (source de vérité fiscale), d
 | `docs/` | exigences légales, études, conception, décisions d'architecture ([index des ADR](docs/adr/README.md)), registre des décisions, [matrice de traçabilité](docs/certification/tracabilite.md) ; site mdBook (`book.toml`, `mdbook build`) |
 | `scripts/` | scripts bun : cohérence documentaire, matrice de traçabilité, compteurs du registre des décisions |
 
-Le workspace Cargo compte 22 membres (`cargo metadata`). Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales). Schémas d'architecture : [docs/architecture.md](docs/architecture.md) (diagrammes Mermaid). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md) ; signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
+Le workspace Cargo compte 23 membres (`cargo metadata`). Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales). Schémas d'architecture : [docs/architecture.md](docs/architecture.md) (diagrammes Mermaid). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md) ; signaler une vulnérabilité : [SECURITY.md](SECURITY.md).
 
 ## Démarrage rapide (Docker, démonstration)
 

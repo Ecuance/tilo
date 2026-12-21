@@ -1,0 +1,16 @@
+[package]
+name = "tilo-essais-pg"
+description = "Outils de test PostgreSQL de Tilo (dev-dependency seulement) : verrou de cluster entre processus pour les migrations et les rôles partagés, nettoyage des bases de test orphelines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

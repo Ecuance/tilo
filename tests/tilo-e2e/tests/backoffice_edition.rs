@@ -66,13 +66,10 @@ fn banc() -> &'static Banc {
                 .build()
                 .unwrap();
             rt.block_on(async move {
-                let pool = sqlx::PgPool::connect(&admin).await.unwrap();
+                // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
+                let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
                 // Nom construit localement (pid) : aucune entrée externe.
-                sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-                pool.close().await;
+                cluster.creer_base_neuve(&nom).await.unwrap();
                 DepotPg::connecter(&cible)
                     .await
                     .unwrap()

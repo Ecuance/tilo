@@ -30,6 +30,8 @@ x509-parser.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 rcgen.workspace = true
 http-body-util.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }

@@ -35,6 +35,8 @@ hyper = { workspace = true, features = ["server", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["server-auto", "tokio", "service"] }
 
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 tower = { workspace = true, features = ["util"] }
 http-body-util.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }

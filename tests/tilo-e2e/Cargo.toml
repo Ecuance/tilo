@@ -11,6 +11,8 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 # Crate de tests seulement : les bibliothèques (crates/) ne dépendent jamais des binaires (apps/),
 # même en dev-dependency ; les scénarios qui en ont besoin vivent ici.
 [dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-domain.workspace = true
 tilo-api-types.workspace = true
