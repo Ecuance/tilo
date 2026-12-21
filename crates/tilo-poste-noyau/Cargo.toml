@@ -11,6 +11,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 [dependencies]
 tilo-domain.workspace = true
 tilo-fiscal.workspace = true
+tilo-version.workspace = true
 tilo-scellement.workspace = true
 tilo-store-local.workspace = true
 tilo-sync.workspace = true

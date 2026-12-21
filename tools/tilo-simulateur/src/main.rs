@@ -82,7 +82,8 @@ fn lire(chemin: &str) -> Result<Vec<u8>, ErreurSimulation> {
 /// chaîne des variables `TILO_SERVEUR_SOURCE` / `TILO_CLE_*`.
 fn chaine_serveur(racine: &Path, etablissement: &str) -> Result<ChaineServeur, ErreurSimulation> {
     let siren = Siren::nouveau(&variable("TILO_SIREN")?).map_err(conf)?;
-    let version = tilo_simulateur::poste::version_logicielle()?;
+    // Chaîne serveur : version de livraison, commune aux binaires serveur (D-STO-18).
+    let version = tilo_version::version_livraison().map_err(conf)?;
     let propre = format!("SRV-{etablissement}");
     if cles_chaine_serveur_presentes(racine, &propre) {
         let (pq, cl) = cles_chaine_serveur(racine, &propre).map_err(conf)?;

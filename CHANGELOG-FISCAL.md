@@ -1,0 +1,41 @@
+# Journal des versions du noyau fiscal Tilo
+
+Ce journal est **indexé sur la version du noyau fiscal** (TECH-VERS-01, LEG-VERS-01 à 03, exigences
+LNE 20 et 21), distincte de la version des applications. Le périmètre fiscal et la méthode de calcul de
+son empreinte sont décrits dans [docs/certification/perimetre-fiscal.md](docs/certification/perimetre-fiscal.md).
+
+Règles :
+
+- **toute modification du périmètre fiscal incrémente la version majeure** ; chaque entrée porte
+  l'empreinte SHA-512 du périmètre de la version (`cargo run -p tilo-version --bin tilo-perimetre`) ;
+- la **première entrée** fait foi : `crates/tilo-version/build.rs` y lit `NOYAU_FISCAL_VERSION` et
+  l'empreinte de référence ; un binaire dont le périmètre diffère se présente en `<version>+non-publie` ;
+- chaque entrée indique les exigences touchées, l'impact sur les 4 critères (inaltérabilité,
+  sécurisation, conservation, archivage) et l'évaluation de la nécessité d'une nouvelle justification
+  (CLAUDE.md règle 10) ;
+- contrôle avant livraison : `cargo test -p tilo-version -- --ignored`.
+
+## [1.0.0] — 2026-12-21
+
+Empreinte du périmètre (SHA-512) : `78efe175f4bbfb44ccbcd19ce8914f4a85382f79af46f6320faf6980ce9f289a30f539ad90344eb182de9fbe5a59387ae950288bfd50304ea8a9542025dadc72`
+
+Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
+n'est encore certifiée).
+
+Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V_FIGE = false`).
+
+- Périmètre fiscal isolé et listé (TECH-VERS-01, LNE 20) : crates `tilo-fiscal`, `tilo-domain`,
+  `tilo-scellement`, `tilo-referentiel`, `tilo-store-pg` (migrations incluses), `tilo-store-local`,
+  `tilo-sync`, `tilo-api-types`, `tilo-archivage`, `tilo-poste-noyau`, `tilo-peripheriques`,
+  `tilo-version`, `tools/tilo-verify`, `rust-toolchain.toml` et entrées de `Cargo.lock`.
+- Empreinte SHA-512 reproductible du périmètre calculée à la compilation (`tilo-version`, LNE 21).
+- JET `VERSION_LOGICIEL` (INV-INALT-14) : `empreinte_version_majeure` = empreinte du périmètre,
+  `perimetre_fiscal_modifie` calculé par comparaison avec la dernière `VERSION_LOGICIEL` de la chaîne,
+  nouveau détail facultatif `version_noyau_fiscal`, `justification_ref` lu de la compilation
+  (`TILO_JUSTIFICATION_REF`) ou de la configuration du poste ; code autorisé dans la chaîne `SRV-A`.
+- Version logicielle des chaînes serveur : version de livraison commune à tous les binaires serveur
+  (D-STO-18), qui supprime l'alternance de `VERSION_LOGICIEL` entre serveur, back-office et MCP.
+
+Critères touchés : **sécurisation** (contenu de l'événement JET `VERSION_LOGICIEL`, version inscrite
+dans chaque enregistrement des chaînes serveur) et **archivage** (ces enregistrements figurent dans les
+archives et les exports). Aucun changement de chaînage, de signature ni de format d'archive.

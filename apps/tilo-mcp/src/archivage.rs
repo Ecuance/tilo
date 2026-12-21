@@ -91,8 +91,7 @@ mod reel {
     use tilo_archivage::production::{ParametresArchive, produire_archive};
     use tilo_archivage::retention::MARGE_DEFAUT_ANNEES;
     use tilo_archivage::tsa::ClientTsa;
-    use tilo_fiscal::hachage::{Empreinte512, sha512};
-    use tilo_fiscal::jet::VersionLogicielle;
+    use tilo_fiscal::hachage::Empreinte512;
     use tilo_fiscal::numerotation::{Siren, SourceId};
     use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
     use tilo_fiscal::temps::DateMetier;
@@ -121,14 +120,8 @@ mod reel {
         let cl =
             SignataireEcdsaP384::depuis_pkcs8(&lire(&variable("TILO_ARCHIVE_CLE_ECDSA_P384")?)?)
                 .map_err(|e| e.to_string())?;
-        let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
-        let empreinte = sha512(&lire(&binaire.to_string_lossy())?);
-        let version = VersionLogicielle::nouvelle(&format!(
-            "{}+{}",
-            env!("CARGO_PKG_VERSION"),
-            empreinte.en_hex()
-        ))
-        .map_err(|e| e.to_string())?;
+        // Version de livraison des chaînes serveur (CLAUDE.md règle 10, D-STO-18).
+        let version = tilo_version::version_livraison().map_err(|e| e.to_string())?;
         let source = SourceId::nouveau("SRV-A").map_err(|e| e.to_string())?;
         ChaineServeur::nouvelle(source, "Archivage", siren, pq, cl, version)
             .map_err(|e| e.to_string())

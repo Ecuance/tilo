@@ -293,33 +293,24 @@ pub(crate) fn justifier_version<M: ModeCloture>(
     ancienne: &VersionLogicielle,
 ) -> Result<EnregistrementScelle, ErreurNoyau> {
     let nouvelle = &x.cfg.version;
-    let majeure = |v: &VersionLogicielle| v.semver().split('.').next().map(str::to_owned);
-    let est_majeure = majeure(ancienne) != majeure(nouvelle);
+    // Hash de build : SHA-512 du binaire, porté par la version du poste (`<semver>+<SHA-512>`).
     let build = nouvelle
         .as_str()
         .split_once('+')
         .map_or("INCONNU", |(_, b)| b)
         .to_owned();
-    let mut ev = c
-        .evenement(CodeJet::VersionLogiciel, &x.inst, nouvelle, None)
-        .avec_detail("ancienne", ValeurCanonique::chaine(ancienne.as_str()))
-        .avec_detail("nouvelle", ValeurCanonique::chaine(nouvelle.as_str()))
-        .avec_detail("build_hash_sha512", ValeurCanonique::chaine(&build))
-        .avec_detail("majeure", ValeurCanonique::Booleen(est_majeure))
-        .avec_detail("perimetre_fiscal_modifie", ValeurCanonique::Booleen(false))
-        .avec_detail(
-            "empreinte_version_majeure",
-            ValeurCanonique::chaine("NON_APPLICABLE"),
-        )
-        .avec_detail(
-            "justification_ref",
-            ValeurCanonique::chaine(
-                x.cfg
-                    .justification_version
-                    .as_deref()
-                    .unwrap_or("A_ETABLIR"),
-            ),
-        );
+    // TECH-VERS-01 : empreinte du périmètre comparée à la dernière VERSION_LOGICIEL de la chaîne.
+    let (details, est_majeure) = tilo_version::details_version_logiciel(
+        ancienne,
+        nouvelle,
+        c.derniere_version_logiciel.as_ref(),
+        &build,
+        x.cfg.justification_version.as_deref(),
+    );
+    let mut ev = c.evenement(CodeJet::VersionLogiciel, &x.inst, nouvelle, None);
+    for (cle, valeur) in details {
+        ev = ev.avec_detail(cle, valeur);
+    }
     if est_majeure {
         ev.gravite = Gravite::Alerte;
     }

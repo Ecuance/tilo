@@ -65,6 +65,8 @@ pub(crate) struct Chaine<M: ModeCloture> {
     pub(crate) impressions: crate::peripheriques::RegistreImpressions,
     /// Version du dernier événement JET (INV-INALT-14).
     pub(crate) derniere_version_jet: Option<VersionLogicielle>,
+    /// Dernière `VERSION_LOGICIEL` de la chaîne (empreinte du périmètre, TECH-VERS-01).
+    pub(crate) derniere_version_logiciel: Option<tilo_version::VersionPrecedente>,
     /// Code du dernier événement JET (arrêt anormal : dernier JET ≠ `ARRET`).
     pub(crate) dernier_code_jet: Option<CodeJet>,
     /// Nombre d'enregistrements relus et ajoutés.
@@ -285,6 +287,7 @@ impl<M: ModeCloture> Chaine<M> {
             duplicatas: BTreeMap::new(),
             impressions: crate::peripheriques::RegistreImpressions::default(),
             derniere_version_jet: None,
+            derniere_version_logiciel: None,
             dernier_code_jet: None,
             nb_enregistrements: 0,
             bloque: None,
@@ -377,6 +380,10 @@ impl<M: ModeCloture> Chaine<M> {
                 self.impressions.marquer_remis(&doc);
                 let n = self.duplicatas.entry(doc).or_insert(0);
                 *n = n.saturating_add(1);
+            }
+            if ev.code == CodeJet::VersionLogiciel {
+                self.derniere_version_logiciel =
+                    Some(tilo_version::VersionPrecedente::depuis_details(&ev.details));
             }
             self.derniere_version_jet = Some(ev.version_logicielle);
             self.dernier_code_jet = Some(ev.code);

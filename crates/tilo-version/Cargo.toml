@@ -1,0 +1,20 @@
+[package]
+name = "tilo-version"
+description = "Version du noyau fiscal Tilo et empreinte SHA-512 du périmètre fiscal calculée à la compilation (TECH-VERS-01)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+build = "build.rs"
+
+[dependencies]
+tilo-fiscal.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

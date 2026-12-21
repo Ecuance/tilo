@@ -6483,6 +6483,7 @@ dependencies = [
  "tilo-scellement",
  "tilo-store-pg",
  "tilo-verify",
+ "tilo-version",
  "tokio",
  "tracing",
  "x509-cert 0.3.2",
@@ -6514,6 +6515,7 @@ dependencies = [
  "tilo-store-pg",
  "tilo-sync",
  "tilo-verify",
+ "tilo-version",
  "tokio",
  "tracing",
  "uuid",
@@ -6597,6 +6599,7 @@ dependencies = [
  "tilo-referentiel",
  "tilo-store-pg",
  "tilo-verify",
+ "tilo-version",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6633,6 +6636,7 @@ dependencies = [
  "tilo-poste-noyau",
  "tilo-referentiel",
  "tilo-sync",
+ "tilo-version",
  "tokio",
  "tracing",
  "ts-rs",
@@ -6663,6 +6667,7 @@ dependencies = [
  "tilo-store-pg",
  "tilo-sync",
  "tilo-verify",
+ "tilo-version",
  "tokio",
  "tracing",
  "ts-rs",
@@ -6710,6 +6715,7 @@ dependencies = [
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
+ "tilo-version",
  "tokio",
  "tokio-rustls",
  "tower",
@@ -6739,6 +6745,7 @@ dependencies = [
  "tilo-store-pg",
  "tilo-sync",
  "tilo-verify",
+ "tilo-version",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6767,6 +6774,7 @@ dependencies = [
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-verify",
+ "tilo-version",
  "tokio",
  "tracing",
 ]
@@ -6808,6 +6816,15 @@ dependencies = [
  "tilo-fiscal",
  "x509-cert 0.3.2",
  "x509-tsp",
+]
+
+[[package]]
+name = "tilo-version"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "thiserror 2.0.21",
+ "tilo-fiscal",
 ]
 
 [[package]]

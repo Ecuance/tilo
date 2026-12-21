@@ -20,8 +20,6 @@ use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, Command};
 use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
-use tilo_fiscal::hachage::sha512;
-use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
@@ -100,15 +98,8 @@ fn chaine_serveur() -> Result<ChaineServeur, String> {
         .map_err(|e| e.to_string())?;
     let cl = SignataireEcdsaP384::depuis_pkcs8(&lire(&variable("TILO_CLE_ECDSA_P384")?)?)
         .map_err(|e| e.to_string())?;
-    // Règle 10 : version `<semver>+<SHA-512 du binaire>` inscrite dans chaque événement.
-    let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
-    let empreinte = sha512(&lire(&binaire.to_string_lossy())?);
-    let version = VersionLogicielle::nouvelle(&format!(
-        "{}+{}",
-        env!("CARGO_PKG_VERSION"),
-        empreinte.en_hex()
-    ))
-    .map_err(|e| e.to_string())?;
+    // Règle 10 : version de livraison des chaînes serveur (D-STO-18).
+    let version = tilo_version::version_livraison().map_err(|e| e.to_string())?;
     ChaineServeur::nouvelle(source, &libelle, siren, pq, cl, version).map_err(|e| e.to_string())
 }
 

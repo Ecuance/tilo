@@ -24,6 +24,7 @@ tilo-sync = { path = "crates/tilo-sync" }
 tilo-poste-noyau = { path = "crates/tilo-poste-noyau" }
 tilo-referentiel = { path = "crates/tilo-referentiel" }
 tilo-peripheriques = { path = "crates/tilo-peripheriques" }
+tilo-version = { path = "crates/tilo-version" }
 tilo-poste = { path = "apps/tilo-poste/src-tauri" }
 
 # Outils (tilo-verify : CLI, Apache-2.0 OR MIT)

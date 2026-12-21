@@ -22,7 +22,6 @@ use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt as _};
 use serde_json::{Value, json};
-use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
@@ -104,16 +103,9 @@ fn banc() -> &'static Banc {
                     Siren::nouveau("123456789").unwrap(),
                     SignataireMlDsa87::depuis_pkcs8(&std::fs::read(fpq).unwrap()).unwrap(),
                     SignataireEcdsaP384::depuis_pkcs8(&std::fs::read(fcl).unwrap()).unwrap(),
-                    VersionLogicielle::nouvelle(&format!(
-                        "0.1.0+{}",
-                        // Même version que le registre du back-office (binaire courant) :
-                        // pas de changement de version sans VERSION_LOGICIEL (INV-INALT-14).
-                        tilo_fiscal::hachage::sha512(
-                            &std::fs::read(std::env::current_exe().unwrap()).unwrap()
-                        )
-                        .en_hex()
-                    ))
-                    .unwrap(),
+                    // Même version de livraison que le registre du back-office (D-STO-18) :
+                    // pas de changement de version sans VERSION_LOGICIEL (INV-INALT-14).
+                    tilo_version::version_livraison().unwrap(),
                 )
                 .unwrap();
                 depot.enroler_serveur(&serveur).await.unwrap();

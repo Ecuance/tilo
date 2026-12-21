@@ -10,6 +10,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-fiscal.workspace = true
+tilo-version.workspace = true
 tilo-referentiel.workspace = true
 # Types d'échange des commandes à table (F-RES-12).
 tilo-api-types.workspace = true
