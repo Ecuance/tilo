@@ -95,6 +95,8 @@ pub(crate) struct Coeur {
     validations: std::collections::VecDeque<(String, String)>,
     /// Commandes à table reçues des bornes (F-RES-12, non fiscales).
     tables: table::EtatTables,
+    /// Caisse verrouillée (F-SEC-03) : aucun opérateur, panier conservé.
+    verrouille: bool,
 }
 
 fn texte(s: &str) -> ValeurCanonique {
@@ -147,6 +149,7 @@ mod automatique;
 mod complements;
 mod consultation;
 mod encaissement;
+mod exploitation;
 mod impression;
 mod journal_sync;
 mod rapports;
@@ -156,6 +159,10 @@ mod tiroir;
 mod vente;
 
 pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
+pub use exploitation::{
+    DemandeRestauration, REPERTOIRE_SAUVEGARDES, SAUVEGARDES_CONSERVEES, TacheVerification,
+    base_intacte, derniere_sauvegarde, restaurer_poste,
+};
 pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
 
 impl Coeur {
@@ -273,6 +280,7 @@ impl Coeur {
                 };
                 dans_chaine!(self, c => op::jet(c, &x, CodeJet::Connexion, details))?;
                 self.operateur = Some(o);
+                self.verrouille = false;
                 Ok(vue)
             }
         }
@@ -589,6 +597,7 @@ impl Coeur {
                 .clone()
                 .or_else(|| self.formation.bloque.clone()),
             journee_non_cloturee: self.journee_non_cloturee(),
+            verrouille: self.verrouille,
         })
     }
 
@@ -705,6 +714,26 @@ impl PosteNoyau {
     /// enregistrements stockés, puis journalise `DEMARRAGE` (et `VERSION_LOGICIEL` si la
     /// version a changé).
     pub fn demarrer(cfg: ConfigPoste, services: Services) -> Result<Self, ErreurNoyau> {
+        Self::demarrer_avec(cfg, services, None)
+    }
+
+    /// Comme [`PosteNoyau::demarrer`], après confirmation de l'heure par un responsable quand
+    /// le démarrage est refusé pour recul d'horloge (TECH-HORO-01) : `HEURE_CORRIGEE` est
+    /// inscrit avant `DEMARRAGE` dans chaque chaîne en recul ; aucune date n'est réécrite.
+    pub fn demarrer_avec_correction_heure(
+        cfg: ConfigPoste,
+        services: Services,
+        responsable_id: &str,
+        pin: &str,
+    ) -> Result<Self, ErreurNoyau> {
+        Self::demarrer_avec(cfg, services, Some((responsable_id, pin)))
+    }
+
+    fn demarrer_avec(
+        cfg: ConfigPoste,
+        services: Services,
+        correction_heure: Option<(&str, &str)>,
+    ) -> Result<Self, ErreurNoyau> {
         if cfg.source.mode() != Mode::Reel || cfg.source_formation.mode() != Mode::Formation {
             return Err(ErreurNoyau::Configuration(
                 "source réelle P-… et source de formation F-… attendues".to_owned(),
@@ -745,8 +774,15 @@ impl PosteNoyau {
             ),
             validations: std::collections::VecDeque::new(),
             tables: table::EtatTables::default(),
+            verrouille: false,
         };
+        if let Some((responsable_id, pin)) = correction_heure {
+            coeur.corriger_heure(responsable_id, pin)?;
+        }
         coeur.journaliser_demarrage(inst)?;
+        // Restauration de sauvegarde effectuée poste arrêté : JET RESTAURATION (F-ADM-04).
+        let inst = coeur.maintenant()?;
+        coeur.journaliser_restaurations(inst)?;
         let (simules, _) = crate::peripheriques::Peripheriques::simules()?;
         Ok(PosteNoyau {
             coeur: Arc::new(Mutex::new(coeur)),
@@ -947,6 +983,13 @@ impl PosteNoyau {
         let coeur = &mut *g;
         let x = ctx!(coeur, inst);
         let clotures = dans_chaine!(coeur, c => op::cloture_z(c, &x, cascade_mensuelle))?;
+        if coeur.mode == Mode::Reel {
+            // Sauvegarde vérifiée après chaque Z, sans intervention (F-ADM-04) ; un échec est
+            // journalisé (tracing) sans remettre en cause la clôture scellée.
+            if let Err(e) = coeur.sauvegarder(None) {
+                tracing::error!(erreur = %e, "sauvegarde après Z en échec");
+            }
+        }
         Ok(clotures.iter().map(vue_cloture).collect())
     }
 
@@ -1008,6 +1051,21 @@ impl PosteNoyau {
             Requete::Deconnexion => {
                 self.deconnecter()?;
                 Reponse::Ok
+            }
+            Requete::Verrouiller { motif } => {
+                self.verrouiller(motif)?;
+                Reponse::Ok
+            }
+            Requete::ChangerOperateur { operateur_id, pin } => {
+                Reponse::Operateur(self.changer_operateur(&operateur_id, &pin)?)
+            }
+            Requete::CorrigerHeure {
+                responsable_id,
+                pin,
+            } => Reponse::HeureCorrigee(self.corriger_heure(&responsable_id, &pin)?),
+            Requete::Sauvegarder => Reponse::Sauvegarde(self.sauvegarder(None)?),
+            Requete::VerifierIntegrite => {
+                Reponse::VerificationIntegrite(self.verifier_integrite()?)
             }
             Requete::OuvrirSession { fond } => Reponse::Session(self.ouvrir_session(fond)?),
             Requete::Panier => Reponse::Panier(self.panier()?),

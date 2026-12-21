@@ -34,4 +34,20 @@ lignes: Array<LigneRetourDto>, } | { "type": "TICKETS" } | { "type": "TICKET",
 /**
  * Numéro.
  */
-numero: string, };
+numero: string, } | { "type": "CORRIGER_HEURE_DEMARRAGE", 
+/**
+ * Responsable.
+ */
+responsable_id: string, 
+/**
+ * PIN du responsable (jamais journalisé).
+ */
+pin: string, } | { "type": "RESTAURER_SAUVEGARDE", 
+/**
+ * Responsable.
+ */
+responsable_id: string, 
+/**
+ * PIN du responsable (jamais journalisé).
+ */
+pin: string, };

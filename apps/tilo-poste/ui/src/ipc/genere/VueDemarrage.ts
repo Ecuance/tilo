@@ -25,4 +25,8 @@ repertoire: string,
 /**
  * Informations du poste.
  */
-infos: VueInfosPoste | null, };
+infos: VueInfosPoste | null, 
+/**
+ * Dernière sauvegarde vérifiée de la base réelle, si le démarrage est refusé (F-ADM-04).
+ */
+sauvegarde_disponible: string | null, };

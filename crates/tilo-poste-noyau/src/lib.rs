@@ -39,6 +39,10 @@ pub use noyau::PosteNoyau;
 pub use noyau::{
     CommandeTiroir, OrigineClotureAuto, PermisTiroir, SEUIL_TIROIR_SESSION, TacheClotureAuto,
 };
+pub use noyau::{
+    DemandeRestauration, REPERTOIRE_SAUVEGARDES, SAUVEGARDES_CONSERVEES, TacheVerification,
+    base_intacte, derniere_sauvegarde, restaurer_poste,
+};
 pub use peripheriques::Peripheriques;
 pub use referentiel::CatalogueReferentiel;
 pub use services::{

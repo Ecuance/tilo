@@ -21,6 +21,8 @@
 //! - mode formation : fichier distinct, `application_id` et mode inscrits dans la base, sources
 //!   `F-*` seulement (INV-10, CLAUDE.md règle 4).
 //!
+//! - sauvegarde en ligne vérifiée et restauration sans recul ([`StoreLocal::sauvegarder`],
+//!   [`restaurer`], F-ADM-04) ;
 //! - export de contrôle ([`StoreLocal::exporter_controle`]) au format d'entrée de `tilo-verify`.
 //!
 //! Aucune fonction de modification ni de suppression n'existe, par construction.
@@ -32,6 +34,7 @@ mod export;
 mod lot;
 mod outbox;
 mod referentiel;
+mod sauvegarde;
 pub mod schema;
 
 pub use consultation::{FiltreConsultation, LIMITE_MAX_CONSULTATION};
@@ -44,4 +47,7 @@ pub use lot::LotEcriture;
 pub use outbox::{AccuseReception, BornesLot, FileEnvoi, LotSortant, ResultatAccuse};
 pub use referentiel::{
     ApplicationCache, CacheReferentiel, CleVersionCache, ErreurCacheReferentiel, JeuCache,
+};
+pub use sauvegarde::{
+    RapportRestauration, RapportSauvegarde, TeteSource, restaurer, verifier_fichier,
 };
