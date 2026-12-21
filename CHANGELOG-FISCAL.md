@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `afd1b8368fdeda974b2f72e177fcc78a23793ed97c25a3709c43f649bef0109a561c9d4f30d7ed8d83d18e1dd8d87881a9a37c79941b0247dfc37ea2f618d9f4`
+Empreinte du périmètre (SHA-512) : `4113332dc2e48efab63f98f86b5f585f249d675b0de6ceafc8351bf901f35020d38fde442c54f08e1dc426fbcf06ed10053c65a21dc746f1b403310aa8e38828`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -33,6 +33,9 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   `tilo-fiscal` (`tilo-verify` vérifie avec RustCrypto seul, implémentation indépendante de la production),
   `Cargo.lock` propre au sous-workspace `tilo-fiscal` + `tilo-verify` embarqué dans l'archive (D-A09),
   en-têtes SPDX sur chaque fichier source.
+- Paniers toujours calculables : toute opération qui rendrait la remise de ticket incalculable est
+  refusée et annulée (rejeu fidèle des paniers en attente, F-ENC-09, TECH-STO-05) ; calcul des
+  totaux inchangé.
 - Empreinte SHA-512 reproductible du périmètre calculée à la compilation (`tilo-version`, LNE 21).
 - JET `VERSION_LOGICIEL` (INV-INALT-14) : `empreinte_version_majeure` = empreinte du périmètre,
   `perimetre_fiscal_modifie` calculé par comparaison avec la dernière `VERSION_LOGICIEL` de la chaîne,

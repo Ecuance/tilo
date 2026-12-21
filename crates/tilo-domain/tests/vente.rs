@@ -511,3 +511,144 @@ fn retrait_des_remises_du_panier() {
     assert!(p.remises_ticket().is_empty());
     assert_eq!(p.totaux().unwrap(), sans);
 }
+
+/// F-ENC-09, TECH-STO-05 : une opération qui rendrait la remise de ticket déjà saisie
+/// incalculable (remise de ligne, prix ramené à 0) est refusée et annulée ; le panier reste
+/// calculable, donc validable et rejouable à l'identique.
+#[test]
+fn operation_rendant_la_remise_de_ticket_incalculable_refusee() {
+    let mut p = Panier::nouveau(BasePrix::Ttc);
+    let c = p.ajouter(ligne(CAFE, 1000)).unwrap();
+    p.ajouter_remise_ticket(RemiseTicket {
+        type_remise: TypeRemiseTicket::Montant(m(100)),
+        libelle: lib("Fidélité"),
+        motif: None,
+    })
+    .unwrap();
+    let avant = p.clone();
+    // Remise de ligne de 90 % : net 0,25 € < remise de ticket 1,00 €.
+    assert_eq!(
+        p.remise_ligne(
+            c,
+            RemiseManuelle {
+                type_remise: TypeRemiseLigne::Pourcent(9000),
+                libelle: lib("Remise"),
+                motif: None,
+            },
+        ),
+        Err(ErreurVente::RemiseTicketImpossible)
+    );
+    assert_eq!(p, avant);
+    // Prix ramené à 0 : assiette nulle, remise de ticket impossible.
+    assert_eq!(
+        p.modifier_prix(c, m(0), code("GESTE")),
+        Err(ErreurVente::RemiseTicketImpossible)
+    );
+    assert_eq!(
+        p, avant,
+        "aucun événement PRIX_MODIFIE ni changement de ligne"
+    );
+    // Une remise compatible reste acceptée.
+    p.remise_ligne(
+        c,
+        RemiseManuelle {
+            type_remise: TypeRemiseLigne::Pourcent(5000),
+            libelle: lib("Remise"),
+            motif: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(p.totaux().unwrap().ttc, m(25));
+    let total = p.totaux().unwrap().ttc;
+    p.valider(&[reglement("ESPECES", total.centimes())], &moyens())
+        .unwrap();
+}
+
+/// Opération aléatoire de saisie.
+#[derive(Clone, Debug)]
+enum OpPanier {
+    Ajouter(usize, i64),
+    Supprimer(u32),
+    Prix(u32, i64),
+    RemiseLigne(u32, u16),
+    RemiseTicket(i64),
+    RemiseTicketPourcent(u16),
+    Exclure(u32),
+    RetirerRemiseLigne(u32),
+    RetirerRemiseTicket(usize),
+}
+
+fn op_panier() -> impl Strategy<Value = OpPanier> {
+    prop_oneof![
+        4 => (0_usize..3, 1_i64..5_000).prop_map(|(a, q)| OpPanier::Ajouter(a, q)),
+        1 => (1_u32..8).prop_map(OpPanier::Supprimer),
+        1 => (1_u32..8, 0_i64..1_000).prop_map(|(n, p)| OpPanier::Prix(n, p)),
+        1 => (1_u32..8, 0_u16..=10_000).prop_map(|(n, b)| OpPanier::RemiseLigne(n, b)),
+        1 => (0_i64..500).prop_map(OpPanier::RemiseTicket),
+        1 => (0_u16..=10_000).prop_map(OpPanier::RemiseTicketPourcent),
+        1 => (1_u32..8).prop_map(OpPanier::Exclure),
+        1 => (1_u32..8).prop_map(OpPanier::RetirerRemiseLigne),
+        1 => (0_usize..3).prop_map(OpPanier::RetirerRemiseTicket),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// F-ENC-09 : après toute séquence d'opérations (acceptées ou refusées), le panier non vide
+    /// reste calculable et validable ; une opération refusée laisse le panier inchangé.
+    #[test]
+    fn panier_toujours_calculable(ops in prop::collection::vec(op_panier(), 1..25)) {
+        let mut p = Panier::nouveau(BasePrix::Ttc);
+        for o in ops {
+            let avant = p.clone();
+            let r = match o {
+                OpPanier::Ajouter(a, q) => {
+                    // Articles à la pièce en quantités entières, pommes au poids.
+                    let (art, milli) = [(CAFE, (q % 5 + 1) * 1000), (BIERE, (q % 3 + 1) * 1000), (POMMES, q)][a];
+                    p.ajouter(ligne(art, milli)).map(|_| ())
+                }
+                OpPanier::Supprimer(n) => p.supprimer(n, None),
+                OpPanier::Prix(n, pu) => p.modifier_prix(n, m(pu), code("GESTE")),
+                OpPanier::RemiseLigne(n, bp) => p.remise_ligne(
+                    n,
+                    RemiseManuelle {
+                        type_remise: TypeRemiseLigne::Pourcent(bp),
+                        libelle: lib("R"),
+                        motif: None,
+                    },
+                ),
+                OpPanier::RemiseTicket(c) => p.ajouter_remise_ticket(RemiseTicket {
+                    type_remise: TypeRemiseTicket::Montant(m(c)),
+                    libelle: lib("T"),
+                    motif: None,
+                }),
+                OpPanier::RemiseTicketPourcent(bp) => p.ajouter_remise_ticket(RemiseTicket {
+                    type_remise: TypeRemiseTicket::Pourcent(bp),
+                    libelle: lib("T"),
+                    motif: None,
+                }),
+                OpPanier::Exclure(n) => p.eligibilite_remise_ticket(n, false),
+                OpPanier::RetirerRemiseLigne(n) => p.retirer_remise_ligne(n),
+                OpPanier::RetirerRemiseTicket(i) => p.retirer_remise_ticket(i),
+            };
+            if r.is_err() {
+                prop_assert_eq!(&p, &avant);
+            }
+            if !p.lignes().is_empty() {
+                prop_assert!(p.totaux().is_ok(), "panier incalculable après {:?}", r);
+            }
+        }
+        if !p.lignes().is_empty() {
+            let total = p.totaux().unwrap().ttc;
+            // Total nul (offert, remise de 100 %) : aucun règlement.
+            let reglements = if total.est_nul() {
+                vec![]
+            } else {
+                vec![reglement("ESPECES", total.centimes())]
+            };
+            let v = p.valider(&reglements, &moyens());
+            prop_assert!(v.is_ok(), "{:?}", v.err());
+        }
+    }
+}

@@ -6,3 +6,5 @@
 # everyone who runs the test benefits from these saved cases.
 cc b98a5d0f5ecb0928273ef83cfb6d4c600321a820e980646c57fad6945fdeb303 # shrinks to ops = [Ajouter(0, 1, 0), Ajouter(0, 36, 8598), RemiseTicket(1), Exclure(2)]
 cc 46f75f59397ab1c2592889fe6f461c7725fe3052c9cba43ca44f3cffe46b4d67 # shrinks to ops = [Ajouter(0, 1, 0), Ajouter(0, 1, 0), Ajouter(0, 1, 0), Ajouter(0, 118, 2708), RemiseTicket(1), Ajouter(0, 1, 0), Retirer(4), Retirer(1), Retirer(1), Retirer(1), Retirer(1)]
+cc 48156fd90244cce52301aa0c34aedeb5786d8823f59bb5f07cbbfeefc4d24375 # shrinks to ops = [Ajouter(0, 98, 7955), RemiseTicket(284), RemiseTicket(307), Retirer(1), Ajouter(0, 1, 0)]
+# ops = [Ajouter(0, 93, 4264), RemiseTicket(18), RemiseLigne(1, 8285), Prix(1, 0)] : rejeu « remise de ticket impossible », couvert par le test déterministe prix_a_zero_sous_remise_de_ticket_refuse_et_rejeu_fidele (graine proptest d'origine non conservée)

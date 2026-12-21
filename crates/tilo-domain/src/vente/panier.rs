@@ -87,6 +87,12 @@ pub struct Panier {
     evenements: Vec<EvenementVente>,
 }
 
+/// État des lignes avant une opération, restauré si elle est refusée.
+struct Instantane {
+    lignes: Vec<LignePanier>,
+    prochain: u32,
+}
+
 /// Brut, remises et net calculés d'une ligne de panier.
 struct Calculee {
     brut: Montant,
@@ -182,6 +188,35 @@ impl Panier {
         Ok(num)
     }
 
+    /// Contrôle qu'après une opération le panier entier reste calculable (remises de ticket
+    /// comprises) ; sinon restaure les lignes d'avant et renvoie l'erreur. Règle commune à toute
+    /// opération qui modifie les lignes : un panier accepté à la saisie est toujours validable
+    /// et se rejoue à l'identique (F-ENC-09, TECH-STO-05 : valeurs élémentaires conservées et
+    /// recalculables). Un panier vide n'a rien à calculer.
+    fn verifier_ou_restaurer(&mut self, avant: Instantane) -> Result<(), ErreurVente> {
+        if self.lignes.is_empty() {
+            return Ok(());
+        }
+        if let Err(e) = self.calculer() {
+            self.restaurer(avant);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Lignes et prochain numéro, pour annuler une opération refusée.
+    fn instantane(&self) -> Instantane {
+        Instantane {
+            lignes: self.lignes.clone(),
+            prochain: self.prochain,
+        }
+    }
+
+    fn restaurer(&mut self, avant: Instantane) {
+        self.lignes = avant.lignes;
+        self.prochain = avant.prochain;
+    }
+
     fn ligne(&self, num: u32) -> Result<&LignePanier, ErreurVente> {
         self.lignes
             .iter()
@@ -204,7 +239,10 @@ impl Panier {
             ));
         }
         self.controler(&l)?;
-        self.pousser(None, l)
+        let avant = self.instantane();
+        let num = self.pousser(None, l)?;
+        self.verifier_ou_restaurer(avant)?;
+        Ok(num)
     }
 
     /// Ajoute un menu résolu : ligne `COMPOSITION` puis ses composants. Retourne le numéro du menu.
@@ -221,11 +259,21 @@ impl Panier {
         for x in &c.composants {
             self.controler(x)?;
         }
-        let parent = self.pousser(None, c.menu)?;
-        for x in c.composants {
-            self.pousser(Some(parent), x)?;
+        // Ajout atomique : un composant refusé n'en laisse aucun dans le panier.
+        let avant = self.instantane();
+        let ajout = || -> Result<u32, ErreurVente> {
+            let parent = self.pousser(None, c.menu)?;
+            for x in c.composants {
+                self.pousser(Some(parent), x)?;
+            }
+            self.calculer()?;
+            Ok(parent)
+        };
+        let resultat = ajout();
+        if resultat.is_err() {
+            self.restaurer(avant);
         }
-        Ok(parent)
+        resultat
     }
 
     /// Ajoute une option payante, enfant d'un article, d'un composant ou d'une option
@@ -259,7 +307,10 @@ impl Panier {
         if profondeur > 3 {
             return Err(ErreurVente::ProfondeurOptions);
         }
-        self.pousser(Some(parent), l)
+        let avant = self.instantane();
+        let num = self.pousser(Some(parent), l)?;
+        self.verifier_ou_restaurer(avant)?;
+        Ok(num)
     }
 
     /// Supprime une ligne et ses descendants (tracé : JET `LIGNE_SUPPRIMEE`).
@@ -283,14 +334,10 @@ impl Panier {
         }
         // Refusé (et annulé) si les remises de ticket ne s'appliquent plus sur l'assiette
         // restante : le panier reste toujours calculable (F-ENC-09).
-        let lignes_avant = self.lignes.clone();
+        let avant = self.instantane();
         self.lignes.retain(|l| !a_supprimer.contains(&l.num));
-        if !self.lignes.is_empty()
-            && let Err(e) = self.calculer()
-        {
-            self.lignes = lignes_avant;
-            return Err(e);
-        }
+        let lignes_avant = avant.lignes.clone();
+        self.verifier_ou_restaurer(avant)?;
         for l in lignes_avant.iter().filter(|l| a_supprimer.contains(&l.num)) {
             self.evenements.push(EvenementVente::LigneSupprimee {
                 num: l.num,
@@ -302,7 +349,9 @@ impl Panier {
         Ok(())
     }
 
-    /// Applique (ou remplace) une remise manuelle de ligne. Refusée si elle dépasse le net.
+    /// Applique (ou remplace) une remise manuelle de ligne. Refusée si elle dépasse le net, ou
+    /// (et annulée) si les remises de ticket déjà saisies ne s'appliquent plus sur la nouvelle
+    /// assiette.
     pub fn remise_ligne(&mut self, num: u32, r: RemiseManuelle) -> Result<(), ErreurVente> {
         let l = self.ligne(num)?;
         if matches!(l.ligne.role, RoleLigne::Composition | RoleLigne::Composant) {
@@ -314,8 +363,9 @@ impl Panier {
         let mut essai = l.clone();
         essai.remise_manuelle = Some(r);
         calculer_ligne(&essai)?;
+        let avant = self.instantane();
         *self.ligne_mut(num)? = essai;
-        Ok(())
+        self.verifier_ou_restaurer(avant)
     }
 
     /// Exclut ou réintègre une ligne des remises de ticket. Refusé (et annulé) si les remises
@@ -338,7 +388,8 @@ impl Panier {
 
     /// Modifie le prix à la volée (MET § 2.6.5) : la ligne recopie le prix du référentiel, les
     /// promotions automatiques sont retirées (hypothèse : le prix saisi fait foi) et un événement
-    /// `PRIX_MODIFIE` est produit.
+    /// `PRIX_MODIFIE` est produit. Refusé (et annulé) si les remises de ticket déjà saisies ne
+    /// s'appliquent plus sur la nouvelle assiette (par exemple un prix ramené à 0).
     pub fn modifier_prix(&mut self, num: u32, pu: Montant, motif: Code) -> Result<(), ErreurVente> {
         let mut l = self.ligne(num)?.clone();
         if !matches!(l.ligne.role, RoleLigne::Article | RoleLigne::Option) || pu.est_negatif() {
@@ -352,7 +403,9 @@ impl Panier {
         l.ligne.prix_barre = None;
         l.motif_prix = Some(motif.clone());
         calculer_ligne(&l)?;
+        let avant = self.instantane();
         *self.ligne_mut(num)? = l;
+        self.verifier_ou_restaurer(avant)?;
         self.evenements.push(EvenementVente::PrixModifie {
             num,
             prix_reference: reference,
