@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tilo_fiscal::canon::ValeurCanonique;
+use tilo_fiscal::chaine::chronologie::{
+    ReculHorloge, controler_horodatage, est_heure_corrigee, horodatage_canon,
+};
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
 use tilo_fiscal::cloture::{ClotureScellee, Exercice, Niveau};
 use tilo_fiscal::domaine::Mode;
@@ -17,6 +20,7 @@ use tilo_fiscal::numerotation::{Seq, SourceId, TypeEnr};
 use tilo_fiscal::politique::PolitiqueVerification;
 use tilo_fiscal::session::SessionFermetureCanonV1;
 use tilo_fiscal::signature::Signataire;
+use tilo_fiscal::temps::Horodatage;
 use tilo_fiscal::ticket::{RefDocument, TicketCanonV1};
 use tilo_fiscal::trousseau::CleVerification;
 use tilo_scellement::moteur::{ModeCloture, MoteurCloture, ParametresMoteur};
@@ -78,6 +82,40 @@ pub(crate) struct Chaine<M: ModeCloture> {
     /// Espèces comptées à la dernière fermeture avec comptage (écart de fond, JET
     /// `SESSION_OUVERTE`).
     pub(crate) dernier_compte_especes: Option<i64>,
+    /// Horodatage (canon) du dernier enregistrement horodaté de la chaîne : référence du
+    /// contrôle de recul d'horloge (INV-INALT-09, TECH-HORO-01).
+    pub(crate) dernier_horodatage: Option<Horodatage>,
+    /// Recul d'horloge en cours, déjà inscrit au JET (`HORLOGE_ANOMALIE {BLOCAGE}`) : la caisse
+    /// reste bloquée tant que l'horloge n'est pas revenue au-delà de `dernier_horodatage`.
+    pub(crate) recul_horloge: Option<ReculHorloge>,
+    /// Version logicielle du poste (événements émis par la chaîne elle-même).
+    version: VersionLogicielle,
+}
+
+/// Contrôle de recul d'horloge d'une écriture (INV-INALT-09, TECH-HORO-01) : l'horodatage
+/// `candidat` ne précède pas `reference` de plus que la tolérance de la politique. Seul un
+/// `HEURE_CORRIGEE` peut reculer (le poste n'en émet pas sans responsable). Aucune date n'est
+/// corrigée : l'écriture est refusée.
+fn controler_recul(
+    reference: Option<Horodatage>,
+    candidat: Horodatage,
+    politique: &PolitiqueVerification,
+) -> Result<(), ErreurNoyau> {
+    controler_horodatage(reference, candidat, politique.tolerance_horloge_ms())
+        .map_err(ErreurNoyau::HorlogeReculee)
+}
+
+/// Contrôle de l'enregistrement scellé (horodatage **du canon**, celui que vérifient le serveur
+/// et `tilo-verify`).
+fn controler_recul_scelle(
+    reference: Option<Horodatage>,
+    enr: &EnregistrementScelle,
+    politique: &PolitiqueVerification,
+) -> Result<(), ErreurNoyau> {
+    match horodatage_canon(enr) {
+        Some(h) if !est_heure_corrigee(enr) => controler_recul(reference, h, politique),
+        _ => Ok(()),
+    }
 }
 
 /// Prend en compte un enregistrement dans le moteur de clôture, puis ouvre l'exercice suivant
@@ -122,6 +160,8 @@ pub(crate) struct Lot<'c, M: ModeCloture> {
     politique: &'c PolitiqueVerification,
     signataires: [&'c dyn Signataire; 2],
     exercices_suivants: &'c [Exercice],
+    /// Dernier horodatage de la chaîne vu par le lot (étapes précédentes comprises).
+    reference: Option<Horodatage>,
 }
 
 impl<M: ModeCloture> Lot<'_, M> {
@@ -152,15 +192,21 @@ impl<M: ModeCloture> Lot<'_, M> {
             &[&dyn Signataire],
         ) -> Result<EnregistrementScelle, ErreurNoyau>,
     {
+        // Recul d'horloge contrôlé avant tout autre refus (INV-INALT-09, TECH-HORO-01).
+        controler_recul(self.reference, meta.horodatage, self.politique)?;
         self.moteur()?;
         let moteur = self.travail.as_ref().unwrap_or(self.base);
-        let (politique, signataires) = (self.politique, &self.signataires);
+        let (politique, signataires, reference) =
+            (self.politique, &self.signataires, self.reference);
         let enr = self
             .ecriture
-            .sceller_et_ajouter(self.source, meta, |etat| {
-                sceller(moteur, etat, politique, signataires)
+            .sceller_et_ajouter(self.source, meta, |etat| -> Result<_, ErreurNoyau> {
+                let enr = sceller(moteur, etat, politique, signataires)?;
+                controler_recul_scelle(reference, &enr, politique)?;
+                Ok(enr)
             })
             .map_err(ErreurNoyau::depuis_store)?;
+        self.reference = horodatage_canon(&enr).or(self.reference);
         self.en_attente.push(enr.clone());
         Ok(enr)
     }
@@ -171,13 +217,21 @@ impl<M: ModeCloture> Lot<'_, M> {
         ev: &EvenementJet,
         meta: &Metadonnees,
     ) -> Result<EnregistrementScelle, ErreurNoyau> {
-        let (politique, signataires) = (self.politique, &self.signataires);
+        if ev.code != CodeJet::HeureCorrigee {
+            controler_recul(self.reference, ev.horodatage, self.politique)?;
+        }
+        let (politique, signataires, reference) =
+            (self.politique, &self.signataires, self.reference);
         let enr = self
             .ecriture
-            .sceller_et_ajouter(self.source, meta, |etat| {
-                sceller_evenement(etat, ev, politique, signataires).map_err(ErreurNoyau::from)
+            .sceller_et_ajouter(self.source, meta, |etat| -> Result<_, ErreurNoyau> {
+                let enr = sceller_evenement(etat, ev, politique, signataires)
+                    .map_err(ErreurNoyau::from)?;
+                controler_recul_scelle(reference, &enr, politique)?;
+                Ok(enr)
             })
             .map_err(ErreurNoyau::depuis_store)?;
+        self.reference = horodatage_canon(&enr).or(self.reference);
         self.en_attente.push(enr.clone());
         Ok(enr)
     }
@@ -285,6 +339,9 @@ impl<M: ModeCloture> Chaine<M> {
             nb_enregistrements: 0,
             bloque: None,
             dernier_compte_especes: None,
+            dernier_horodatage: None,
+            recul_horloge: None,
+            version: cfg.version.clone(),
         };
         let premier = Seq::depuis_lecture(1).map_err(donnee)?;
         let enregistrements = chaine
@@ -347,6 +404,9 @@ impl<M: ModeCloture> Chaine<M> {
     fn observer(&mut self, enr: &EnregistrementScelle) -> Result<(), ErreurNoyau> {
         observer_moteur(&mut self.moteur, &self.exercices_suivants, enr)?;
         self.nb_enregistrements = self.nb_enregistrements.saturating_add(1);
+        if let Some(h) = horodatage_canon(enr) {
+            self.dernier_horodatage = Some(h);
+        }
         let t = &enr.en_tete.type_enr;
         if *t == TypeEnr::TICKET {
             let canon = TicketCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
@@ -398,7 +458,84 @@ impl<M: ModeCloture> Chaine<M> {
     /// verrou, ADR 0002), valide, puis fait observer chaque enregistrement écrit, dans l'ordre.
     /// Un échec avant la validation n'écrit rien et ne consomme aucun numéro (CLAUDE.md
     /// règle 8) ; une désynchronisation après la validation bloque le noyau.
+    ///
+    /// Recul d'horloge (INV-INALT-09, TECH-HORO-01) : une écriture datée avant le dernier
+    /// enregistrement de la chaîne (au-delà de la tolérance de la politique) est **refusée**
+    /// ([`ErreurNoyau::HorlogeReculee`]) ; le premier refus d'un épisode inscrit au JET
+    /// `HORLOGE_ANOMALIE {reference: CHAINE, action: BLOCAGE}` ; la caisse reste bloquée jusqu'à
+    /// ce que l'horloge dépasse de nouveau le dernier horodatage. Aucune date n'est corrigée.
     pub(crate) fn lot<T>(
+        &mut self,
+        f: impl FnOnce(&mut Lot<'_, M>) -> Result<T, ErreurNoyau>,
+    ) -> Result<T, ErreurNoyau> {
+        match self.lot_atomique(f) {
+            Ok(v) => {
+                if let Some(r) = self.recul_horloge.take() {
+                    tracing::info!(source = %self.source, recul_ms = r.recul_ms, "horloge revenue : blocage levé");
+                }
+                Ok(v)
+            }
+            Err(ErreurNoyau::HorlogeReculee(recul)) => {
+                self.signaler_recul(recul);
+                Err(ErreurNoyau::HorlogeReculee(recul))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Inscrit au JET le premier refus d'un épisode de recul d'horloge. L'événement est daté du
+    /// **dernier horodatage de la chaîne** (jamais de l'heure reculée : la chaîne reste
+    /// chronologique) ; l'heure constatée se déduit de `ecart_ms` (négatif). Un échec
+    /// d'écriture est journalisé (`tracing`) : l'opération est de toute façon refusée.
+    fn signaler_recul(&mut self, recul: ReculHorloge) {
+        if self.recul_horloge.is_some() {
+            return;
+        }
+        let Some(reference) = self.dernier_horodatage else {
+            return;
+        };
+        let resultat = (|| -> Result<(), ErreurNoyau> {
+            let etat = self
+                .store
+                .etat_chaine(&self.source)
+                .map_err(ErreurNoyau::depuis_store)?;
+            let Some((seq, _)) = etat.tete() else {
+                return Ok(());
+            };
+            let derniere = self
+                .store
+                .lire_metadonnees(&self.source, seq)
+                .map_err(ErreurNoyau::depuis_store)?
+                .ok_or_else(|| donnee("métadonnées de la tête absentes"))?;
+            let inst = InstantPoste {
+                horodatage: reference,
+                tz_min: derniere.tz_min,
+                date_metier: derniere.date_metier,
+            };
+            // Heure constatée − dernier horodatage de la chaîne (négatif).
+            let ecart = recul.candidat.ms_unix().saturating_sub(reference.ms_unix());
+            let version = self.version.clone();
+            let ev = self
+                .evenement(CodeJet::HorlogeAnomalie, &inst, &version, None)
+                .avec_detail("ecart_ms", ValeurCanonique::Entier(ecart))
+                .avec_detail("reference", ValeurCanonique::chaine("CHAINE"))
+                .avec_detail("action", ValeurCanonique::chaine("BLOCAGE"));
+            let m = meta(&inst, &version);
+            self.lot_atomique(|lot| lot.ecrire_jet(&ev, &m))?;
+            Ok(())
+        })();
+        match resultat {
+            Ok(()) => {
+                tracing::warn!(source = %self.source, recul_ms = recul.recul_ms, "horloge reculée : caisse bloquée (HORLOGE_ANOMALIE)");
+                self.recul_horloge = Some(recul);
+            }
+            Err(e) => {
+                tracing::error!(source = %self.source, erreur = %e, "HORLOGE_ANOMALIE non journalisé");
+            }
+        }
+    }
+
+    fn lot_atomique<T>(
         &mut self,
         f: impl FnOnce(&mut Lot<'_, M>) -> Result<T, ErreurNoyau>,
     ) -> Result<T, ErreurNoyau> {
@@ -414,6 +551,7 @@ impl<M: ModeCloture> Chaine<M> {
                 signataires,
                 politique,
                 exercices_suivants,
+                dernier_horodatage,
                 ..
             } = &mut *self;
             let ecriture = store.lot().map_err(ErreurNoyau::depuis_store)?;
@@ -427,6 +565,7 @@ impl<M: ModeCloture> Chaine<M> {
                 politique,
                 signataires: [signataires.pq(), signataires.cl()],
                 exercices_suivants,
+                reference: *dernier_horodatage,
             };
             let resultat = f(&mut lot)?;
             if lot.travail.is_some() {

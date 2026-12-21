@@ -55,6 +55,16 @@ pub enum ErreurNoyau {
     /// Horloge indisponible.
     #[error("horloge : {0}")]
     Horloge(String),
+    /// Horloge du poste antérieure au dernier enregistrement de la chaîne (au-delà de la
+    /// tolérance de la politique) : écriture refusée, caisse bloquée jusqu'à la remise à l'heure
+    /// (INV-INALT-09, TECH-HORO-01). Jamais de correction automatique des dates.
+    #[error(
+        "horloge du poste reculée de {s} s par rapport au dernier enregistrement fiscal : caisse \
+         bloquée jusqu'à la remise à l'heure ({r})",
+        s = .0.recul_ms / 1000,
+        r = .0
+    )]
+    HorlogeReculee(tilo_fiscal::chaine::chronologie::ReculHorloge),
     /// Configuration invalide.
     #[error("configuration : {0}")]
     Configuration(String),
@@ -105,6 +115,7 @@ impl ErreurNoyau {
             ErreurNoyau::ReconstructionImpossible(_) => "RECONSTRUCTION_IMPOSSIBLE",
             ErreurNoyau::Catalogue(_) => "CATALOGUE",
             ErreurNoyau::Horloge(_) => "HORLOGE",
+            ErreurNoyau::HorlogeReculee(_) => "HORLOGE_RECULEE",
             ErreurNoyau::Configuration(_) => "CONFIGURATION",
             ErreurNoyau::Bloque(_) => "BLOQUE",
             ErreurNoyau::Verrou => "VERROU",

@@ -33,6 +33,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Postgres, Row, Transaction};
 use tilo_fiscal::accuse::{AccuseReception, TYPE_ACCUSE};
 use tilo_fiscal::canon::{self, ValeurCanonique};
+use tilo_fiscal::chaine::chronologie::verifier_chronologie;
 use tilo_fiscal::chaine::{
     ContexteVerification, EnTete, EnregistrementScelle, EtatChaine, ParametresGenese, genese,
     hash_enregistrement, verifier_chaine,
@@ -700,7 +701,21 @@ impl DepotPg {
             verificateurs: &verificateurs,
         };
         let rapport = verifier_chaine(&depart, &nouveaux, &contexte, None);
-        if let Some(anomalie) = rapport.anomalies.first() {
+        // 3 bis. Chronologie (INV-INALT-09, TECH-HORO-01) : aucun horodatage antérieur, au-delà
+        // de la tolérance de la politique, au précédent enregistrement horodaté de la source
+        // (déjà accepté ou du lot). Même règle pure que le poste et tilo-verify.
+        let mut anomalies = rapport.anomalies;
+        let tolerance = nouveaux
+            .iter()
+            .filter_map(|e| self.politiques.obtenir(&e.en_tete.politique_id))
+            .map(PolitiqueVerification::tolerance_horloge_ms)
+            .min();
+        if let Some(tolerance) = tolerance {
+            let precedent = dernier_horodatage(&mut tx, source, dernier_seq).await?;
+            anomalies.extend(verifier_chronologie(precedent, &nouveaux, tolerance));
+            anomalies.sort_by_key(|a| a.index);
+        }
+        if let Some(anomalie) = anomalies.first() {
             let motif = anomalie.nature.to_string();
             let invariant = anomalie.nature.invariant();
             drop(tx);
@@ -1300,6 +1315,28 @@ async fn charger_trousseau(
         trousseau.ajouter(cle).map_err(donnee)?;
     }
     Ok(trousseau)
+}
+
+/// Horodatage du dernier enregistrement horodaté de la source jusqu'à `jusqu_a` (projection du
+/// canon, contrôle de chronologie à l'ingestion : INV-INALT-09, TECH-HORO-01).
+async fn dernier_horodatage(
+    tx: &mut Transaction<'_, Postgres>,
+    source: &SourceId,
+    jusqu_a: u64,
+) -> Result<Option<Horodatage>, ErreurDepot> {
+    let texte: Option<String> = sqlx::query_scalar(
+        "SELECT to_char(horodatage AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+         FROM fiscal.enregistrement \
+         WHERE source_id = $1 AND seq <= $2 AND horodatage IS NOT NULL \
+         ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(source.as_str())
+    .bind(vers_i64(jusqu_a)?)
+    .fetch_optional(&mut **tx)
+    .await?;
+    texte
+        .map(|t| Horodatage::depuis_rfc3339(&t).map_err(donnee))
+        .transpose()
 }
 
 /// Date métier et horodatage portés par le canon, s'il en a (projection, hors preuve).
