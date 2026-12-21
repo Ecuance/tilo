@@ -60,7 +60,7 @@ logicielle) ; l'outil `identite` affiche la politique en vigueur. `propositions_
 retire des propositions de l'agent (rien n'est écrit au registre). **Ce changement touche le
 contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (CLAUDE.md règle 10).**
 
-## Outils (44)
+## Outils (48)
 
 | Famille | Outils | Droit requis |
 |---|---|---|
@@ -71,6 +71,7 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
 | Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
+| Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
 | Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat` | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
 
 Précisions sur les outils ajoutés :
@@ -88,6 +89,21 @@ Précisions sur les outils ajoutés :
   citées doivent déjà être **validées** : ordre de mise en place d'un catalogue neuf = taux et
   classes proposés puis validés, puis matrice proposée puis validée, puis articles et prix, puis
   publication (une classe active sans matrice bloque la publication).
+
+- `etablissement_creer` / `poste_enroler` : nouvelles versions en ajout seul
+  (`referentiel.etablissement_version`, `referentiel.poste_version`, migration 0004), JET
+  `PARAM_FISCAL_MODIFIE` (domaine `ETABLISSEMENT` ou `POSTE`, précédé de `CLE_ENROLEMENT` pour un
+  poste) dans la chaîne serveur principale, d'auteur `MCP:<compte>`. Chaque établissement non
+  principal reçoit sa **propre chaîne serveur `SRV-<etab>`** (exigée par `tilo-fiscal` pour la
+  publication de son référentiel) ; ses clés de **démonstration** sont rangées sous
+  `<TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<etab>/cles-developpement/`.
+- `poste_enroler` produit un dossier de poste de **démonstration** hors dépôt
+  (`<TILO_MCP_POSTES_REPERTOIRE>/P-<etab>-<poste>/`) : clés ML-DSA-87 + ECDSA P-384, certificat
+  mTLS signé par l'autorité de développement, configuration pointant vers `TILO_MCP_SERVEUR_URL`
+  et SPKI de la chaîne `SRV-<etab>`. Jamais pour la production (clés en clair sur disque).
+- `catalogue_publier` publie chaque établissement visé par sa chaîne `SRV-<etab>` ; la réponse
+  reprend la première publication au premier niveau, puis `publications` et `ignores` (un
+  établissement non principal sans `TILO_MCP_POSTES_REPERTOIRE` est ignoré).
 
 Chaque outil d'écriture porte les annotations MCP (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`). Les erreurs sont structurées : `REFUS`, `POLITIQUE_HUMAIN`, `CONFIRMATION_REQUISE`,
@@ -109,6 +125,8 @@ Mêmes variables que le back-office (`DATABASE_URL`, `TILO_DATABASE_URL`, `TILO_
 | `TILO_MCP_PUBLICATION` | `AUTORISEE` pour permettre `catalogue_publier` | interdite |
 | `TILO_MCP_GESTION_COMPTES` | `AUTORISEE` pour créer, changer de rôle, réactiver | interdite |
 | `TILO_MCP_VALIDATION_FISCALE` | `AGENT_MANDATE` : l'agent valide ses propositions fiscales par mandat (D-MCP-02) | `HUMAIN` |
+| `TILO_MCP_POSTES_REPERTOIRE` | racine des dossiers de poste et des clés de chaîne `SRV-<etab>` de démonstration (hors dépôt) | `~/.local/mcp/tilo-postes` |
+| `TILO_MCP_SERVEUR_URL` | URL du serveur de synchronisation écrite dans la configuration des postes enrôlés | `https://127.0.0.1:8443` |
 | `TILO_MCP_ARCHIVES_REPERTOIRE` | répertoire des archives vérifiables par `archive_verifier` | — |
 | `TILO_MCP_HTTP_ADRESSE` | adresse du mode HTTP (boucle locale seulement) | `127.0.0.1:8765` |
 

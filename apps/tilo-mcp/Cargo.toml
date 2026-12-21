@@ -31,6 +31,8 @@ laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
 # SDK MCP officiel (Apache-2.0). Sans `chrono` (RUSTSEC-2026-0543) ni `skill-digest`.
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
 tilo-fiscal.workspace = true
+# Dossiers de poste de démonstration (clés, certificat mTLS, configuration) : poste_enroler.
+tilo-api-types = { workspace = true, features = ["pki-dev"] }
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
 # Contrôle d'intégrité : vérification complète d'un export ou d'une archive (même code que le

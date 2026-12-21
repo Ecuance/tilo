@@ -395,3 +395,54 @@ pub struct VerificationArchive {
     /// SHA-512 (hexadécimal) des certificats de TSA reconnus.
     pub tsa_certificats: Option<Vec<String>>,
 }
+
+/// Création d'un établissement.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreationEtablissement {
+    /// Code figé (`[A-Z0-9]`, 16 caractères au plus), segment des sources `P-<code>-<poste>`
+    /// (exemple `PIZZ`) ; jamais réattribué.
+    pub code: String,
+    /// Enseigne imprimée sur les tickets.
+    pub enseigne: String,
+    /// Adresse postale sur une ligne.
+    pub adresse: String,
+    /// SIRET (14 chiffres, clé de Luhn), facultatif.
+    pub siret: Option<String>,
+    /// Territoire de TVA : `METROPOLE` (défaut), `CORSE`, `DOM_GMR`, `DOM_GM`.
+    pub territoire: Option<String>,
+    /// Régime de consommation par défaut : `SUR_PLACE` (défaut), `A_EMPORTER`, `LIVRAISON`,
+    /// `SANS_OBJET` (commerce de détail).
+    pub regime_defaut: Option<String>,
+    /// Fuseau IANA (défaut `Europe/Paris`).
+    pub fuseau: Option<String>,
+}
+
+/// Établissement visé (facultatif).
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct EtablissementFacultatif {
+    /// Code de l'établissement ; vide : tous.
+    pub etablissement: Option<String>,
+}
+
+/// Enrôlement d'un poste.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EnrolementPoste {
+    /// Code du poste dans l'établissement : `P` suivi de 2 ou 3 chiffres (`P01`).
+    pub code: String,
+    /// Code de l'établissement (créé par etablissement_creer).
+    pub etablissement: String,
+    /// Libellé du poste (« Caisse salle »).
+    pub libelle: String,
+    /// Rôle : `SALLE` (sur place), `COMPTOIR` (comptoir et vente à emporter) ou `BAR`.
+    pub role: String,
+}
+
+/// Publication du catalogue.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct Publication {
+    /// Doit valoir `true` : l'action est inscrite en ajout seul et ne peut pas être annulée.
+    pub confirmer: Option<bool>,
+    /// Établissements visés (codes) ; vide : l'établissement de la chaîne serveur et tous les
+    /// établissements créés (un jeu filtré par établissement).
+    pub etablissements: Option<Vec<String>>,
+}

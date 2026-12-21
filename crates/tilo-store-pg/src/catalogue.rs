@@ -344,10 +344,54 @@ impl DepotPg {
         version_logicielle_min: Option<&str>,
         auteur: &AuteurAction,
     ) -> Result<PublicationCatalogue, ErreurDepot> {
+        let etab = etablissement(serveur)?;
+        self.publier_catalogue_etablissement(
+            serveur,
+            &etab,
+            perimetre,
+            maintenant,
+            version_logicielle_min,
+            auteur,
+        )
+        .await
+    }
+
+    /// Comme [`Self::publier_catalogue`], pour un établissement explicite `etab` (code
+    /// `[A-Z0-9]{1,16}`) : jeu filtré pour cet établissement (listes de prix et promotions qui le
+    /// visent), JET `REFERENTIEL_PUBLIE` inscrit dans la chaîne `serveur`, qui doit être la chaîne
+    /// de publication de l'établissement (`SRV-<etab>`, CAT § 8.1 règle 2) : sinon refus.
+    pub async fn publier_catalogue_etablissement(
+        &self,
+        serveur: &ChaineServeur,
+        etab: &str,
+        perimetre: &str,
+        maintenant: Horodatage,
+        version_logicielle_min: Option<&str>,
+        auteur: &AuteurAction,
+    ) -> Result<PublicationCatalogue, ErreurDepot> {
         auteur
             .valider()
             .map_err(|e| refus(format!("auteur : {e}")))?;
-        let etab = etablissement(serveur)?;
+        if !(1..=16).contains(&etab.len())
+            || !etab
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            return Err(refus(format!(
+                "établissement {etab} invalide ([A-Z0-9]{{1,16}})"
+            )));
+        }
+        // Les postes n'acceptent que la publication de la chaîne SRV-<etab> (schema-catalogue-prix
+        // § 6.4 étape 5 a) : une autre chaîne publierait un jeu inutilisable.
+        let attendue =
+            tilo_fiscal::referentiel::source_publication(etab).map_err(|e| refus(e.to_string()))?;
+        if serveur.source_id != attendue {
+            return Err(refus(format!(
+                "le jeu de l'établissement {etab} se publie dans la chaîne {attendue}, pas dans {}",
+                serveur.source_id
+            )));
+        }
+        let etab = etab.to_owned();
         let aujourd_hui = date_serveur(maintenant)?;
         let t = maintenant.ms_unix();
         let mut tx = self.pool.begin().await?;
@@ -369,10 +413,12 @@ impl DepotPg {
         let jeu_hash = jeu.jeu_hash();
         let precedent = sqlx::query(
             "SELECT jeu_hash, manifeste, jet_source_id, jet_seq FROM referentiel.jeu \
-             WHERE etablissement = $1 AND perimetre = $2 ORDER BY jet_seq DESC LIMIT 1",
+             WHERE etablissement = $1 AND perimetre = $2 AND jet_source_id = $3 \
+             ORDER BY jet_seq DESC LIMIT 1",
         )
         .bind(&etab)
         .bind(perimetre)
+        .bind(serveur.source_id.as_str())
         .fetch_optional(&mut *tx)
         .await?;
         let mut jeu_precedent = None;
@@ -479,12 +525,16 @@ impl DepotPg {
             .verifier_coherence(etablissement, t, aujourd_hui)
             .map_err(|e| e.to_string());
         let jeu_hash = jeu.jeu_hash();
+        let source = tilo_fiscal::referentiel::source_publication(etablissement)
+            .map_err(|e| refus(e.to_string()))?;
         let precedent = sqlx::query(
             "SELECT jeu_hash, manifeste FROM referentiel.jeu \
-             WHERE etablissement = $1 AND perimetre = $2 ORDER BY jet_seq DESC LIMIT 1",
+             WHERE etablissement = $1 AND perimetre = $2 AND jet_source_id = $3 \
+             ORDER BY jet_seq DESC LIMIT 1",
         )
         .bind(etablissement)
         .bind(perimetre)
+        .bind(source.as_str())
         .fetch_optional(&self.pool)
         .await?;
         let mut membres_precedents = BTreeSet::new();
@@ -528,13 +578,20 @@ impl DepotPg {
         etablissement: &str,
         perimetre: &str,
     ) -> Result<Option<(Empreinte512, EnregistrementScelle)>, ErreurDepot> {
+        // Seule la chaîne SRV-<etab> publie pour l'établissement (les positions de chaînes
+        // différentes ne sont pas comparables).
+        let Ok(source) = tilo_fiscal::referentiel::source_publication(etablissement) else {
+            return Ok(None);
+        };
         let mut tx = self.pool.begin().await?;
         let ligne = sqlx::query(
             "SELECT jeu_hash, jet_source_id, jet_seq FROM referentiel.jeu \
-             WHERE etablissement = $1 AND perimetre = $2 ORDER BY jet_seq DESC LIMIT 1",
+             WHERE etablissement = $1 AND perimetre = $2 AND jet_source_id = $3 \
+             ORDER BY jet_seq DESC LIMIT 1",
         )
         .bind(etablissement)
         .bind(perimetre)
+        .bind(source.as_str())
         .fetch_optional(&mut *tx)
         .await?;
         let resultat = match ligne {

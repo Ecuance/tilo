@@ -1,0 +1,37 @@
+[package]
+name = "tilo-simulateur"
+description = "Simulateur de service de restaurant Tilo : postes réels (tilo-poste-noyau), serveur réel en mTLS, coupure réseau, Z, contrôle par tilo-verify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-domain.workspace = true
+tilo-fiscal.workspace = true
+tilo-api-types = { workspace = true, features = ["pki-dev"] }
+tilo-store-pg.workspace = true
+tilo-store-local.workspace = true
+tilo-sync.workspace = true
+tilo-poste-noyau.workspace = true
+tilo-referentiel.workspace = true
+tilo-serveur = { path = "../../apps/tilo-serveur" }
+# Vérification de l'export de contrôle (outil Apache-2.0 OR MIT, sans dépendance propriétaire).
+tilo-verify = { path = "../tilo-verify" }
+clap = { workspace = true, features = ["derive", "env"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rustls.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+
+[lints]
+workspace = true

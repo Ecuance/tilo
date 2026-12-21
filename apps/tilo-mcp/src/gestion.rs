@@ -38,9 +38,9 @@ use crate::config::{PolitiqueValidation, VAR_POLITIQUE};
 use crate::contexte::{Contexte, exiger_confirmation, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    Article, ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCategorie,
-    CreationCompte, CreationListe, EtatCompte, ModificationArticle, ModificationCategorie,
-    ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
+    Article, ChangementPrix, ChangementRole, CreationArticle, CreationCategorie, CreationCompte,
+    CreationListe, EtatCompte, ModificationArticle, ModificationCategorie, ProductionArchive,
+    Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux, Publication,
     RefusPropositions, SelectionPropositions, ValidationPropositions,
 };
 
@@ -242,7 +242,21 @@ pub async fn liste_prix_creer(ctx: Contexte, p: CreationListe) -> Result<Value, 
     let registre = registre().await?;
     registre.serveur()?;
     let versions = registre.depot().versions_catalogue_completes().await?;
-    let etablissements = p.etablissements.clone().unwrap_or_default();
+    let etablissements: Vec<String> = p
+        .etablissements
+        .clone()
+        .unwrap_or_default()
+        .iter()
+        .map(|e| e.trim().to_ascii_uppercase())
+        .filter(|e| !e.is_empty())
+        .collect();
+    let connus = etablissements_publiables(&registre).await?;
+    if let Some(inconnu) = etablissements.iter().find(|e| !connus.contains(e)) {
+        return Err(ErreurOutil::Introuvable(format!(
+            "établissement {inconnu} inconnu (connus : {}) : etablissement_creer d'abord",
+            connus.join(", ")
+        )));
+    }
     let type_liste = vide(p.type_liste.as_deref()).unwrap_or_else(|| {
         if etablissements.iter().all(|e| e.trim().is_empty()) {
             "BASE".to_owned()
@@ -570,27 +584,93 @@ pub async fn propositions_refuser(
 
 /// Publie le jeu courant (JET `REFERENTIEL_PUBLIE` doublement signé) : autorisation de
 /// l'exploitant et confirmation exigées.
-pub async fn catalogue_publier(ctx: Contexte, p: Confirmation) -> Result<Value, ErreurOutil> {
+pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
     ctx.exiger_autorisation(ctx.config.publication, "TILO_MCP_PUBLICATION")?;
     exiger_confirmation(p.confirmer, "publication du catalogue")?;
     let registre = registre().await?;
     registre.serveur()?;
-    let publication = catalogue::publier(&registre, &ctx.auteur_action()?)
-        .await?
-        .map_err(ErreurOutil::Saisie)?;
-    tracing::info!(
-        auteur = %ctx.auteur(),
-        jeu = %publication.jeu_hash.en_hex(),
-        nouvelle = publication.nouvelle,
-        "MCP : publication du catalogue"
-    );
-    Ok(json!({
-        "nouvelle": publication.nouvelle,
-        "jeu": publication.jeu_hash.en_hex(),
-        "nb_versions": publication.nb_versions,
-        "jet": reference_jet(&publication.enregistrement),
-    }))
+    let auteur = ctx.auteur_action()?;
+    let connus = etablissements_publiables(&registre).await?;
+    let demandes: Vec<String> = p
+        .etablissements
+        .unwrap_or_default()
+        .iter()
+        .map(|e| e.trim().to_ascii_uppercase())
+        .filter(|e| !e.is_empty())
+        .collect();
+    if let Some(inconnu) = demandes.iter().find(|e| !connus.contains(e)) {
+        return Err(ErreurOutil::Introuvable(format!(
+            "établissement {inconnu} inconnu (connus : {})",
+            connus.join(", ")
+        )));
+    }
+    let explicite = !demandes.is_empty();
+    let cibles = if explicite { demandes } else { connus };
+    let mut publications = Vec::new();
+    let mut ignores = Vec::new();
+    for etab in &cibles {
+        // Sans répertoire de clés de démonstration, la chaîne SRV-<etab> d'un établissement créé
+        // n'existe pas : publication par défaut limitée à l'établissement principal.
+        if !explicite
+            && ctx.config.postes_repertoire.is_none()
+            && registre.etablissement().as_deref() != Some(etab.as_str())
+        {
+            ignores.push(etab.clone());
+            continue;
+        }
+        let propre = crate::organisation::chaine_etablissement(&ctx, &registre, etab).await?;
+        let serveur = match &propre {
+            Some(c) => c,
+            None => registre.serveur()?,
+        };
+        let publication = catalogue::publier_pour(&registre, serveur, &auteur, etab)
+            .await?
+            .map_err(|m| ErreurOutil::Saisie(format!("{etab} : {m}")))?;
+        tracing::info!(
+            auteur = %ctx.auteur(),
+            etablissement = %etab,
+            jeu = %publication.jeu_hash.en_hex(),
+            nouvelle = publication.nouvelle,
+            "MCP : publication du catalogue"
+        );
+        publications.push(json!({
+            "etablissement": etab,
+            "nouvelle": publication.nouvelle,
+            "jeu": publication.jeu_hash.en_hex(),
+            "nb_versions": publication.nb_versions,
+            "jet": reference_jet(&publication.enregistrement),
+        }));
+    }
+    // Champs de la première publication (établissement de la chaîne serveur) repris au premier
+    // niveau, puis le détail par établissement.
+    let mut reponse = publications.first().cloned().unwrap_or_else(|| json!({}));
+    if let Some(o) = reponse.as_object_mut() {
+        o.insert("publications".to_owned(), Value::Array(publications));
+        if !ignores.is_empty() {
+            o.insert(
+                "ignores".to_owned(),
+                json!({
+                    "etablissements": ignores,
+                    "motif": "chaîne serveur de l'établissement indisponible (TILO_MCP_POSTES_REPERTOIRE non configuré)",
+                }),
+            );
+        }
+    }
+    Ok(reponse)
+}
+
+/// Établissements publiables : celui de la chaîne serveur et les établissements créés.
+pub async fn etablissements_publiables(
+    registre: &app::services::registre::Registre,
+) -> Result<Vec<String>, ErreurOutil> {
+    let mut codes: Vec<String> = registre.etablissement().into_iter().collect();
+    for e in registre.depot().etablissements().await? {
+        if !codes.contains(&e.fiche.code) {
+            codes.push(e.fiche.code);
+        }
+    }
+    Ok(codes)
 }
 
 /// Export de contrôle complet (format `tilo-verify`, JET compris), en lecture seule du registre.

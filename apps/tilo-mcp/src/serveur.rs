@@ -20,13 +20,14 @@ use crate::config::ConfigMcp;
 use crate::contexte::{Contexte, ORIGINE, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    ChangementPrix, ChangementRole, Confirmation, CreationArticle, CreationCategorie,
-    CreationCompte, CreationListe, Enregistrement, EtatCompte, FiltresClotures, FiltresJet,
-    FiltresListe, IdArticle, ModificationArticle, ModificationCategorie, Periode,
-    ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
-    RefusPropositions, Seuil, SourceFacultative, ValidationPropositions, VerificationArchive,
+    ChangementPrix, ChangementRole, CreationArticle, CreationCategorie, CreationCompte,
+    CreationEtablissement, CreationListe, Enregistrement, EnrolementPoste, EtablissementFacultatif,
+    EtatCompte, FiltresClotures, FiltresJet, FiltresListe, IdArticle, ModificationArticle,
+    ModificationCategorie, Periode, ProductionArchive, Promotion, PropositionClasse,
+    PropositionRegleTva, PropositionTaux, Publication, RefusPropositions, Seuil, SourceFacultative,
+    ValidationPropositions, VerificationArchive,
 };
-use crate::{consultation, diagnostic, gestion};
+use crate::{consultation, diagnostic, gestion, organisation};
 
 /// Instructions données à l'agent à l'initialisation.
 pub const INSTRUCTIONS: &str = "Serveur d'administration de Tilo (caisse conforme CGI art. 286 I 3° bis). \
@@ -35,7 +36,9 @@ aucune suppression ni modification d'une vente validée ; toute écriture crée 
 inscrite au JET avec l'auteur MCP:<compte>. Classes fiscales, taux et matrice de TVA : proposition \
 groupée en lot (paramètre lot), puis une seule décision par lot : par un humain au back-office \
 (politique HUMAIN, défaut) ou par propositions_valider (politique AGENT_MANDATE, voir identite). Publication et archivage : confirmer=true après relecture \
-(catalogue_apercu). Montants saisis en euros (« 1,80 »), jamais de flottant.";
+(catalogue_apercu). Montants saisis en euros (« 1,80 »), jamais de flottant. Magasins : etablissement_creer puis \
+poste_enroler (clés, certificat mTLS et configuration du poste préparés sans manipulation), catalogue_publier \
+publie un jeu par établissement.";
 
 /// Erreur de démarrage.
 #[derive(Debug, thiserror::Error)]
@@ -774,7 +777,8 @@ impl ServeurMcp {
         .await
     }
 
-    /// Publie le jeu courant pour les postes (JET REFERENTIEL_PUBLIE signé) ; confirmer=true.
+    /// Publie le jeu courant pour les postes, un jeu filtré par établissement (JET
+    /// REFERENTIEL_PUBLIE signé) ; par défaut tous les établissements ; confirmer=true.
     #[tool(
         name = "catalogue_publier",
         annotations(
@@ -787,7 +791,7 @@ impl ServeurMcp {
     )]
     async fn catalogue_publier(
         &self,
-        Parameters(p): Parameters<Confirmation>,
+        Parameters(p): Parameters<Publication>,
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("catalogue_publier", move |c| {
             gestion::catalogue_publier(c, p)
@@ -908,6 +912,85 @@ impl ServeurMcp {
         Parameters(p): Parameters<ProductionArchive>,
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("archive_produire", move |c| gestion::archive_produire(c, p))
+            .await
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Organisation : établissements et postes
+    // ----------------------------------------------------------------------------------------
+
+    /// Crée un établissement (code figé, enseigne, adresse, SIRET facultatif, territoire de TVA) ;
+    /// JET PARAM_FISCAL_MODIFIE par mandat (politique AGENT_MANDATE).
+    #[tool(
+        name = "etablissement_creer",
+        annotations(
+            title = "Créer un établissement",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn etablissement_creer(
+        &self,
+        Parameters(p): Parameters<CreationEtablissement>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("etablissement_creer", move |c| {
+            organisation::etablissement_creer(c, p)
+        })
+        .await
+    }
+
+    /// Établissements (un seul ou tous) : fiche, postes enrôlés, catalogue publié.
+    #[tool(
+        name = "etablissement_consulter",
+        annotations(
+            title = "Établissements",
+            read_only_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn etablissement_consulter(
+        &self,
+        Parameters(p): Parameters<EtablissementFacultatif>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("etablissement_consulter", move |c| {
+            organisation::etablissement_consulter(c, p)
+        })
+        .await
+    }
+
+    /// Enrôle une caisse (P01…, rôle SALLE, COMPTOIR ou BAR) : source P-<etab>-<poste>, clés de
+    /// démonstration ML-DSA-87 + ECDSA P-384, certificat mTLS, configuration du poste ; JET
+    /// CLE_ENROLEMENT et PARAM_FISCAL_MODIFIE (mandat).
+    #[tool(
+        name = "poste_enroler",
+        annotations(
+            title = "Enrôler une caisse",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn poste_enroler(
+        &self,
+        Parameters(p): Parameters<EnrolementPoste>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("poste_enroler", move |c| organisation::poste_enroler(c, p))
+            .await
+    }
+
+    /// Caisses enrôlées (toutes ou d'un établissement) et état de leur synchronisation.
+    #[tool(
+        name = "postes_lister",
+        annotations(title = "Caisses", read_only_hint = true, open_world_hint = false)
+    )]
+    async fn postes_lister(
+        &self,
+        Parameters(p): Parameters<EtablissementFacultatif>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("postes_lister", move |c| organisation::postes_lister(c, p))
             .await
     }
 

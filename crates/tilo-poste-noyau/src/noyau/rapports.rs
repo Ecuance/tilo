@@ -86,7 +86,14 @@ fn rapport_x_chaine<M: ModeCloture>(
         .collect::<Result<Vec<_>, _>>()?;
     // Moteur unique des totaux, celui du Z (INV-CLO-16).
     let agregats = agreger(MOTEUR_V, &tickets).map_err(donnee)?;
-    let especes = c.moteur.session_ouverte().map(|s| s.especes);
+    // Attendu recalculé à l'instant (fond + encaissé net + mouvements, CL § 3.4) : le cumul de
+    // la session en cours ne le tient pas à jour entre deux opérations.
+    let especes = c
+        .moteur
+        .session_ouverte()
+        .map(|s| s.especes.recalculer())
+        .transpose()
+        .map_err(donnee)?;
     let nb = u64::try_from(enrs.len()).unwrap_or(u64::MAX);
     let seq_debut = enrs.first().map(|e| e.en_tete.seq.get());
     let donnees = DonneesRapportX {

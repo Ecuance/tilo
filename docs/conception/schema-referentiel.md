@@ -2627,6 +2627,13 @@ La fonction `referentiel.pret_a_vendre(poste_id, date_metier)` renvoie la liste 
 | DO | Inscription de D-REF-01 à D-REF-17 et des points RV-01 à RV-09 |
 | OC | Aucune nouvelle règle fiscale ; les durées RGPD (§ 7.6) ne sont pas des règles fiscales et restent hors OC |
 
+### 14.3 Écarts d'implémentation (organisation, migration 0004)
+
+| # | Écart | Décision |
+|---|---|---|
+| E-ORG-01 | Code d'établissement `[A-Z0-9]{1,16}` (segment de source, MS § 3.2) au lieu de `E[0-9]{2,4}` ; la clé `id` de `referentiel.etablissement_version` vaut le code, celle de `referentiel.poste_version` la source réelle `P-<etab>-<poste>` | Retenu (2026-12-21) : un seul format pour les sources et les codes |
+| E-ORG-02 | Une **chaîne serveur `SRV-<etab>` par établissement** (exigée par `tilo-fiscal` pour la publication du référentiel, CAT § 8.1 règle 2) ; les JET d'organisation restent dans la chaîne principale. Une instance de `tilo-serveur` sert une seule chaîne : le service multi-chaînes dans une même instance reste à faire | Retenu (2026-12-21) ; clés de démonstration sous `<postes>/serveurs/SRV-<etab>/` pour le MCP et le simulateur, à remplacer par la gestion des clés serveur (D11) en production |
+
 **Signalement (CLAUDE.md règle 10)** : les tables du domaine D11 (TSA, destinations WORM, emplacements de clés) et `justification_version` touchent les critères de **sécurisation** et d'**archivage** ; leur mise en œuvre devra être signalée dans la PR correspondante pour évaluer la nécessité d'une nouvelle justification fiscale. Le présent document ne modifie aucun enregistrement fiscal, aucun canon figé ni aucune règle de chaînage ou de signature.
 
 ---
@@ -2637,3 +2644,4 @@ La fonction `referentiel.pret_a_vendre(poste_id, date_metier)` renvoie la liste 
 |---|---|---|---|
 | 1 | 2026-12-18 | mission D (agent de conception) | Création : référentiel et paramétrage hors catalogue (13 domaines), DDL PostgreSQL et SQLite, matrice des permissions, invariants I-REF-01 à 27, décisions D-REF-01 à 17, liste de contrôle de démarrage |
 | 2 | 2026-12-19 | mise en cohérence documentaire | Retouches demandées par [schema-catalogue-prix.md](schema-catalogue-prix.md) § 11.1 : `position_fiscale_id` → `regle_tva_id` (règle de TVA de portée `SPECIALE`) ; valeur `SANS_OBJET` ajoutée au régime de consommation (établissement, poste) ; paramètre `balance.prefixes_prix_integre` retiré au profit de l'entité `regle_balance_version` (D-CAT-13) ; identifiant de `groupe_client_version` harmonisé en `groupe_client_id` (PostgreSQL et SQLite) |
+| 3 | 2026-12-21 | chantier établissements et caisses | § 14.3 : écarts E-ORG-01 (codes d'établissement) et E-ORG-02 (une chaîne serveur par établissement), migration 0004 |

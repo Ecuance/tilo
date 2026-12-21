@@ -1,0 +1,247 @@
+//! Journée courte de bout en bout sur PostgreSQL (base neuve) : établissement E01 et trois postes
+//! enrôlés (salle, comptoir, bar) avec leurs dossiers de démonstration, catalogue de test publié
+//! pour E01, serveur réel en mTLS ; la simulation vend sur place et à emporter, annule, rembourse
+//! un retour, coupe le réseau du bar puis le rétablit, clôture (Z) ; les têtes du serveur
+//! rejoignent celles des postes et `tilo-verify` rend le code 0 pour chaque poste. Une seconde
+//! simulation reprend le lendemain (jamais de recul d'horloge). Ignoré sans
+//! TILO_TEST_DATABASE_URL.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    missing_docs
+)]
+
+use std::path::Path;
+
+use tilo_api_types::pki_dev::{AutoriteDev, DossierPoste, EtablissementFichier, PreparationPoste};
+use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
+use tilo_fiscal::jet::VersionLogicielle;
+use tilo_fiscal::numerotation::{Siren, SourceId};
+use tilo_fiscal::signature::{Signataire as _, SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::temps::Horodatage;
+use tilo_referentiel::exemple::catalogue_test;
+use tilo_simulateur::{Parametres, ServeurSimule, simuler};
+use tilo_store_pg::organisation::{
+    FicheEtablissement, FichePoste, ProfilPoste, ValidationOrganisation,
+};
+use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
+
+const SERVEUR: &str = "SRV-E01";
+const SIREN: &str = "123456789";
+
+async fn base_neuve() -> Option<DepotPg> {
+    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
+        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
+        return None;
+    };
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    let nom = format!("tilo_simulateur_{}", std::process::id());
+    // Nom construit localement (pid) : pas d'entrée externe.
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {nom}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let (base, _) = url.rsplit_once('/').unwrap();
+    let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
+    depot.migrer().await.unwrap();
+    Some(depot)
+}
+
+fn auteur() -> AuteurAction {
+    AuteurAction::nouveau("ADMIN-1", "ADMIN", OrigineAction::Cli, false).unwrap()
+}
+
+fn maintenant() -> Horodatage {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    Horodatage::depuis_ms_unix(i64::try_from(ms).unwrap()).unwrap()
+}
+
+const VALIDATEURS: [&str; 2] = ["RESP-1", "RESP-2"];
+
+async fn enroler(serveur: &ServeurSimule, racine: &Path, code: &str, profil: ProfilPoste) {
+    let validateurs: Vec<String> = VALIDATEURS.iter().map(|s| (*s).to_owned()).collect();
+    let fiche = FichePoste {
+        etablissement: "E01".to_owned(),
+        code: code.to_owned(),
+        libelle: format!("Caisse {code}"),
+        profil,
+    }
+    .valider()
+    .unwrap();
+    let source = fiche.source().unwrap();
+    let autorite = AutoriteDev::charger_ou_creer(racine).unwrap();
+    let (spki_pq, spki_cl) = serveur.serveur.spki_publics();
+    let aujourd_hui = maintenant().en_rfc3339();
+    let (pq, cl) = DossierPoste::nouveau(racine, source.as_str())
+        .preparer(
+            &autorite,
+            &PreparationPoste {
+                etab_id: "E01".to_owned(),
+                poste: fiche.code.clone(),
+                libelle: fiche.libelle.clone(),
+                etablissement: EtablissementFichier {
+                    siren: SIREN.to_owned(),
+                    siret: "12345678900015".to_owned(),
+                    nom: "Trattoria de test".to_owned(),
+                    adresse: "1 rue du Test, 75000 Paris".to_owned(),
+                },
+                fuseau: "Europe/Paris".to_owned(),
+                territoire: "METROPOLE".to_owned(),
+                regime_defaut: profil.regime_defaut().to_owned(),
+                mise_en_service: aujourd_hui[..10].to_owned(),
+                url_serveur: "https://127.0.0.1:8443".to_owned(),
+                serveur_id: SERVEUR.to_owned(),
+                spki_serveur_pq: spki_pq,
+                spki_serveur_cl: spki_cl,
+            },
+        )
+        .unwrap();
+    serveur
+        .depot
+        .enroler_poste(
+            &serveur.serveur,
+            &fiche,
+            &Enrolement {
+                siren: Siren::nouveau(SIREN).unwrap(),
+                source_id: SourceId::nouveau(source.as_str()).unwrap(),
+                libelle: fiche.libelle.clone(),
+                spki_pq: pq.spki_der().to_vec(),
+                spki_cl: cl.spki_der().to_vec(),
+                source_precedente: None,
+            },
+            &auteur(),
+            ValidationOrganisation::Validateurs(&validateurs),
+            maintenant(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn journee_courte_synchronisee_et_verifiee_pg() {
+    let Some(depot) = base_neuve().await else {
+        return;
+    };
+    let racine = tempfile::tempdir().unwrap();
+    let chaine = ChaineServeur::nouvelle(
+        SourceId::nouveau(SERVEUR).unwrap(),
+        "Serveur de test",
+        Siren::nouveau(SIREN).unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap();
+    let serveur = ServeurSimule::demarrer(depot, chaine, racine.path())
+        .await
+        .unwrap();
+    let validateurs: Vec<String> = VALIDATEURS.iter().map(|s| (*s).to_owned()).collect();
+
+    // Organisation : établissement E01 et ses trois caisses.
+    serveur
+        .depot
+        .creer_etablissement(
+            &serveur.serveur,
+            &FicheEtablissement {
+                code: "E01".to_owned(),
+                enseigne: "Trattoria de test".to_owned(),
+                adresse: "1 rue du Test, 75000 Paris".to_owned(),
+                siret: None,
+                territoire_tva: "METROPOLE".to_owned(),
+                regime_conso_defaut: "SUR_PLACE".to_owned(),
+                fuseau: "Europe/Paris".to_owned(),
+            },
+            &auteur(),
+            ValidationOrganisation::Validateurs(&validateurs),
+            maintenant(),
+        )
+        .await
+        .unwrap();
+    enroler(&serveur, racine.path(), "P01", ProfilPoste::Salle).await;
+    enroler(&serveur, racine.path(), "P02", ProfilPoste::Comptoir).await;
+    enroler(&serveur, racine.path(), "P03", ProfilPoste::Bar).await;
+
+    // Catalogue de test importé puis publié pour E01.
+    let versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    serveur
+        .depot
+        .importer_catalogue(
+            &serveur.serveur,
+            &versions,
+            &auteur(),
+            &validateurs,
+            maintenant(),
+        )
+        .await
+        .unwrap();
+    serveur
+        .depot
+        .publier_catalogue_etablissement(
+            &serveur.serveur,
+            "E01",
+            "POSTE",
+            maintenant(),
+            None,
+            &auteur(),
+        )
+        .await
+        .unwrap();
+
+    let exports = racine.path().join("exports");
+    let parametres = Parametres {
+        racine_postes: racine.path().to_path_buf(),
+        etablissement: "E01".to_owned(),
+        jours: 1,
+        couverts: 10,
+        graine: 7,
+        prefixe_categories: String::new(),
+        date_debut: None,
+        coupure: true,
+        exports: exports.clone(),
+        courte: true,
+    };
+    let rapport = simuler(&serveur, &parametres).await.unwrap();
+    eprintln!("{}", rapport.en_texte());
+    let (ventes, annulations, retours, hors_ligne) = rapport.tickets();
+    assert!(ventes >= 5, "{ventes} ventes");
+    assert!(annulations >= 1);
+    assert_eq!(retours, 1);
+    assert!(
+        hors_ligne >= 1,
+        "coupure réseau du bar sans ticket hors ligne"
+    );
+    assert_eq!(rapport.postes.len(), 3);
+    assert!(rapport.postes.iter().all(|j| j.z_numero == 1));
+    assert!(rapport.ca().ttc > 0);
+    assert!(
+        rapport.tva().len() >= 2,
+        "plusieurs taux : {:?}",
+        rapport.tva()
+    );
+    assert_eq!(rapport.tetes.len(), 3);
+    assert!(rapport.tetes.iter().all(|t| t.locale == t.serveur));
+    assert_eq!(rapport.controles.len(), 3);
+    assert!(rapport.controles.iter().all(|c| c.code_verify == 0));
+
+    // Reprise : la journée suivante, Z n° 2, chaînes toujours intègres.
+    let suite = simuler(
+        &serveur,
+        &Parametres {
+            coupure: false,
+            graine: 8,
+            ..parametres
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(suite.journees, rapport.journees);
+    assert!(suite.postes.iter().all(|j| j.z_numero == 2));
+    assert!(suite.controles.iter().all(|c| c.code_verify == 0));
+    serveur.arreter().await;
+}

@@ -22,7 +22,7 @@ Il comprend un serveur de stockage en ajout seul (source de vérité fiscale), d
 | `crates/` | bibliothèques : `tilo-domain` (montants, TVA), `tilo-fiscal` (chaînage, signatures, JET), `tilo-store-pg` (persistance PostgreSQL), `tilo-api-types` (types d'échange)… |
 | `apps/` | binaires : `tilo-serveur`, `tilo-backoffice`, `tilo-mcp`, `tilo-poste` |
 | `docker/` | images de conteneur (`Dockerfile` multi-cibles) ; lancement rapide : `docker-compose.yml` |
-| `tools/` | outils : `tilo-verify` (vérification d'intégrité, en cours) |
+| `tools/` | outils : `tilo-verify` (vérification d'intégrité, en cours), `tilo-simulateur` (service de restaurant simulé de bout en bout) |
 | `docs/` | exigences légales, études, conception, décisions d'architecture (ADR), registre des décisions |
 
 Point d'entrée de la documentation : [CLAUDE.md](CLAUDE.md) (règles du projet) et [docs/legal/obligations-caisse.md](docs/legal/obligations-caisse.md) (exigences légales).

@@ -9,6 +9,9 @@
 pub mod referentiel;
 pub mod tls;
 
+#[cfg(feature = "pki-dev")]
+pub mod pki_dev;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};

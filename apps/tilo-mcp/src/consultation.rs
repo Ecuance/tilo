@@ -321,6 +321,9 @@ pub async fn referentiel(ctx: Contexte) -> Result<Value, ErreurOutil> {
         edition::etablissements_connus(&versions, registre.etablissement().as_deref())
             .into_iter()
             .collect();
+    for e in registre.depot().etablissements().await? {
+        etablissements.insert(e.fiche.code);
+    }
     for e in &etats {
         if let Some(etab) = e
             .source_id
@@ -362,7 +365,7 @@ pub async fn referentiel(ctx: Contexte) -> Result<Value, ErreurOutil> {
         "roles": roles(),
         "moyens_paiement": non_tenu("moyens de paiement"),
         "parametres": non_tenu("paramètres"),
-        "gestion_postes": "enrôlement par le protocole de synchronisation (clés du poste) ; aucun outil d'enrôlement ni de déblocage n'est exposé",
+        "gestion_postes": "etablissement_creer, poste_enroler (clés de démonstration, certificat mTLS, configuration), postes_lister ; aucun outil de déblocage n'est exposé",
     }))
 }
 

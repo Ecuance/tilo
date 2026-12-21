@@ -1133,3 +1133,177 @@ async fn la_validation_par_l_agent_suit_la_politique(app: Application) {
     assert_eq!(v["refusees"][0], retiree);
     client.cancel().await.unwrap();
 }
+
+/// Établissements et caisses : refus sous la politique HUMAIN ; sous AGENT_MANDATE, établissement
+/// (JET PARAM_FISCAL_MODIFIE avec mention du mandat), enrôlement d'un poste (source, clés,
+/// certificat mTLS, configuration du poste, JET CLE_ENROLEMENT), liste de prix d'établissement et
+/// publication d'un jeu par établissement.
+#[laravel::test(app = app_signee)]
+async fn etablissements_et_caisses_par_mandat(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
+    let (_compte, jeton) = compte_et_jeton(Role::Admin, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let (err, v) = appeler(
+        &client,
+        "etablissement_creer",
+        json!({ "code": "PIZZ", "enseigne": "Pizzeria (test)", "adresse": "1 rue du Test" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "POLITIQUE_HUMAIN");
+    client.cancel().await.unwrap();
+
+    let postes = tempfile::tempdir().unwrap();
+    let config = ConfigMcp {
+        validation_fiscale: PolitiqueValidation::AgentMandate,
+        publication: Autorisation::Autorisee,
+        postes_repertoire: Some(postes.path().to_path_buf()),
+        siren: None,
+        ..ConfigMcp::default()
+    };
+    let client = connecter_avec(
+        &app,
+        &jeton,
+        config,
+        Arc::new(ArchivageIndisponible("non configuré (test)".to_owned())),
+    )
+    .await;
+    let code = format!("T{}", std::process::id() % 100_000);
+    let (err, v) = appeler(
+        &client,
+        "etablissement_creer",
+        json!({ "code": code, "enseigne": "Pizzeria (test)", "adresse": "1 rue du Test, 75000 Paris" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["etablissement"]["territoire"], "METROPOLE");
+    let seq = v["etablissement"]["jet"]["seq"].clone();
+    let (_, d) = appeler(
+        &client,
+        "jet_detail",
+        json!({ "source": SERVEUR, "seq": seq }),
+    )
+    .await;
+    let texte = d.to_string();
+    assert!(texte.contains("PARAM_FISCAL_MODIFIE"), "{d}");
+    assert!(texte.contains("ETABLISSEMENT"), "{d}");
+    assert!(texte.contains("validation par mandat"), "{d}");
+    // Code figé : pas de seconde création.
+    let (err, _) = appeler(
+        &client,
+        "etablissement_creer",
+        json!({ "code": code, "enseigne": "Autre", "adresse": "2 rue du Test" }),
+    )
+    .await;
+    assert!(err);
+
+    // Enrôlement d'une caisse de salle.
+    let (err, v) = appeler(
+        &client,
+        "poste_enroler",
+        json!({ "code": "P01", "etablissement": code, "libelle": "Caisse salle", "role": "SALLE" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let source = format!("P-{code}-P01");
+    assert_eq!(v["poste"]["source"], source.as_str());
+    assert_eq!(v["poste"]["role"], "SALLE");
+    let dossier = postes.path().join(&source);
+    for f in [
+        "tilo-poste.json",
+        "cles-developpement/reel-ml-dsa-87.graine",
+        "cles-developpement/reel-ecdsa-p384.pk8",
+        "cles-developpement/formation-ml-dsa-87.graine",
+        "tls/poste.pem",
+        "serveur/ml-dsa-87.spki.der",
+    ] {
+        assert!(dossier.join(f).exists(), "{f} absent");
+    }
+    assert!(postes.path().join("autorite").join("ca.pem").exists());
+    let config: Value =
+        serde_json::from_slice(&std::fs::read(dossier.join("tilo-poste.json")).unwrap()).unwrap();
+    // Une chaîne serveur par établissement : ses postes n'acceptent que ses publications.
+    let chaine = format!("SRV-{code}");
+    assert_eq!(config["synchronisation"]["serveur_id"], chaine.as_str());
+    assert!(
+        postes
+            .path()
+            .join("serveurs")
+            .join(&chaine)
+            .join("cles-developpement")
+            .join("serveur-ml-dsa-87.graine")
+            .exists()
+    );
+    assert_eq!(config["etablissement"]["siren"], "123456789");
+    let seq = v["poste"]["jet"]["enrolement_seq"].clone();
+    let (_, d) = appeler(
+        &client,
+        "jet_detail",
+        json!({ "source": SERVEUR, "seq": seq }),
+    )
+    .await;
+    assert!(d.to_string().contains("CLE_ENROLEMENT"), "{d}");
+    // Un poste n'est jamais enrôlé deux fois ; rôle inconnu refusé.
+    let (err, _) = appeler(
+        &client,
+        "poste_enroler",
+        json!({ "code": "P01", "etablissement": code, "libelle": "Doublon", "role": "SALLE" }),
+    )
+    .await;
+    assert!(err);
+    let (err, v) = appeler(
+        &client,
+        "poste_enroler",
+        json!({ "code": "P02", "etablissement": code, "libelle": "X", "role": "CUISINE" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE");
+    let (err, v) = appeler(&client, "postes_lister", json!({ "etablissement": code })).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["nombre"], 1);
+
+    // Liste de prix d'établissement : établissement connu exigé.
+    let (err, v) = appeler(
+        &client,
+        "liste_prix_creer",
+        json!({ "code": format!("ETAB-{code}"), "libelle": "Prix test", "etablissements": [code] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(
+        &client,
+        "liste_prix_creer",
+        json!({ "code": "ETAB-INCONNU", "libelle": "Prix", "etablissements": ["INCONNU"] }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "INTROUVABLE");
+
+    // Publication : un jeu par établissement, dont le nouveau.
+    let (err, v) = appeler(
+        &client,
+        "catalogue_publier",
+        json!({ "confirmer": true, "etablissements": [code] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["publications"][0]["etablissement"], code.as_str());
+    assert_eq!(v["publications"][0]["jet"]["source"], chaine.as_str());
+    let (err, v) = appeler(
+        &client,
+        "etablissement_consulter",
+        json!({ "etablissement": code }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(
+        v["etablissements"][0]["postes"][0]["source"],
+        source.as_str()
+    );
+    assert!(
+        v["etablissements"][0]["catalogue_publie"]["jeu"].is_string(),
+        "{v}"
+    );
+    client.cancel().await.unwrap();
+}

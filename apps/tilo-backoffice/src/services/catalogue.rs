@@ -65,6 +65,35 @@ pub async fn publier(
     }
 }
 
+/// Publie le jeu d'un établissement explicite (`etablissement`, code `[A-Z0-9]{1,16}`) dans la
+/// chaîne serveur `serveur` de cet établissement (`SRV-<etablissement>` : c'est la seule source
+/// de publication que ses postes acceptent, schema-catalogue-prix § 6.4). Un motif de refus du
+/// référentiel est rendu en `Err` interne.
+pub async fn publier_pour(
+    registre: &Registre,
+    serveur: &tilo_store_pg::ChaineServeur,
+    auteur: &AuteurAction,
+    etablissement: &str,
+) -> laravel::Result<Result<PublicationCatalogue, String>> {
+    registre.depot().enroler_serveur(serveur).await?;
+    match registre
+        .depot()
+        .publier_catalogue_etablissement(
+            serveur,
+            etablissement,
+            "POSTE",
+            maintenant()?,
+            None,
+            auteur,
+        )
+        .await
+    {
+        Ok(p) => Ok(Ok(p)),
+        Err(ErreurDepot::Referentiel(motif)) => Ok(Err(motif)),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Enregistre une proposition de paramètre fiscal (versions figées, empreinte SHA-512) ; rien
 /// n'est écrit au registre fiscal avant la validation par un autre compte (REF § 1.5).
 pub async fn proposer(

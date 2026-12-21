@@ -58,6 +58,28 @@ pub struct ConfigMcp {
     /// SIREN de l'assujetti, repris de la configuration du back-office (`TILO_SIREN`) au
     /// démarrage.
     pub siren: Option<String>,
+    /// `TILO_MCP_POSTES_REPERTOIRE` : racine des dossiers de poste de **démonstration** créés par
+    /// `poste_enroler` (clés, certificats mTLS, `tilo-poste.json`), hors dépôt ; défaut
+    /// `<HOME>/.local/mcp/tilo-postes`.
+    pub postes_repertoire: Option<PathBuf>,
+    /// `TILO_MCP_SERVEUR_URL` : URL du serveur de synchronisation écrite dans la configuration
+    /// des postes enrôlés (défaut `https://127.0.0.1:8443`).
+    pub serveur_url: String,
+}
+
+/// Racine par défaut des dossiers de poste de démonstration : `<HOME>/.local/mcp/tilo-postes`
+/// (`USERPROFILE` sous Windows).
+#[must_use]
+pub fn postes_repertoire_par_defaut() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(|h| {
+            PathBuf::from(h)
+                .join(".local")
+                .join("mcp")
+                .join("tilo-postes")
+        })
 }
 
 impl Default for ConfigMcp {
@@ -69,6 +91,8 @@ impl Default for ConfigMcp {
             archives_repertoire: None,
             http_adresse: "127.0.0.1:8765".to_owned(),
             siren: None,
+            postes_repertoire: None,
+            serveur_url: "https://127.0.0.1:8443".to_owned(),
         }
     }
 }
@@ -86,6 +110,11 @@ impl ConfigMcp {
             http_adresse: var("TILO_MCP_HTTP_ADRESSE")
                 .unwrap_or_else(|| "127.0.0.1:8765".to_owned()),
             siren: None,
+            postes_repertoire: var("TILO_MCP_POSTES_REPERTOIRE")
+                .map(PathBuf::from)
+                .or_else(postes_repertoire_par_defaut),
+            serveur_url: var("TILO_MCP_SERVEUR_URL")
+                .unwrap_or_else(|| "https://127.0.0.1:8443".to_owned()),
         }
     }
 }

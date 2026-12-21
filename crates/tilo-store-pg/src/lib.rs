@@ -23,6 +23,7 @@ pub mod archivage;
 pub mod catalogue;
 pub mod consultation;
 pub mod export;
+pub mod organisation;
 
 use std::collections::BTreeMap;
 
@@ -270,6 +271,13 @@ impl ChaineServeur {
         Ok(trousseau)
     }
 
+    /// Clés publiques du serveur (SPKI DER, ML-DSA-87 puis ECDSA P-384), à installer sur les
+    /// postes pour vérifier les accusés et le référentiel (MS § 7.1).
+    #[must_use]
+    pub fn spki_publics(&self) -> (Vec<u8>, Vec<u8>) {
+        (self.pq.spki_der().to_vec(), self.cl.spki_der().to_vec())
+    }
+
     fn signataires(&self) -> [&dyn Signataire; 2] {
         [&self.pq, &self.cl]
     }
@@ -370,6 +378,18 @@ impl DepotPg {
     /// Enrôle une source : calcule la genèse, inscrit la source, ses clés et sa tête (trigger).
     /// Renvoie le hash de genèse.
     pub async fn enroler(&self, demande: &Enrolement) -> Result<Empreinte512, ErreurDepot> {
+        let (pq, cl, genese) = Self::cles_et_genese(demande)?;
+        let mut tx = self.pool.begin().await?;
+        Self::enroler_dans(&mut tx, demande, &pq, &cl, genese).await?;
+        tx.commit().await?;
+        tracing::info!(source = %demande.source_id, "source enrôlée");
+        Ok(genese)
+    }
+
+    /// Clés publiques d'enrôlement d'une demande (restreintes à la source) et genèse calculée.
+    fn cles_et_genese(
+        demande: &Enrolement,
+    ) -> Result<(CleVerification, CleVerification, Empreinte512), ErreurDepot> {
         let pq = CleVerification::nouvelle(
             AlgId::ML_DSA_87,
             demande.spki_pq.clone(),
@@ -388,10 +408,19 @@ impl DepotPg {
             tete_source_precedente: demande.source_precedente.as_ref().map(|(_, h)| *h),
         })
         .map_err(|e| ErreurDepot::Enrolement(e.to_string()))?;
+        Ok((pq, cl, genese))
+    }
 
-        let mut tx = self.pool.begin().await?;
+    /// Inscrit la source, ses clés et sa tête (trigger) dans la transaction `tx`.
+    async fn enroler_dans(
+        tx: &mut Transaction<'_, Postgres>,
+        demande: &Enrolement,
+        pq: &CleVerification,
+        cl: &CleVerification,
+        genese: Empreinte512,
+    ) -> Result<(), ErreurDepot> {
         if let Some((precedente, tete)) = &demande.source_precedente {
-            let connue = lire_tete(&mut tx, precedente.as_str(), false).await?;
+            let connue = lire_tete(tx, precedente.as_str(), false).await?;
             match connue {
                 Some((_, hash, _)) if hash == *tete => {}
                 Some(_) => {
@@ -416,9 +445,9 @@ impl DepotPg {
         .bind(&demande.libelle)
         .bind(genese.octets().as_slice())
         .bind(demande.source_precedente.as_ref().map(|(s, _)| s.as_str()))
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        for cle in [&pq, &cl] {
+        for cle in [pq, cl] {
             sqlx::query(
                 "INSERT INTO fiscal.cle_source (key_id, source_id, alg_id, spki_der) \
                  VALUES ($1, $2, $3, $4)",
@@ -427,12 +456,10 @@ impl DepotPg {
             .bind(demande.source_id.as_str())
             .bind(i32::from(cle.alg_id().code()))
             .bind(cle.spki_der())
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
-        tx.commit().await?;
-        tracing::info!(source = %demande.source_id, "source enrôlée");
-        Ok(genese)
+        Ok(())
     }
 
     /// Tête connue d'une source.
@@ -790,7 +817,75 @@ impl DepotPg {
             .ok_or_else(|| {
                 ErreurDepot::Enrolement(format!("chaîne serveur {} non enrôlée", serveur.source_id))
             })?;
-        self.etat_chaine(tx, &serveur.source_id, seq, hash).await
+        let mut etat = self.etat_chaine(tx, &serveur.source_id, seq, hash).await?;
+        self.justifier_version_serveur(tx, serveur, &mut etat)
+            .await?;
+        Ok(etat)
+    }
+
+    /// INV-INALT-14, CLAUDE.md règle 10 : plusieurs binaires (back-office, serveur MCP, serveur
+    /// de synchronisation) écrivent dans la chaîne serveur. Si le dernier JET de la chaîne porte
+    /// une autre version logicielle que `serveur`, un `VERSION_LOGICIEL` est scellé **en tête de
+    /// transaction**, avant tout autre enregistrement (un miroir suit donc toujours immédiatement
+    /// son enregistrement, INV-INALT-04). Horodatage : heure système, jamais antérieure au dernier
+    /// JET (INV-INALT-09).
+    async fn justifier_version_serveur(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        serveur: &ChaineServeur,
+        etat: &mut EtatChaine,
+    ) -> Result<(), ErreurDepot> {
+        let canon: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT canon FROM fiscal.enregistrement WHERE source_id = $1 AND type_enr = 'JET' \
+             ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(serveur.source_id.as_str())
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(canon) = canon else {
+            return Ok(());
+        };
+        let dernier = EvenementJet::depuis_canon(&canon).map_err(donnee)?;
+        if dernier.version_logicielle == serveur.version {
+            return Ok(());
+        }
+        let systeme = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(donnee)?
+            .as_millis();
+        let systeme = i64::try_from(systeme).map_err(donnee)?;
+        let ms = systeme.max(dernier.horodatage.ms_unix());
+        let horodatage = Horodatage::depuis_ms_unix(ms).map_err(donnee)?;
+        let ancienne = dernier.version_logicielle.as_str().to_owned();
+        let nouvelle = serveur.version.as_str().to_owned();
+        let majeure = |v: &str| v.split('.').next().map(str::to_owned);
+        let est_majeure = majeure(&ancienne) != majeure(&nouvelle);
+        let build = nouvelle
+            .split_once('+')
+            .map_or("INCONNU", |(_, b)| b)
+            .to_owned();
+        let mut evenement = serveur.evenement(
+            CodeJet::VersionLogiciel,
+            horodatage,
+            vec![
+                ("ancienne", ValeurCanonique::chaine(&ancienne)),
+                ("nouvelle", ValeurCanonique::chaine(&nouvelle)),
+                ("build_hash_sha512", ValeurCanonique::chaine(&build)),
+                ("majeure", ValeurCanonique::Booleen(est_majeure)),
+                ("perimetre_fiscal_modifie", ValeurCanonique::Booleen(false)),
+                (
+                    "empreinte_version_majeure",
+                    ValeurCanonique::chaine("NON_APPLICABLE"),
+                ),
+                ("justification_ref", ValeurCanonique::chaine("A_ETABLIR")),
+            ],
+        )?;
+        if est_majeure {
+            evenement.gravite = tilo_fiscal::jet::Gravite::Alerte;
+        }
+        self.jet_serveur(tx, serveur, etat, &evenement).await?;
+        tracing::info!(%ancienne, %nouvelle, "VERSION_LOGICIEL inscrit dans la chaîne serveur");
+        Ok(())
     }
 
     /// Insère un enregistrement scellé de la chaîne serveur et avance l'état local.
