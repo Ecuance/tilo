@@ -1020,7 +1020,7 @@ Légende — **Chaîne** : `P` = source poste, `W` = poste virtuel web, `S` = `S
 | `PARAM_FISCAL_MODIFIE` | nouvelle version d'une donnée de référence fiscale (TVA, arrondi, coupure, exercice, mentions, droits fiscaux, seuils de ce document) | idem + `effet_au` (date métier), `validateurs[2]` | A | S, A | MS (précisé) |
 | `REFERENTIEL_APPLIQUE` | application d'un jeu de référentiel sur un poste ou un poste virtuel | `hash_jeu`, `nb_versions`, `jeu_precedent` | I | P, W | MS |
 | `EXERCICE_DEFINI` | définition ou modification d'un exercice | `exercice_id`, `debut`, `fin`, `version` | I | A | CL |
-| `HORLOGE_ANOMALIE` | écart d'horloge poste/serveur > 5 min, recul détecté, NTP indisponible | `ecart_ms`, `reference` (`SERVEUR`, `NTP`), `action` (`ALERTE`, `BLOCAGE`) | A | P, S | MS |
+| `HORLOGE_ANOMALIE` | écart d'horloge poste/serveur > 5 min, recul détecté, NTP indisponible ; **recul sous le dernier enregistrement de la chaîne** (TECH-HORO-01 : écriture refusée, caisse bloquée ; une fois par épisode, daté du dernier horodatage de la chaîne pour qu'elle reste chronologique, l'heure constatée valant `horodatage + ecart_ms`) | `ecart_ms` (heure constatée − référence, négatif pour un recul), `reference` (`SERVEUR`, `NTP`, `CHAINE`), `action` (`ALERTE`, `BLOCAGE`) | A | P, S | MS |
 | `HEURE_CORRIGEE` | correction de l'heure confirmée par un responsable | `avant`, `apres`, `source` (`NTP`, `SERVEUR`, `MANUELLE`), `ecart_ms` | A | P, S | MS |
 
 #### 6.4.7 Mode formation
@@ -1247,7 +1247,7 @@ Chaque duplicata laisse : un enregistrement `IMPRESSION` (classe `TRANSACTION`, 
 | INV-INALT-06 | **Pas de correction de correction** : aucune `ref` ne vise une `ANNULATION` ou un `RETOUR` (sauf `REEMISSION` visant une annulation) | écriture, verify |
 | INV-INALT-07 | **Duplicata** : `document_ref` existe avec le même hash ; `rang_duplicata` contigu par (document, source émettrice) ; un duplicata n'existe que si une remise réussie antérieure existe (`IMPRESSION ORIGINAL` ou `ENVOI_ELECTRONIQUE`) | écriture, verify |
 | INV-INALT-08 | **Catalogue JET** : `code` connu dans `code_v` ; `details` conforme au schéma du code ; gravité conforme à la règle du catalogue ; chaîne d'émission autorisée pour ce code (§ 6.4) | écriture, ingestion, verify |
-| INV-INALT-09 | **Temps** : `horodatage_n ≥ horodatage_{n−1} − tolérance` sauf `HEURE_CORRIGEE` intercalé (MS § 4.3 point 6) ; `date_metier` non décroissante hors exemptions INV-06 (`JET` — miroirs compris —, `IMPRESSION`, `CLOTURE` de cascade : CL INV-CLO-12 et report CL I-09) | écriture, verify |
+| INV-INALT-09 | **Temps** : `horodatage_n ≥ horodatage_{n−1} − tolérance` sauf `HEURE_CORRIGEE` intercalé (MS § 4.3 point 6), sur **tous** les enregistrements horodatés de la source et pas seulement le JET (TECH-HORO-01 : refus au poste, rejet à l'ingestion, `HORODATAGE_RECULE` dans `tilo-verify` ; règle pure `tilo_fiscal::chaine::chronologie`) ; `date_metier` non décroissante hors exemptions INV-06 (`JET` — miroirs compris —, `IMPRESSION`, `CLOTURE` de cascade : CL INV-CLO-12 et report CL I-09) | écriture, verify |
 | INV-INALT-10 | **Pas de recul** : tête serveur ≥ tout ACK émis et ≥ dernière tête ancrée ; une source ayant reculé n'a plus aucun enregistrement après son `SOURCE_BLOQUEE {RECUL_APRES_RESTAURATION}` (sauf JET) | démarrage serveur, verify |
 | INV-INALT-11 | **Référentiel tracé** : chaque version de référentiel a son JET `PARAM_*` de même `hash_contenu` ; chaque ticket cite des `article_version` existantes, et le jeu appliqué (`REFERENTIEL_APPLIQUE`) précède le ticket dans la chaîne du poste | ingestion, verify |
 | INV-INALT-12 | **Schéma** : empreinte du schéma = empreinte attendue pour la version ; triggers fiscaux présents et activés (`tgenabled = 'O'`) | démarrage, périodique |
@@ -1280,7 +1280,7 @@ Toute violation → `ANOMALIE_INTEGRITE {invariant_id}` (serveur), **aucune corr
 | T-09 | restauration d'une ancienne sauvegarde PostgreSQL | état `RESTAURE`, têtes < ancrage → sources serveur closes, postes renvoient |
 | T-10 | rejeu d'un lot déjà accepté | idempotence (ACK d'origine), aucun doublon |
 | T-11 | rejeu d'un lot modifié (même `seq`, autre contenu) | `FORK_DETECTE`, quarantaine |
-| T-12 | horloge du poste reculée d'une heure puis vente | INV-INALT-09 → blocage jusqu'à `HEURE_CORRIGEE` ; date métier ≤ dernier Z refusée (INV-06) |
+| T-12 | horloge du poste reculée d'une heure puis vente | INV-INALT-09, TECH-HORO-01 → écriture refusée (`HORLOGE_RECULEE`), un `HORLOGE_ANOMALIE {reference: CHAINE, action: BLOCAGE}`, blocage jusqu'à ce que l'horloge dépasse le dernier horodatage (ou `HEURE_CORRIGEE`) ; date métier ≤ dernier Z refusée (INV-06) ; démarrage refusé tant que l'horloge est reculée (`tilo-poste-noyau/tests/horloge.rs`) |
 | T-13 | horloge avancée d'un an | `HORLOGE_ANOMALIE {BLOCAGE}` à l'ouverture de session (CL D-CLO-07) |
 | T-14 | ticket d'annulation pointant vers un original modifié (référence par numéro, hash différent) | `ref.hash` ≠ hash de l'original (INV-INALT-05) |
 | T-15 | retour au prix courant (supérieur au prix vendu) | INV-INALT-05 (PU ≠ ligne d'origine) |
