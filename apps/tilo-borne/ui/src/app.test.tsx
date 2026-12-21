@@ -99,11 +99,15 @@ describe('borne de commande à table (F-RES-12)', () => {
     expect(screen.queryByText('Pizza')).not.toBeInTheDocument();
     expect(screen.getByText(MENTION)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', {name: 'Ajouter Café'}));
-    await userEvent.click(screen.getByRole('button', {name: 'Ajouter Café'}));
+    await userEvent.click(await screen.findByRole('button', {name: 'Ajouter Café'}));
+    await userEvent.click(await screen.findByRole('button', {name: 'Ajouter Café'}));
     expect(await screen.findByText(/Total TTC : 3,59/)).toBeInTheDocument();
+    // Le total simulé ne dépend pas de la quantité : attendre explicitement le recalcul après le second ajout.
+    await waitFor(() => {
+      const dernier = f.mock.calls.filter(([u]) => u === '/api/panier').at(-1);
+      expect(JSON.parse(String(dernier?.[1]?.body))).toEqual({lignes: [{code_article: 'CAFE', quantite_milli: 2000}]});
+    });
     const appelPanier = f.mock.calls.filter(([u]) => u === '/api/panier').at(-1);
-    expect(JSON.parse(String(appelPanier?.[1]?.body))).toEqual({lignes: [{code_article: 'CAFE', quantite_milli: 2000}]});
     expect((appelPanier?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer tilo_borne_abc');
 
     await userEvent.click(screen.getByRole('button', {name: 'Envoyer la commande'}));
