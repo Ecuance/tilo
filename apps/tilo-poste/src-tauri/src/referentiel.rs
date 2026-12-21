@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Référentiel (catalogue) signé du serveur sur le poste (schema-catalogue-prix § 6.4) : relecture
 //! et revérification du dernier jeu appliqué au démarrage, puis synchronisation descendante
 //! périodique en tâche de fond (le verrou du noyau n'est jamais tenu pendant l'échange réseau ;

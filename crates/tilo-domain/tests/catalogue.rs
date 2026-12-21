@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Tests de l'instantané de catalogue et de la résolution du prix et du taux (catalogue § 7, I-CAT).
 #![allow(
     clippy::unwrap_used,

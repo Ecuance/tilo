@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Tests des calculs normatifs (MET § 4) : arrondi, TVA, plus fort reste, menus.
 #![allow(
     clippy::unwrap_used,

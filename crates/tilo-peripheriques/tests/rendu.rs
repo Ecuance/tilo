@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Rendu des tickets depuis le canon scellé : snapshots texte et octets ESC/POS (insta), mentions
 //! obligatoires, « FORMATION - NE PAS ENCAISSER », « DUPLICATA n° k », pages de code, transport
 //! TCP vers un faux serveur local. Exigences : LEG-TICKET-04, TECH-TICKET-01, CLAUDE.md règle 4,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Vérification d'une chaîne (MS § 4.3 « Vérification d'un enregistrement n », INA § 9.2 et
 //! § 9.4). Le rapport est typé : il servira à `tilo-verify` et au contrôle d'ingestion.
 //!

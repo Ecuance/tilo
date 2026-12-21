@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Dépôt WORM sur stockage objet compatible S3 avec **Object Lock en mode `COMPLIANCE`**
 //! (AR § 10 ; CLAUDE.md règles 6 et 7).
 //!

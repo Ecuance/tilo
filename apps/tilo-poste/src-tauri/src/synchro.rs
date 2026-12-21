@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Construction du client de synchronisation (`tilo-sync`) à partir de la configuration :
 //! TLS 1.3 + mTLS, groupes ML-KEM-1024 (`tilo_tls`, ADR 0001), accusés vérifiés
 //! avec le trousseau du serveur (ML-DSA-87 + ECDSA P-384, MS § 7.1-7.3).

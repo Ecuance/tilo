@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Canon `IMPRESSION` (`ImpressionCanonV1`, MS § 3.4.5 ; INA § 8 ; D-MET-14) : journal des
 //! remises de justificatifs (original, duplicata, envoi électronique, échecs).
 //!

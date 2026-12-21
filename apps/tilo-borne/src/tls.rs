@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! HTTPS de la borne : TLS 1.3 seul, échange de clés **ML-KEM-1024** (groupes
 //! `SECP384R1MLKEM1024` et `MLKEM1024`), AES-256-GCM, certificat serveur ECDSA P-384 : fournisseur
 //! `tilo_tls::fournisseur` restreint à l'ADR 0001. Pas de certificat client : la

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Vente : panier modifiable, ticket validé immuable, corrections (annulation, retour).
 //!
 //! Typestate : [`Panier`] (seul objet mutable) est **consommé** par [`Panier::valider`], qui

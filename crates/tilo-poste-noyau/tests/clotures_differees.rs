@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Clôtures différées vues du poste (CL § 4.4, § 6.1, § 6.3) : la M d'un mois dont le dernier
 //! jour n'a pas de Z est émise à la première action du mois suivant (sans `cascade_mensuelle`) ;
 //! rattrapage de plusieurs mois et clôture d'exercice tardive au redémarrage ; Z d'une journée

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Compléments de l'encaissement (lot MVP du poste) :
 //! - **prix modifié à la volée** (F-ENC-07) : accord d'un responsable pour un caissier
 //!   (F-SEC-04) ; le JET `PRIX_MODIFIE` est scellé dans la transaction du ticket

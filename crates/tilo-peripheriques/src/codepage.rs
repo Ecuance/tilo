@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Pages de code des imprimantes ESC/POS : **CP858** (CP850 + euro en 0xD5, sélection
 //! `ESC t 19`) et **PC437** (`ESC t 0`, sans euro). Les caractères absents de la page sont
 //! translittérés (`€` → `EUR` en PC437, majuscules accentuées → non accentuées, `œ` → `oe`…),

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Catalogue du poste alimenté par le référentiel signé du serveur (schema-catalogue-prix § 6.4,
 //! § 7) : [`CatalogueReferentiel`] implémente [`Catalogue`] à partir du jeu **appliqué**
 //! (vérifié, JET `REFERENTIEL_APPLIQUE`). Les bascules programmées (prix, taux datés) sont

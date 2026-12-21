@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Outil d'archivage fiscal Tilo (CLAUDE.md règle 7 ; archivage.md § 11, § 10, § 14).
 //!
 //! ```text
@@ -39,8 +40,7 @@ use tilo_archivage::rehorodatage::{
 use tilo_archivage::retention::MARGE_DEFAUT_ANNEES;
 use tilo_archivage::s3::{ClientS3, ConfigS3, IdentifiantsS3};
 use tilo_archivage::tsa::ClientTsa;
-use tilo_fiscal::hachage::{Empreinte512, sha512};
-use tilo_fiscal::jet::VersionLogicielle;
+use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
@@ -160,15 +160,8 @@ fn chaine_srv_a() -> Result<ChaineServeur, String> {
         .map_err(|e| e.to_string())?;
     let cl = SignataireEcdsaP384::depuis_pkcs8(&lire(&variable("TILO_ARCHIVE_CLE_ECDSA_P384")?)?)
         .map_err(|e| e.to_string())?;
-    // Règle 10 : version `<semver>+<SHA-512 du binaire>` dans chaque événement.
-    let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
-    let empreinte = sha512(&lire(&binaire.to_string_lossy())?);
-    let version = VersionLogicielle::nouvelle(&format!(
-        "{}+{}",
-        env!("CARGO_PKG_VERSION"),
-        empreinte.en_hex()
-    ))
-    .map_err(|e| e.to_string())?;
+    // Règle 10 : version de livraison des chaînes serveur (D-STO-18).
+    let version = tilo_version::version_livraison().map_err(|e| e.to_string())?;
     let source = SourceId::nouveau("SRV-A").map_err(|e| e.to_string())?;
     ChaineServeur::nouvelle(source, "Archivage", siren, pq, cl, version).map_err(|e| e.to_string())
 }

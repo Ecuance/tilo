@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Banc d'essai commun : clés en mémoire, fichiers temporaires, canons de test.
 #![allow(
     dead_code,

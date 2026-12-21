@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Arbres de Merkle SHA-512 à séparation de domaine (MS § 4.4), d'après RFC 6962 :
 //!
 //! ```text

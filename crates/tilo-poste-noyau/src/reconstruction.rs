@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Reconstruction **vérifiée** d'un ticket métier (`TicketValide`) à partir de son canon signé.
 //!
 //! Une annulation ou un retour se calcule par `tilo-domain` à partir du ticket d'origine

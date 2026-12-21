@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Script de construction : manifeste d'application Tauri (ACL des commandes).
 //!
 //! Chaque commande du contrat IPC reçoit une permission `allow-<commande>` ; seules celles

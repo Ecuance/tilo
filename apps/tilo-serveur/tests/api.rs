@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! API HTTP de bout en bout sur PostgreSQL réel (MS § 7.2). Ignoré sans TILO_TEST_DATABASE_URL.
 #![allow(
     clippy::unwrap_used,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Rendu des **clôtures** (Z journalier, M mensuelle, A d'exercice) exclusivement depuis leur
 //! canon scellé, et du **rapport X** (non fiscal), avec la même mise en page (CL § 10.1, § 10.3 ;
 //! LEG-CLOT-01 à 03, TECH-CLOT-02, LNE exig. 9).

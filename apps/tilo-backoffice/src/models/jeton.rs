@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Jeton de service d'un compte back-office (serveur MCP d'administration, D-MCP-01). Table du
 //! schéma `backoffice` : aucune donnée fiscale, aucun secret en clair (empreinte Argon2id).
 

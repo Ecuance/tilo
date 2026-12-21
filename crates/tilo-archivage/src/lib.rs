@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Archivage fiscal annuel de Tilo (CLAUDE.md règle 7 ; docs/conception/archivage.md, « AR »).
 //!
 //! Production de l'archive d'un exercice depuis le registre PostgreSQL (`tilo-store-pg`) :

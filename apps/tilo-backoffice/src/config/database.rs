@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Connexion Laravel : tables propres au back-office dans le schéma `backoffice` (jamais dans
 //! les schémas fiscaux `fiscal`, `referentiel`, `technique` : ADR 0004 § 4).
 

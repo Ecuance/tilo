@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Jeu de catalogue de démonstration pour les tests (valeurs fictives).
 #![allow(
     dead_code,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Horodatages et dates métier, **passés en paramètre** (aucune lecture d'horloge ici).
 //!
 //! Format canonique (MS § 4.1 règle 6) : RFC 3339 UTC à la milliseconde

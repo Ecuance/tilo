@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Exports de contrôle déclenchés depuis le back-office et le serveur MCP (F-FIS-13, F-SEC-05,
 //! TECH-ACCES-01) : écriture, depuis un instantané du registre, du format d'entrée de
 //! `tilo-verify` (toutes les chaînes, **JET compris**, sources, trousseau, jeux de référentiel,

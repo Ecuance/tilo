@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Lots de propositions et trace des décisions (D-MCP-02) : `lot` regroupe les propositions

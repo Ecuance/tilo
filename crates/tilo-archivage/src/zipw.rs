@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Écriture déterministe du conteneur `FR-TILO-ZIP/1` (AR § 7.3) : entrées `STORED`, ZIP64 sur
 //! chaque entrée, date DOS fixe (1980-01-01 00:00), attributs Unix figés, entrées triées par
 //! octets avec les trois `manifeste.*` en dernier, sans commentaire. Deux productions des mêmes

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Jetons d'horodatage RFC 3161 (archivage.md § 9.4) : extraction du jeton d'une réponse
 //! `TimeStampResp` et **vérification** d'un jeton `TimeStampToken` (CMS `SignedData`, RFC 5652)
 //! contre l'empreinte SHA-512 attendue.

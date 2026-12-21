@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Panier : vente en cours, seul objet mutable du flux de vente (MET § 2.6.1).
 
 use serde::Serialize;

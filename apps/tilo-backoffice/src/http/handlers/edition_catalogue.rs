@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Édition du catalogue au back-office (F-CAT) : articles et leurs versions, prix datés par
 //! liste, promotions (prix de référence 30 jours calculé en Rust, LEG-CAT-11), aperçu du jeu
 //! avant publication et **double validation** des paramètres fiscaux (proposition par un

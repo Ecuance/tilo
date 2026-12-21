@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Modèles propres au back-office (schéma `backoffice`) : aucune donnée fiscale.
 
 mod compte;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Périphériques du poste branchés sur le noyau (`tilo-peripheriques`) : imprimante ESC/POS et
 //! tiroir-caisse. Le noyau garde la **traçabilité fiscale** des remises : chaque impression d'un
 //! original ou d'un duplicata produit un enregistrement `IMPRESSION` chaîné (MS § 3.4.5,

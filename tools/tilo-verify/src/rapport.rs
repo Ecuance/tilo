@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Rapport de vérification : structure sérialisable (option `--json`) et rendu texte en
 //! français (archivage.md § 14.3). Chaque anomalie porte un code stable, l'invariant ou
 //! l'exigence concerné (INV-INALT-*, LEG-SECU) et sa localisation (fichier, ligne, `seq`).

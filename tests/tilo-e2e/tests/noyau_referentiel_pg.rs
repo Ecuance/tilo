@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Bout en bout du référentiel (schema-catalogue-prix § 6.4, D-CAT-20) : le serveur importe et
 //! publie le catalogue de test (JET `REFERENTIEL_PUBLIE` doublement signé) ; le poste le
 //! télécharge en mTLS, refuse un jeu altéré ou incomplet (`ANOMALIE_INTEGRITE`, I-CAT-25),

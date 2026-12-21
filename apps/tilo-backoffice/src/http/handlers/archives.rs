@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! État des archives fiscales (F-FIS-08, AR § 11) : enregistrements `ARCHIVE` de la chaîne
 //! `SRV-A` et événements JET de la procédure d'archivage (demande, dépôt, vérification, échec,
 //! rétention, ré-horodatage). Lecture seule ; droit `LECTURE_FISCALE` exigé. Aucune archive n'est

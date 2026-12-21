@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! État de synchronisation des postes et des chaînes (F-ADM-07, F-SYN-04, F-BO-04) et rapport
 //! « trous et anomalies » (F-BO-07 : chaque anomalie renvoie à son événement JET). Lecture
 //! seule ; droit `LECTURE_FISCALE` exigé. Le statut est un indicateur (registre monotone, ADR

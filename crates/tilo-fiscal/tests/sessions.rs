@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Canons de session (\`SESSION_OUVERTURE\`, \`MOUVEMENT_ESPECES\`, \`COMPTAGE\`,
 //! \`SESSION_FERMETURE\`) : vecteurs figés, aller-retour strict, refus des canons non conformes,
 //! propriétés de la rubrique espèces (attendu, additivité). Exigences : MS § 3.4.7, MET § 2.9,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-peripheriques — périphériques du poste de caisse Tilo, implémentés en interne
 //!
 //! Protocoles documentés seulement, **aucun SDK ni pilote de constructeur** (CLAUDE.md,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Export de contrôle du serveur (archivage.md § 5, § 14 ; MS § 10.6, `tilo-verify base
 //! --pg-export`) : écrit le format d'entrée de `tilo-verify` à partir du registre PostgreSQL,
 //! **en lecture seule**, dans une transaction `REPEATABLE READ` (instantané cohérent).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Gabarits d'impression **déclaratifs** et versionnés (MET § 2.17, REF § 12 `gabarit_version`,
 //! D-REF-11 a) : une liste ordonnée de blocs typés, aucun script. Les blocs obligatoires
 //! (identité, lignes, TVA, totaux, règlements, mentions légales) sont **générés par le code**

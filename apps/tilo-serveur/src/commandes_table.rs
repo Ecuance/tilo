@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! File des **commandes à table** servie aux postes de l'établissement (F-RES-12, ADR 0005).
 //!
 //! - `GET  /v1/etablissements/{etab}/commandes-table` : commandes non closes et demandes non

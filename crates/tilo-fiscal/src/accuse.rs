@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Accusé de réception signé d'un lot de synchronisation (MS § 7.2 étapes 5-6, § 7.3, § 7.4).
 //!
 //! À l'acceptation d'un lot, le serveur scelle dans **sa** chaîne (`SRV-<etab>`, en ajout seul)

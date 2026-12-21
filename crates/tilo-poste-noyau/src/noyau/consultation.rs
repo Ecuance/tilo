@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Consultation des tickets scellés, **en lecture seule**, relus depuis la base locale
 //! (`tilo-store-local`) : persistants après redémarrage, paginés, filtrés par journée
 //! commerciale ou par session. Aucune écriture, aucun JET (la consultation à l'écran n'est ni une

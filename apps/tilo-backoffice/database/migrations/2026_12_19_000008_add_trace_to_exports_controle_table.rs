@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Référence de l'enregistrement fiscal `EXPORT` qui atteste chaque export (F-FIS-13, INA

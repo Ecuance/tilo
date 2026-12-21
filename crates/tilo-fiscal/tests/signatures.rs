@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Double signature : aller-retour par algorithme, contre-vérification croisée aws-lc-rs ⇄
 //! RustCrypto, crypto-agilité (ADR 0001).
 #![allow(

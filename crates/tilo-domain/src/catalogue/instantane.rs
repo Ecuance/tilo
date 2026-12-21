@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Instantané validé du catalogue (vérification des invariants I-CAT à la construction).
 
 use std::collections::{BTreeMap, BTreeSet};

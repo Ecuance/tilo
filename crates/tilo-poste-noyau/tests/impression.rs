@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Impression ESC/POS, enregistrement `IMPRESSION` et tiroir-caisse branchés sur le noyau
 //! (MS § 3.4.5, INA § 8 et § 9.1, D-MET-14, LEG-TICKET-04, TECH-TICKET-01, D-12) :
 //! original puis refus d'un second original, duplicatas chaînés avec leur miroir JET dans la

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Organisation du serveur (schema-referentiel § 4.1, § 5.5 ; REF § 13.2-13.3) : établissements
 //! et postes, en **ajout seul** (LEG-INALT-01).
 //!

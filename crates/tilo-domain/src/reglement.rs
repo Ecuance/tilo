@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Moyens de paiement, règlements et rendu de monnaie (MET § 2.7, § 4.6).
 //!
 //! Le rendu se fait **toujours en espèces**, seulement sur les règlements d'un moyen

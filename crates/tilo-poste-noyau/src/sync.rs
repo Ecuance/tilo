@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Branchement de `tilo-sync` sur la file d'envoi de `tilo-store-local` et tâche de
 //! synchronisation en arrière-plan (MS § 7).
 //!

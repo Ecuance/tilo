@@ -28,6 +28,7 @@ base64.workspace = true
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v4"] }
 hex.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-version.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
 serde.workspace = true

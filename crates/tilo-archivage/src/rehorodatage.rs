@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! **Ré-horodatage périodique** des archives (RFC 4998 § 5.2 ; archivage.md § 10) : tâche à
 //! lancer régulièrement (planificateur du serveur, `tilo-archivage rehorodater`).
 //!

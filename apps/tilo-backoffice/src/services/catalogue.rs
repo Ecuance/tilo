@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Écriture et vues du catalogue partagées par le back-office web et le serveur MCP
 //! d'administration (`tilo-mcp`) : une seule implémentation de l'écriture par le service commun
 //! `DepotPg::importer_catalogue` (ajout seul, JET `PARAM_MODIFIE` / `PARAM_FISCAL_MODIFIE`,

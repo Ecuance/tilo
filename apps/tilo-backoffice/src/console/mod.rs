@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Commandes : création d'un compte back-office (amorçage du premier administrateur), mot de
 //! passe d'un compte, jetons de service du serveur MCP d'administration (D-MCP-01) et
 //! génération des clés de signature de la chaîne serveur (PKCS#8, hors dépôt).

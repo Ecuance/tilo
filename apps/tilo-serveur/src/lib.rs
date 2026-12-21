@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-serveur — API de synchronisation (MS § 7.2)
 //!
 //! - `GET  /sante` : vivacité et accès à la base ;

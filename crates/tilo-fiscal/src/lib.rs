@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! # tilo-fiscal — noyau de sécurisation fiscale de Tilo (jalon J1)
 //!
 //! Crate **sans I/O** : aucune dépendance d'IHM, de réseau, de base de données, de fichiers ni

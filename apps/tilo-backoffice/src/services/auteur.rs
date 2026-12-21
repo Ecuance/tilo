@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Auteur des actions d'administration du back-office inscrit dans la chaîne fiscale
 //! (LEG-INALT-02) : identifiant du compte, rôle, origine `BACKOFFICE` et second facteur vérifié
 //! dans la session (WebAuthn, D-REF-06). Inscrit dans les JET `PARAM_MODIFIE`,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Client des **commandes à table** (F-RES-12, ADR 0005) : le poste lit la file de son
 //! établissement (commandes passées sur les bornes de table, appels et demandes d'addition) et y
 //! **ajoute** des états (prise en charge, préparation, service, encaissement avec la référence du

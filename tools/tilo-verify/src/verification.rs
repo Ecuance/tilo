@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Orchestration de la vérification d'un export, source par source.
 //!
 //! 1. Pour chaque source déclarée : [`verifier_chaine`] depuis la genèse (ou la reprise), avec la

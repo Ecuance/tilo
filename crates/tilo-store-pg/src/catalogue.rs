@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Catalogue maître du serveur (schema-catalogue-prix § 5, sous-ensemble MVP) et publication des
 //! jeux (§ 6.3, § 6.4 étape 1, D-CAT-20).
 //!

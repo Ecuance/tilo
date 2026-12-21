@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Politique de validation des paramètres fiscaux (classes fiscales, taux, matrice de TVA),
 //! D-MCP-02 tranchée le 2026-12-21 par l'utilisateur : « l'objectif du projet est un site
 //! simple par pilotage IA ; les opérations manuelles et répétitives ne doivent pas avoir lieu ».

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Tickets synchronisés sur le serveur : consultation **en lecture seule** (F-BO-01 ; aucune
 //! route de modification ni de suppression, LEG-INALT-01), filtrée par source et par journée
 //! commerciale. Droit `LECTURE_FISCALE` exigé. L'empreinte est recalculée à la relecture du

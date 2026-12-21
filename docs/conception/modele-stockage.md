@@ -223,6 +223,8 @@ Pourquoi stocker les octets canoniques plutôt que les recalculer depuis les lig
 
 Identifiants de source : `P-<etab>-<poste>` (poste physique), `WEB-<site>` (poste virtuel ; `WEB-<site>-<n>` si le débit impose plusieurs séries), `SRV-<etab>` (serveur pour un établissement), `SRV-A` (serveur, niveau assujetti : archives, ancrages, politiques), `F-<etab>-<poste>` (formation, base séparée ; **[défaut D-CLO-10]** : remplace le préfixe `E-` de la r1, CL I-01). Une **source successeur** (poste remplacé ou réinstallé, source serveur ou web dont la tête a reculé après restauration, § 6.5) reçoit un nouvel identifiant avec un suffixe de génération (`P-E01-P03` → `P-E01-P03B`) **[défaut D-INA-10]** ; un identifiant de source n'est jamais réattribué.
 
+**Écrivains d'une chaîne serveur [D-STO-18].** Une source a une paire de clés propre (`fiscal.cle_source`, `key_id` clé primaire) et les postes ne font confiance qu'à `SRV-<etab>` (accusés, publications du référentiel). Plusieurs binaires serveur (serveur de synchronisation, back-office, serveur MCP, `tilo-catalogue`, `tilo-archivage`) écrivent donc dans la **même** chaîne `SRV-<etab>` ou `SRV-A`, avec ses clés ; ils y inscrivent la même **version de livraison** `<semver>+<empreinte du périmètre fiscal>` (`tilo_version::version_livraison`), si bien qu'un `VERSION_LOGICIEL` n'apparaît qu'au déploiement d'une autre livraison (et non à chaque alternance d'écrivain). Le SHA-512 du binaire qui constate le changement est inscrit dans `build_hash_sha512`. Les postes, seuls écrivains de leur chaîne, gardent `<semver>+<SHA-512 du binaire>`.
+
 **Format affiché des numéros** (INA § 5.3, I-INA-18). Le numéro imprimé est **dérivé** de `(source_id, num_doc)` ; la colonne `numero` des projections est recoupée avec le canon (INV-09) et n'est jamais une valeur autonome. `num_doc` sur 8 chiffres minimum **[défaut D-INA-10]**.
 
 | Objet | Format imprimé | Exemple |
@@ -362,7 +364,7 @@ Même chaîne que les ventes : l'ordre entre un changement de paramètre et une 
 |---|---|---|---|---|
 | `DEMARRAGE` | premier enregistrement après lancement du processus fiscal | I/A (arrêt anormal) | P, S, A | MS |
 | `ARRET` | arrêt propre | I | P, S | MS |
-| `VERSION_LOGICIEL` | premier démarrage d'une version différente de celle du dernier enregistrement de la source (y compris remplacement manuel du binaire) | I/A (majeure) | P, S, W | MS (précisé) |
+| `VERSION_LOGICIEL` | premier démarrage d'une version différente de celle du dernier enregistrement de la source (y compris remplacement manuel du binaire) ; chaînes serveur : nouvelle livraison (D-STO-18) | I/A (majeure) | P, S, W, A | MS (précisé) |
 | `MISE_A_JOUR` | processus de mise à jour | I/C (`ECHEC`) | P, S | MS (précisé) |
 | `MIGRATION_SCHEMA` | migration de schéma (SQLite ou PostgreSQL) | A | P, S | INA |
 | `INTERVENTION_TECHNIQUE` | début et fin d'une intervention (maintenance, dépannage, accès distant) | A | P, S | INA |
@@ -2216,32 +2218,11 @@ Poste (profil B) : ≈ 2,4 Go par an de SQLite, ≈ 2,6 Go avec la rétention lo
 
 ## 12. Organisation en crates Rust
 
-### 12.1 Workspace (aligné sur `CLAUDE.md` et `etude-stack-ihm.md`)
+### 12.1 Workspace et périmètre fiscal
 
-```text
-crates/
-├── tilo-domain/        modèles, montants (centimes), TVA, arrondis — sans I/O              [périmètre fiscal]
-├── tilo-fiscal/        canon v1, cadre et chaînage, Merkle, politiques, invariants,
-│                         moteur unique de totaux, clôtures, traits (ports) — sans I/O        [périmètre fiscal]
-├── caisse-crypto/        implémentations Signer/Verifier : aws-lc-rs (production),
-│                         RustCrypto (vérification indépendante), registres alg_id/hash_alg   [périmètre fiscal]
-├── caisse-signer/        processus signataire du poste ; dorsaux TPM (tss-esapi / CNG),
-│                         PKCS#11 3.2 (cryptoki), fichier scellé ; compteur NV                [périmètre fiscal]
-├── caisse-pki/           CSR, émission, LCR, enrôlement, cérémonies (outil séparé)          [périmètre fiscal]
-├── caisse-store-local/   SQLite poste (rusqlite) : migrations, triggers, segments           [périmètre fiscal]
-├── caisse-store-pg/      PostgreSQL (sqlx) : migrations, rôles, partitions, ingestion       [périmètre fiscal]
-├── caisse-sync/          protocole § 7 (client et serveur)                                   [périmètre fiscal]
-├── caisse-archive/       écrivain ZIP STORED/ZIP64 (FR-TILO-ZIP/1), CSV/JSONL/Data Package, notice,
-│                         sceau, RFC 3161, ERS RFC 4998, puits S3 Object Lock / supports, file   [périmètre fiscal]
-├── caisse-restitution/   formats de restitution versionnés                                    [périmètre fiscal]
-├── caisse-secu-fr/       module de sécurisation « France » (implémentation par défaut)       [périmètre fiscal]
-├── caisse-ereporting/    points d'extension e-reporting / facturation électronique
-└── caisse-api-types/     DTO serde partagés
-apps/  server-storage (axum), pos-tauri | pos-egui, backoffice, site-web
-tools/ tilo-verify (bibliothèque tilo-verify-core liée aussi par le serveur), caisse-keyceremony, device-sim
-```
+L'arborescence esquissée par la r1 (crates `caisse-*`) est **remplacée** par le workspace réel décrit dans `CLAUDE.md` (« Crates et binaires existants »). La **liste exhaustive du périmètre fiscal** exigée par LNE 20 / TECH-VERS-01, la méthode de calcul de son empreinte SHA-512 et la règle de version du noyau fiscal (toute modification du périmètre incrémente la majeure) sont tenues dans [docs/certification/perimetre-fiscal.md](../certification/perimetre-fiscal.md) ; la liste qui fait foi est `crates/tilo-version/src/perimetre.rs`, et l'historique des versions du noyau est [CHANGELOG-FISCAL.md](../../CHANGELOG-FISCAL.md).
 
-Règles : `tilo-domain` et `tilo-fiscal` ne dépendent d'aucune crate d'I/O, d'IHM, de réseau ou de base, ni d'aucune bibliothèque cryptographique concrète (seulement `sha2` pour le hash de référence et les traits). La liste « périmètre fiscal » est la liste exhaustive exigée par LNE 20 / TECH-VERS-01 : toute modification incrémente la version majeure et déclenche l'évaluation d'une nouvelle justification.
+Règles : `tilo-domain` et `tilo-fiscal` ne dépendent d'aucune crate d'I/O, d'IHM, de réseau ou de base, ni d'aucune bibliothèque cryptographique concrète autre que celles retenues par l'ADR 0001. Toute modification du périmètre incrémente la version majeure du noyau fiscal et déclenche l'évaluation d'une nouvelle justification.
 
 ### 12.2 Traits principaux (esquisses originales)
 

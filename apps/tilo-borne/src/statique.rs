@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Fichiers de la PWA construite (`ui/dist`), servis sans dépendance supplémentaire : chemins
 //! normalisés (aucun segment `..`, caché ou absolu), types MIME fixés, repli sur `index.html`
 //! pour les routes de l'application.

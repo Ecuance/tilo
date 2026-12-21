@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-tls — configuration TLS commune au poste, au serveur et à la borne (MS § 7.1, ADR 0001)
 //!
 //! Extrait de `tilo-api-types` (qui ne porte plus que les types d'échange) : seule crate qui

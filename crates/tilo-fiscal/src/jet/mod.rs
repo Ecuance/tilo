@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! JET — journal des événements techniques (CLAUDE.md règle 3 ; INA § 6 ; MS § 3.4.6).
 //!
 //! Un événement JET est un enregistrement de type `JET` de la chaîne de sa source : même

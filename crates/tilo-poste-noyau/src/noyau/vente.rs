@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Vente : grille d'articles construite depuis le jeu de catalogue appliqué (prix et taux
 //! résolus par `tilo-domain` à l'instant, ADR 0004 point 1, D-CAT-03 a) et choix du régime de
 //! consommation par ticket (sur place, à emporter… : F-TAR-01, CAT § 7.1 `regime_panier`).

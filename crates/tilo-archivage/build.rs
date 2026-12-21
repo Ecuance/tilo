@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Script de construction : embarque le **code source** de `tilo-verify` et de `tilo-fiscal`
 //! (Apache-2.0 OR MIT) dans le binaire de l'archiveur, pour le recopier dans chaque archive
 //! d'exercice sous `outils/sources/` (archivage.md § 14.6, LNE exig. 19 : l'outil de vérification

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Application du référentiel (catalogue) sur le poste (schema-catalogue-prix § 6.4 étapes 5-6,
 //! § 8.3) : vérification complète du jeu reçu, enregistrement dans le cache local en ajout seul,
 //! JET `REFERENTIEL_APPLIQUE` dans la chaîne réelle, bascule atomique du catalogue en mémoire.

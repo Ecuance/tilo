@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Mode formation : fichier distinct, sources F-*, aucun mélange possible (INV-10).
 #![allow(
     clippy::unwrap_used,

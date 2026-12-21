@@ -10,6 +10,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-version.workspace = true
 tilo-referentiel.workspace = true
 # Commandes à table (F-RES-12) : types de tilo-domain, sans dépendance au protocole d'échange.
 tilo-domain.workspace = true

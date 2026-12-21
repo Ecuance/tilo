@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Clôtures mensuelles et d'exercice **différées** (CL § 4.4, § 6.3) : M émise après coup quand
 //! le dernier jour du mois n'a pas de Z, rattrapage de plusieurs mois (M « vides »), exercice
 //! clôturé tard, vente refusée dans une période close (LEG-CLOT-05, INV-CLO-12), recalcul

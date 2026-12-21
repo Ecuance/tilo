@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-borne — borne de commande à table (F-RES-12, ADR 0005)
 //!
 //! Backend Rust (axum) de la PWA posée sur la table (tablette) ou ouverte par le client depuis

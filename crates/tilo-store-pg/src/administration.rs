@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! JET d'administration de la chaîne serveur (INA § 6.4.2, § 6.4.6) pour les actions faites
 //! **hors du catalogue** par les outils d'administration (back-office, serveur MCP) : ouverture
 //! d'une session de service, gestion des comptes et des rôles. L'événement est scellé et

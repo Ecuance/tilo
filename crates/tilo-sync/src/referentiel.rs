@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Téléchargement du référentiel (catalogue) publié par le serveur (schema-catalogue-prix § 6.4) :
 //! tête de publication, manifeste du jeu, canons des versions manquantes.
 //!

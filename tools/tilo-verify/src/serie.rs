@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Vérification d'une **série** d'archives d'exercice (`tilo-verify dossier <répertoire>`,
 //! archivage.md § 14.2) : chaque archive est vérifiée complètement ([`verifier_fichier_archive`]),
 //! puis la série elle-même :

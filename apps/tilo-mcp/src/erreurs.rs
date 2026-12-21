@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs des outils : rendues à l'agent comme résultat d'outil en erreur (`isError`), avec
 //! un code stable et un message en français, sans secret ni URL.
 

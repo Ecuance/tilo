@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Jeu de catalogue : ensemble de versions identifié par la racine de Merkle de son manifeste
 //! (CAT § 6.3), construction côté serveur (filtre de l'établissement, versions en vigueur et
 //! futures) et reconstruction vérifiée côté poste (CAT § 6.4 étape 5).

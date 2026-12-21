@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-poste-noyau — service applicatif du poste de caisse Tilo (sans IHM)
 //!
 //! Orchestration de `tilo-domain` (panier, ticket validé, corrections), `tilo-scellement`

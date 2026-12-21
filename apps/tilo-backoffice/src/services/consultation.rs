@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Consultation et reporting fiscal **en lecture seule** (F-BO-01, F-BO-03, F-BO-07, F-FIS-04,
 //! F-ADM-07) : lignes de listes décodées en Rust depuis les canons relus par
 //! `tilo_store_pg::consultation` (tickets, clôtures, JET filtrable, archives) et état de

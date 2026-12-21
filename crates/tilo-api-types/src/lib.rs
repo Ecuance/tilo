@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-api-types — protocole de synchronisation poste → serveur (MS § 7.2)
 //!
 //! Types `serde` échangés en JSON entre le poste (ou le module web) et le serveur, et leur

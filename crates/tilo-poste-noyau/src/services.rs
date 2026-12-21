@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Services injectés dans le noyau : horloge, authentification des opérateurs, catalogue,
 //! signataires, et configuration du poste. Chaque service est un trait (`Send + Sync`) pour que
 //! l'application (Tauri) branche ses implémentations réelles (TPM/HSM, référentiel local, NTP…)

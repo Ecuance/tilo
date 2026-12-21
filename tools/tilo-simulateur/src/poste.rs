@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Poste simulé : un vrai `PosteNoyau` ouvert sur le dossier de démonstration d'un poste
 //! enrôlé (`tilo-poste.json`, clés `cles-developpement/`, certificat mTLS, clés publiques du
 //! serveur), avec une horloge manuelle et un relais réseau propre (coupure possible).
@@ -15,7 +16,6 @@ use tilo_domain::valeurs::{Code, Libelle};
 use tilo_enrolement::{ConfigPosteFichier, DossierPoste, SyncFichier};
 use tilo_fiscal::cloture::{Exercice, ParametresCloture};
 use tilo_fiscal::domaine::Mode;
-use tilo_fiscal::hachage::sha512;
 use tilo_fiscal::jet::{EvenementJet, VersionLogicielle};
 use tilo_fiscal::numerotation::{Seq, Siren, SourceId, TypeEnr};
 use tilo_fiscal::signature::AlgId;
@@ -82,14 +82,7 @@ fn conf(e: impl core::fmt::Display) -> ErreurSimulation {
 
 /// Version logicielle du simulateur : semver + SHA-512 du binaire (CLAUDE.md règle 10).
 pub fn version_logicielle() -> Result<VersionLogicielle, ErreurSimulation> {
-    let binaire = std::env::current_exe().map_err(conf)?;
-    let empreinte = sha512(&std::fs::read(&binaire).map_err(conf)?);
-    VersionLogicielle::nouvelle(&format!(
-        "{}+{}",
-        env!("CARGO_PKG_VERSION"),
-        empreinte.en_hex()
-    ))
-    .map_err(conf)
+    tilo_version::version_binaire(env!("CARGO_PKG_VERSION")).map_err(conf)
 }
 
 /// Instant du poste à `minutes` (+ `secondes`) après minuit, heure locale de la journée `date`

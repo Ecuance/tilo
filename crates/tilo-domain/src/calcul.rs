@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Calculs normatifs (MET § 4) : arrondi unique, brut de ligne, TVA, remises, répartition au
 //! plus fort reste, ventilation des menus.
 //!

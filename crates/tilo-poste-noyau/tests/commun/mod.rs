@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Banc d'essai du noyau : horloge manuelle, catalogue fixe, opérateurs, clés en mémoire,
 //! bases dans un répertoire temporaire ; PKI et serveur réel pour la synchronisation.
 #![allow(

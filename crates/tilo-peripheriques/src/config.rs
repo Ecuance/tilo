@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Configuration des périphériques du poste (section `peripheriques` de `tilo-poste.json`).
 //! Par défaut : imprimante **simulée** (80 mm, CP858), tiroir actif sur la broche 2, pas
 //! d'impression systématique après une vente (LEG-TICKET-01 : ticket remis à la demande).

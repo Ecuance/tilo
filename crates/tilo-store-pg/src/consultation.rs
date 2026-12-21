@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Consultation **en lecture seule** du registre serveur pour le back-office (ADR 0004 § 2) :
 //! listes d'enregistrements par type (tickets, clôtures, JET), relecture d'un enregistrement
 //! scellé avec contrôle de son empreinte, canons des tickets d'une période (tableau de bord),

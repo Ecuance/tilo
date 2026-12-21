@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! File d'envoi : lots bornés, accusés en ajout seul, idempotence.
 #![allow(
     clippy::unwrap_used,

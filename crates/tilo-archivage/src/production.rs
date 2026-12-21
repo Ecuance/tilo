@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Procédure d'archivage d'un exercice (AR § 11.2) et dépôt WORM (AR § 10), chaque étape tracée
 //! dans la chaîne `SRV-A` (JET `ARCHIVE_DEMANDEE`, `ARCHIVE`, `ARCHIVE_DEPOSEE`,
 //! `ARCHIVE_VERIFIEE`, `ARCHIVE_ECHEC` ; TECH-JET-01).

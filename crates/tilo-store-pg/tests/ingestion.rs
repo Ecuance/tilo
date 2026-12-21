@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Ingestion des lots sur PostgreSQL réel (MS § 7.2, § 7.3 ; ADR 0002 ; LEG-INALT-01 à 03).
 //! Ignorés sans TILO_TEST_DATABASE_URL (URL d'un rôle autorisé à créer des bases).
 #![allow(

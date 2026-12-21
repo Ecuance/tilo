@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Configuration du poste, lue dans le répertoire de données de l'application Tauri
 //! (`<données>/tilo-poste.json`). Au premier lancement, une configuration de **développement**
 //! est écrite : établissement fictif, mise en service à la date du jour (stable ensuite),

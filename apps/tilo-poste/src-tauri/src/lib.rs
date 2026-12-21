@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Application Tauri 2 du poste de caisse Tilo (ADR 0004), branchée sur `tilo-poste-noyau`.
 //!
 //! - [`service`] : démarrage du noyau dans le répertoire de données de l'application (bases

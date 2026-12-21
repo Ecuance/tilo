@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Application de test : base PostgreSQL de test dérivée de `TILO_TEST_DATABASE_URL`
 //! (base `tilo_backoffice_test` et ses copies numérotées, jamais la base de développement).
 

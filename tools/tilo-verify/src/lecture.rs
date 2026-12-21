@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Lecture du format d'export MVP de `tilo-verify` (README, « Format d'entrée »).
 //!
 //! Les fichiers `enregistrements*.jsonl` et `signatures*.jsonl` suivent `archivage.md` § 5.4 ;

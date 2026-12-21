@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Index des exports de contrôle déclenchés depuis le back-office ou le serveur MCP (schéma
 //! `backoffice`, aucune donnée fiscale) : demandeur, répertoire, volumes et référence de
 //! l'enregistrement fiscal `EXPORT` qui atteste l'export (F-FIS-13, INA § 6.4.11). Cette table

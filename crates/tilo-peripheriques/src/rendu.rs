@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Rendu des justificatifs **exclusivement depuis le canon scellé** (MS § 3.4.5, INA § 8.2
 //! règle 1, LEG-SECU-02) : le ticket est mis en page selon un [`Gabarit`] puis produit en
 //! octets ESC/POS ou en texte (aperçu, snapshots). Mentions générées par le code, jamais par le

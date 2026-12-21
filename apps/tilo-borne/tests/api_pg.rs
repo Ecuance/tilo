@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! API de la borne de table (F-RES-12) sur une base PostgreSQL réelle : authentification par
 //! jeton, carte et panier calculés par Rust, commande recalculée côté serveur (TECH-RES-03),
 //! suivi, demandes, transitions d'état en avant seulement, révocation (JET `PARAM_MODIFIE`).

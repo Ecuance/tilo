@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Bout en bout de l'export de contrôle du poste (archivage.md § 5, § 14 ; MS § 10.6) : scénario
 //! réel (référentiel appliqué, ventes, annulation, retour, mouvement d'espèces, impression,
 //! duplicatas, fermeture de session, Z), export par `tilo-store-local`, vérification complète par

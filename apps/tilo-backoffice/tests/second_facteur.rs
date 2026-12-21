@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Second facteur WebAuthn (D-REF-06, tranchée le 2026-12-19) : enrôlement ES384 (préférée) ou
 //! ES256 (tolérée pour l'ouverture de session), refus d'EdDSA et de RS256, défi à usage unique,
 //! compteur de signatures, connexion en deux étapes, codes de secours (Argon2id, usage unique).

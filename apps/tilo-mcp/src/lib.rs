@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-mcp — serveur MCP d'administration de Tilo
 //!
 //! Expose à un agent IA les fonctions d'administration du back-office (consultation du registre

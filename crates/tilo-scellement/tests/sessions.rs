@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Scénarios des sessions de caisse et des espèces (CL § 3.4, § 17.3 ; INV-CLO-14) et du cumul
 //! des corrections sur l'original (INV-INALT-06) : ouverture avec fond → ventes espèces / CB →
 //! prélèvement et dépense → fermeture avec écart → Z et M cohérents ; Z refusé avec une session

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Séparation de domaine et encodage du cadre binaire (MS § 4.2).
 //!
 //! Toute entrée de hash ou de signature commence par une **étiquette de domaine** ASCII terminée

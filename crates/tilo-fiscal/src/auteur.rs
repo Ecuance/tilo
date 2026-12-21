@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Auteur d'une action d'administration inscrite dans la chaîne fiscale (publication du
 //! catalogue, import ou validation de paramètres, export de contrôle) : identifiant du compte,
 //! rôle, origine (`BACKOFFICE`, `MCP:<compte>`, `CLI`) et second facteur vérifié ou non.

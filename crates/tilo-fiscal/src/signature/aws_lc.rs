@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Implémentation de production avec `aws-lc-rs` (ADR 0001, décision D-STO-06).
 //!
 //! L'API ML-DSA est stable dans `aws_lc_rs::signature` depuis 1.18 : la fonctionnalité `unstable`

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Paramètres d'entrée des outils (schémas JSON générés par `schemars` ; la documentation des
 //! champs devient la description du schéma).
 

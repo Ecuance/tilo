@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Compléments du panier et des corrections, **sans écriture fiscale** :
 //! - retrait d'une remise du panier (avant validation : le panier n'est pas fiscal, aucun JET,
 //!   INA § 4.1 ne vise que les lignes supprimées) ;

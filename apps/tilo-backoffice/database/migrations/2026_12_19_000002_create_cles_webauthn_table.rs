@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Clés WebAuthn ES384 des comptes back-office (second facteur, D-REF-06).

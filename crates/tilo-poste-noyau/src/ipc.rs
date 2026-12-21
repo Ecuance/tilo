@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Types de requêtes et de réponses sérialisables (serde) pour l'IPC avec l'IHM, **sans
 //! dépendance à Tauri**. Les montants circulent en **centimes entiers** (`i64`), les quantités en
 //! **millièmes** ; aucun nombre flottant (CLAUDE.md règle 9, ADR 0004). L'IHM n'effectue aucun

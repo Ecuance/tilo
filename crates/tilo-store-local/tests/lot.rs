@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Lots d'écriture atomiques : plusieurs enregistrements, une ou plusieurs chaînes, enrôlement
 //! compris, dans une seule transaction `BEGIN IMMEDIATE` ; tout ou rien, y compris après une
 //! erreur, une panique ou un arrêt brutal simulé au milieu du lot (ADR 0002, CL § 6.3,

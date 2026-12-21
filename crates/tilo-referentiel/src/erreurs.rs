@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs du jeu de catalogue.
 
 use tilo_domain::erreurs::{ErreurInstantane, ErreurResolution};

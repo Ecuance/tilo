@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Modèle métier Tilo sans I/O : montants, TVA, résolution des prix, panier, règlements.
 //!
 //! Crate sans I/O : aucune dépendance d'IHM, de réseau, de base de données, de fichier ni

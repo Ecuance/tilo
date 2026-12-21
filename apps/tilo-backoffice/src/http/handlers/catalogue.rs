@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Catalogue maître : articles, séries de prix datées et publication courante, relus et vérifiés
 //! par `tilo-store-pg` (empreinte de chaque canon revérifiée). Lecture seule.
 

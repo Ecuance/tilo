@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Canons des sessions de caisse et des espèces (MS § 3.4.7 ; MET § 2.9 ; CL § 3.4, § 8.2) :
 //! \`SESSION_OUVERTURE\` (fond de caisse compté), \`MOUVEMENT_ESPECES\` (apport, prélèvement, dépense,
 //! transfert, avec motif), \`COMPTAGE\` (comptage intermédiaire) et \`SESSION_FERMETURE\` (attendu

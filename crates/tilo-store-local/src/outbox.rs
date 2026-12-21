@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! File d'envoi (outbox) vers le serveur (MS § 7.2, § 7.3).
 //!
 //! La base fiscale sert elle-même de file : un enregistrement est « à envoyer » tant qu'aucun

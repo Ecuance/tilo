@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs typées du démarrage de l'application (`thiserror`) et leur forme IPC.
 
 use tilo_poste_noyau::{ErreurIpc, ErreurNoyau};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Vérification différentielle : deux implémentations indépendantes doivent donner le même
 //! verdict (MS § 12.5 : `aws-lc-rs` + RustCrypto à l'ingestion). Sans la fonctionnalité `aws-lc`
 //! (`tilo-verify` construit seul, sources de l'archive), RustCrypto vérifie seul : c'est alors

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Moteur de clôture d'une source (CL § 4.2, § 4.4 ; MS § 8.3) : Z journalier, M mensuelle,
 //! A d'exercice, grand total perpétuel jamais remis à zéro (LEG-CLOT-03).
 //!

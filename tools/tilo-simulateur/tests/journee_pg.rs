@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Journée courte de bout en bout sur PostgreSQL (base neuve) : établissement E01 et trois postes
 //! enrôlés (salle, comptoir, bar) avec leurs dossiers de démonstration, catalogue de test publié
 //! pour E01, serveur réel en mTLS ; la simulation vend sur place et à emporter, annule, rembourse

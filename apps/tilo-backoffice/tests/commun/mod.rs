@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Banc d'essai : registre fiscal de test (base `tilo_backoffice_fiscal_test`, migrée par
 //! `tilo-store-pg`), dérivée de `TILO_TEST_DATABASE_URL`.
 #![allow(

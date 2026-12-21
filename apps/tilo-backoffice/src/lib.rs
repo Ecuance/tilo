@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-backoffice — back-office web de Tilo
 //!
 //! Laravel Rust + Inertia + React 19 + Astryx (ADR 0004 § 2). Le back-office :

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Second facteur WebAuthn du back-office (D-REF-06) : partie « relying party » réduite au strict
 //! nécessaire. Algorithmes acceptés (décision D-REF-06 du 2026-12-19, addendum 1 à l'ADR 0001) :
 //! **ES384** (ECDSA P-384 / SHA-384), préféré et proposé en premier, et **ES256** (ECDSA P-256 /

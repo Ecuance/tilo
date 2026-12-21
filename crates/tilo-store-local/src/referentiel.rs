@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Cache local du référentiel (catalogue) reçu du serveur (schema-catalogue-prix § 6.4) :
 //! fichier SQLite **distinct** de la base fiscale (`referentiel-<source>.db`), en ajout seul.
 //!

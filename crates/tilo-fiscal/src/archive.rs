@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Manifeste d'archive fiscale (\`manifeste.json\`, AR § 8) et canon de l'enregistrement
 //! \`ARCHIVE\` de la chaîne \`SRV-A\` (AR § 9.5), **sans écrire le ZIP** (l'archiveur, propriétaire,
 //! assemble le conteneur \`FR-TILO-ZIP/1\`, signe et horodate ; AR § 20.1).

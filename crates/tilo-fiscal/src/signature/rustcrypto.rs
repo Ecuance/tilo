@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Contre-vérification indépendante avec RustCrypto (`ml-dsa`, `p384`), MS § 12.5 et § 13.2.
 //!
 //! Avertissement : `ml-dsa` n'a jamais été audité ; il sert de seconde implémentation pour

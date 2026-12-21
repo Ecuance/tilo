@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Formatage français des montants (centimes), taux (points de base) et quantités (millièmes),
 //! en arithmétique entière : React reçoit des chaînes prêtes à afficher (ADR 0004 § 1).
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Consultation et reporting fiscal en lecture seule (F-BO-01, F-BO-03, F-BO-07, F-FIS-04,
 //! F-FIS-08, F-FIS-13, F-ADM-07) : JET filtrable, synchronisation des sources, archives, exports
 //! de contrôle (JET compris) déclenchés depuis l'interface, accès selon les droits du référentiel
@@ -20,7 +21,7 @@ use app::models::{Compte, ExportControle};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use tilo_fiscal::canon::ValeurCanonique;
-use tilo_fiscal::jet::{CodeJet, VersionLogicielle};
+use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
@@ -90,17 +91,9 @@ fn banc() -> &'static Banc {
                     Siren::nouveau("123456789").unwrap(),
                     SignataireMlDsa87::depuis_pkcs8(&std::fs::read(&pq_lu).unwrap()).unwrap(),
                     SignataireEcdsaP384::depuis_pkcs8(&std::fs::read(&cl_lu).unwrap()).unwrap(),
-                    // Même version que l'application sous test (binaire de test) :
+                    // Même version de livraison que l'application sous test (D-STO-18) :
                     // TECH-VERS-01, pas de changement de version non justifié.
-                    VersionLogicielle::nouvelle(&format!(
-                        "{}+{}",
-                        env!("CARGO_PKG_VERSION"),
-                        tilo_fiscal::hachage::sha512(
-                            &std::fs::read(std::env::current_exe().unwrap()).unwrap()
-                        )
-                        .en_hex()
-                    ))
-                    .unwrap(),
+                    tilo_version::version_livraison().unwrap(),
                 )
                 .unwrap();
                 depot.enroler_serveur(&srv_a).await.unwrap();

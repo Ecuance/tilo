@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Durée de rétention WORM d'une archive (CLAUDE.md règle 6, LEG-CONS-01 ; AR § 10.2).
 //!
 //! Conservation légale : **10 ans** à compter de la fin de l'exercice (loi n° 2026-534 pour les

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Outils des bornes de commande à table (F-RES-12, ADR 0005) : enregistrement d'une borne par
 //! table (jeton aléatoire remis une seule fois, conservé en empreinte SHA-512, QR code),
 //! inventaire et révocation. Chaque enregistrement et chaque révocation est inscrit au JET

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-sync — synchronisation poste → serveur (MS § 7)
 //!
 //! - [`FileEnvoi`] : file d'envoi du poste (enregistrements scellés non acquittés, accusés

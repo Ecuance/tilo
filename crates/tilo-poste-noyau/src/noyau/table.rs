@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! **Commandes à table** reçues des bornes (F-RES-12, ADR 0005) : file de l'établissement lue par
 //! la synchronisation (`tilo-sync`, mTLS), reprise d'une commande dans le panier, puis
 //! encaissement **normal** par le poste (ticket chaîné et doublement signé).

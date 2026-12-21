@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Export de contrôle du poste (archivage.md § 5, § 14 ; MS § 10.6) : écrit le format d'entrée de
 //! `tilo-verify` à partir de la base locale, **sans rien modifier** (lecture seule).
 //!

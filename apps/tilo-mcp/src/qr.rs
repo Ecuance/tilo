@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! URL et QR code d'une borne. Le jeton est placé dans le **fragment** (`#jeton=…`) : le
 //! navigateur ne l'envoie jamais au serveur web (absent des journaux d'accès et des en-têtes
 //! `Referer`) ; la PWA le lit puis le transmet en `Authorization: Bearer`.

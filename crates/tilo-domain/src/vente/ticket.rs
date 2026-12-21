@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Ticket validé immuable, assemblage des montants et vérification des invariants I-VEN.
 
 use std::collections::BTreeMap;

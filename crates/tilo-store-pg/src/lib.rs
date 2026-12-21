@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-store-pg — registre fiscal du serveur (PostgreSQL)
 //!
 //! Stockage **en ajout seul** du serveur Tilo (MS § 3.6, § 7.2 ; ADR 0002) :
@@ -828,9 +829,11 @@ impl DepotPg {
     }
 
     /// INV-INALT-14, CLAUDE.md règle 10 : plusieurs binaires (back-office, serveur MCP, serveur
-    /// de synchronisation) écrivent dans la chaîne serveur. Si le dernier JET de la chaîne porte
-    /// une autre version logicielle que `serveur`, un `VERSION_LOGICIEL` est scellé **en tête de
-    /// transaction**, avant tout autre enregistrement (un miroir suit donc toujours immédiatement
+    /// de synchronisation) écrivent dans la chaîne serveur ; ils y inscrivent la même version de
+    /// livraison (`tilo_version::version_livraison`, D-STO-18), si bien qu'un changement n'est
+    /// constaté qu'au déploiement d'une nouvelle livraison (ou d'un binaire d'une autre
+    /// livraison). Si le dernier JET de la chaîne porte une autre version logicielle que `serveur`,
+    /// un `VERSION_LOGICIEL` est scellé **en tête de transaction**, avant tout autre enregistrement (un miroir suit donc toujours immédiatement
     /// son enregistrement, INV-INALT-04). Horodatage : heure système, jamais antérieure au dernier
     /// JET (INV-INALT-09).
     async fn justifier_version_serveur(
@@ -862,28 +865,19 @@ impl DepotPg {
         let horodatage = Horodatage::depuis_ms_unix(ms).map_err(donnee)?;
         let ancienne = dernier.version_logicielle.as_str().to_owned();
         let nouvelle = serveur.version.as_str().to_owned();
-        let majeure = |v: &str| v.split('.').next().map(str::to_owned);
-        let est_majeure = majeure(&ancienne) != majeure(&nouvelle);
-        let build = nouvelle
-            .split_once('+')
-            .map_or("INCONNU", |(_, b)| b)
-            .to_owned();
-        let mut evenement = serveur.evenement(
-            CodeJet::VersionLogiciel,
-            horodatage,
-            vec![
-                ("ancienne", ValeurCanonique::chaine(&ancienne)),
-                ("nouvelle", ValeurCanonique::chaine(&nouvelle)),
-                ("build_hash_sha512", ValeurCanonique::chaine(&build)),
-                ("majeure", ValeurCanonique::Booleen(est_majeure)),
-                ("perimetre_fiscal_modifie", ValeurCanonique::Booleen(false)),
-                (
-                    "empreinte_version_majeure",
-                    ValeurCanonique::chaine("NON_APPLICABLE"),
-                ),
-                ("justification_ref", ValeurCanonique::chaine("A_ETABLIR")),
-            ],
-        )?;
+        // TECH-VERS-01 : périmètre comparé à la dernière VERSION_LOGICIEL de la chaîne ; le hash
+        // de build est le SHA-512 du binaire qui constate le changement.
+        let precedente = derniere_version_logiciel(tx, &serveur.source_id).await?;
+        let build =
+            tilo_version::sha512_binaire().map_or_else(|_| "INCONNU".to_owned(), |e| e.en_hex());
+        let (details, est_majeure) = tilo_version::details_version_logiciel(
+            &dernier.version_logicielle,
+            &serveur.version,
+            precedente.as_ref(),
+            &build,
+            None,
+        );
+        let mut evenement = serveur.evenement(CodeJet::VersionLogiciel, horodatage, details)?;
         if est_majeure {
             evenement.gravite = tilo_fiscal::jet::Gravite::Alerte;
         }
@@ -1149,6 +1143,42 @@ async fn inserer_quarantaine(
     .bind(brut)
     .fetch_one(&mut **tx)
     .await?)
+}
+
+/// Dernière `VERSION_LOGICIEL` de la chaîne `source` (TECH-VERS-01 : comparaison de
+/// l'empreinte du périmètre fiscal). Parcours des JET par pages, du plus récent au plus ancien :
+/// l'appel n'a lieu qu'au changement de version, donc rarement.
+async fn derniere_version_logiciel(
+    tx: &mut Transaction<'_, Postgres>,
+    source: &SourceId,
+) -> Result<Option<tilo_version::VersionPrecedente>, ErreurDepot> {
+    const PAGE: i64 = 500;
+    let mut avant = i64::MAX;
+    loop {
+        let lignes: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT seq, canon FROM fiscal.enregistrement \
+             WHERE source_id = $1 AND type_enr = 'JET' AND seq < $2 \
+             ORDER BY seq DESC LIMIT $3",
+        )
+        .bind(source.as_str())
+        .bind(avant)
+        .bind(PAGE)
+        .fetch_all(&mut **tx)
+        .await?;
+        let nombre = lignes.len();
+        for (seq, canon) in lignes {
+            avant = seq;
+            let ev = EvenementJet::depuis_canon(&canon).map_err(donnee)?;
+            if ev.code == CodeJet::VersionLogiciel {
+                return Ok(Some(tilo_version::VersionPrecedente::depuis_details(
+                    &ev.details,
+                )));
+            }
+        }
+        if i64::try_from(nombre).map_or(true, |n| n < PAGE) {
+            return Ok(None);
+        }
+    }
 }
 
 /// Relit un enregistrement scellé complet (en-tête, canon, hash, signatures).

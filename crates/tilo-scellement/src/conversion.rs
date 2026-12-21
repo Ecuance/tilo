@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Conversion `TicketValide` (`tilo-domain`) → canon `TICKET` (`tilo-fiscal`).
 //!
 //! Toutes les valeurs du ticket métier sont **recopiées** (catalogue § 7.7 ; D-CAT-22 retenue comme

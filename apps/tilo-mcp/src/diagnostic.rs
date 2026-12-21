@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Diagnostic : contrôle d'intégrité des chaînes par le moteur de `tilo-verify` (chaînage,
 //! empreintes, double signature vérifiée par deux implémentations, puis contrôles métier de
 //! `tilo_fiscal::controle`), vérification d'une archive, état de la base. Aucune correction

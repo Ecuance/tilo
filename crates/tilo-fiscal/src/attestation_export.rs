@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Enregistrement fiscal `EXPORT` (INA § 6.3, § 6.4.11 ; AR § 3, § 11.3 ; F-FIS-13) : trace
 //! chaînée et doublement signée de chaque export de contrôle remis, avec son miroir JET `EXPORT`
 //! (code normatif du catalogue, `MIROIR_DE`) inscrit dans la **même transaction**, tête de chaîne

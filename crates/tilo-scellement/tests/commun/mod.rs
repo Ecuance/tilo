@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Banc d'essai : clés en mémoire, chaîne, moteur de clôture, tickets métier sans catalogue.
 #![allow(
     dead_code,

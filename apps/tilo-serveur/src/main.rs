@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Binaire du serveur de stockage fiscal Tilo.
 //!
 //! Variables d'environnement :
@@ -21,7 +22,6 @@ use std::sync::Arc;
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tilo_fiscal::hachage::sha512;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
@@ -53,15 +53,9 @@ fn lire(chemin: &str) -> Result<Vec<u8>, String> {
     std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))
 }
 
+/// Version de livraison des chaînes serveur (CLAUDE.md règle 10, D-STO-18).
 fn version_logicielle() -> Result<VersionLogicielle, String> {
-    let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
-    let empreinte = sha512(&std::fs::read(&binaire).map_err(|e| e.to_string())?);
-    VersionLogicielle::nouvelle(&format!(
-        "{}+{}",
-        env!("CARGO_PKG_VERSION"),
-        empreinte.en_hex()
-    ))
-    .map_err(|e| e.to_string())
+    tilo_version::version_livraison().map_err(|e| e.to_string())
 }
 
 fn chaine_serveur() -> Result<ChaineServeur, String> {

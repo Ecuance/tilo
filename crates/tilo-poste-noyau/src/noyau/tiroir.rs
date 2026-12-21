@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Ouverture du tiroir-caisse **sans vente** (F-SES-03, F-PER-02 ; INA § 6.4.3, § 10.4) :
 //! opération motivée (liste fermée), JET `TIROIR_SANS_VENTE` scellé **avant** toute commande
 //! physique ; la commande n'est émise qu'avec un [`PermisTiroir`], qui ne s'obtient qu'après la

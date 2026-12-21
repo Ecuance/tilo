@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Exports de contrôle déclenchés depuis l'interface (F-FIS-13, F-SEC-05) : droit
 //! `EXPORT_CONTROLE` exigé (REF § 9.1). L'export relit le registre dans un instantané
 //! (`REPEATABLE READ`, `READ ONLY`) et contient toutes les chaînes, JET compris ; il est

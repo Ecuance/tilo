@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Second facteur des comptes back-office (D-REF-06) : clés WebAuthn (ES384 préférée, ES256
 //! tolérée) et codes de secours.
 //! Tables du schéma `backoffice` (aucune donnée fiscale).

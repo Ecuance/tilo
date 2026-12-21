@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Synchronisation descendante du référentiel (schema-catalogue-prix § 6.4) : le serveur sert le
 //! jeu publié d'un établissement (JET `REFERENTIEL_PUBLIE` scellé, manifeste, canons des
 //! versions). Le transport n'a aucune valeur probante : le poste revérifie tout (signatures,

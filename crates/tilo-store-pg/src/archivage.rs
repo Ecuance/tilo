@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Archivage fiscal côté registre (archivage.md § 4.2, § 11) : **lecture** des intervalles à
 //! archiver et **inscription par ajout** des traces de l'archivage dans la chaîne `SRV-A`.
 //!

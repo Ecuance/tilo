@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs typées de la crate (`thiserror`). Aucune fonction publique ne panique.
 
 use crate::catalogue::{RegimeConsommation, TerritoireTva};

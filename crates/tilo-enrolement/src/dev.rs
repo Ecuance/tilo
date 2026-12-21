@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! PKI **de démonstration** (fonctionnalité `pki-dev`) : aucune valeur probante, jamais en
 //! exploitation réelle, jamais dans le dépôt, jamais activée par un binaire livré (seulement le
 //! simulateur et les dev-dependencies ; contrôle : `cargo tree -e features`).

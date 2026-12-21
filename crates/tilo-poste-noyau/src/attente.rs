@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! **Paniers en attente** (F-ENC-09) : mise de côté d'un panier non validé, liste et reprise.
 //!
 //! Un panier en attente n'est **pas** un enregistrement fiscal (INA § 4.1, LEG-INALT-03) : il

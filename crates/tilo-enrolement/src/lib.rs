@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-enrolement — enrôlement des postes de caisse (code de production)
 //!
 //! Extrait de l'ancienne fonctionnalité `pki-dev` de `tilo-api-types` : ce qui sert à enrôler un

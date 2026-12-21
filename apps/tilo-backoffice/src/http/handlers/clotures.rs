@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Clôtures Z, M et d'exercice synchronisées sur le serveur, et derniers **grands totaux
 //! perpétuels** : consultation **en lecture seule** (F-BO-03, LEG-CLOT-04 ; aucune route de
 //! modification ni de suppression, LEG-INALT-01). Droit `LECTURE_FISCALE` exigé. Les totaux sont

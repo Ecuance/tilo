@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Cumul des corrections sur un original (INV-INALT-05, INV-INALT-06 ; CL § 3.2 règle 1 ;
 //! IN § 4.4) : contrôle **pur**, sur les tickets scellés connus, qu'une correction
 //! - vise un original connu, de hash identique (I-INA-06) ;

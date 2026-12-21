@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! **Z automatique** et Z de **secours** de la chaîne réelle (CL § 5.1 à 5.3, LEG-CLOT-01).
 //!
 //! La journée commerciale change à l'heure de coupure (`heure_coupure`, portée par l'horloge :

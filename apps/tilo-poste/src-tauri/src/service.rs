@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Service de l'application : démarrage de `tilo-poste-noyau` dans le répertoire de données,
 //! refus de démarrer conservé et affiché, synchronisation optionnelle, compléments sans
 //! écriture fiscale (évaluations, journal des tickets émis).
@@ -8,7 +9,6 @@ use std::time::Duration;
 
 use tilo_domain::reglement::{MoyensPaiement, ReglementSaisi, calculer_rendu};
 use tilo_domain::valeurs::{Code, Montant};
-use tilo_fiscal::hachage::sha512;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::session::Comptage;
 use tilo_poste_noyau::ipc::{
@@ -98,15 +98,8 @@ fn verrou<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, ErreurIpc> {
 
 /// Version logicielle : semver du paquet + SHA-512 du binaire en cours (CLAUDE.md règle 10).
 fn version_du_binaire() -> Result<VersionLogicielle, ErreurDemarrage> {
-    let v = |e: &dyn core::fmt::Display| ErreurDemarrage::Version(e.to_string());
-    let binaire = std::env::current_exe().map_err(|e| v(&e))?;
-    let empreinte = sha512(&std::fs::read(&binaire).map_err(|e| v(&e))?);
-    VersionLogicielle::nouvelle(&format!(
-        "{}+{}",
-        env!("CARGO_PKG_VERSION"),
-        empreinte.en_hex()
-    ))
-    .map_err(|e| v(&e))
+    tilo_version::version_binaire(env!("CARGO_PKG_VERSION"))
+        .map_err(|e| ErreurDemarrage::Version(e.to_string()))
 }
 
 fn cf<T>(chemin: &Path, r: Result<T, String>) -> Result<T, ErreurDemarrage> {

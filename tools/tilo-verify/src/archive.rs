@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Vérification complète d'une archive `FR-TILO-ARCHIVE/1` (archivage.md § 14.2, commande
 //! `tilo-verify archive`) :
 //!

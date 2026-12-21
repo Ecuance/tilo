@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Algorithme normatif de résolution du prix et du taux d'une ligne (catalogue § 7.3 à § 7.6).
 //!
 //! Fonction pure et déterministe (I-CAT-26) : mêmes instantané, contexte et demande ⇒ même

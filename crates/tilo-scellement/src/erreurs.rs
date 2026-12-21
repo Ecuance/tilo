@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs typées du pont métier → fiscal.
 
 use tilo_fiscal::chaine::ErreurScellement;

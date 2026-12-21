@@ -24,6 +24,7 @@ tauri.workspace = true
 tilo-poste-noyau.workspace = true
 tilo-domain.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-version.workspace = true
 tilo-sync.workspace = true
 tilo-referentiel.workspace = true
 tokio = { workspace = true, features = ["time"] }

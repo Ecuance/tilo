@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Signataires **logiciels de développement** (ADR 0001 : ML-DSA-87 + ECDSA P-384, clés
 //! distinctes par source), en attendant le conteneur matériel TPM / HSM (décision D-STO ouverte).
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Encodeur ESC/POS interne (jeu de commandes Epson publiquement documenté, repris par la
 //! plupart des imprimantes thermiques) : initialisation, page de code, texte, gras, souligné,
 //! tailles, alignement, avance, coupe, QR code (`GS ( k`), codes-barres (`GS k`) et impulsion

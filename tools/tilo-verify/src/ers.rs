@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Preuves de conservation **RFC 4998** (Evidence Record Syntax, archivage.md § 10) : structures
 //! ASN.1 encodées en **DER** (`EvidenceRecord`, `ArchiveTimeStampSequence`,
 //! `ArchiveTimeStampChain`, `ArchiveTimeStamp`, `PartialHashtree` ; module ASN.1 de la RFC en

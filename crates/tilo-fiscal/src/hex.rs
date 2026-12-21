@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Encodage hexadécimal minuscule (MS § 4.1 règle 7), sans dépendance.
 
 /// Convertit un quartet (0..=15) en chiffre hexadécimal minuscule.

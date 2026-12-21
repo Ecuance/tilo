@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! # tilo-verify — vérification d'intégrité des chaînes fiscales Tilo
 //!
 //! Outil **autonome** remis à l'administration fiscale (CLAUDE.md règle 7 ; conception :

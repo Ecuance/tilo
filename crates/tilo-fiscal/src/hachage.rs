@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Empreintes SHA-512 avec identifiant d'algorithme explicite (ADR 0001, crypto-agilité).
 //!
 //! `hash_alg = 1` = SHA-512 (FIPS 180-4), seul algorithme admis. SHA-256, SHA-1, MD5 et CRC sont

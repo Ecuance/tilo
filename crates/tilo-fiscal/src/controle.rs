@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Contrôles **métier** par type d'enregistrement, après la vérification cryptographique des
 //! chaînes (`chaine::verifier_chaine`) : c'est le moteur des contrôles de fond de `tilo-verify`
 //! (archivage.md § 14.1 « moteur unique », § 14.2), partagé avec le poste et le serveur.

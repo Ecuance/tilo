@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Édition du catalogue (back-office) : calculs **sans I/O** des nouvelles versions saisies dans
 //! les formulaires. Chaque saisie produit une **nouvelle version** (ajout seul, LEG-INALT-01) ;
 //! aucune version existante n'est jamais modifiée.

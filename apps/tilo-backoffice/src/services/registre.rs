@@ -1,11 +1,10 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Accès au registre fiscal du serveur par `tilo-store-pg` (service du conteneur, un pool par
 //! application). Lectures : SELECT seulement. Écritures : uniquement `importer_catalogue` et
 //! `publier_catalogue`, qui inscrivent eux-mêmes le JET signé dans la même transaction
 //! (LEG-INALT-01, TECH-JET-01). Aucun SQL fiscal n'est écrit dans le back-office.
 
 use laravel::errors::Status;
-use tilo_fiscal::hachage::sha512;
-use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
@@ -92,7 +91,8 @@ pub fn maintenant() -> Result<Horodatage, ErreurRegistre> {
 }
 
 /// Construit la chaîne serveur comme `tilo-catalogue` ; la version logicielle inscrite au JET
-/// est `<semver>+<SHA-512 du binaire>` (CLAUDE.md règle 10, TECH-VERS-01).
+/// est la version de livraison `<semver>+<empreinte du périmètre fiscal>`, commune à tous les
+/// binaires serveur (CLAUDE.md règle 10, TECH-VERS-01, D-STO-18).
 fn chaine_serveur(config: &TiloConfig) -> Result<ChaineServeur, String> {
     let requis = |v: &Option<String>, nom: &str| {
         v.clone()
@@ -112,14 +112,7 @@ fn chaine_serveur(config: &TiloConfig) -> Result<ChaineServeur, String> {
         "TILO_CLE_ECDSA_P384",
     )?)?)
     .map_err(|e| e.to_string())?;
-    let binaire = std::env::current_exe().map_err(|e| e.to_string())?;
-    let empreinte = sha512(&lire(&binaire.to_string_lossy())?);
-    let version = VersionLogicielle::nouvelle(&format!(
-        "{}+{}",
-        env!("CARGO_PKG_VERSION"),
-        empreinte.en_hex()
-    ))
-    .map_err(|e| e.to_string())?;
+    let version = tilo_version::version_livraison().map_err(|e| e.to_string())?;
     ChaineServeur::nouvelle(source, &config.serveur_libelle, siren, pq, cl, version)
         .map_err(|e| e.to_string())
 }

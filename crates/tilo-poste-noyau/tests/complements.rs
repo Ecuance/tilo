@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Compléments de l'API du poste : consultation des tickets scellés (persistante, paginée,
 //! filtrée), ouverture du tiroir sans vente (JET `TIROIR_SANS_VENTE`, droit, point
 //! d'extension), retrait des remises du panier, retour partiel évalué au prorata (INV-INALT-06),

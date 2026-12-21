@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs typées du noyau du poste (`thiserror`) et leur forme sérialisable pour l'IPC.
 
 use serde::{Deserialize, Serialize};

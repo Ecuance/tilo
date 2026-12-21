@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Routes web (sessions, cookies chiffrés, CSRF, Inertia). Le registre fiscal n'est exposé
 //! qu'en `GET` (accès selon les droits du référentiel, REF § 9.1) ; les seules routes d'écriture
 //! fiscale passent par les services communs (import, édition et publication du catalogue), après

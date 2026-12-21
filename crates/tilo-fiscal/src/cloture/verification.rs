@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Recalcul normatif d'une clôture (INV-CLO-01 à 13, CL § 7) : même code avant scellement, à
 //! l'ingestion et dans `tilo-verify` (y compris sur archive, sans base). Toute violation est
 //! rapportée avec son identifiant d'invariant, **sans aucune correction automatique**.

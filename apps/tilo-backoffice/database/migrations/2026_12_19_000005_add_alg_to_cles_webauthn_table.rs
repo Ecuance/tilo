@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Algorithme COSE de chaque clé WebAuthn (D-REF-06 tranchée le 2026-12-19) : `-35` (ES384,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Organisation : établissements et postes (REF § 13.2-13.3). Toute écriture passe par
 //! `tilo-store-pg` (`creer_etablissement`, `enroler_poste`) en ajout seul, avec le JET de la
 //! chaîne serveur (`PARAM_FISCAL_MODIFIE`, `CLE_ENROLEMENT`) d'auteur `MCP:<compte>`

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Enregistrement `EXPORT` (F-FIS-13, INA § 6.4.11) : canon `ExportCanonV1` figé (snapshot),
 //! aller-retour (propriétés), scellement avec son miroir JET et contrôles métier (périmètre
 //! attesté, miroir), et auteur des publications `REFERENTIEL_PUBLIE` (deux versions).

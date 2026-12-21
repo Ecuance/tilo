@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Tableau de bord : chiffre d'affaires par journée commerciale et par taux de TVA, agrégé par
 //! `tilo_fiscal::cloture::Agregats` (le moteur des clôtures), en centimes entiers.
 //! Les tickets de formation sont exclus (CLAUDE.md règle 4) ; tout ticket illisible fait échouer

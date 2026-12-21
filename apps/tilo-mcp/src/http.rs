@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Transport HTTP « streamable » (MCP 2026-07-28), en option (fonctionnalité `http`) : point
 //! d'entrée unique `/mcp`, sans état, réponses JSON. Le jeton de service est exigé à chaque
 //! requête en en-tête `Authorization: Bearer` (comparaison à temps constant) ; l'écoute est

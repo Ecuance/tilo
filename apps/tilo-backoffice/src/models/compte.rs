@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Compte d'un utilisateur du back-office. Mot de passe : chaîne PHC Argon2id (jamais bcrypt,
 //! jamais en clair) ; 2FA WebAuthn plus tard (D-REF-06).
 

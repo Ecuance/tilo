@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Chaînage, scellement et vérification : chaîne valide, chaque type de falsification (INA § 9.4)
 //! et propriété « toute mutation d'un octet d'une chaîne valide est détectée ».
 #![allow(

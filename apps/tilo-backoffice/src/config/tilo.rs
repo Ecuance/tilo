@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Accès au registre fiscal du serveur (mêmes variables que `tilo-serveur` et
 //! `tilo-catalogue`). Sans clés de chaîne serveur, le back-office reste en lecture seule.
 

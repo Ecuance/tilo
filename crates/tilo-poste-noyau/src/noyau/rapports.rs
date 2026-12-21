@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Rapports du poste (CL § 10) : **rapport X** (non fiscal, sans remise à zéro, consultation
 //! tracée par le JET `RAPPORT_X`), liste et **impression des clôtures** Z / M / A rendues depuis
 //! leur canon scellé (gabarit versionné, mentions de conformité), et traçabilité des pannes de

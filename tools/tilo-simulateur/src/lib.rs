@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-simulateur — service de restaurant simulé de bout en bout
 //!
 //! Simule une ou plusieurs journées d'un établissement (par défaut la pizzeria de démonstration)

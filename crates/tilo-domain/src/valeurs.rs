@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Types de valeur : montants, quantités, taux, devise, codes et libellés.
 //!
 //! Montants en centimes entiers `i64` (règle 9 de CLAUDE.md : jamais de flottant), bornés à

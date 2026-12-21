@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Identifiants typés (newtypes) : un identifiant d'article ne peut pas être confondu avec un
 //! identifiant de liste. Valeur 128 bits (UUID côté stockage), affichée au format UUID.
 

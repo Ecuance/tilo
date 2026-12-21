@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Contrat IPC du poste de caisse (`VERSION_CONTRAT` = 2).
 //!
 //! Deux commandes Tauri seulement :

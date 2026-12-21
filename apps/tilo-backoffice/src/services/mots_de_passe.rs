@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Mots de passe des comptes back-office : **Argon2id** (RFC 9106, 2e jeu recommandé :
 //! 64 Mio, 3 passes, 4 voies ; sel aléatoire de 16 octets), chaîne PHC stockée. Le hachage et la
 //! vérification tournent sur le pool bloquant de Tokio.

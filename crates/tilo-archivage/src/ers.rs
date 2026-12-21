@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Production des preuves de conservation **RFC 4998** (Evidence Record Syntax, AR § 10) :
 //! encodage DER des structures de [`tilo_verify::ers`] (le code de vérification remis au
 //! contrôleur), preuve initiale et **renouvellement d'horodatage**.

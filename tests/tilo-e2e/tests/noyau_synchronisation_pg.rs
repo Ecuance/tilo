@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Bout en bout : ventes hors ligne (serveur injoignable : la vente n'est jamais bloquée, JET
 //! `HORS_LIGNE`), puis reprise réseau avec un `tilo-serveur` réel sur PostgreSQL en mTLS :
 //! la tâche de fond envoie l'outbox, vérifie chaque accusé signé, l'enregistre en ajout seul,

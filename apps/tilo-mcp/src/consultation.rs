@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Outils de consultation, **en lecture seule** (F-BO-01, F-BO-03, F-BO-04, F-BO-07, F-FIS-04,
 //! F-ADM-07) : mêmes services et mêmes droits que les pages du back-office (`LECTURE_FISCALE`
 //! pour le registre, `BACKOFFICE_ACCES` pour le catalogue, gestionnaire pour l'édition).

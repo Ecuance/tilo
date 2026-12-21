@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Tableau de bord : CA par journée et par taux, calculé en Rust (`services::tableau`).
 
 use laravel::inertia::{self, Page, props};

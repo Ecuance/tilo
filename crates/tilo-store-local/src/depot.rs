@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Dépôt local : ouverture et vérification, enrôlement, scellement-et-ajout, lecture.
 
 use std::collections::BTreeMap;

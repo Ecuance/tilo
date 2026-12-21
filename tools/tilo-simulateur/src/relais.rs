@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Relais TCP local entre un poste simulé et le serveur : il permet de **couper le réseau** d'un
 //! seul poste (connexions refusées et tunnels ouverts fermés), puis de le rétablir. Le TLS 1.3 +
 //! mTLS reste de bout en bout entre le poste et le serveur : le relais ne voit que des octets

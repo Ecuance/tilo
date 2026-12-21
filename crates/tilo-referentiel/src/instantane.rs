@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Instantané `tilo-domain` d'un jeu à un instant donné et résolution d'une ligne.
 //!
 //! Le jeu contient les versions en vigueur **et futures** : le poste choisit seul, à chaque

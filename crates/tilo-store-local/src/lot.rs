@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Lots d'écriture atomiques : plusieurs enregistrements scellés et insérés dans une seule
 //! transaction `BEGIN IMMEDIATE` (ADR 0002 ; CL § 6.3 ; INA § 5.4, § 6.3 règle 1).
 //!

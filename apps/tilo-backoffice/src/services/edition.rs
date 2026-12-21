@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Édition du catalogue au back-office : chaque formulaire produit une **nouvelle version**
 //! (ajout seul, LEG-INALT-01), calculée ici et dans `tilo_referentiel::edition`, puis écrite par
 //! `DepotPg::importer_catalogue` avec son JET (`PARAM_MODIFIE`, ou `PARAM_FISCAL_MODIFIE` après

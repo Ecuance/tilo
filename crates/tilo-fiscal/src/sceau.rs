@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Scellement d'une archive `FR-TILO-ARCHIVE/1` (AR § 9), **sans I/O** :
 //!
 //! - [`tbs_manifeste`] et [`tbs_archive`] : messages signés (TBS) du manifeste et du fichier ZIP

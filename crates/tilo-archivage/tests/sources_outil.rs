@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Sources de `tilo-verify` embarquées dans chaque archive d'exercice (archivage.md § 14.6, LNE
 //! exig. 19, D-A09) : l'outil doit se reconstruire depuis ces seules sources, avec le
 //! `Cargo.lock` propre au sous-workspace (`cargo build --locked`), sans aws-lc-rs (implémentation

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Banc d'essai commun aux tests d'intégration : clés générées en mémoire, trousseau, politiques.
 #![allow(
     dead_code,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-scellement — pont entre le métier (`tilo-domain`) et le noyau fiscal (`tilo-fiscal`)
 //!
 //! Crate **sans I/O**, **propriétaire** (ADR 0003) : elle dépend de `tilo-domain`, ce que

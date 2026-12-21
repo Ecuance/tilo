@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Service HTTPS à authentification mutuelle (MS § 7.1) : TLS 1.3, groupes ML-KEM-1024 et
 //! certificats ECDSA P-384 (configuration : [`tilo_tls`]).
 //!

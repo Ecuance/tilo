@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Outils de gestion : toute écriture fiscale passe par les services communs du back-office
 //! (`importer_catalogue`, `publier_catalogue`, `exporter_et_attester`, `tilo-archivage`), en
 //! ajout seul et avec le JET. L'auteur inscrit (`PARAM_MODIFIE`, `REFERENTIEL_PUBLIE`,

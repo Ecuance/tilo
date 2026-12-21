@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Miroirs JET obligatoires (D-INA-02, INA § 6.3 et § 6.4) écrits **dans la transaction** de
 //! l'opération : `CLE_ENROLEMENT`, `SESSION_OUVERTE`, `MOUVEMENT_ESPECES`, `CONTRE_PASSATION`
 //! (annulation et retour), `SESSION_FERMEE` (comptée et forcée par le Z), `CLOTURE_EFFECTUEE` ;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Export de contrôle du serveur sur PostgreSQL réel (archivage.md § 5, § 14 ; MS § 10.6) :
 //! catalogue importé et publié par la chaîne `SRV-E01` (JET par version, `REFERENTIEL_PUBLIE`,
 //! jeu publié), export par `DepotPg::exporter_controle`, vérification complète par `tilo-verify`

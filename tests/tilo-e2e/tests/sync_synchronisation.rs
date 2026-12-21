@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Client de synchronisation contre un serveur mTLS simulé (sans PostgreSQL) : envoi ordonné,
 //! accusé signé vérifié, accusé falsifié refusé, 409, erreurs typées, coupure et reprise, refus
 //! mTLS (MS § 7.1-7.3, ADR 0001).

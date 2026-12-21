@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Serveur MCP (`rmcp`) : routeur d'outils (`#[tool_router]`), contrôle d'identité à chaque appel
 //! et rendu des résultats (contenu structuré JSON, erreurs d'outil `isError`). La journalisation
 //! technique (`tracing`, sur la sortie d'erreur) est distincte du JET.

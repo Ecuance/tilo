@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Journal technique des exports de contrôle déclenchés depuis le back-office (F-FIS-13).

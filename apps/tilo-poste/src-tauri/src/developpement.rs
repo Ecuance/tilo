@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Référentiel de **développement** : opérateurs, articles et moyens de paiement codés en dur,
 //! en attendant le référentiel local synchronisé (catalogue `InstantaneCatalogue`, PIN dérivés
 //! avec verrouillage, D-STO-09). L'IHM affiche « référentiel de développement » tant qu'il est

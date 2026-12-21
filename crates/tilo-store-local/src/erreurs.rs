@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Erreurs typées du stockage local.
 
 use tilo_fiscal::chaine::{ErreurScellement, RapportVerification};

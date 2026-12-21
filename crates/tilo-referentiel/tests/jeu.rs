@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Jeu de catalogue : import, filtre d'établissement, manifeste, réception vérifiée, sélection
 //! dans le temps (bascule programmée hors ligne), résolution du prix et du taux, refus d'un jeu
 //! altéré ou incomplet (I-CAT-25, D-CAT-20).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Modèle des versions du catalogue (sous-ensemble MVP de schema-catalogue-prix § 4 et § 5) et
 //! leur **forme canonique** : chaque version est un objet JSON fermé (`deny_unknown_fields`),
 //! encodé par le canonicaliseur de `tilo-fiscal` (RFC 8785 restreint : entiers, NFC, sans

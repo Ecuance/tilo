@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Catalogue de test (`exemples/catalogue-test.json`) : quatre articles, trois taux, matrice
 //! complète du territoire métropolitain, listes `BASE`, `ETAB-E01` et `ETAB-E02`, une
 //! promotion, et un **changement de prix programmé** (café : 1,80 € puis 1,90 € à partir du

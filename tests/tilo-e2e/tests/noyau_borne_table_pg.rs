@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Bout en bout de la borne de commande à table (F-RES-12, ADR 0005) : le serveur publie le
 //! catalogue de test et enregistre une borne (JET `PARAM_MODIFIE`) ; la commande calculée par
 //! tilo-borne sur le jeu publié est déposée dans la file en ajout seul ; le poste la lit en

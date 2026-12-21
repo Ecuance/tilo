@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Catalogue maître sur PostgreSQL : import en ajout seul avec JET par version, idempotence,
 //! refus de réécriture, exclusions de périodes (btree_gist), publication d'un jeu authentifiée
 //! par `REFERENTIEL_PUBLIE`, lecture du manifeste et des versions, vérification par le poste.

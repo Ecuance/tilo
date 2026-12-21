@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Déroulé d'une simulation : ouverture des postes, plan de la journée (groupes de clients,
 //! tickets, coupure réseau, retour) tiré à graine, exécution dans l'ordre du temps simulé sur les
 //! vrais noyaux, rapport X, fermeture comptée, Z ; puis synchronisation finale, comparaison des

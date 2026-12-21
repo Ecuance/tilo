@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Contenu d'une archive d'exercice (AR § 5, § 7.1, § 8) : fichiers rendus **en mémoire**, octets
 //! déterministes pour des données identiques.
 //!

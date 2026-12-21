@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Fichier JSON de catalogue importé par l'outil du back-office minimal (`tilo-catalogue
 //! importer`) : liste de versions au format de [`VersionCatalogue`] (schéma fermé).
 //!

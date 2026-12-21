@@ -10,6 +10,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-version.workspace = true
 tilo-store-pg.workspace = true
 # Lecteur ZIP strict, vérification complète et jetons RFC 3161 : une seule implémentation, celle
 # remise à l'administration (archivage.md § 14). Dépendance propriétaire → open source : permise.

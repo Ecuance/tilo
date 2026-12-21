@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Lecture **stricte** du conteneur `FR-TILO-ZIP/1` (archivage.md § 7.3) : ZIP sans compression
 //! (méthode 0, STORED), ZIP64 systématique, entrées triées, métadonnées fixes. Lecteur interne
 //! minimal, sans dépendance : il refuse tout écart au profil (chemins dangereux, doublons,

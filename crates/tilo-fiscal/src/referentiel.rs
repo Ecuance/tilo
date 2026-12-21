@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Jeu de référentiel (catalogue) publié par le serveur : manifeste canonique, racine de Merkle
 //! et authentification par le JET `REFERENTIEL_PUBLIE` (schema-catalogue-prix § 6.3, § 6.4,
 //! § 8.3 ; décision D-CAT-20 a).

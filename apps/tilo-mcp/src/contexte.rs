@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Contexte d'un appel d'outil : identité relue à chaque appel (révocation, désactivation et
 //! changement de rôle pris en compte immédiatement), politique MCP et services du back-office.
 

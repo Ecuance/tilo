@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Connexion et déconnexion des comptes back-office. Vérification Argon2id par
 //! `services::mots_de_passe` (jamais le bcrypt par défaut de Laravel), tentatives limitées.
 //! Un compte qui a une clé WebAuthn passe ensuite par l'étape du second facteur (D-REF-06).

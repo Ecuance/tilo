@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Scénarios fiscaux de bout en bout (MS § 13.5, CL § 17.3) : vente → scellement → Z → M →
 //! exercice ; annulation et retour ; correction de règlement (annulation + ré-émission) ;
 //! isolation du mode formation ; falsification détectée par le recalcul du Z.

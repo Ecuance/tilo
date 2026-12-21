@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Jetons de service (serveur MCP d'administration, D-MCP-01) : chaque jeton est lié à un compte

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Handlers HTTP, par ressource.
 
 pub mod archives;

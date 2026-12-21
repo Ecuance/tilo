@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Catalogue normatif des événements du JET, `code_v = 1` (INA § 6.4, 79 codes ; MS § 3.4.6),
 //! plus `REFERENTIEL_PUBLIE` (schema-catalogue-prix § 8.3, D-CAT-20 a : intégré au catalogue
 //! `code_v = 1` tant que celui-ci n'est pas gelé, D-INA-02).
@@ -134,7 +135,7 @@ catalogue! {
     // 6.4.1 Cycle de vie du logiciel et du poste
     Demarrage = "DEMARRAGE", "premier enregistrement après lancement du processus fiscal", [I, A], [P, S, A], [], Some("arret_anormal version build_hash schema_empreinte_ok verif ntp tete_signataire");
     Arret = "ARRET", "arrêt propre", [I], [P, S], [], Some("motif duree_service_s");
-    VersionLogiciel = "VERSION_LOGICIEL", "premier démarrage d'une version différente de celle du dernier enregistrement de la source", [I, A], [P, S, W], [], Some("ancienne nouvelle build_hash_sha512 majeure perimetre_fiscal_modifie empreinte_version_majeure justification_ref");
+    VersionLogiciel = "VERSION_LOGICIEL", "premier démarrage d'une version différente de celle du dernier enregistrement de la source", [I, A], [P, S, W, A], [], Some("ancienne nouvelle build_hash_sha512 majeure perimetre_fiscal_modifie empreinte_version_majeure version_noyau_fiscal? justification_ref");
     MiseAJour = "MISE_A_JOUR", "processus de mise à jour", [I, C], [P, S], [], Some("phase version_cible signatures_paquet motif");
     MigrationSchema = "MIGRATION_SCHEMA", "migration de schéma (SQLite ou PostgreSQL)", [A], [P, S], [], Some("de vers sha512_script signature_script_valide verif_chaine_avant verif_chaine_apres objets_supprimes operateurs");
     InterventionTechnique = "INTERVENTION_TECHNIQUE", "début et fin d'une intervention technique", [A], [P, S], [], Some("phase intervenant motif ref_support actions acces_distant");

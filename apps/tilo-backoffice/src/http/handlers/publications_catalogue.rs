@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Publication du jeu de catalogue courant pour les postes de l'établissement, par le service
 //! commun `DepotPg::publier_catalogue` (cohérence vérifiée à chaque bascule, JET
 //! `REFERENTIEL_PUBLIE` doublement signé ML-DSA-87 + ECDSA P-384 dans la même transaction, avec

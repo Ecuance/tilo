@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Rapport de simulation : volumes par poste et par journée (tickets, annulations, retours,
 //! tickets hors ligne), chiffre d'affaires et TVA par taux (rapport X pris juste avant le Z),
 //! clôtures Z (numéro, grand total perpétuel), têtes synchronisées et contrôles `tilo-verify`.

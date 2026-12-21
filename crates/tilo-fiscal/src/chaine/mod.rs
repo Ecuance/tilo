@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Chaînage par source et scellement (MS § 3.3 et § 4.3 ; ADR 0002).
 //!
 //! **Une seule chaîne par source**, tous types confondus : `seq` strictement contigu, `prev_hash`

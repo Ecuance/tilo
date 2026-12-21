@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Double signature parallèle crypto-agile (ADR 0001 ; MS § 3.3 et § 4.3).
 //!
 //! - Chaque signature porte `alg_id`, `key_id` (SHA-512 du SubjectPublicKeyInfo DER) et un rôle ;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Horodatage **RFC 3161** (AR § 9.4) : requête en **SHA-512** (ADR 0001), client HTTP d'une
 //! autorité d'horodatage (TSA) configurable, vérification immédiate de chaque jeton reçu par
 //! [`tilo_verify::horodatage::verifier_jeton`] (le même code que celui du contrôleur), et TSA

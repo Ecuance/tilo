@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Moteur unique de totaux (MS § 8.4 ; CL § 3) : fonction **pure** `agreger` des tickets scellés
 //! d'une période et additivité `fusionner` (INV-CLO-07). Utilisé à l'identique par le Z du poste,
 //! les clôtures supérieures et `tilo-verify`, qui recalcule avec le `moteur_v` déclaré.

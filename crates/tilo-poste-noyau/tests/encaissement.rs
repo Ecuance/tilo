@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Scénarios fiscaux du lot « encaissement » du poste : paniers en attente retrouvés après
 //! redémarrage et abandon tracé (F-ENC-09, LEG-INALT-03), prix modifié avec accord d'un
 //! responsable et JET `PRIX_MODIFIE` scellé avec le ticket (F-ENC-07, TECH-JET-01),

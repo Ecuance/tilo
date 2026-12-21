@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Vues d'affichage calculées par Rust à partir des canons signés et du panier (l'IHM ne
 //! calcule rien, ADR 0004 point 1).
 

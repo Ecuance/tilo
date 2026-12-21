@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Tests du panier, du ticket validé, des corrections et du rendu (MET § 2.6 à 2.8, § 4).
 #![allow(
     clippy::unwrap_used,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Authentificateur WebAuthn simulé (tests) : clé ECDSA P-384 ou P-256 (aws-lc-rs), objets CBOR et COSE
 //! construits par `coset`, réponses au format `PublicKeyCredential.toJSON()`.
 #![allow(

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Jetons de service (serveur MCP d'administration, D-MCP-01) : un agent non interactif agit
 //! sous l'identité d'un **compte back-office** authentifié, dans la limite d'un **rôle plafond**.
 //!

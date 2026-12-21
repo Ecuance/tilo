@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Consultation **en lecture seule** des enregistrements stockés (écrans de consultation du
 //! poste : tickets scellés, persistants après redémarrage). Aucune écriture : ces requêtes ne
 //! font que des `SELECT` sur la table `enregistrement` (LEG-INALT-01) ; la preuve reste le

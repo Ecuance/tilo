@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Service applicatif du poste : [`PosteNoyau`], poignée partagée (`Clone`, `Send`, `Sync`)
 //! sur le cœur protégé par un verrou. Chaque opération prend le verrou, lit l'horloge, scelle et
 //! écrit atomiquement, puis rend une vue calculée. La synchronisation (tâche de fond) partage le

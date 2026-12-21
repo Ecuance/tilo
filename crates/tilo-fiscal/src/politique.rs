@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Politiques de scellement et de vérification versionnées (MS § 4.5, ADR 0001 règle 2).
 //!
 //! Chaque enregistrement déclare `politique_id` dans son en-tête haché : pas de rétrogradation

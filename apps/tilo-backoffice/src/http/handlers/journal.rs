@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Journal des événements techniques (JET) synchronisé sur le serveur : consultation **en
 //! lecture seule** et **filtrable** (F-FIS-04 : source, journées, code du catalogue, gravité ;
 //! LEG-ARCH-05, TECH-ACCES-01). Aucune route de modification ni de suppression (LEG-INALT-01).

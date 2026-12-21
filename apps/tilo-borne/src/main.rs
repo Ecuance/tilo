@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Binaire du backend de la borne de commande à table.
 //!
 //! Variables d'environnement :

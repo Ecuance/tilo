@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Configuration de l'application : migrations, garde de session, routes, services.
 
 use laravel::foundation::ApplicationBuilder;

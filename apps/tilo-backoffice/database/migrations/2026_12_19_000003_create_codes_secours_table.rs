@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Codes de secours du second facteur : repère en clair, code entier haché en Argon2id.

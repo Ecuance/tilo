@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Numérotation sans trou et identifiants (MS § 3.2, INA § 5 et § 10.1).
 //!
 //! `Seq` et `NumDoc` n'ont pas d'arithmétique publique : on ne peut qu'obtenir le successeur

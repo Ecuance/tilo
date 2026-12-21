@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Propriétés des totaux sur des ventes du modèle métier converties en TICKET canon
 //! (CL § 17.2) : perpétuel monotone en valeur absolue cumulée et égal à la somme des Z
 //! (INV-CLO-04/05), somme des taux = total (INV-04), additivité (INV-CLO-07).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Transports vers l'imprimante (et le tiroir qu'elle pilote) : **TCP** brut (port 9100 des
 //! imprimantes réseau), **fichier** (périphérique série ou USB exposé comme fichier : `COM3`,
 //! `\\.\COM3`, `/dev/usb/lp0`, `/dev/ttyUSB0`…) et **simulé** (capture des octets pour les

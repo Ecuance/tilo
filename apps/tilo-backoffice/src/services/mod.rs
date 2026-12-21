@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Services : mots de passe, accès au registre fiscal, modèles d'affichage calculés en Rust.
 
 pub mod auteur;

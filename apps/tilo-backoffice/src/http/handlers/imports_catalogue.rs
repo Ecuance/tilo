@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Import d'un fichier de catalogue (versions datées en ajout seul) par le service commun
 //! `DepotPg::importer_catalogue` : chaque version est accompagnée de son JET `PARAM_MODIFIE` ou
 //! `PARAM_FISCAL_MODIFIE` dans la même transaction (LEG-INALT-01, TECH-JET-01). Une donnée

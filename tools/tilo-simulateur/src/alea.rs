@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Générateur pseudo-aléatoire **à graine** (SplitMix64) : une même graine rejoue exactement le
 //! même service (tickets, articles, paiements). Aucun usage cryptographique : les clés et les
 //! nonces viennent d'`aws-lc-rs` dans les crates fiscales. Entiers seulement (CLAUDE.md

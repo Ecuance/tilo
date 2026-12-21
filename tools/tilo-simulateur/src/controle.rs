@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Contrôle de fin de simulation : export de contrôle de chaque poste (`tilo-store-local`, avec
 //! les clés du serveur, les publications citées et les jeux de référentiel appliqués), ancre de
 //! confiance remise hors export (empreintes des clés du poste et du serveur), puis vérification

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Bornes de commande à table et commandes des clients (F-RES-12, ADR 0005 ; migration 0004).
 //!
 //! - **Bornes** : une borne est rattachée à **une** table d'un établissement et authentifiée par

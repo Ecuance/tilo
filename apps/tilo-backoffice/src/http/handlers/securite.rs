@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Second facteur WebAuthn (D-REF-06) : étape de connexion (clé ou code de secours) et page
 //! « Sécurité du compte » (enrôlement des clés ES384 ou ES256, codes de secours).
 //!

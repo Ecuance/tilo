@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-store-local — stockage fiscal du poste de caisse (SQLite)
 //!
 //! Registre local **en ajout seul** du poste Tilo (MS § 3.7, § 6.2 ; ADR 0002 ; INA § 3.10–3.13) :

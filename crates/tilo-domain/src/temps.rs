@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Temps métier, toujours **injecté** par l'appelant : la crate ne lit jamais l'horloge système.
 //!
 //! - [`Horodatage`] : instant UTC (microsecondes depuis l'époque Unix) de l'ajout d'une ligne ;

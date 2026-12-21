@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Schéma SQLite du poste et migrations versionnées (MS § 3.7 ; INA § 3.10).
 //!
 //! Chaque migration est appliquée une seule fois, dans une transaction `BEGIN IMMEDIATE`, et

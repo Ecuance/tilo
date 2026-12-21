@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Vecteurs connus SHA-512 (FIPS 180-4, exemples NIST) et recoupement aws-lc-rs / RustCrypto.
 #![allow(
     clippy::unwrap_used,

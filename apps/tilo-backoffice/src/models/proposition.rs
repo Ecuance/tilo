@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Propositions de paramètres fiscaux en attente de validation par un second compte (double
 //! validation, REF § 1.5 ; D-REF-16) et décisions associées, en ajout seul.
 

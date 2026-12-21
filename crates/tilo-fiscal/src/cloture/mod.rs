@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Canon `CLOTURE` (`ClotureCanonV1`, CL § 8 ; MS § 3.4.8) et vérification des clôtures.
 //!
 //! - [`totaux`] : moteur unique de totaux (agrégation pure, additivité) ;

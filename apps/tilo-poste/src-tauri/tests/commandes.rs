@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Commandes Tauri réelles (`tilo`, `poste`) sur un noyau réel dans un répertoire temporaire :
 //! session → vente → retour → Z, formation isolée, redémarrage, base altérée refusée
 //! (LEG-INALT-01, LEG-INALT-02, CLAUDE.md règles 1, 4 et 8).

@@ -11,6 +11,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 [dependencies]
 tilo-domain.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-version.workspace = true
 tilo-api-types.workspace = true
 tilo-tls.workspace = true
 # PKI de démonstration (autorité auto-signée, certificat du serveur de développement) : outil de

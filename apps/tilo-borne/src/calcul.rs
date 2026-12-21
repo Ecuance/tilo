@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Calcul de la carte et du panier de la borne, **par le même chemin que le poste** (TECH-RES-03) :
 //! sélection des versions en vigueur du jeu publié (`JeuCatalogue::selection`), instantané
 //! `tilo-domain` validé, résolution de chaque ligne (`tilo_referentiel::instantane::resoudre` →

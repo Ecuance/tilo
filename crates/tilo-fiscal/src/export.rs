@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Écriture du format d'entrée de `tilo-verify` (export de contrôle, archivage.md § 5.4 et
 //! README de `tools/tilo-verify`) : fonctions **pures** qui rendent le texte de chaque fichier,
 //! partagées par le poste (`tilo-store-local`) et le serveur (`tilo-store-pg`), qui se chargent

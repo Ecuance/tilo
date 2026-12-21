@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! File d'envoi du poste (MS § 3.7 : la base locale sert d'outbox).
 
 use std::sync::Mutex;

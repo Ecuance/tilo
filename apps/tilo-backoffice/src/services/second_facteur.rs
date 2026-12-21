@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Second facteur des comptes back-office (D-REF-06) : politique, défis WebAuthn en session,
 //! clés enrôlées et codes de secours (Argon2id, usage unique).
 //!

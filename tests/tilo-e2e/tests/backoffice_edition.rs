@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Édition du catalogue de bout en bout (F-CAT, REF § 1.5, D-REF-06) : clés de la chaîne
 //! serveur **chargées depuis des fichiers PKCS#8** (exportés par `tilo-fiscal`), import avec
 //! double validation, création d'article et de prix non rétroactif, promotion annoncée avec prix

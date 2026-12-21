@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Énumérations fermées (catalogue § 4.2) et données du catalogue (articles, fiscalité,
 //! tarification) telles que chargées depuis le jeu de référentiel appliqué.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! API JSON de la PWA de borne (`/api/*`) et routeur complet (fichiers statiques de la PWA en
 //! repli). Chaque appel est authentifié par le **jeton de borne** (`Authorization: Bearer`) :
 //! la borne et sa table sont déduites du jeton, jamais d'un paramètre du navigateur.

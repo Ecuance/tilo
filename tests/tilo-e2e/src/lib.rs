@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-e2e — tests de bout en bout (aucun code livré)
 //!
 //! Scénarios qui assemblent des binaires (`tilo-serveur`, `tilo-borne`, `tilo-backoffice`) et

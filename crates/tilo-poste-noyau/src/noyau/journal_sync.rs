@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! JET `SYNC_OK` **agrégé** (INA § 6.3 règle 5, § 6.4.8 ; D-INA-09) : au plus un par heure et par
 //! source, plus un à chaque Z, et **seulement** quand des lots ont été acquittés par le serveur.
 //! Un cycle vide (rien à envoyer) n'écrit rien ; un cycle qui n'acquitte que le `SYNC_OK`

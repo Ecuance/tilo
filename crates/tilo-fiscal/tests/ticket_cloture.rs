@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Canons `TICKET` et `CLOTURE` : vecteurs figés, aller-retour strict, refus des tickets
 //! non conformes, moteur de totaux (additivité, perpétuel). Exigences : INV-04, CL I-04,
 //! INV-INALT-05, INV-CLO-04, INV-CLO-05, INV-CLO-07, INV-CLO-13.

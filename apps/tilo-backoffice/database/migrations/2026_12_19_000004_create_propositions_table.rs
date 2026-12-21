@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 use laravel::db::Transaction;
 
 /// Propositions de modification des paramètres fiscaux (double validation, REF § 1.5) et leurs

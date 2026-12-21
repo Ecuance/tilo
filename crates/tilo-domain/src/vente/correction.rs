@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Corrections : annulation (inverse exact) et retour lié ligne à ligne (MET § 2.8, IN § 4.2-4.4).
 //!
 //! Toutes les valeurs viennent **du ticket d'origine** (IN § 4.3 règle 3), jamais d'une nouvelle

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Scénarios du noyau hors ligne : démarrage → connexion → session → ventes → annulation →
 //! retours → mouvement → fermeture → Z ; cascade M / A et exercice suivant ; redémarrage avec
 //! état identique ; changement de version ; base altérée refusée ; isolation de la formation ;

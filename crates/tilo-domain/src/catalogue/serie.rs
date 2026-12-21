@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Séries datées et règle de lecture dans le temps (catalogue § 2.3).
 
 use serde::Serialize;

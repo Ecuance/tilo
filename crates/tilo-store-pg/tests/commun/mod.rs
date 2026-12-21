@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Banc d'essai : base PostgreSQL neuve par test (TILO_TEST_DATABASE_URL), clés en mémoire.
 #![allow(
     dead_code,

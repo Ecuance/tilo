@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Édition du catalogue : chronologie des prix (I-CAT-06), codes-barres GS1, prix de référence
 //! 30 jours des promotions annoncées (LEG-CAT-11, TECH-CAT-11, I-CAT-23).
 #![allow(

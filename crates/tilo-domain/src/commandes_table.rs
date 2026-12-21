@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Commandes passées par le client sur une **borne de commande à table** (F-RES-12, ADR 0005) :
 //! types échangés entre la borne (`tilo-borne`), le serveur (`tilo-serveur`) et les postes de
 //! l'établissement (`tilo-sync`, `tilo-poste-noyau`).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Grille d'articles, rapport X, impression des clôtures scellées et erreurs de périphérique
 //! branchés sur le noyau : grille résolue en Rust (catégories, recherche), rapport X non fiscal
 //! tracé au JET `RAPPORT_X` (même moteur que le Z, INV-CLO-16), original puis duplicatas d'une

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Configuration propre au serveur MCP, lue dans l'environnement (jamais dans le dépôt). La
 //! configuration du back-office (`DATABASE_URL`, `TILO_DATABASE_URL`, `TILO_SERVEUR_SOURCE`,
 //! clés de la chaîne serveur…) est lue par l'application `app` comme pour le back-office web.

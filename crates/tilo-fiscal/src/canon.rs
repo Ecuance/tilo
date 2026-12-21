@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Sérialisation canonique `canon_v = 1` — **PROVISOIRE, NON FIGÉE**.
 //!
 //! Format (MS § 4.1) : JSON canonique RFC 8785 (JCS), restreint :

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Tests d'intégration du binaire `tilo-verify` : chaîne intègre, puis chaque falsification
 //! (octet modifié, enregistrement supprimé, signature retirée, troncature) et les erreurs de
 //! lecture. Exigences : INV-INALT-01, INV-INALT-03, INV-INALT-10, LEG-SECU, CLAUDE.md règle 7.

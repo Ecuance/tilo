@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! # tilo-referentiel — jeu de catalogue Tilo (sans I/O)
 //!
 //! Sous-ensemble MVP du catalogue synchronisé du serveur vers le poste

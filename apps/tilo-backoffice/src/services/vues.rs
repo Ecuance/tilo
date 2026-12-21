@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Modèles d'affichage des enregistrements fiscaux (tickets, clôtures, JET), construits en Rust
 //! depuis les canons relus et vérifiés par `tilo-store-pg` / `tilo-fiscal` : React n'affiche
 //! que des chaînes déjà formatées (ADR 0004 § 1). Lecture seule (LEG-INALT-01).

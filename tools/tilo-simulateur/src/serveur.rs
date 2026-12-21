@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Serveur `tilo-serveur` réel démarré par le simulateur : routeur axum sur PostgreSQL
 //! (`tilo-store-pg`, ajout seul), TLS 1.3 + mTLS (ML-KEM-1024, ADR 0001) avec le certificat
 //! serveur émis par l'autorité de démonstration des postes (`pki_dev`).

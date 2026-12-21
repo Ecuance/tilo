@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Manifeste d'archive (AR § 8) et canon \`ARCHIVE\` (AR § 9.5) : couverture d'une chaîne réelle,
 //! vecteur figé, aller-retour strict, refus des manifestes non conformes, scellement dans
 //! \`SRV-A\` seulement. Exigences : LEG-ARCH-01 à 03, TECH-ARCH-01, CLAUDE.md règles 6 et 7.

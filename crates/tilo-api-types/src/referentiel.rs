@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Synchronisation descendante du référentiel (catalogue) : serveur → poste
 //! (schema-catalogue-prix § 6.4, D-CAT-20). Le JSON n'est qu'un transport : la preuve est le JET
 //! `REFERENTIEL_PUBLIE` doublement signé, le manifeste canonique et le SHA-512 de chaque version,

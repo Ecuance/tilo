@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Lecture et écriture strictes des objets canoniques métier (schéma fermé, MS § 4.1 règle 1).
 //!
 //! Les canons `TICKET` et `CLOTURE` sont relus champ par champ : chaque champ lu est retiré, un

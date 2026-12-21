@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Banc d'essai : PKI de test (rcgen, ECDSA P-384), postes, serveur simulé ou réel en mTLS.
 #![allow(
     dead_code,

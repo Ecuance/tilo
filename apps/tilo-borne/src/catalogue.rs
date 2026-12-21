@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Chargement du **jeu publié** d'un établissement depuis le registre du serveur (`tilo-store-pg` :
 //! publication courante `REFERENTIEL_PUBLIE`, manifeste, canons des versions) et cache par
 //! établissement, renouvelé dès qu'une nouvelle publication apparaît.

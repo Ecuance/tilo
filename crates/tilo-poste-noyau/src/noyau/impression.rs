@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Impression des justificatifs depuis le canon scellé et tiroir après encaissement
 //! (MS § 3.4.5, INA § 8, § 9.1 ; D-MET-14 ; LEG-TICKET-04, TECH-TICKET-01) :
 //!

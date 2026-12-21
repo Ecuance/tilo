@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Allocation sans trou, concurrence, reprise après crash, triggers d'ajout seul, base altérée.
 #![allow(
     clippy::unwrap_used,

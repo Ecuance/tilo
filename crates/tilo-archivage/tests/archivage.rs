@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Archivage d'un exercice de bout en bout sur PostgreSQL réel (CLAUDE.md règle 7 ;
 //! archivage.md § 11.2, § 10, § 14) : données d'un exercice (catalogue importé et publié par
 //! `SRV-E01`) → archive scellée et horodatée (TSA simulée) → `tilo-verify` = 0 ; archive altérée →

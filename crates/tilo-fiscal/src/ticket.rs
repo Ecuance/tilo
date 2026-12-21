@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Canon `TICKET` (`TicketCanonV1`, MS § 3.4.1 ; IN § 4.2-4.4 ; catalogue § 7.7).
 //!
 //! Types **simples** (montants en centimes `i64`, quantités en millièmes, taux en points de base,

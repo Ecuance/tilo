@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Trousseau de clés publiques de vérification (PKI parallèles, MS § 5.1).
 //!
 //! Une clé est identifiée par `key_id = SHA-512(SPKI DER)`. Elle peut être restreinte à une

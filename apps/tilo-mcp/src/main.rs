@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Binaire `tilo-mcp` : `tilo-mcp` (stdio, défaut) ou `tilo-mcp http` (fonctionnalité `http`).
 //! La sortie standard est réservée au protocole MCP ; le journal technique va sur la sortie
 //! d'erreur (`RUST_LOG`, défaut `info`).

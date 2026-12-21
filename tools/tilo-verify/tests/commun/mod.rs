@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Générateur de jeu d'essai : chaînes scellées par `tilo-fiscal` (clés générées en mémoire),
 //! écrites au format d'export de `tilo-verify` (README, « Format d'entrée »). L'écriture est
 //! volontairement indépendante du code de lecture de l'outil : elle suit la spécification.

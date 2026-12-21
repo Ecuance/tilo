@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Bout en bout poste ↔ serveur réel sur PostgreSQL, en mTLS : accusés signés et indexés,
 //! renvoi idempotent (accusé d'origine), trou et fork inscrits au JET serveur, blocage de la
 //! source (MS § 7.2-7.3). Ignoré sans TILO_TEST_DATABASE_URL.

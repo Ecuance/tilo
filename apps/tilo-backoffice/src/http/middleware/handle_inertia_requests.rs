@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Données partagées par toutes les pages Inertia : compte connecté (sans empreinte de mot de
 //! passe), droits d'affichage, second facteur vérifié dans la session (D-REF-06).
 

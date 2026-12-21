@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Binaire `tilo-verify` : vérification d'intégrité d'un export de chaînes fiscales Tilo
 //! (`tilo-verify export`), d'une archive `FR-TILO-ARCHIVE/1` (`tilo-verify archive`) ou d'une
 //! série d'archives d'exercice (`tilo-verify dossier`).

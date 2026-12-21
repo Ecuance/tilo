@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 //! JET : canon `JetCanonV1`, catalogue (INV-INALT-08), règles du journal (INV-INALT-09/14),
 //! scellement dans la chaîne de la source.
 #![allow(
