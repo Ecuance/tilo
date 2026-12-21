@@ -34,6 +34,8 @@ tempfile.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 tilo-serveur = { path = "../../apps/tilo-serveur" }
+# Borne de commande à table (F-RES-12) : calcul de la borne comparé à celui du poste.
+tilo-borne = { path = "../../apps/tilo-borne" }
 tilo-store-pg.workspace = true
 rcgen.workspace = true
 rustls.workspace = true

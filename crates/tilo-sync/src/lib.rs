@@ -14,6 +14,7 @@
 //! Le client ne modifie jamais un enregistrement : il lit la file et y **ajoute** des accusés
 //! (LEG-INALT-01). Exigences : MS § 7.1-7.3, INV-INALT-02, INV-INALT-10, ADR 0001.
 
+pub mod commandes_table;
 mod file;
 pub mod referentiel;
 

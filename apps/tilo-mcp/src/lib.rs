@@ -18,6 +18,7 @@
 //! - journalisation technique (`tracing`, sortie d'erreur) distincte du JET.
 
 pub mod archivage;
+pub mod borne;
 pub mod config;
 pub mod consultation;
 pub mod contexte;

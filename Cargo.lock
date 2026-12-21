@@ -4641,6 +4641,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6514,6 +6520,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilo-borne"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "qrcode",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tilo-api-types",
+ "tilo-domain",
+ "tilo-fiscal",
+ "tilo-referentiel",
+ "tilo-store-pg",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tilo-domain"
 version = "0.1.0"
 dependencies = [
@@ -6560,6 +6592,7 @@ dependencies = [
  "tilo-api-types",
  "tilo-archivage",
  "tilo-backoffice",
+ "tilo-borne",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
@@ -6619,6 +6652,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tilo-api-types",
+ "tilo-borne",
  "tilo-domain",
  "tilo-fiscal",
  "tilo-peripheriques",
@@ -6724,10 +6758,12 @@ dependencies = [
 name = "tilo-store-pg"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",
+ "tilo-api-types",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-verify",

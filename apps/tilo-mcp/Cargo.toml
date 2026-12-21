@@ -38,6 +38,8 @@ tilo-store-pg.workspace = true
 # Contrôle d'intégrité : vérification complète d'un export ou d'une archive (même code que le
 # contrôleur ; propriétaire → open source : permis).
 tilo-verify = { path = "../../tools/tilo-verify" }
+# Bornes de commande à table (F-RES-12) : URL et QR code des jetons (propriétaire → propriétaire).
+tilo-borne = { path = "../tilo-borne" }
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde.workspace = true
 serde_json.workspace = true

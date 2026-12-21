@@ -60,7 +60,7 @@ logicielle) ; l'outil `identite` affiche la politique en vigueur. `propositions_
 retire des propositions de l'agent (rien n'est écrit au registre). **Ce changement touche le
 contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (CLAUDE.md règle 10).**
 
-## Outils (48)
+## Outils (51)
 
 | Famille | Outils | Droit requis |
 |---|---|---|
@@ -72,6 +72,7 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
 | Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
+| Bornes de table (F-RES-12) | `borne_enregistrer` (une borne par table : jeton remis une fois, URL, QR code SVG ; URL de base : paramètre `url_borne` ou `TILO_BORNE_URL_PUBLIQUE`), `bornes_lister`, `borne_revoquer` (`confirmer`) ; JET `PARAM_MODIFIE` | `CATALOGUE_GERER` |
 | Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat` | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
 
 Précisions sur les outils ajoutés :

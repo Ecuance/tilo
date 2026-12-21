@@ -1,0 +1,39 @@
+{
+  "name": "tilo-borne-ui",
+  "private": true,
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "test": "vitest run",
+    "licences": "bun scripts/verifier-licences.mjs",
+    "licences:production": "bun scripts/verifier-licences.mjs --production",
+    "audit": "bun audit --prod"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.29",
+    "@astryxdesign/theme-neutral": "0.7.29",
+    "@stylexjs/stylex": "0.19.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "happy-dom": "21.0.4",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  },
+  "description": "PWA de la borne de commande à table Tilo (React 19 + Astryx, F-RES-12, ADR 0005). Aucun calcul : tout est fait par Rust (tilo-borne).",
+  "engines": {
+    "bun": ">=1.4.3"
+  },
+  "packageManager": "bun@1.4.3"
+}

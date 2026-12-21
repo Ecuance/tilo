@@ -131,6 +131,8 @@ jobs:
             dossier: apps/tilo-poste/ui
           - nom: back-office
             dossier: apps/tilo-backoffice
+          - nom: borne
+            dossier: apps/tilo-borne/ui
     defaults:
       run:
         working-directory: ${{ matrix.dossier }}

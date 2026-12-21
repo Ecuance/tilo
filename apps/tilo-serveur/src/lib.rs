@@ -4,6 +4,8 @@
 //! - `GET  /v1/sources/{source_id}/tete` : tête connue du serveur ;
 //! - référentiel (catalogue) servi aux postes de l'établissement : voir
 //!   [`tilo_api_types::referentiel`] ;
+//! - commandes à table (borne de table, F-RES-12) consultées et alimentées par les postes de
+//!   l'établissement : voir [`commandes_table`] ;
 //! - `POST /v1/sources/{source_id}/lots` : ingestion d'un lot (200 accusé signé, 409 trou, 422
 //!   invalide ou fork en quarantaine, 423 source bloquée, 404 source inconnue, 403 identité TLS
 //!   différente de la source).
@@ -16,6 +18,7 @@
 //! (`SRV-<etab>`), doublement signé ; refus, trous, forks et blocages sont inscrits à son JET
 //! (`tilo-store-pg`).
 
+pub mod commandes_table;
 mod referentiel;
 pub mod tls;
 
@@ -68,6 +71,18 @@ pub fn routeur(etat: EtatServeur) -> Router {
         .route(
             "/v1/etablissements/{etab}/referentiel/jeux/{jeu_hash}/versions",
             post(referentiel::versions),
+        )
+        .route(
+            "/v1/etablissements/{etab}/commandes-table",
+            get(commandes_table::file),
+        )
+        .route(
+            "/v1/etablissements/{etab}/commandes-table/{commande_id}/etats",
+            post(commandes_table::changer_etat),
+        )
+        .route(
+            "/v1/etablissements/{etab}/demandes-table/{demande_id}/traitee",
+            post(commandes_table::traiter_demande),
         )
         .layer(DefaultBodyLimit::max(TAILLE_MAX_CORPS))
         .with_state(etat)

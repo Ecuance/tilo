@@ -1,0 +1,11 @@
+{
+  "name": "Tilo - Commander à table",
+  "short_name": "Commander",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f6f6",
+  "theme_color": "#1a1a1a"
+}

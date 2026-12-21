@@ -1,0 +1,61 @@
+/* Styles de la borne de table. Ordre des couches Astryx : reset -> composants -> thème. */
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/theme-neutral/theme.css';
+/* fonts.css du thème non importé (police sous OFL-1.1, hors liste blanche) : police système. */
+
+:root {
+  --borne-tactile: 3rem;
+}
+
+html,
+body,
+#racine {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: var(--color-background-body, #f6f6f6);
+  color: var(--color-text-primary, #1a1a1a);
+  touch-action: manipulation;
+}
+
+.borne {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 6rem;
+}
+
+.tactile {
+  min-height: var(--borne-tactile);
+}
+
+.categories {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.article {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--color-border, #ddd);
+}
+
+.espace {
+  flex: 1;
+}
+
+.prix-barre {
+  text-decoration: line-through;
+  margin-right: 0.5rem;
+}
+
+.mention {
+  font-size: 0.85rem;
+}

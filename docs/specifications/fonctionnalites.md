@@ -1139,10 +1139,23 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Description** : Le client commande depuis son téléphone ; la commande arrive sur un poste.
 - **Persona** : P-RES ; R-CLI · **Priorité** : **V2** · **Exigences** : —
 - **Référence** : Dolibarr oui · Pastèque non · TiBillet non · Odoo oui · Autres non
-- **Différenciation** : Commande non fiscale jusqu'à la remise d'un justificatif.
-- **Dépendances** : F-WEB-01
+- **Différenciation** : Commande non fiscale jusqu'à la remise d'un justificatif. Le volet « QR par table » est livré au MVP par F-RES-12 ; reste en V2 la commande sans table attribuée (lien public, F-WEB-01).
+- **Dépendances** : F-WEB-01, F-RES-12
 - **Critères d'acceptation** :
   - Une commande QR crée un panier sur la table, sans ticket avant validation.
+
+#### F-RES-12 — Borne de commande à table
+
+- **Description** : Chaque table porte un QR code (jeton signé propre à la table) qui ouvre une PWA : carte publiée, panier, envoi de la commande, suivi (reçue, en préparation, servie), appel du serveur et demande d'addition. La commande arrive dans la file du poste, qui la reprend dans un panier et l'encaisse normalement.
+- **Persona** : P-RES ; R-CLI · **Priorité** : **MVP** · **Exigences** : TECH-RES-01 à 03, LEG-DATA-03, LEG-CHAMP-04
+- **Référence** : Dolibarr oui · Pastèque non · TiBillet non · Odoo oui · Autres non
+- **Différenciation** : Aucun calcul dans le navigateur (prix et totaux par `tilo-domain`, recalcul serveur, rejeu au poste) ; commande non fiscale en ajout seul, reliée au ticket ; bornes enregistrées et révoquées par l'agent IA (outils MCP `borne_enregistrer`, `bornes_lister`, `borne_revoquer`), sans saisie manuelle.
+- **Dépendances** : F-RES-01, F-RES-03 ; précise F-RES-09 ; paiement à table : F-ENC-19 (V2)
+- **Critères d'acceptation** :
+  - Le total affiché par la borne est égal au total du panier repris au poste au même instant.
+  - La commande reprise et encaissée cite le ticket fiscal (source, séquence, numéro, empreinte).
+  - Une borne révoquée est refusée immédiatement ; enregistrement et révocation sont inscrits au JET.
+  - Le récapitulatif porte « NOTE NON VALANT TICKET » ; aucun justificatif n'est émis par la borne.
 
 #### F-RES-10 — Suites et courses
 
