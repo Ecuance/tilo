@@ -484,6 +484,16 @@ Cette section est une **interprétation d'ingénierie** des exigences LEG-*. Les
 | TECH-CAT-21 | Les agrégats d'e-reporting sont calculés exclusivement à partir des tickets scellés (taux, base, TVA, nature recopiés), jamais du catalogue courant. | LEG-CAT-19 ; LEG-INALT | candidate |
 | TECH-CAT-22 | Les listes de prix sont non nominatives ; l'affectation à un client est une donnée personnelle séparée, effaçable (pseudonymisation) sans altérer les tickets ni l'historique des prix. | RGPD ; D-MET-15 | candidate |
 
+### 7.2 Restauration : commandes à table (TECH-RES)
+
+*Ajouté le 2026-12-21* pour la borne de commande à table (F-RES-12, [ADR 0005](../adr/0005-borne-commande-table.md)). Interprétation d'ingénierie, sans nouvelle exigence légale : la commande passée à table **sans justificatif ni paiement** n'est pas une donnée de caisse au sens du BOI § 50 (aucun justificatif émis, aucune donnée de réception du paiement) ; elle relève des données techniques de catégorie C ([inalterabilite-jet.md](../conception/inalterabilite-jet.md) § 2.4). Dès qu'un justificatif peut être émis (addition provisoire, ticket), les données de caisse naissent **au poste** (LEG-DATA-03). Une borne dotée d'une fonction de règlement entre dans le champ (LEG-CHAMP-04, BOI § 30 et § 40) : elle devra alors être une source enrôlée (poste virtuel, F-ENC-19) ; ce paiement à table est reporté en V2.
+
+| ID | Exigence technique | Couvre | Conception |
+|---|---|---|---|
+| TECH-RES-01 | La commande à table n'est **pas une vente** : elle n'émet aucun justificatif ni numéro fiscal et n'encaisse rien. Le récapitulatif affiché porte la mention « NOTE NON VALANT TICKET » ; l'addition (justificatif provisoire) et le ticket sont émis par un **poste enrôlé**, dans sa chaîne signée (ML-DSA-87 + ECDSA P-384). Une borne avec fonction de règlement est hors MVP et sera un poste virtuel enrôlé. | LEG-DATA-03, LEG-CHAMP-04 ; BOI § 30, § 40, § 50 ; LNE v1.8 exig. 3 et 9 | [ADR 0005](../adr/0005-borne-commande-table.md) ; `apps/tilo-borne` ; `tilo_api_types::commandes_table::MENTION_NON_JUSTIFICATIF` |
+| TECH-RES-02 | Commandes, changements d'état et demandes de la table conservés **en ajout seul** (schéma `borne`, triggers d'interdiction de `UPDATE` / `DELETE` / `TRUNCATE`) ; l'état `ENCAISSEE` cite le ticket fiscal (source, séquence, numéro, empreinte SHA-512) ; enregistrement et révocation d'une borne inscrits au JET serveur (`PARAM_MODIFIE`, table `borne.borne`) avec l'auteur. | LEG-INALT-01/02 (par analogie), TECH-JET-01 | migration `0005_borne_table.sql` ; `tilo_store_pg::borne` |
+| TECH-RES-03 | Prix, TVA et totaux de la borne calculés par **le même code Rust** que le poste (`tilo-domain`, `tilo-referentiel`, jeu publié revérifié, même canal `CAISSE` et régime `SUR_PLACE`) ; la commande est **recalculée côté serveur** (aucune valeur du navigateur reprise) ; à la reprise, le poste **rejoue** les lignes sur son propre catalogue : seul le ticket fait foi. | TECH-STO-05, TECH-CAT (résolution normative du prix) | `tilo_borne::calcul` ; `tilo_poste_noyau` (reprise) ; test `borne_table_pg` |
+
 ---
 
 ## 8. Justification : certificat ou attestation
@@ -609,6 +619,7 @@ Pour un **logiciel édité par le projet et vendu à des tiers**, l'attestation 
 |---|---|---|
 | 18/12/2026 | 1.0 | Version initiale (état du droit au 18/12/2026) |
 | 18/12/2026 | 1.1 | § 7 : renvois vers les documents de conception et l'ADR 0001 ; nouvelles exigences techniques (détail ci-dessous). Aucune citation légale ni source modifiée |
+| 21/12/2026 | 1.3 | § 7.2 : exigences techniques TECH-RES-01 à 03 (borne de commande à table, ADR 0005). Aucune exigence LEG-* ni source modifiée |
 | 19/12/2026 | 1.2 | § 5.11 : exigences candidates LEG-CAT-01 à 19 ; § 7.1 : exigences techniques candidates TECH-CAT-01 à 22 (reprises de l'étude contraintes-catalogue-prix § 10, sources de son § 12 ; marquées « candidate (à vérifier) » quand l'étude les marque †). Aucune exigence existante modifiée |
 
 ### Révision 1.1 du 2026-12-18 — reports intégrés

@@ -2,6 +2,7 @@
 import type { EtatPoste } from "./EtatPoste";
 import type { PageTickets } from "./PageTickets";
 import type { VueCloture } from "./VueCloture";
+import type { VueCommandesTable } from "./VueCommandesTable";
 import type { VueEvaluationRetour } from "./VueEvaluationRetour";
 import type { VueFermeture } from "./VueFermeture";
 import type { VueGrille } from "./VueGrille";
@@ -18,4 +19,4 @@ import type { VueTiroir } from "./VueTiroir";
 /**
  * Réponse du noyau. Sérialisée `{"type": "...", "donnees": ...}`.
  */
-export type Reponse = { "type": "OK" } | { "type": "ETAT", "donnees": EtatPoste } | { "type": "OPERATEUR", "donnees": VueOperateur } | { "type": "SESSION", "donnees": VueSession } | { "type": "PANIER", "donnees": VuePanier } | { "type": "TICKET", "donnees": VueTicket } | { "type": "FERMETURE", "donnees": VueFermeture } | { "type": "CLOTURES", "donnees": Array<VueCloture> } | { "type": "TICKETS", "donnees": PageTickets } | { "type": "TIROIR", "donnees": VueTiroir } | { "type": "EVALUATION_RETOUR", "donnees": VueEvaluationRetour } | { "type": "IMPRESSION", "donnees": VueImpression } | { "type": "ARTICLES", "donnees": VueGrille } | { "type": "RAPPORT_X", "donnees": VueRapportX } | { "type": "PANIERS_ATTENTE", "donnees": Array<VuePanierAttente> } | { "type": "SOLDE_AVOIR", "donnees": VueSoldeAvoir };
+export type Reponse = { "type": "OK" } | { "type": "ETAT", "donnees": EtatPoste } | { "type": "OPERATEUR", "donnees": VueOperateur } | { "type": "SESSION", "donnees": VueSession } | { "type": "PANIER", "donnees": VuePanier } | { "type": "TICKET", "donnees": VueTicket } | { "type": "FERMETURE", "donnees": VueFermeture } | { "type": "CLOTURES", "donnees": Array<VueCloture> } | { "type": "TICKETS", "donnees": PageTickets } | { "type": "TIROIR", "donnees": VueTiroir } | { "type": "EVALUATION_RETOUR", "donnees": VueEvaluationRetour } | { "type": "IMPRESSION", "donnees": VueImpression } | { "type": "ARTICLES", "donnees": VueGrille } | { "type": "RAPPORT_X", "donnees": VueRapportX } | { "type": "PANIERS_ATTENTE", "donnees": Array<VuePanierAttente> } | { "type": "SOLDE_AVOIR", "donnees": VueSoldeAvoir } | { "type": "COMMANDES_TABLE", "donnees": VueCommandesTable };

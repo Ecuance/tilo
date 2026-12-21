@@ -83,7 +83,7 @@ impl ServeurMcp {
             jeton_id,
             config: Arc::new(config),
             archivage,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router() + Self::outils_borne(),
         };
         let ctx = serveur.contexte(identite);
         serveur
@@ -105,7 +105,7 @@ impl ServeurMcp {
     }
 
     /// Exécute un outil dans l'application : identité relue, corps, rendu, journal technique.
-    async fn executer<F, Fut>(
+    pub(crate) async fn executer<F, Fut>(
         &self,
         outil: &'static str,
         corps: F,

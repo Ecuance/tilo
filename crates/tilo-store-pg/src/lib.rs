@@ -20,6 +20,7 @@
 
 pub mod administration;
 pub mod archivage;
+pub mod borne;
 pub mod catalogue;
 pub mod consultation;
 pub mod export;
@@ -89,6 +90,9 @@ pub enum ErreurDepot {
     /// Archivage refusé (précondition, intervalle incomplet, rang d'archive, AR § 11.2).
     #[error("archivage : {0}")]
     Archive(String),
+    /// Borne de table ou commande à table refusée (saisie, transition, borne révoquée).
+    #[error("borne de table : {0}")]
+    Borne(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {
