@@ -137,7 +137,7 @@ Le ticket scellé recopie **toutes** les valeurs nécessaires à sa lecture, à 
 ### 2.6 Multi-établissement et canaux
 
 Un **catalogue maître** unique par assujetti (une base par assujetti, D-STO-01). Ce qui varie par établissement ou canal :
-- la **diffusion** de l'article (`article_diffusion` : établissements, canaux) ;
+- la **diffusion** de l'article (`article_diffusion` : établissements, canaux) ; au MVP, la **portée d'établissements** de la version d'article (D-CAT-31, § 5.3 bis) ;
 - le **prix** (listes à portée, CP-03) ;
 - le **taux** (territoire de l'établissement) ;
 - les **promotions** (portée de la règle de prix) ;
@@ -662,6 +662,25 @@ CREATE TABLE referentiel.media_lien (                           -- fille de prod
 -- media et media_lien : t_no_upd_del / t_no_trunc ; media_lien : contrôle Rust de l'existence de la version parente
 -- dans la même transaction (objet de deux tables possibles, pas de clé étrangère composite).
 ```
+
+### 5.3 bis Portée d'établissements des articles (MVP, D-CAT-31)
+
+Besoin : un assujetti qui exploite plusieurs établissements de natures différentes (épicerie `EPIC`, pizzeria `PIZZ`) a un **catalogue maître unique** (§ 2.6) ; un article de l'épicerie tarifé dans la liste `BASE` ne doit apparaître ni à la borne ni dans la grille de la pizzeria, et ne doit pas pouvoir y être saisi.
+
+**Modèle.** La version d'article porte une **portée d'établissements** : liste de codes d'établissement (`[A-Z0-9]{1,16}`, triés, sans doublon) ; **vide = tous les établissements**. C'est le sous-ensemble MVP de `article_diffusion` (§ 5.3) limité aux établissements ; la diffusion par canal reste à faire.
+
+| Élément | Règle |
+|---|---|
+| Canon | champ `etablissements` de `ContenuArticle` (`REF_VERSION`), **omis quand il est vide** : les canons existants sont inchangés ; une portée non vide est couverte par `hash_contenu`, la racine du jeu et le JET `REFERENTIEL_PUBLIE` doublement signé (`canon_v = 1` non figé, `CANON_V_FIGE = false`) |
+| Versionnement | ajout seul : réserver un article, élargir ou lever sa portée = **nouvelle version** (JET `PARAM_MODIFIE`), avec date d'effet programmable (§ 2.3) |
+| Serveur (DDL) | migration `0006_portee_articles.sql` : table fille `referentiel.article_etablissement (article_id, version, etablissement)`, colonne **dérivée** du canon insérée dans la transaction de sa version (I-CAT-02), triggers d'interdiction `UPDATE` / `DELETE` / `TRUNCATE`, droits `SELECT, INSERT` |
+| Règle normative | **une seule** fonction, `tilo_referentiel::modele::portee_vise(portee, etab)` ; `JeuCatalogue::article_vendable(code, etab, t, D)` l'applique à la version d'article en vigueur (§ 2.3) ; l'instantané (`InstantaneCalcule::verifier_portee`) l'applique à la sélection de l'instant, et la traduit exactement en `Diffusion::Restreinte` pour `tilo-domain` (§ 7.3 étape 0 : `NonDiffuse`) |
+| Publication (§ 6.3) | le jeu d'un établissement **ne contient pas** un article dont aucune version retenue (en vigueur ou future) ne le vise, ni les séries de prix de cet article ; un article réservé à partir d'une date future reste publié jusque-là et bascule hors ligne à sa date |
+| Poste | grille filtrée et saisie refusée (`HorsPortee`) par `tilo-poste-noyau` ; le cache local (`ref_version`) stocke les canons, sans changement de schéma |
+| Borne | même chemin que le poste (TECH-RES-03) ; le contournement par les listes de prix (`portees_prix_articles`) est supprimé |
+| Gestion | back-office (champ « Réservé aux établissements ») ; MCP : paramètre `etablissements` d'`article_creer` / `article_modifier`, et `categorie_reserver` (catégorie par code, UUID ou préfixe `EP_*`, sous-catégories comprises) pour réserver en lot, piloté par l'IA, sans validation ligne à ligne ; import JSON : champ `etablissements` de la version |
+
+Exigences : LEG-INALT-01 (ajout seul), sécurisation du contenu du référentiel signé (CLAUDE.md règle 10 : à signaler pour la justification fiscale), TECH-RES-03.
 
 ### 5.4 Codes-barres et règles de balance
 
@@ -1785,6 +1804,7 @@ ENTRÉE : J, ctx, dem (t, D, d)
    a ← version de dem.article en vigueur (§ 2.3 règle de lecture) ; absent ⇒ ArticleInconnu ; a.actif = faux ⇒ ArticleRetire
    a.nature ∉ {STANDARD, COMPOSITION, OPTION, BON_UNIQUE} ⇒ NatureNonVendable              (D-CLO-04)
    a.diffusion = RESTREINTE et aucune cible (etablissement ∈ {ctx.etab, *}, canal ∈ {ctx.canal, *}) ⇒ NonDiffuse
+     (MVP : portée d'établissements de la version d'article, règle portee_vise, D-CAT-31 ; refus HorsPortee avant tilo-domain)
    indisponibilité locale ⇒ ArticleIndisponible (déblocage possible par un droit, sans JET : donnée C)
    quantité cohérente avec a.mode_quantite (ENTIERE ⇒ multiple de 1000 ; PESEE ⇒ Saisie::Pesee ou Balance POIDS)
 
@@ -2139,6 +2159,7 @@ Lot (DO § 4) : 1 = avant de figer le noyau fiscal et `canon_v = 1` ; 2 = avant 
 | **D-CAT-28** | Rupture temporaire | a) donnée C sans JET ; b) version d'article (`actif`) | **a)** : opérationnelle, fréquente, sans effet sur les prix ni les taux | ce document | 2 |
 | **D-CAT-29** | Régime de la marge (biens d'occasion) | a) hors MVP, classe non activable ; b) dès le MVP | **a)** jusqu'à avis de l'expert-comptable | étude B § 2.6 | 3 |
 | **D-CAT-30** | Paliers de quantité | a) quantité de la ligne (prix de liste) + règle `PALIER_QUANTITE` pour le panier ; b) cumul du panier dans la liste | **a)** | ce document | 2 |
+| **D-CAT-31** | Articles réservés à certains établissements | a) portée d'établissements sur la version d'article, dans le canon signé, règle unique `portee_vise` ; b) déduite des listes de prix ; c) filtre propre à chaque IHM | **a)**, tranchée le 2026-12-21 (délégation) ; § 5.3 bis | ce document | 2 |
 
 ---
 
@@ -2184,4 +2205,5 @@ Lot (DO § 4) : 1 = avant de figer le noyau fiscal et `canon_v = 1` ; 2 = avant 
 
 | Version | Date | Auteur | Modifications |
 |---|---|---|---|
+| 1.1 | 2026-12-21 | lot I | § 5.3 bis : portée d'établissements des articles (D-CAT-31), § 2.6 et § 7.3 étape 0 précisés |
 | 1.0 | 2026-12-18 | mission C (conception) | création : modèle conceptuel, dictionnaire, DDL PostgreSQL et SQLite, protocole de synchronisation descendante, algorithme normatif de résolution, JET, invariants I-CAT-01 à 27, scénarios, décisions D-CAT-01 à 30 ; alignement sur schema-referentiel.md (gabarit commun, `effet_au`, registre des objets, propositions, `referentiel.db`, jeux) |

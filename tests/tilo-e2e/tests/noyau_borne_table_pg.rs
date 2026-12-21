@@ -4,7 +4,10 @@
 //! tilo-borne sur le jeu publié est déposée dans la file en ajout seul ; le poste la lit en
 //! mTLS, la reprend dans son panier au même total (TECH-RES-03), l'encaisse par un ticket
 //! chaîné et signé, puis le serveur relie la commande à ce ticket (TECH-RES-01, TECH-RES-02).
-//! La borne révoquée n'est plus authentifiée. Ignoré sans TILO_TEST_DATABASE_URL.
+//! La borne révoquée n'est plus authentifiée. Portée d'établissements des articles (D-CAT-31) :
+//! un article réservé à E02 n'est ni à la carte de la borne ni dans la grille du poste de E01,
+//! et sa saisie est refusée ; un article réservé à E01 y est proposé.
+//! Ignoré sans TILO_TEST_DATABASE_URL.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -35,7 +38,6 @@ use tilo_fiscal::temps::Horodatage;
 use tilo_fiscal::trousseau::{CleVerification, Trousseau};
 use tilo_poste_noyau::{CatalogueReferentiel, ErreurNoyau, PosteNoyau, Services};
 use tilo_referentiel::ParametresVente;
-use tilo_referentiel::exemple::catalogue_test;
 use tilo_store_pg::borne::DemandeBorne;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tilo_sync::{ClientSync, ConfigSync};
@@ -125,6 +127,35 @@ fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
     .unwrap()
 }
 
+/// Catalogue de test plus deux articles de la liste `BASE` : `PATES` réservé à E02, `THE`
+/// réservé à E01 (portée d'établissements, D-CAT-31).
+fn catalogue_portees() -> tilo_referentiel::import::FichierCatalogue {
+    let id = |n: &str| format!("00000000-0000-4000-8000-000000000{n}");
+    let version = |n: &str, contenu: serde_json::Value| {
+        serde_json::json!({"id": id(n), "version": 1, "valide_depuis": "2026-12-01T00:00:00.000Z",
+               "effet": "2026-12-01", "contenu": contenu})
+    };
+    let article = |code: &str, etab: &str| {
+        serde_json::json!({"article": {"code": code, "libelle": code, "categorie": id("012"),
+            "classe_fiscale": id("103"), "nature": "STANDARD", "nature_operation": "BIEN",
+            "unite": "PIECE", "mode_quantite": "ENTIERE", "prix_libre": false, "actif": true,
+            "etablissements": [etab]}})
+    };
+    let prix = |article: &str, montant: i64| {
+        serde_json::json!({"prix": {"liste": id("501"), "article": id(article), "actif": true,
+            "periodes": [{"palier_milli": 0, "debut": "2026-12-01T00:00:00.000Z",
+                          "montant": montant}]}})
+    };
+    let mut v: serde_json::Value =
+        serde_json::from_str(tilo_referentiel::exemple::CATALOGUE_TEST_JSON).unwrap();
+    let versions = v["versions"].as_array_mut().unwrap();
+    versions.push(version("405", article("PATES", "E02")));
+    versions.push(version("406", article("THE", "E01")));
+    versions.push(version("607", prix("405", 450)));
+    versions.push(version("608", prix("406", 250)));
+    tilo_referentiel::import::FichierCatalogue::depuis_json(v.to_string().as_bytes()).unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
     let Some(depot) = base_neuve().await else {
@@ -158,7 +189,7 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
     );
     depot.enroler_serveur(&serveur).await.unwrap();
     let publie_le = Horodatage::depuis_rfc3339("2027-01-04T07:00:00.000Z").unwrap();
-    let versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    let versions = catalogue_portees().versions_scellees().unwrap();
     depot
         .importer_catalogue(
             &serveur,
@@ -225,6 +256,32 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
         )
         .unwrap();
     assert_eq!(calcule.total_ttc, 2 * 180 + 500);
+    // D-CAT-31 : carte et panier de la borne de E01 sans l'article réservé à E02.
+    let carte = carte_borne
+        .carte(InstantBorne {
+            ms_unix: instant_poste.ms_unix(),
+            tz_min: 60,
+        })
+        .unwrap();
+    let codes: Vec<&str> = carte.articles.iter().map(|a| a.code.as_str()).collect();
+    assert!(
+        codes.contains(&"THE") && !codes.contains(&"PATES"),
+        "{codes:?}"
+    );
+    assert!(
+        carte_borne
+            .calculer(
+                &[LigneDemandeeDto {
+                    code_article: "PATES".to_owned(),
+                    quantite_milli: 1000,
+                }],
+                InstantBorne {
+                    ms_unix: instant_poste.ms_unix(),
+                    tz_min: 60,
+                },
+            )
+            .is_err()
+    );
     let commande = depot
         .enregistrer_commande_table(
             &borne,
@@ -296,6 +353,14 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
     );
     p.connecter("OP-1", "1234").unwrap();
     p.ouvrir_session(fond()).unwrap();
+    // D-CAT-31 : grille du poste de E01 sans l'article réservé à E02, saisie refusée.
+    let grille = p.articles(None, None).unwrap();
+    let codes: Vec<&str> = grille.articles.iter().map(|a| a.code.as_str()).collect();
+    assert!(
+        codes.contains(&"THE") && !codes.contains(&"PATES"),
+        "{codes:?}"
+    );
+    assert!(p.ajouter_ligne("PATES", 1000).is_err());
     p.synchroniser_commandes_table(&client_poste).await.unwrap();
     let file = p.commandes_table().unwrap();
     assert_eq!(file.commandes.len(), 1);

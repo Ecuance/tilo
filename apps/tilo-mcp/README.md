@@ -68,7 +68,7 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Consultation fiscale | `tickets_lister`, `ticket_detail`, `clotures_lister`, `cloture_detail`, `grands_totaux`, `jet_lister` (filtres source, journée, code, gravité), `jet_detail`, `jet_codes`, `synchronisation_etat`, `archives_lister`, `tableau_de_bord` | `LECTURE_FISCALE` |
 | Référentiel | `referentiel_consulter`, `comptes_lister` (sans secret) | `BACKOFFICE_ACCES`, `UTILISATEUR_GERER` |
 | Catalogue (lecture) | `catalogue_consulter`, `catalogue_references`, `liste_prix_consulter`, `article_detail`, `promotions_lister`, `propositions_lister`, `catalogue_apercu` | `BACKOFFICE_ACCES` / gestionnaire |
-| Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
+| Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `categorie_reserver`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
 | Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
 | Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
@@ -80,6 +80,13 @@ Précisions sur les outils ajoutés :
 - `categorie_creer` / `categorie_modifier` : code figé (`[A-Z0-9_-]`, 40 caractères), libellé
   (80 caractères), parent facultatif (sans cycle, 4 niveaux au plus), ordre ; la modification est
   une nouvelle version (l'ancienne reste dans l'historique).
+- `article_creer` / `article_modifier` : paramètre `etablissements` (D-CAT-31) = portée de
+  l'article (codes d'établissement ; `[]` : tous ; absent : portée de la version précédente).
+- `categorie_reserver` : réserve en lot les articles d'une ou plusieurs catégories (code, UUID ou
+  préfixe `EP_*`, sous-catégories comprises) à des établissements (`etablissements: []` lève la
+  réservation) ; une nouvelle version par article concerné, sans validation ligne à ligne, puis
+  `catalogue_publier` pour chaque établissement. Un article hors portée n'est plus publié pour
+  les autres établissements, ni proposé par la grille du poste ou la carte de la borne.
 - `liste_prix_creer` : `BASE` unique, en TTC et de priorité 0 (I-CAT-20, LEG-CAT-08), ou
   `ETABLISSEMENT` (au moins un établissement, priorité 10 par défaut) ; devise `EUR` seule.
   Les autres types (canal, zone, groupe de clients…) ne sont pas publiés dans le MVP.

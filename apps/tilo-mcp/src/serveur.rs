@@ -25,8 +25,8 @@ use crate::parametres::{
     CreationEtablissement, CreationListe, Enregistrement, EnrolementPoste, EtablissementFacultatif,
     EtatCompte, FiltresClotures, FiltresJet, FiltresListe, IdArticle, ModificationArticle,
     ModificationCategorie, Periode, ProductionArchive, Promotion, PropositionClasse,
-    PropositionRegleTva, PropositionTaux, Publication, RefusPropositions, Seuil, SourceFacultative,
-    ValidationPropositions, VerificationArchive,
+    PropositionRegleTva, PropositionTaux, Publication, RefusPropositions, ReservationCategorie,
+    Seuil, SourceFacultative, ValidationPropositions, VerificationArchive,
 };
 use crate::{consultation, diagnostic, gestion, organisation};
 
@@ -633,6 +633,29 @@ impl ServeurMcp {
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("article_modifier", move |c| gestion::article_modifier(c, p))
             .await
+    }
+
+    /// Réserve en lot les articles d'une ou plusieurs catégories (code, UUID ou préfixe `EP_*`)
+    /// à des établissements (D-CAT-31) : nouvelle version de chaque article concerné ; à publier
+    /// ensuite pour chaque établissement.
+    #[tool(
+        name = "categorie_reserver",
+        annotations(
+            title = "Réserver des catégories à des établissements",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn categorie_reserver(
+        &self,
+        Parameters(p): Parameters<ReservationCategorie>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("categorie_reserver", move |c| {
+            gestion::categorie_reserver(c, p)
+        })
+        .await
     }
 
     /// Nouveau prix daté (nouvelle version de la série, jamais rétroactif) ; à publier ensuite.

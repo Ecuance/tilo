@@ -772,6 +772,13 @@ async fn inserer_version(
              (p->>'montant')::bigint FROM jsonb_array_elements(($3::jsonb)->'periodes') AS p",
             "",
         )),
+        // D-CAT-31 : portée d'établissements de l'article (colonne dérivée du canon).
+        Contenu::Article(_) => Some((
+            "INSERT INTO referentiel.article_etablissement (article_id, version, etablissement) \
+             SELECT $1::uuid, $2, e FROM jsonb_array_elements_text(\
+             coalesce(($3::jsonb)->'etablissements', '[]'::jsonb)) AS e",
+            "",
+        )),
         _ => None,
     };
     if let Some((requete, _)) = enfants {

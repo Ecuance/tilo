@@ -22,6 +22,19 @@ pub enum ErreurCatalogue {
     /// Article inconnu dans le jeu applicable.
     #[error("article {0} inconnu")]
     ArticleInconnu(String),
+    /// Article retiré (inactif) dans le jeu applicable.
+    #[error("article {0} retiré")]
+    ArticleRetire(String),
+    /// Article hors de la portée d'établissements de sa version applicable (D-CAT-31).
+    #[error(
+        "article {article} non vendable dans l'établissement {etablissement} (réservé à d'autres établissements, D-CAT-31)"
+    )]
+    HorsPortee {
+        /// Code de l'article.
+        article: String,
+        /// Établissement demandeur.
+        etablissement: String,
+    },
 }
 
 pub(crate) fn format(m: impl Into<String>) -> ErreurCatalogue {

@@ -42,7 +42,7 @@ use crate::parametres::{
     Article, ChangementPrix, ChangementRole, CreationArticle, CreationCategorie, CreationCompte,
     CreationListe, EtatCompte, ModificationArticle, ModificationCategorie, ProductionArchive,
     Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux, Publication,
-    RefusPropositions, SelectionPropositions, ValidationPropositions,
+    RefusPropositions, ReservationCategorie, SelectionPropositions, ValidationPropositions,
 };
 
 fn vide(o: Option<&str>) -> Option<String> {
@@ -76,6 +76,7 @@ fn donnees_article(a: &Article) -> DonneesArticle {
         prix_libre: a.prix_libre.unwrap_or(false),
         actif: a.actif.unwrap_or(true),
         codes_barres: a.codes_barres.clone().unwrap_or_default(),
+        etablissements: a.etablissements.clone(),
         effet: a.effet.clone(),
     }
 }
@@ -155,6 +156,42 @@ pub async fn article_modifier(ctx: Contexte, p: ModificationArticle) -> Result<V
     )?;
     let b = ecrire(&ctx, &[v]).await?;
     Ok(bilan(&b, "article", &p.id))
+}
+
+/// Réserve en lot les articles d'une sélection de catégories à des établissements (D-CAT-31) :
+/// une nouvelle version par article dont la portée change (ajout seul, JET `PARAM_MODIFIE`
+/// d'auteur MCP), sans validation ligne à ligne ; à publier ensuite pour chaque établissement.
+pub async fn categorie_reserver(
+    ctx: Contexte,
+    p: ReservationCategorie,
+) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let (nouvelles, reservation) = edition::versions_reservation(
+        &versions,
+        &p.categorie,
+        &p.etablissements,
+        p.effet.as_deref(),
+        maintenant()?.ms_unix(),
+    )?;
+    let (inserees, deja) = if nouvelles.is_empty() {
+        (0, 0)
+    } else {
+        let b = ecrire(&ctx, &nouvelles).await?;
+        (b.inserees, b.deja_presentes)
+    };
+    Ok(json!({
+        "objet": "reservation",
+        "categories": reservation.categories,
+        "articles": reservation.articles,
+        "inchanges": reservation.inchanges,
+        "versions_inscrites": inserees,
+        "deja_presentes": deja,
+        "a_publier": inserees > 0,
+        "jet": "PARAM_MODIFIE (auteur MCP)",
+    }))
 }
 
 /// Nouvelle version de la série de prix (liste, article), non rétroactive (I-CAT-06).

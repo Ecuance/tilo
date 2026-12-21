@@ -43,6 +43,12 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   (`TILO_JUSTIFICATION_REF`) ou de la configuration du poste ; code autorisé dans la chaîne `SRV-A`.
 - Version logicielle des chaînes serveur : version de livraison commune à tous les binaires serveur
   (D-STO-18), qui supprime l'alternance de `VERSION_LOGICIEL` entre serveur, back-office et MCP.
+- Portée d'établissements des articles (D-CAT-31) : champ `etablissements` de la version d'article
+  dans le canon `REF_VERSION` (omis quand il est vide : canons existants inchangés), règle normative
+  unique `tilo_referentiel::modele::portee_vise`, jeu publié d'un établissement sans les articles
+  réservés ailleurs, migration `0006_portee_articles.sql` (table dérivée en ajout seul). Critère
+  touché : **sécurisation** (contenu du référentiel signé par `REFERENTIEL_PUBLIE`) ; aucun changement
+  de chaînage, de signature, de canon des tickets ni de format d'archive.
 
 Critères touchés : **sécurisation** (contenu de l'événement JET `VERSION_LOGICIEL`, version inscrite
 dans chaque enregistrement des chaînes serveur) et **archivage** (ces enregistrements figurent dans les

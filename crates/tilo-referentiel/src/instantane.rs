@@ -139,6 +139,42 @@ pub struct InstantaneCalcule {
     pub instantane: InstantaneCatalogue,
     /// Articles par code.
     pub par_code: BTreeMap<String, ArticleId>,
+    /// Portée d'établissements non vide des articles retenus, par code (D-CAT-31).
+    portees: BTreeMap<String, Vec<String>>,
+}
+
+impl InstantaneCalcule {
+    /// Vrai si l'article `code_article` de cet instantané est dans la portée de
+    /// `etablissement` (règle [`crate::modele::portee_vise`], D-CAT-31). Un code absent de
+    /// l'instantané est hors portée.
+    #[must_use]
+    pub fn dans_portee(&self, code_article: &str, etablissement: &str) -> bool {
+        self.par_code.contains_key(code_article)
+            && self
+                .portees
+                .get(code_article)
+                .is_none_or(|p| crate::modele::portee_vise(p, etablissement))
+    }
+
+    /// Refus typé d'un article hors de la portée de `etablissement` (D-CAT-31) : grille et
+    /// saisie du poste, carte et panier de la borne.
+    pub fn verifier_portee(
+        &self,
+        code_article: &str,
+        etablissement: &str,
+    ) -> Result<(), ErreurCatalogue> {
+        if !self.par_code.contains_key(code_article) {
+            return Err(ErreurCatalogue::ArticleInconnu(code_article.to_owned()));
+        }
+        if self.dans_portee(code_article, etablissement) {
+            Ok(())
+        } else {
+            Err(ErreurCatalogue::HorsPortee {
+                article: code_article.to_owned(),
+                etablissement: etablissement.to_owned(),
+            })
+        }
+    }
 }
 
 const fn est_serie(d: Domaine) -> bool {
@@ -202,6 +238,7 @@ impl JeuCatalogue {
         let mut regles: BTreeMap<&str, dom::RegleTva> = BTreeMap::new();
         let mut prix: BTreeMap<&str, dom::SeriePrix> = BTreeMap::new();
         let mut regles_prix = Vec::new();
+        let mut portees: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for v in self.versions() {
             let id = uuid(&v.version.id)?;
             match &v.version.contenu {
@@ -220,22 +257,41 @@ impl JeuCatalogue {
                     code: code(&c.code)?,
                     actif: c.actif,
                 }),
-                Contenu::Article(a) if retenue(v) => d.articles.push(dom::Article {
-                    id: ArticleId::depuis_u128(id),
-                    version: v.version.version,
-                    code: code(&a.code)?,
-                    libelle: libelle(&a.libelle)?,
-                    libelle_ticket: a.libelle_ticket.as_deref().map(libelle).transpose()?,
-                    categorie: CategorieId::depuis_u128(uuid(&a.categorie)?),
-                    classe_fiscale: ClasseFiscaleId::depuis_u128(uuid(&a.classe_fiscale)?),
-                    nature: a.nature.into(),
-                    nature_operation: a.nature_operation.into(),
-                    unite: a.unite.into(),
-                    mode_quantite: a.mode_quantite.into(),
-                    prix_libre: a.prix_libre,
-                    actif: a.actif,
-                    diffusion: dom::Diffusion::Tous,
-                }),
+                Contenu::Article(a) if retenue(v) => {
+                    if !a.etablissements.is_empty() {
+                        portees.insert(a.code.clone(), a.etablissements.clone());
+                    }
+                    d.articles.push(dom::Article {
+                        id: ArticleId::depuis_u128(id),
+                        version: v.version.version,
+                        code: code(&a.code)?,
+                        libelle: libelle(&a.libelle)?,
+                        libelle_ticket: a.libelle_ticket.as_deref().map(libelle).transpose()?,
+                        categorie: CategorieId::depuis_u128(uuid(&a.categorie)?),
+                        classe_fiscale: ClasseFiscaleId::depuis_u128(uuid(&a.classe_fiscale)?),
+                        nature: a.nature.into(),
+                        nature_operation: a.nature_operation.into(),
+                        unite: a.unite.into(),
+                        mode_quantite: a.mode_quantite.into(),
+                        prix_libre: a.prix_libre,
+                        actif: a.actif,
+                        // D-CAT-31 : traduction exacte de la portée (vide = tous) ; tilo-domain
+                        // refuse alors la ligne hors portée (NonDiffuse, CAT § 7.3 étape 0).
+                        diffusion: if a.etablissements.is_empty() {
+                            dom::Diffusion::Tous
+                        } else {
+                            dom::Diffusion::Restreinte(
+                                a.etablissements
+                                    .iter()
+                                    .map(|e| dom::CibleDiffusion {
+                                        etablissement: Some(etablissement_id(e)),
+                                        canal: None,
+                                    })
+                                    .collect(),
+                            )
+                        },
+                    });
+                }
                 Contenu::ListePrix(l) if retenue(v) => d.listes.push(dom::ListePrix {
                     id: ListePrixId::depuis_u128(id),
                     code: code(&l.code)?,
@@ -453,6 +509,7 @@ impl JeuCatalogue {
             selection: selection.clone(),
             instantane: InstantaneCatalogue::construire(d)?,
             par_code,
+            portees,
         })
     }
 
@@ -521,6 +578,7 @@ pub fn resoudre(
         .par_code
         .get(code_article)
         .ok_or_else(|| ErreurCatalogue::ArticleInconnu(code_article.to_owned()))?;
+    calcule.verifier_portee(code_article, &parametres.etablissement)?;
     Ok(dom::resoudre_ligne(
         &calcule.instantane,
         &contexte(parametres),

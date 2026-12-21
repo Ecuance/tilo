@@ -90,6 +90,8 @@ pub struct FormArticle {
     actif: Option<bool>,
     /// Codes-barres.
     codes_barres: Option<Vec<String>>,
+    /// Établissements de la portée (D-CAT-31) ; vide : tous.
+    etablissements: Option<Vec<String>>,
     /// Date d'effet.
     #[validate(max_length(10))]
     effet: Option<String>,
@@ -116,6 +118,8 @@ impl FormArticle {
             prix_libre: self.prix_libre.unwrap_or(false),
             actif: self.actif.unwrap_or(true),
             codes_barres: self.codes_barres.clone().unwrap_or_default(),
+            // Le formulaire envoie toujours la portée complète (vide : tous).
+            etablissements: Some(self.etablissements.clone().unwrap_or_default()),
             effet: self.effet.clone(),
         }
     }

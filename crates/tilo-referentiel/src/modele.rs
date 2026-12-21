@@ -9,10 +9,14 @@
 //! d'établissement, séries datées de prix (paliers), promotions simples (prix fixe, pourcentage,
 //! montant) avec annonce de réduction et prix de référence 30 jours figé (LEG-CAT-11,
 //! I-CAT-23).
+//! Portée d'établissements des articles (D-CAT-31) : un article peut être réservé à certains
+//! établissements ([`ContenuArticle::etablissements`], vide = tous) ; la règle normative unique
+//! est [`portee_vise`].
 //! Reste à faire : compositions, options, créneaux, chaînes de réductions successives,
-//! diffusion restreinte, contributions et consignes.
+//! diffusion par canal, contributions et consignes.
 //!
 //! Champs ajoutés sans changer le canon des versions existantes : `codes_barres`,
+//! `etablissements` de l'article (D-CAT-31),
 //! `annonce_reduction` et `prix_reference` sont omis du canon quand ils sont vides ou faux ;
 //! `libelle` et `ordre` de la catégorie, `libelle` de la liste de prix (CAT § 5) sont omis
 //! quand ils sont absents.
@@ -264,6 +268,55 @@ pub struct ContenuArticle {
     /// provisoire à D-CAT-27 (objet code-barres distinct) : portés par la version d'article.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codes_barres: Vec<String>,
+    /// Portée d'établissements (codes `[A-Z0-9]{1,16}`, triés, sans doublon ; D-CAT-31) : vide =
+    /// tous les établissements. Datée et versionnée comme le reste de l'article (ajout seul : une
+    /// réservation est une nouvelle version) ; omise du canon quand elle est vide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub etablissements: Vec<String>,
+}
+
+impl ContenuArticle {
+    /// Vrai si la portée de l'article vise `etablissement` (règle [`portee_vise`], D-CAT-31).
+    #[must_use]
+    pub fn dans_portee(&self, etablissement: &str) -> bool {
+        portee_vise(&self.etablissements, etablissement)
+    }
+}
+
+/// **Règle normative unique** de portée d'établissements d'un article (D-CAT-31) : une portée
+/// vide vise tous les établissements ; sinon, seulement ceux qu'elle liste. Utilisée par la
+/// publication du serveur (jeu de l'établissement), le poste (grille et saisie) et la borne
+/// (carte et panier), et traduite à l'identique en `tilo_domain::catalogue::Diffusion`.
+#[must_use]
+pub fn portee_vise(etablissements: &[String], etablissement: &str) -> bool {
+    etablissements.is_empty() || etablissements.iter().any(|e| e == etablissement)
+}
+
+/// Code d'établissement valide (`[A-Z0-9]{1,16}`, segment `<etab>` des sources).
+#[must_use]
+pub fn code_etablissement_valide(code: &str) -> bool {
+    (1..=16).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// Portée normalisée (D-CAT-31) : codes rognés, triés, sans doublon ni vide ; refus d'un code
+/// invalide.
+pub fn normaliser_portee(codes: &[String]) -> Result<Vec<String>, ErreurCatalogue> {
+    let mut portee: Vec<String> = codes
+        .iter()
+        .map(|c| c.trim().to_owned())
+        .filter(|c| !c.is_empty())
+        .collect();
+    if let Some(c) = portee.iter().find(|c| !code_etablissement_valide(c)) {
+        return Err(format(format!(
+            "établissement « {c} » invalide ([A-Z0-9]{{1,16}})"
+        )));
+    }
+    portee.sort();
+    portee.dedup();
+    Ok(portee)
 }
 
 /// Période d'un taux (dates civiles, fin exclue).
@@ -747,6 +800,13 @@ impl VersionCatalogue {
                     if a.codes_barres.iter().take(i).any(|d| d == c) {
                         return Err(format(format!("{} : code-barres {c} en double", a.code)));
                     }
+                }
+                // D-CAT-31 : portée canonique (codes valides, triés, sans doublon).
+                if normaliser_portee(&a.etablissements)? != a.etablissements {
+                    return Err(format(format!(
+                        "{} : portée d'établissements non canonique (codes triés, sans doublon)",
+                        a.code
+                    )));
                 }
             }
             Contenu::ReglePrix(r) => {

@@ -749,52 +749,6 @@ impl DepotPg {
     }
 }
 
-/// Prix actif d'un article dans une liste de prix (dernières versions de l'article, du prix et
-/// de la liste), avec la portée de la liste : la borne s'en sert pour écarter de sa carte les
-/// catégories propres à d'autres établissements (F-RES-12). Lecture seule, non fiscale.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PrixPorteeArticle {
-    /// Code de la catégorie de l'article.
-    pub categorie: String,
-    /// Code de l'article.
-    pub article: String,
-    /// Établissements visés par la liste (vide : tous).
-    pub etablissements: Vec<String>,
-}
-
-impl DepotPg {
-    /// Portée des prix actifs de chaque article actif, tous établissements confondus (le jeu
-    /// publié d'un établissement ne contient que ses listes et ne suffit pas à savoir qu'un
-    /// article est réservé à un autre établissement).
-    pub async fn portees_prix_articles(&self) -> Result<Vec<PrixPorteeArticle>, ErreurDepot> {
-        sqlx::query(
-            "WITH a AS (SELECT DISTINCT ON (id) id, code, categorie_id, actif \
-                 FROM referentiel.article_version ORDER BY id, version DESC), \
-             c AS (SELECT DISTINCT ON (id) id, code \
-                 FROM referentiel.categorie_version ORDER BY id, version DESC), \
-             l AS (SELECT DISTINCT ON (id) id, etablissements, actif \
-                 FROM referentiel.liste_prix_version ORDER BY id, version DESC), \
-             p AS (SELECT DISTINCT ON (id) id, liste_id, article_id, actif \
-                 FROM referentiel.prix_version ORDER BY id, version DESC) \
-             SELECT c.code AS categorie, a.code AS article, l.etablissements \
-             FROM p JOIN a ON a.id = p.article_id JOIN c ON c.id = a.categorie_id \
-             JOIN l ON l.id = p.liste_id \
-             WHERE p.actif AND l.actif AND a.actif ORDER BY 1, 2",
-        )
-        .fetch_all(&self.pool)
-        .await?
-        .iter()
-        .map(|l| {
-            Ok(PrixPorteeArticle {
-                categorie: l.try_get("categorie")?,
-                article: l.try_get("article")?,
-                etablissements: l.try_get("etablissements")?,
-            })
-        })
-        .collect()
-    }
-}
-
 fn demande_depuis(ligne: &sqlx::postgres::PgRow) -> Result<DemandeTableDto, ErreurDepot> {
     let nature: String = ligne.try_get("nature")?;
     Ok(DemandeTableDto {

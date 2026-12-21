@@ -199,7 +199,9 @@ impl JeuCatalogue {
     }
 
     /// Jeu publié pour un établissement (CAT § 6.3) : listes de prix et promotions dont la
-    /// portée vise l'établissement (ou sans portée), prix de ces listes, tous les autres objets ;
+    /// portée vise l'établissement (ou sans portée), prix de ces listes, articles dont une version
+    /// retenue (en vigueur ou future) a une portée qui vise l'établissement (D-CAT-31, règle
+    /// [`crate::modele::portee_vise`]) et leurs prix, tous les autres objets ;
     /// pour chaque objet, la version en vigueur à `(t, d)` et **toutes les versions
     /// postérieures** (bascules programmées) ; un objet sans version en vigueur garde toutes ses
     /// versions (objet futur). Les objets retirés restent (pierres tombales).
@@ -245,7 +247,7 @@ impl JeuCatalogue {
                 .or_insert(0);
             *e = (*e).max(v.version.version);
         }
-        let retenues = self
+        let mut retenues: Vec<VersionScellee> = self
             .versions
             .iter()
             .filter(|v| pertinente(v))
@@ -256,7 +258,64 @@ impl JeuCatalogue {
             })
             .cloned()
             .collect();
+        // D-CAT-31 : un article dont aucune version retenue (en vigueur ou future) ne vise
+        // l'établissement n'est pas publié pour lui, ni ses séries de prix. Un article réservé
+        // à partir d'une date future reste publié jusque-là : la portée de la version
+        // applicable est appliquée à chaque instant par le poste et la borne.
+        let mut vises: BTreeMap<String, bool> = BTreeMap::new();
+        for v in &retenues {
+            if let Contenu::Article(a) = &v.version.contenu {
+                *vises.entry(v.version.id.clone()).or_insert(false) |= a.dans_portee(etablissement);
+            }
+        }
+        let exclus: BTreeSet<String> = vises
+            .into_iter()
+            .filter_map(|(id, vise)| (!vise).then_some(id))
+            .collect();
+        if !exclus.is_empty() {
+            retenues.retain(|v| match &v.version.contenu {
+                Contenu::Article(_) => !exclus.contains(&v.version.id),
+                Contenu::Prix(p) => !exclus.contains(&p.article),
+                _ => true,
+            });
+        }
         Self::construire(retenues)
+    }
+
+    /// **Article vendable** dans `etablissement` à `(t, d)` (D-CAT-31, CAT § 7.3 étape 0) :
+    /// version de l'article applicable à `(t, d)` (règle de lecture CAT § 2.3), active, dont la
+    /// portée d'établissements vise `etablissement` (règle [`crate::modele::portee_vise`]).
+    /// Refus typés : article inconnu à cet instant, retiré, ou hors portée.
+    pub fn article_vendable(
+        &self,
+        code_article: &str,
+        etablissement: &str,
+        t_ms: i64,
+        d: DateMetier,
+    ) -> Result<(), ErreurCatalogue> {
+        let mut applicable: Option<&VersionScellee> = None;
+        for v in &self.versions {
+            if let Contenu::Article(a) = &v.version.contenu
+                && a.code == code_article
+                && v.applicable(t_ms, d)
+                && applicable.is_none_or(|x| x.version.version < v.version.version)
+            {
+                applicable = Some(v);
+            }
+        }
+        match applicable.map(|v| &v.version.contenu) {
+            Some(Contenu::Article(a)) if !a.actif => {
+                Err(ErreurCatalogue::ArticleRetire(code_article.to_owned()))
+            }
+            Some(Contenu::Article(a)) if !a.dans_portee(etablissement) => {
+                Err(ErreurCatalogue::HorsPortee {
+                    article: code_article.to_owned(),
+                    etablissement: etablissement.to_owned(),
+                })
+            }
+            Some(_) => Ok(()),
+            None => Err(ErreurCatalogue::ArticleInconnu(code_article.to_owned())),
+        }
     }
 
     /// Bascules futures à `(t, d)` : versions publiées pour plus tard (`valide_depuis > t` ou
