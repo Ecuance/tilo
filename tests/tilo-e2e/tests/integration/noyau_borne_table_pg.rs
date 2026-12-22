@@ -27,7 +27,9 @@ use rcgen::{
 };
 use rustls::RootCertStore;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use tilo_api_types::commandes_table::{EtatCommandeTable, LigneDemandeeDto, NatureDemandeTable};
+use tilo_api_types::commandes_table::{
+    ChangementEtatDto, EtatCommandeTable, LigneDemandeeDto, NatureDemandeTable, RefTicketDto,
+};
 use tilo_borne::calcul::InstantBorne;
 use tilo_borne::catalogue::Catalogues;
 use tilo_domain::catalogue::{Canal, RegimeConsommation, TerritoireTva};
@@ -43,6 +45,7 @@ use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 use tilo_sync::{ClientSync, ConfigSync};
 
 pub(crate) const SERVEUR: &str = "SRV-E01";
+const POSTE_2: &str = "P-E01-P02";
 
 /// Redémarre le poste après une coupure, avec le jeu de catalogue déjà chargé.
 pub(crate) fn redemarrer(b: &Banc, catalogue: &Arc<CatalogueReferentiel>) -> PosteNoyau {
@@ -411,6 +414,157 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
         .unwrap()
         .unwrap();
     assert_eq!(prise.etat, EtatCommandeTable::PriseEnCharge);
+
+    // Panier de commande vidé ligne à ligne : la vente suivante ne solde pas la commande, qui
+    // reste reprenable ici (F-RES-12, TECH-RES-02).
+    for l in &panier.lignes {
+        p.retirer_ligne(l.num, None).unwrap();
+    }
+    assert_eq!(p.commandes_table().unwrap().reprise, None);
+    let autre = p.ajouter_ligne("THE", 1000).unwrap();
+    assert_ne!(autre.commande, panier.commande, "identifiant abandonné");
+    p.valider(&[cb(autre.totaux.ttc)]).unwrap();
+    p.synchroniser_commandes_table(&client_poste).await.unwrap();
+    let ouverte = depot
+        .commande_table("E01", &commande.commande_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (ouverte.etat, ouverte.prise_par),
+        (EtatCommandeTable::Recue, None),
+        "rendue avec le panier"
+    );
+    let panier = p.reprendre_commande_table(&commande.commande_id).unwrap();
+    assert_eq!(panier.totaux.ttc, calcule.total_ttc);
+    assert!(p.commandes_table().unwrap().reprise_non_confirmee);
+    p.synchroniser_commandes_table(&client_poste).await.unwrap();
+    assert!(!p.commandes_table().unwrap().reprise_non_confirmee);
+
+    // Second poste, en ligne : la commande prise par P01 lui est montrée comme telle, sa reprise
+    // est refusée (F-RES-12, TECH-RES-02).
+    let b2 = Banc::nouveau();
+    depot
+        .enroler(&Enrolement {
+            siren: Siren::nouveau("123456789").unwrap(),
+            source_id: SourceId::nouveau(POSTE_2).unwrap(),
+            libelle: "Caisse 2".to_owned(),
+            spki_pq: b2.signataires.pq().spki_der().to_vec(),
+            spki_cl: b2.signataires.cl().spki_der().to_vec(),
+            source_precedente: None,
+        })
+        .await
+        .unwrap();
+    let client_2 = client(POSTE_2);
+    let catalogue_2 = Arc::new(CatalogueReferentiel::nouveau(parametres()));
+    let mut cfg = b2.config();
+    cfg.source = SourceId::nouveau(POSTE_2).unwrap();
+    cfg.source_formation = SourceId::nouveau("F-E01-P02").unwrap();
+    let p2 = PosteNoyau::demarrer(
+        cfg,
+        Services {
+            catalogue: catalogue_2.clone(),
+            ..b2.services()
+        },
+    )
+    .unwrap();
+    p2.synchroniser_referentiel(&client_2, &catalogue_2)
+        .await
+        .unwrap();
+    p2.connecter("OP-1", "1234").unwrap();
+    p2.ouvrir_session(fond()).unwrap();
+    p2.synchroniser_commandes_table(&client_2).await.unwrap();
+    let r = p2.reprendre_commande_table(&commande.commande_id);
+    assert!(
+        matches!(&r, Err(ErreurNoyau::Interdit(m)) if m.contains(POSTE)),
+        "{r:?}"
+    );
+    // Le serveur refuse aussi, pour un poste qui ne connaîtrait pas la prise (file périmée).
+    let r = client_2
+        .changer_etat_commande_table(
+            "E01",
+            &commande.commande_id,
+            &ChangementEtatDto {
+                etat: EtatCommandeTable::PriseEnCharge,
+                ticket: None,
+            },
+        )
+        .await;
+    assert!(r.is_err(), "{r:?}");
+    // Relance du poste qui l'a prise : idempotente.
+    client_poste
+        .changer_etat_commande_table(
+            "E01",
+            &commande.commande_id,
+            &ChangementEtatDto {
+                etat: EtatCommandeTable::PriseEnCharge,
+                ticket: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Hors ligne des deux côtés, la même commande peut être reprise deux fois : la reprise est
+    // admise avec un avertissement, et le refus du serveur est ensuite affiché.
+    let concurrente = depot
+        .enregistrer_commande_table(
+            &borne,
+            &calcule.lignes,
+            calcule.total_ttc,
+            &calcule.jeu_hash,
+            instant_poste,
+        )
+        .await
+        .unwrap()
+        .commande_id;
+    p2.synchroniser_commandes_table(&client_2).await.unwrap();
+    client_poste
+        .changer_etat_commande_table(
+            "E01",
+            &concurrente,
+            &ChangementEtatDto {
+                etat: EtatCommandeTable::PriseEnCharge,
+                ticket: None,
+            },
+        )
+        .await
+        .unwrap();
+    p2.reprendre_commande_table(&concurrente).unwrap();
+    let vue = p2.commandes_table().unwrap();
+    assert!(vue.reprise_non_confirmee, "accord du serveur attendu");
+    p2.synchroniser_commandes_table(&client_2).await.unwrap();
+    let vue = p2.commandes_table().unwrap();
+    assert_eq!(vue.avis.len(), 1, "refus du serveur affiché");
+    assert!(vue.avis[0].contains(POSTE), "{:?}", vue.avis);
+    assert!(vue.reprise_non_confirmee);
+    // Encaissée malgré tout sur les deux postes : le second refus est affiché et persistant.
+    client_poste
+        .changer_etat_commande_table(
+            "E01",
+            &concurrente,
+            &ChangementEtatDto {
+                etat: EtatCommandeTable::Encaissee,
+                ticket: Some(RefTicketDto {
+                    source_id: POSTE.to_owned(),
+                    seq: 999,
+                    numero: "E01-P01-00000999".to_owned(),
+                    hash: "ab".repeat(64),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let double = p2.valider(&[cb(calcule.total_ttc)]).unwrap();
+    p2.synchroniser_commandes_table(&client_2).await.unwrap();
+    p2.synchroniser_commandes_table(&client_2).await.unwrap();
+    let avis = p2.commandes_table().unwrap().avis;
+    assert!(
+        avis.iter()
+            .any(|a| a.contains(&double.numero) && a.contains("E01-P01-00000999")),
+        "{avis:?}"
+    );
+    p2.masquer_avis_tables().unwrap();
+    assert!(p2.commandes_table().unwrap().avis.is_empty());
 
     // Mise en attente : le lien suit le panier, la commande n'est pas reprenable une 2e fois.
     let attente = p.mettre_en_attente(None).unwrap()[0].id.clone();

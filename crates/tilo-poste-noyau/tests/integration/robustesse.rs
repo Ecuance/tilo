@@ -592,9 +592,9 @@ fn restauration_sans_plancher_connu_exige_un_accord_explicite() {
     ));
     assert_eq!(std::fs::read(b.chemin(POSTE)).unwrap(), b"perdue");
     restaurer(&b, true).unwrap();
-    let p = b.demarrer();
+    let (successeur, p) = b.demarrer_successeur();
     drop(p);
-    let ev = jets(&b.relire(POSTE))
+    let ev = jets(&b.relire(successeur.as_str()))
         .into_iter()
         .find(|e| e.code == CodeJet::Restauration)
         .unwrap();
@@ -648,7 +648,10 @@ fn restauration_interrompue_jamais_suivie_d_une_base_vide() {
         Err(ErreurNoyau::BaseAlteree(_))
     ));
     restaurer(&b, true).unwrap();
-    drop(b.demarrer());
+    assert!(matches!(
+        PosteNoyau::demarrer(b.config(), b.services()),
+        Err(ErreurNoyau::SourceFigee { .. })
+    ));
 }
 
 #[test]

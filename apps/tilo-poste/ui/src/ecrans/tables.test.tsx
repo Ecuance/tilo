@@ -18,6 +18,8 @@ const file: VueCommandesTable = {
       etat: 'RECUE',
       recue_le: '2027-01-04T11:00:00.000Z',
       total_ttc: 860,
+      // Déjà prise par ce poste : la reprise reste possible.
+      prise_par: 'P-E01-P01',
       lignes: [
         {code_article: 'CAFE', libelle: 'Café', quantite_milli: 2000, total_ttc: 360},
         {code_article: 'BIERE', libelle: 'Bière', quantite_milli: 1000, total_ttc: 500},
@@ -29,6 +31,8 @@ const file: VueCommandesTable = {
   lue_le: '2027-01-04T11:06:00.000Z',
   erreur: null,
   reprise: null,
+  reprise_non_confirmee: false,
+  avis: [],
 };
 
 describe('Commandes à table (F-RES-12)', () => {
@@ -48,7 +52,7 @@ describe('Commandes à table (F-RES-12)', () => {
     render(
       <ClientContext.Provider value={client}>
         <Theme theme={neutralTheme} mode="light">
-          <Tables onPanier={onPanier} onEncaisser={onEncaisser} />
+          <Tables source="P-E01-P01" onPanier={onPanier} onEncaisser={onEncaisser} />
         </Theme>
       </ClientContext.Provider>,
     );
@@ -67,5 +71,34 @@ describe('Commandes à table (F-RES-12)', () => {
       type: 'REPRENDRE_COMMANDE_TABLE',
       commande_id: '0b9f6c1e-1111-4222-8333-444455556666',
     });
+  });
+
+  it("refuse la reprise d'une commande prise par un autre poste et signale les doubles encaissements", async () => {
+    const prise: VueCommandesTable = {
+      ...file,
+      commandes: [{...file.commandes[0]!, etat: 'PRISE_EN_CHARGE', prise_par: 'P-E01-P02'}],
+      reprise_non_confirmee: true,
+      avis: ['Commande n° 6 prise par le poste P-E01-P02.'],
+    };
+    const {client, tilo} = transportFactice({
+      tilo: (r) => {
+        if (r.type === 'COMMANDES_TABLE') return {type: 'COMMANDES_TABLE', donnees: prise};
+        if (r.type === 'MASQUER_AVIS_TABLES') return {type: 'COMMANDES_TABLE', donnees: {...prise, avis: []}};
+        return undefined;
+      },
+    });
+    render(
+      <ClientContext.Provider value={client}>
+        <Theme theme={neutralTheme} mode="light">
+          <Tables source="P-E01-P01" onPanier={() => {}} onEncaisser={() => {}} />
+        </Theme>
+      </ClientContext.Provider>,
+    );
+    expect(await screen.findByText('Prise par P-E01-P02')).toBeInTheDocument();
+    expect(screen.getByText('Prise en charge non confirmée par le serveur')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: 'Reprendre et encaisser'}));
+    expect(tilo).not.toHaveBeenCalledWith(expect.objectContaining({type: 'REPRENDRE_COMMANDE_TABLE'}));
+    await userEvent.click(screen.getByRole('button', {name: "J'ai vérifié"}));
+    await waitFor(() => expect(screen.queryByText(/Commande n° 6/)).not.toBeInTheDocument());
   });
 });

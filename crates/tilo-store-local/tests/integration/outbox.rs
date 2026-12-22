@@ -81,10 +81,18 @@ fn lots_acquittements_et_idempotence() {
         ResultatAccuse::DejaCouvert
     );
 
-    // Même seq_fin mais contenu différent : conflit.
+    // Même enregistrement acquitté deux fois (réponse perdue, serveur qui signe à nouveau, ECDSA
+    // non déterministe) : déjà couvert, l'outbox ne se bloque pas.
+    let mut resigne = a1.clone();
+    resigne.lot_ref = "SRV-E01/99".to_owned();
+    resigne.canon = b"{}".to_vec();
+    assert_eq!(
+        store.enregistrer_accuse(&resigne).unwrap(),
+        ResultatAccuse::DejaCouvert
+    );
+    // Même seq_fin, autre empreinte : conflit.
     let mut conflit = a1.clone();
-    conflit.lot_ref = "SRV-E01/99".to_owned();
-    conflit.canon = b"{}".to_vec();
+    conflit.hash_fin = Empreinte512::depuis_octets([9; 64]);
     assert!(matches!(
         store.enregistrer_accuse(&conflit),
         Err(ErreurStoreLocal::AccuseRefuse(_))

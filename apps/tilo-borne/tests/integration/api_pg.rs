@@ -252,19 +252,20 @@ async fn api_de_la_borne_pg() {
         .unwrap()
         .unwrap();
     assert_eq!(suivante.etat, EtatCommandeTable::EnPreparation);
-    assert!(
-        depot
-            .changer_etat_commande_table(
-                "E01",
-                &commande_id,
-                &changer(EtatCommandeTable::PriseEnCharge),
-                "P-E01-P01",
-                t1
-            )
-            .await
-            .is_err(),
-        "retour en arrière refusé"
-    );
+    // Prise par un poste d'une commande déjà en préparation : l'état ne recule pas (F-RES-12).
+    let prise = depot
+        .changer_etat_commande_table(
+            "E01",
+            &commande_id,
+            &changer(EtatCommandeTable::PriseEnCharge),
+            "P-E01-P01",
+            t1,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(prise.etat, EtatCommandeTable::EnPreparation);
+    assert_eq!(prise.prise_par.as_deref(), Some("P-E01-P01"));
     assert!(
         depot
             .changer_etat_commande_table(

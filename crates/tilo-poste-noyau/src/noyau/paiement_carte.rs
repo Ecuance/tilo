@@ -52,6 +52,7 @@ use crate::ipc_tpe::{
     ActionTpe, StatutPaiementCarte, VuePaiementCarte, VueTentativeCarte, VueTerminal, VueTpe,
 };
 use crate::operations::{self as op, Ctx};
+use crate::services::InstantPoste;
 use crate::services::Operateur;
 
 /// Moyen électronique par défaut.
@@ -67,7 +68,7 @@ pub fn reference_reglement(autorisation: &str, tentative: &str) -> String {
 }
 
 /// Tentative citée par une référence de règlement.
-fn tentative_citee(ref_externe: &str) -> Option<&str> {
+pub(crate) fn tentative_citee(ref_externe: &str) -> Option<&str> {
     ref_externe
         .split_whitespace()
         .find_map(|m| m.strip_prefix(PREFIXE_TENTATIVE))
@@ -233,14 +234,12 @@ fn controler_montant(issue: Issue, demande: i64) -> Issue {
     }
 }
 
-/// Tentatives citées par les règlements des tickets de la chaîne.
-fn utilisees<M: ModeCloture>(c: &Chaine<M>) -> BTreeSet<String> {
-    c.tickets
-        .values()
-        .flat_map(|e| e.canon.reglements.iter())
-        .filter_map(|r| r.ref_externe.as_deref().and_then(tentative_citee))
-        .map(str::to_owned)
-        .collect()
+/// Élément unique d'un identifiant de transaction, tiré à chaque tentative.
+fn alea_transaction() -> Result<String, ErreurNoyau> {
+    let mut a = [0u8; 8];
+    aws_lc_rs::rand::fill(&mut a)
+        .map_err(|_| ErreurNoyau::Peripherique("aléa indisponible".to_owned()))?;
+    Ok(tilo_fiscal::hachage::en_hex(&a))
 }
 
 /// Réconciliation à inscrire au JET avec l'issue.
@@ -465,7 +464,10 @@ impl Coeur {
     fn tentatives_a_traiter(&mut self) -> Result<Vec<VueTentativeCarte>, ErreurNoyau> {
         let mode = self.mode;
         chaine_et_index!(self, mode, c, idx => {
-            let deja = utilisees(c);
+            if !c.a_des_tentatives {
+                return Ok(Vec::new()); // Chaîne sans paiement au TPE : rien à relire.
+            }
+            let deja = &c.tentatives_citees;
             let i = index_pret(c, idx)?;
             let mut vues = Vec::new();
             for s in i.values() {
@@ -589,7 +591,9 @@ impl Coeur {
         };
         let demande = chaine_et_index!(self, mode, c, idx => {
             let n = index_pret(c, idx)?.len().saturating_add(1);
-            let transaction_id = format!("{}-TX{n:06}", c.source);
+            // Le TPE garde ses transactions : un numéro repris (base restaurée, source
+            // réinstallée) rendrait une ancienne acceptation sans aucun débit.
+            let transaction_id = format!("{}-TX{n:06}-{}", c.source, alea_transaction()?);
             let canon = PaiementTentativeCanonV1 {
                 mode,
                 etablissement: x.cfg.etablissement.clone(),
@@ -817,7 +821,7 @@ impl Coeur {
             .terminal_tpe(mode)
             .ok_or_else(|| ErreurNoyau::Configuration("aucun TPE intégré branché".to_owned()))?;
         chaine_et_index!(self, mode, c, idx => {
-            let deja = utilisees(c);
+            let deja = &c.tentatives_citees;
             let suivi = index_pret(c, idx)?
                 .get(transaction_id)
                 .ok_or_else(|| ErreurNoyau::DocumentInconnu(transaction_id.to_owned()))?;
@@ -838,6 +842,72 @@ impl Coeur {
         })?;
         self.tpe.en_cours = true;
         Ok((mode, terminal))
+    }
+
+    /// Paiements et remboursements par carte acceptés que ne cite aucun ticket, hors panier en
+    /// cours (panier abandonné, règlement retiré, coupure) : à utiliser ou à annuler au TPE.
+    pub(super) fn paiements_sans_ticket(&mut self) -> Result<Vec<VueTentativeCarte>, ErreurNoyau> {
+        let en_cours = self.panier.as_ref().map(|p| p.commande.clone());
+        Ok(self
+            .tentatives_a_traiter()?
+            .into_iter()
+            .filter(|t| t.autorisation.is_some())
+            .filter(|t| en_cours.is_none() || t.commande != en_cours)
+            .collect())
+    }
+
+    /// Refuse de clore une journée tant qu'un paiement du mode courant est sans issue (INV-11,
+    /// CL § 5.3) : l'argent pris par carte tomberait dans la journée suivante. Le refus est
+    /// inscrit au JET `CLOTURE_DIFFEREE`, une fois par journée. Issues, TPE branché ou non : la
+    /// réconciliation, ou la clôture de la tentative en issue inconnue par un responsable.
+    // F-SES-13 : Z différé par un paiement sans issue.
+    pub(super) fn exiger_paiements_resolus(
+        &mut self,
+        mode: Mode,
+        inst: InstantPoste,
+    ) -> Result<(), ErreurNoyau> {
+        let suspens = chaine_et_index!(self, mode, c, idx => {
+            if !c.a_des_tentatives {
+                return Ok(());
+            }
+            index_pret(c, idx)?
+                .values()
+                .find(|s| s.phase() == PhaseTentative::Initiee)
+                .map(|s| s.initiale.numero.clone())
+        });
+        let Some(tentative) = suspens else {
+            return Ok(());
+        };
+        let x = Ctx {
+            cfg: &self.cfg,
+            inst,
+            operateur: self.operateur.as_ref(),
+            hors_ligne: !self.sync.en_ligne,
+        };
+        chaine_et_index!(self, mode, c, _idx => {
+            let journee = c
+                .moteur
+                .journee_a_clore()?
+                .unwrap_or(inst.date_metier)
+                .en_texte();
+            if c.derniere_differee.as_deref() != Some(journee.as_str()) {
+                crate::operations::jet(
+                    c,
+                    &x,
+                    CodeJet::ClotureDifferee,
+                    vec![
+                        ("niveau", ValeurCanonique::chaine("J")),
+                        ("date_metier", ValeurCanonique::chaine(&journee)),
+                        ("motif", ValeurCanonique::chaine("TENTATIVE_NON_RESOLUE")),
+                        ("tentative_n", ValeurCanonique::Entier(1)),
+                    ],
+                )?;
+            }
+        });
+        Err(ErreurNoyau::Interdit(format!(
+            "clôture différée : le paiement par carte {tentative} n'a pas d'issue connue ; \
+             interroger le TPE, ou faire clore la tentative par un responsable, puis refaire le Z"
+        )))
     }
 
     /// Vrai si un TPE intégré est branché.
@@ -920,7 +990,7 @@ impl Coeur {
         }
         let mode = self.mode;
         chaine_et_index!(self, mode, c, idx => {
-            let deja = utilisees(c);
+            let deja = &c.tentatives_citees;
             let i = index_pret(c, idx)?;
             let mut citees = BTreeSet::new();
             for r in electroniques {

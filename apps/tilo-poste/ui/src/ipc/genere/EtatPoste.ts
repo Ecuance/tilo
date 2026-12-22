@@ -2,6 +2,7 @@
 import type { EtatChaineDto } from "./EtatChaineDto";
 import type { ModePoste } from "./ModePoste";
 import type { VueOperateur } from "./VueOperateur";
+import type { VueTentativeCarte } from "./VueTentativeCarte";
 
 /**
  * État du poste.
@@ -69,4 +70,10 @@ sync_suspendue: string | null,
  * Mise à jour du catalogue refusée (poste bloqué, non enrôlé, publication refusée) : le
  * poste vend avec le dernier catalogue appliqué.
  */
-erreur_referentiel: string | null, };
+erreur_referentiel: string | null, 
+/**
+ * Paiements par carte acceptés du mode courant que ne cite aucun ticket (panier abandonné,
+ * règlement retiré, coupure) : le client est débité sans vente. Avertissement permanent,
+ * non bloquant : utiliser le paiement ou l'annuler au TPE (F-PAI-04).
+ */
+paiements_sans_ticket: Array<VueTentativeCarte>, };

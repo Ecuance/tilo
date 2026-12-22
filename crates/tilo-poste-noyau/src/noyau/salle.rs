@@ -506,6 +506,8 @@ impl Coeur {
         let formation = self.mode == Mode::Formation;
         let emis = inst.horodatage.en_rfc3339();
         let reg = self.salle_mut();
+        // Rendu tel quel si l'écriture échoue : un bon non imprimé ne doit pas passer pour envoyé.
+        let avant = reg.clone();
         let c = reg
             .commande_mut(&table)
             .ok_or_else(|| ErreurNoyau::DocumentInconnu(format!("table {table}")))?;
@@ -591,7 +593,10 @@ impl Coeur {
         if !formation {
             reg.mettre_bons_en_file(dtos);
         }
-        reg.enregistrer()?;
+        if let Err(e) = reg.enregistrer() {
+            *reg = avant;
+            return Err(e);
+        }
         let vue = VueEnvoi {
             table,
             bons: vues,

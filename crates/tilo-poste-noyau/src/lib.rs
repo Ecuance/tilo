@@ -47,6 +47,10 @@ pub use noyau::{
     DemandeRestauration, REPERTOIRE_SAUVEGARDES, SAUVEGARDES_CONSERVEES, TacheVerification,
     base_intacte, derniere_sauvegarde, restaurer_poste,
 };
+pub use noyau::{
+    DemandeSuccesseur, SourceFigee, designer_successeur, lire_ticket_fige, source_figee,
+    source_remplacee, tickets_figes,
+};
 pub use peripheriques::Peripheriques;
 pub use referentiel::CatalogueReferentiel;
 pub use services::{
@@ -57,5 +61,7 @@ pub use services::{
 pub use sync::{FileOutbox, TacheSync};
 /// Pilotes des périphériques (configuration, transports, rendu ESC/POS).
 pub use tilo_peripheriques as pilotes;
+/// Écriture durable d'un fichier (temporaire, synchronisation, renommage).
+pub use tilo_store_local::ecrire_durable;
 /// Terminal de paiement intégré (abstraction, simulateur, protocole de démonstration).
 pub use tilo_tpe as tpe;

@@ -63,6 +63,21 @@ export function creerClient(t: Transport) {
       extraire(await poste({type: 'CORRIGER_HEURE_DEMARRAGE', responsable_id, pin}), 'DEMARRAGE'),
     restaurerSauvegarde: async (responsable_id: string, pin: string, accepte_plancher_inconnu = false) =>
       extraire(await poste({type: 'RESTAURER_SAUVEGARDE', responsable_id, pin, accepte_plancher_inconnu}), 'DEMARRAGE'),
+    // Source figée ou perdue (ADR 0002) : source successeur sur accord d'un responsable, et
+    // consultation en lecture seule de l'ancienne.
+    ouvrirSourceSuccesseur: async (responsable_id: string, pin: string) =>
+      extraire(await poste({type: 'OUVRIR_SOURCE_SUCCESSEUR', responsable_id, pin}), 'DEMARRAGE'),
+    ticketsFiges: async (source: string, avant_seq: number | null = null) =>
+      extraire(
+        await poste({
+          type: 'TICKETS_FIGES',
+          source,
+          filtre: {date_du: null, date_au: null, session_seq: null, avant_seq, limite: null},
+        }),
+        'TICKETS_FIGES',
+      ),
+    ticketFige: async (source: string, numero: string) =>
+      extraire(await poste({type: 'TICKET_FIGE', source, numero}), 'TICKET'),
     // Envoi au serveur suspendu après un refus définitif : relance par l'opérateur (F-SYN-02).
     relancerSynchronisation: async () => extraire(await poste({type: 'RELANCER_SYNCHRONISATION'}), 'OK'),
 
@@ -114,6 +129,7 @@ export function creerClient(t: Transport) {
       extraire(await tilo({type: 'REPRENDRE_COMMANDE_TABLE', commande_id}), 'PANIER'),
     marquerCommandeTable: async (commande_id: string, etat: string) =>
       extraire(await tilo({type: 'MARQUER_COMMANDE_TABLE', commande_id, etat}), 'COMMANDES_TABLE'),
+    masquerAvisTables: async () => extraire(await tilo({type: 'MASQUER_AVIS_TABLES'}), 'COMMANDES_TABLE'),
     traiterDemandeTable: async (demande_id: number) =>
       extraire(await tilo({type: 'TRAITER_DEMANDE_TABLE', demande_id}), 'COMMANDES_TABLE'),
     // Commandes du site à remettre au comptoir (F-WEB-03).

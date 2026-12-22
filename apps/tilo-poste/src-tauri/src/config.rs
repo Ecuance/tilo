@@ -12,7 +12,7 @@ use tilo_fiscal::cloture::{Exercice, ParametresCloture};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::temps::DateMetier;
 use tilo_fiscal::ticket::Etablissement;
-use tilo_poste_noyau::{HorlogeFuseau, RegleHeureEte};
+use tilo_poste_noyau::{HorlogeFuseau, RegleHeureEte, ecrire_durable};
 
 use crate::erreurs::ErreurDemarrage;
 
@@ -136,6 +136,12 @@ fn delai_tpe_defaut() -> u64 {
 }
 
 impl ConfigTpeFichier {
+    /// Vrai pour un terminal qui n'encaisse rien : simulateur ou protocole de démonstration.
+    #[must_use]
+    pub fn est_simule(&self) -> bool {
+        self.adresse == "SIMULE" || self.protocole == "TILO_SIM"
+    }
+
     /// Terminal décrit par la configuration (aucun SDK : implémentations internes, D-INT-01).
     pub fn terminal(
         &self,
@@ -338,6 +344,75 @@ impl ConfigFichier {
             ));
         }
         Ok(config)
+    }
+
+    /// Refuse un poste d'exploitation (`developpement: false`) tant que des composants de
+    /// développement y sont branchés (LEG-SECU-01) : un opérateur au PIN public, une clé en
+    /// clair ou un paiement simulé n'ont aucune valeur dans une chaîne réelle. À appeler avant
+    /// toute écriture dans le répertoire.
+    pub fn controler_exploitation(&self) -> Result<(), ErreurDemarrage> {
+        if self.developpement {
+            return Ok(());
+        }
+        let mut composants = Vec::new();
+        if crate::developpement::OPERATEURS_CODES {
+            composants.push("opérateurs et codes PIN intégrés au programme");
+        }
+        if crate::cles::NATURE_SIGNATAIRES == "LOGICIELS_DEVELOPPEMENT" {
+            composants.push("clés de signature logicielles, sans conteneur matériel");
+        }
+        if self.utilise_catalogue_developpement() {
+            composants.push("catalogue de développement");
+        }
+        if self.tpe.as_ref().is_some_and(ConfigTpeFichier::est_simule) {
+            composants.push("terminal de paiement simulé");
+        }
+        if composants.is_empty() {
+            Ok(())
+        } else {
+            Err(ErreurDemarrage::ComposantsDeveloppement(composants))
+        }
+    }
+
+    /// Configuration de la source successeur (ADR 0002) : même poste physique, nouvel
+    /// identifiant, mise en service `jour` dans l'exercice qui le contient.
+    pub fn pour_successeur(&self, successeur: &SourceId, jour: DateMetier) -> Result<Self, String> {
+        let prefixe = format!("P-{}-", self.etab_id);
+        let poste = successeur
+            .as_str()
+            .strip_prefix(&prefixe)
+            .ok_or_else(|| format!("source {successeur} étrangère à {}", self.etab_id))?;
+        let mut exercices = std::iter::once(&self.exercice).chain(&self.exercices_suivants);
+        let courant = loop {
+            let e = exercices.next().ok_or_else(|| {
+                format!(
+                    "aucun exercice configuré ne contient le {}",
+                    jour.en_texte()
+                )
+            })?;
+            let x = exercice(e)?;
+            if x.debut <= jour && jour <= x.fin {
+                break e.clone();
+            }
+        };
+        Ok(ConfigFichier {
+            poste: poste.to_owned(),
+            mise_en_service: jour.en_texte(),
+            exercice: courant,
+            exercices_suivants: exercices.cloned().collect(),
+            ..self.clone()
+        })
+    }
+
+    /// Remplace `tilo-poste.json` (écriture durable).
+    pub fn ecrire(&self, repertoire: &Path) -> Result<(), ErreurDemarrage> {
+        let chemin = repertoire.join(NOM_FICHIER);
+        let erreur = |detail: String| ErreurDemarrage::Configuration {
+            chemin: chemin.display().to_string(),
+            detail,
+        };
+        let json = serde_json::to_vec_pretty(self).map_err(|e| erreur(e.to_string()))?;
+        ecrire_durable(&chemin, &json).map_err(|e| erreur(e.to_string()))
     }
 
     /// Vrai si le catalogue statique de développement est demandé (explicitement, ou par une

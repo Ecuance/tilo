@@ -260,18 +260,32 @@ fn borne_depuis(ligne: &sqlx::postgres::PgRow) -> Result<Borne, ErreurDepot> {
     })
 }
 
+/// Préfixe de l'acteur d'une ligne `PRISE_EN_CHARGE` qui **rend** la commande (ajout seul : la
+/// prise n'est pas effacée, une ligne postérieure la lève).
+const ACTEUR_LIBERATION: &str = "LIBEREE:";
+
+/// Une commande est « prise par » l'acteur de sa dernière ligne `PRISE_EN_CHARGE`, sauf si cette
+/// ligne la rend ([`ACTEUR_LIBERATION`]).
 const COLONNES_COMMANDE: &str = "c.commande_id::text AS commande_id, c.numero, c.etablissement, \
     c.table_code, c.borne_id::text AS borne_id, c.lignes::text AS lignes, c.total_ttc, c.jeu_hash, \
     to_char(c.recue_le AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recue_le, \
     (SELECT e.etat FROM borne.commande_etat e WHERE e.commande_id = c.commande_id \
        ORDER BY e.rang DESC LIMIT 1) AS etat, \
     (SELECT e.ticket::text FROM borne.commande_etat e WHERE e.commande_id = c.commande_id \
-       ORDER BY e.rang DESC LIMIT 1) AS ticket";
+       ORDER BY e.rang DESC LIMIT 1) AS ticket, \
+    (SELECT e.acteur FROM borne.commande_etat e WHERE e.commande_id = c.commande_id \
+       AND e.etat = 'PRISE_EN_CHARGE' ORDER BY e.rang DESC LIMIT 1) AS preneur";
 
 fn commande_depuis(ligne: &sqlx::postgres::PgRow) -> Result<CommandeTableDto, ErreurDepot> {
     let lignes: String = ligne.try_get("lignes")?;
     let etat: String = ligne.try_get("etat")?;
     let ticket: Option<String> = ligne.try_get("ticket")?;
+    let preneur: Option<String> = ligne.try_get("preneur")?;
+    let rendue = preneur
+        .as_ref()
+        .is_some_and(|a| a.starts_with(ACTEUR_LIBERATION));
+    let etat = EtatCommandeTable::depuis_code(&etat)
+        .ok_or_else(|| donnee(format!("état de commande inconnu : {etat}")))?;
     Ok(CommandeTableDto {
         commande_id: ligne.try_get("commande_id")?,
         numero: ligne.try_get("numero")?,
@@ -282,8 +296,13 @@ fn commande_depuis(ligne: &sqlx::postgres::PgRow) -> Result<CommandeTableDto, Er
         total_ttc: ligne.try_get("total_ttc")?,
         jeu_hash: ligne.try_get("jeu_hash")?,
         recue_le: ligne.try_get("recue_le")?,
-        etat: EtatCommandeTable::depuis_code(&etat)
-            .ok_or_else(|| donnee(format!("état de commande inconnu : {etat}")))?,
+        // Rendue sans avoir été préparée : de nouveau à prendre.
+        etat: if rendue && etat == EtatCommandeTable::PriseEnCharge {
+            EtatCommandeTable::Recue
+        } else {
+            etat
+        },
+        prise_par: preneur.filter(|_| !rendue),
         ticket: ticket
             .map(|t| serde_json::from_str::<RefTicketDto>(&t))
             .transpose()
@@ -771,6 +790,11 @@ impl DepotPg {
     ///
     /// Relance : le même état est accepté sans écriture ; pour `ENCAISSEE`, seulement si le
     /// ticket cité est celui déjà inscrit, sinon refus ([`ErreurDepot::Borne`]).
+    ///
+    /// Prise (F-RES-12, TECH-RES-02) : `PRISE_EN_CHARGE` est refusée si un autre poste tient la
+    /// commande ; `RECUE` la rend. L'état de préparation ne recule jamais : il est réinscrit après
+    /// la ligne de prise ou de libération. `ENCAISSEE` reste acceptée d'un autre poste : son ticket
+    /// est déjà scellé, et le taire laisserait la commande s'encaisser une seconde fois.
     pub async fn changer_etat_commande_table(
         &self,
         etablissement: &str,
@@ -812,7 +836,37 @@ impl DepotPg {
         else {
             return Ok(None);
         };
-        if courante.etat == changement.etat {
+        let mut lignes: Vec<(EtatCommandeTable, String)> = Vec::new();
+        let sur_la_prise = matches!(
+            changement.etat,
+            EtatCommandeTable::PriseEnCharge | EtatCommandeTable::Recue
+        );
+        if sur_la_prise && !courante.etat.est_final() {
+            let ici = courante.prise_par.as_deref() == Some(acteur);
+            let prendre = changement.etat == EtatCommandeTable::PriseEnCharge;
+            match &courante.prise_par {
+                Some(autre) if !ici => {
+                    return Err(refus(format!(
+                        "commande n° {} déjà prise par le poste {autre} : l'y encaisser ou l'y \
+                         abandonner",
+                        courante.numero
+                    )));
+                }
+                // Relance idempotente : déjà prise ici, ou déjà rendue.
+                Some(_) if prendre => return Ok(Some(courante)),
+                None if !prendre => return Ok(Some(courante)),
+                _ => {}
+            }
+            let auteur = if prendre {
+                acteur.to_owned()
+            } else {
+                format!("{ACTEUR_LIBERATION}{acteur}")
+            };
+            lignes.push((EtatCommandeTable::PriseEnCharge, auteur));
+            if courante.etat > EtatCommandeTable::PriseEnCharge {
+                lignes.push((courante.etat, acteur.to_owned()));
+            }
+        } else if courante.etat == changement.etat {
             if courante.ticket != changement.ticket {
                 return Err(refus(format!(
                     "commande déjà encaissée par le ticket {}",
@@ -821,8 +875,9 @@ impl DepotPg {
             }
             // Relance idempotente (renvoi après coupure réseau).
             return Ok(Some(courante));
-        }
-        if !courante.etat.transition_permise(changement.etat) {
+        } else if courante.etat.transition_permise(changement.etat) {
+            lignes.push((changement.etat, acteur.to_owned()));
+        } else {
             return Err(refus(format!(
                 "transition {} → {} refusée",
                 courante.etat.code(),
@@ -837,24 +892,26 @@ impl DepotPg {
             .map_err(donnee)?;
         // Rang suivant calculé dans l'instruction ; la clé primaire (commande_id, rang) refuse un
         // changement concurrent au même rang.
-        let resultat = sqlx::query(
-            "INSERT INTO borne.commande_etat (commande_id, rang, etat, horodatage, acteur, ticket) \
-             SELECT $1::uuid, max(rang) + 1, $2, $3::timestamptz, $4, $5::jsonb \
-             FROM borne.commande_etat WHERE commande_id = $1::uuid",
-        )
-        .bind(commande_id)
-        .bind(changement.etat.code())
-        .bind(maintenant.en_rfc3339())
-        .bind(acteur)
-        .bind(ticket)
-        .execute(&mut *tx)
-        .await;
-        if let Err(sqlx::Error::Database(e)) = &resultat
-            && e.is_unique_violation()
-        {
-            return Err(refus("changement d'état concurrent : relire la commande"));
+        for (etat, auteur) in lignes {
+            let resultat = sqlx::query(
+                "INSERT INTO borne.commande_etat (commande_id, rang, etat, horodatage, acteur, \
+                 ticket) SELECT $1::uuid, max(rang) + 1, $2, $3::timestamptz, $4, $5::jsonb \
+                 FROM borne.commande_etat WHERE commande_id = $1::uuid",
+            )
+            .bind(commande_id)
+            .bind(etat.code())
+            .bind(maintenant.en_rfc3339())
+            .bind(auteur)
+            .bind(&ticket)
+            .execute(&mut *tx)
+            .await;
+            if let Err(sqlx::Error::Database(e)) = &resultat
+                && e.is_unique_violation()
+            {
+                return Err(refus("changement d'état concurrent : relire la commande"));
+            }
+            resultat?;
         }
-        resultat?;
         tx.commit().await?;
         self.commande_table(etablissement, commande_id).await
     }

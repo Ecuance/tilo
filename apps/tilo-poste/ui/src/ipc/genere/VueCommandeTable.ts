@@ -30,6 +30,10 @@ recue_le: string,
  */
 total_ttc: number, 
 /**
+ * Poste qui tient la commande, seul à pouvoir l'encaisser ; absent si elle est libre.
+ */
+prise_par: string | null, 
+/**
  * Lignes.
  */
 lignes: Array<VueLigneCommandeTable>, };

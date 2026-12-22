@@ -23,7 +23,16 @@ const NATURES: Record<string, string> = {
  * encaisser » rejoue les lignes par le catalogue du poste (Rust) ; le ticket validé est ensuite
  * cité dans la commande. Aucun montant n'est calculé ici.
  */
-export function Tables({onPanier, onEncaisser}: {onPanier: (p: VuePanier) => void; onEncaisser: () => void}) {
+export function Tables({
+  source,
+  onPanier,
+  onEncaisser,
+}: {
+  /** Source de ce poste : une commande prise par une autre source ne s'encaisse pas ici. */
+  source: string | null;
+  onPanier: (p: VuePanier) => void;
+  onEncaisser: () => void;
+}) {
   const client = useClient();
   const [file, setFile] = useState<VueCommandesTable | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
@@ -72,6 +81,24 @@ export function Tables({onPanier, onEncaisser}: {onPanier: (p: VuePanier) => voi
       {file?.erreur && (
         <Banner status="warning" title="Serveur injoignable : file affichée hors ligne" description={file.erreur} />
       )}
+      {file && file.avis.length > 0 && (
+        <VStack gap={2}>
+          <Banner status="error" title="À vérifier avec les autres postes" description={file.avis.join(' ')} />
+          <Button
+            label="J'ai vérifié"
+            variant="secondary"
+            className="tactile"
+            clickAction={() => action(() => client.masquerAvisTables())}
+          />
+        </VStack>
+      )}
+      {file?.reprise_non_confirmee && (
+        <Banner
+          status="warning"
+          title="Prise en charge non confirmée par le serveur"
+          description="Un autre poste peut encaisser la même commande : vérifiez avec lui avant de faire payer."
+        />
+      )}
       <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
       {file && file.demandes.length > 0 && (
         <Card padding={4}>
@@ -103,6 +130,7 @@ export function Tables({onPanier, onEncaisser}: {onPanier: (p: VuePanier) => voi
                 Table {c.table} — commande n° {c.numero}
               </Heading>
               <Badge variant={c.etat === 'RECUE' ? 'purple' : 'neutral'} label={ETATS[c.etat] ?? c.etat} />
+              {c.prise_par && c.prise_par !== source && <Badge variant="neutral" label={`Prise par ${c.prise_par}`} />}
               <span className="espace" />
               <Text color="secondary">{formaterHorodatage(c.recue_le)}</Text>
             </HStack>
@@ -121,7 +149,7 @@ export function Tables({onPanier, onEncaisser}: {onPanier: (p: VuePanier) => voi
                 label="Reprendre et encaisser"
                 className="tactile"
                 variant="primary"
-                isDisabled={file.reprise !== null && file.reprise !== c.commande_id}
+                isDisabled={(c.prise_par !== null && c.prise_par !== source) || (file.reprise !== null && file.reprise !== c.commande_id)}
                 clickAction={() => reprendre(c.commande_id)}
               />
               <Button

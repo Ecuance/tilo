@@ -66,6 +66,8 @@ struct DemandeCorrection {
 pub(crate) struct EtatSync {
     pub(crate) en_ligne: bool,
     pub(crate) hors_ligne_depuis: Option<Horodatage>,
+    /// Première tentative échouée d'un envoi dont les reprises continuent.
+    pub(crate) coupure_depuis: Option<Horodatage>,
     pub(crate) derniere_erreur: Option<String>,
     /// Dernier refus du référentiel par le serveur ou par le poste (hors panne de réseau).
     pub(crate) erreur_referentiel: Option<String>,
@@ -185,17 +187,23 @@ mod rapports;
 mod referentiel;
 mod retrait;
 mod salle;
+mod succession;
 mod table;
 mod tiroir;
 mod vente;
 
 pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
+pub use consultation::{lire_ticket_fige, tickets_figes};
 pub(crate) use exploitation::retenir_dernier_accuse;
 pub use exploitation::{
     DemandeRestauration, REPERTOIRE_SAUVEGARDES, SAUVEGARDES_CONSERVEES, TacheVerification,
     base_intacte, derniere_sauvegarde, restaurer_poste,
 };
+pub(crate) use paiement_carte::tentative_citee;
 pub use paiement_carte::{MOYEN_CB, reference_reglement};
+pub use succession::{
+    DemandeSuccesseur, SourceFigee, designer_successeur, source_figee, source_remplacee,
+};
 pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
 
 impl Coeur {
@@ -223,11 +231,14 @@ impl Coeur {
     /// de la chaîne, `VERSION_LOGICIEL` (INV-INALT-14, CLAUDE.md règles 3 et 10).
     fn journaliser_demarrage(&mut self, inst: InstantPoste) -> Result<(), ErreurNoyau> {
         let ancienne = self.reel.derniere_version_jet.clone();
-        // Premier démarrage : seul le JET d'enrôlement précède (ce n'est pas un arrêt anormal).
-        let arret_anormal = self
-            .reel
-            .dernier_code_jet
-            .is_some_and(|c| c != CodeJet::Arret && c != CodeJet::CleEnrolement);
+        // Premier démarrage : seuls les JET d'enrôlement (et de report, pour une source
+        // successeur) précèdent : ce n'est pas un arrêt anormal.
+        let arret_anormal = self.reel.dernier_code_jet.is_some_and(|c| {
+            !matches!(
+                c,
+                CodeJet::Arret | CodeJet::CleEnrolement | CodeJet::CompteursReport
+            )
+        });
         let tete = self.reel.tete()?;
         let build = self
             .cfg
@@ -495,6 +506,7 @@ impl Coeur {
             ("agregee", ValeurCanonique::Booleen(false)),
         ];
         dans_chaine!(self, c => op::jet(c, &x, CodeJet::LigneSupprimee, details))?;
+        self.abandonner_panier_vide();
         self.vue_panier()
     }
 
@@ -803,8 +815,9 @@ impl Coeur {
         Ok(())
     }
 
-    fn etat(&self) -> Result<EtatPoste, ErreurNoyau> {
+    fn etat(&mut self) -> Result<EtatPoste, ErreurNoyau> {
         Ok(EtatPoste {
+            paiements_sans_ticket: self.paiements_sans_ticket()?,
             mode: mode_poste(self.mode),
             marquages: marquages(self.mode),
             version: self.cfg.version.as_str().to_owned(),
@@ -831,6 +844,21 @@ impl Coeur {
         })
     }
 
+    /// Première tentative d'envoi échouée : les tickets suivants sont scellés hors ligne sans
+    /// attendre la fin des reprises. `HORS_LIGNE` n'est inscrit que si l'échec se confirme
+    /// (INA § 6.4 : coupure durable) ; une reprise qui aboutit ne laisse aucun JET.
+    pub(crate) fn signaler_coupure(&mut self, motif: &str) {
+        if self.sync.hors_ligne_depuis.is_some() || self.sync.coupure_depuis.is_some() {
+            return;
+        }
+        match self.maintenant() {
+            Ok(i) => self.sync.coupure_depuis = Some(i.horodatage),
+            Err(e) => tracing::warn!(erreur = %e, "horloge indisponible : coupure non datée"),
+        }
+        self.sync.en_ligne = false;
+        self.sync.derniere_erreur = Some(motif.to_owned());
+    }
+
     /// Consigne l'issue d'une synchronisation : état réseau et JET de transition
     /// (`HORS_LIGNE`, `EN_LIGNE`, `SYNC_ECHEC`) dans la chaîne réelle. Les transitions seules
     /// sont journalisées, pour ne pas créer à chaque cycle un enregistrement à synchroniser.
@@ -843,6 +871,7 @@ impl Coeur {
             }
         };
         let attente = self.reel.en_attente().unwrap_or(0);
+        let coupure = self.sync.coupure_depuis.take();
         let x = Ctx {
             cfg: &self.cfg,
             inst,
@@ -872,13 +901,14 @@ impl Coeur {
                 self.sync.en_ligne = false;
                 self.sync.derniere_erreur = Some(derniere.clone());
                 if transition {
-                    self.sync.hors_ligne_depuis = Some(inst.horodatage);
+                    let depuis = coupure.unwrap_or(inst.horodatage);
+                    self.sync.hors_ligne_depuis = Some(depuis);
                     Some(op::jet(
                         &mut self.reel,
                         &x,
                         CodeJet::HorsLigne,
                         vec![
-                            ("depuis", texte(&inst.horodatage.en_rfc3339())),
+                            ("depuis", texte(&depuis.en_rfc3339())),
                             ("nb_en_attente", entier(attente)),
                         ],
                     ))
@@ -887,6 +917,9 @@ impl Coeur {
                 }
             }
             Err(e) => {
+                if coupure.is_some() {
+                    self.sync.en_ligne = true; // Le serveur a fini par répondre.
+                }
                 let motif = e.to_string();
                 let affiche = crate::sync::message_operateur(e);
                 let nouveau = self.sync.derniere_erreur.as_deref() != Some(affiche.as_str());
@@ -912,9 +945,7 @@ impl Coeur {
         if let Some(Err(e)) = ecrit {
             tracing::warn!(erreur = %e, "JET de synchronisation non écrit");
         }
-        if let Ok(bilan) = resultat {
-            self.journaliser_sync_ok(bilan, inst);
-        }
+        self.journaliser_sync_ok(inst);
     }
 }
 
@@ -971,15 +1002,25 @@ impl PosteNoyau {
             ));
         }
         let inst = services.horloge.maintenant()?;
+        succession::controler_source_figee(&cfg.repertoire, &cfg.source)?;
         exploitation::controler_avant_ouverture(&cfg.repertoire, &cfg.source)?;
         exploitation::controler_avant_ouverture(&cfg.repertoire, &cfg.source_formation)?;
-        let reel = Chaine::<Reel>::ouvrir(&cfg, &cfg.source, services.signataires.clone(), &inst)?;
+        let remplacee = succession::source_remplacee(&cfg.repertoire, &cfg.source)?;
+        let reel = Chaine::<Reel>::ouvrir(
+            &cfg,
+            &cfg.source,
+            services.signataires.clone(),
+            &inst,
+            remplacee.as_ref(),
+        )?;
+        exploitation::attester_source(&cfg.repertoire, &cfg.source)?;
         exploitation::controler_dernier_accuse(&cfg.repertoire, &reel)?;
         let formation = Chaine::<Formation>::ouvrir(
             &cfg,
             &cfg.source_formation,
             services.signataires_formation.clone(),
             &inst,
+            None,
         )?;
         let source = cfg.source.clone();
         let source_formation = cfg.source_formation.clone();
@@ -1023,6 +1064,7 @@ impl PosteNoyau {
         }
         coeur.journaliser_demarrage(inst)?;
         coeur.reconcilier_etats_de_travail()?;
+        coeur.reprendre_sync_ok()?;
         // Échecs de PIN survenus poste arrêté (restauration, correction de l'heure).
         coeur.journaliser_acces();
         // Restauration de sauvegarde effectuée poste arrêté : JET RESTAURATION (F-ADM-04).
@@ -1251,6 +1293,10 @@ impl PosteNoyau {
         let mut g = self.verrou()?;
         g.sans_panier()?;
         let inst = g.maintenant()?;
+        if g.operateur.is_some() {
+            let mode = g.mode;
+            g.exiger_paiements_resolus(mode, inst)?;
+        }
         if g.mode == Mode::Reel && g.operateur.is_some() {
             // « Plus un SYNC_OK à chaque Z » (D-INA-09).
             g.vider_sync_ok(inst)?;
@@ -1482,6 +1528,7 @@ impl PosteNoyau {
             Requete::MarquerCommandeTable { commande_id, etat } => {
                 Reponse::CommandesTable(self.marquer_commande_table(&commande_id, &etat)?)
             }
+            Requete::MasquerAvisTables => Reponse::CommandesTable(self.masquer_avis_tables()?),
             Requete::TraiterDemandeTable { demande_id } => {
                 Reponse::CommandesTable(self.traiter_demande_table(demande_id)?)
             }

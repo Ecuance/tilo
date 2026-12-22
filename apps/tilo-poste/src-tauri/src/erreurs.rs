@@ -24,6 +24,13 @@ pub enum ErreurDemarrage {
     /// Version logicielle (semver + empreinte SHA-512 du binaire) impossible à établir.
     #[error("version logicielle : {0}")]
     Version(String),
+    /// Poste d'exploitation dont des composants ne sont que de développement (LEG-SECU-01).
+    #[error(
+        "poste configuré pour l'exploitation (developpement = false) avec des composants de \
+         développement : {}. Aucune vente réelle n'est possible avec eux ; rien n'a été écrit",
+        .0.join(" ; ")
+    )]
+    ComposantsDeveloppement(Vec<&'static str>),
     /// Refus du noyau (base altérée, configuration refusée…).
     #[error(transparent)]
     Noyau(#[from] ErreurNoyau),
@@ -38,6 +45,7 @@ impl ErreurDemarrage {
             ErreurDemarrage::Configuration { .. } => "CONFIGURATION",
             ErreurDemarrage::Cles(_) => "CLES",
             ErreurDemarrage::Version(_) => "VERSION",
+            ErreurDemarrage::ComposantsDeveloppement(_) => "COMPOSANTS_DEVELOPPEMENT",
             ErreurDemarrage::Noyau(e) => e.code(),
         }
     }

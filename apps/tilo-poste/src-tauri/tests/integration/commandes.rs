@@ -589,10 +589,11 @@ fn commandes_hors_du_fil_de_l_interface() {
     assert!(!fils.contains(&std::thread::current().id()));
 }
 
-/// F-ADM-04, TECH-NUM-01 : sans dernier numéro acquitté connu, la restauration demande un accord
-/// explicite ; une base supprimée se restaure par la même voie.
+/// F-ADM-04, TECH-NUM-01, ADR 0002 : sans dernier numéro acquitté connu, la restauration demande
+/// un accord explicite ; la source restaurée est figée et consultable, et la vente reprend sur une
+/// source successeur ouverte par un responsable.
 #[test]
-fn restauration_sans_plancher_connu_sur_accord_explicite() {
+fn restauration_figee_puis_source_successeur() {
     let dir = tempfile::tempdir().unwrap();
     {
         let s = ServicePoste::demarrer(dir.path(), options());
@@ -600,6 +601,11 @@ fn restauration_sans_plancher_connu_sur_accord_explicite() {
             &s,
             json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}),
         );
+        requete(
+            &s,
+            json!({"type": "OUVRIR_SESSION", "fond": {"coupures": []}}),
+        );
+        vendre_cafe(&s);
         requete(&s, json!({"type": "SAUVEGARDER"}));
         s.arreter();
     }
@@ -618,11 +624,137 @@ fn restauration_sans_plancher_connu_sur_accord_explicite() {
     assert_eq!(restaurer(None).unwrap_err().code, "PLANCHER_INCONNU");
     assert_eq!(std::fs::read(&base).unwrap(), b"illisible");
     restaurer(Some(true)).unwrap();
-    assert!(s.demarrage().pret, "{:?}", s.demarrage().refus);
+    let d = s.demarrage();
+    assert_eq!(d.refus.unwrap().code, "SOURCE_FIGEE");
+    assert!(d.successeur_local);
+    assert_eq!(d.sources_figees[0].source, "P-E01-P01");
+    assert!(d.sources_figees[0].successeur.is_none());
+    // Consultable poste arrêté.
+    let poste = |r: serde_json::Value| {
+        s.traiter_poste(serde_json::from_value(r).unwrap())
+            .map(|v| serde_json::to_value(v).unwrap())
+    };
+    let figes = || poste(json!({"type": "TICKETS_FIGES", "source": "P-E01-P01"}));
+    let page = figes().unwrap();
+    let ancien = page["donnees"]["tickets"][0]["numero"].clone();
+    let t = poste(json!({"type": "TICKET_FIGE", "source": "P-E01-P01", "numero": ancien})).unwrap();
+    assert_eq!(t["donnees"]["numero"], ancien);
+
+    // Un caissier n'ouvre pas la source successeur.
+    let ouvrir = |id: &str, pin: &str| {
+        poste(json!({"type": "OUVRIR_SOURCE_SUCCESSEUR", "responsable_id": id, "pin": pin}))
+    };
+    assert_eq!(ouvrir("CAISSE-1", "1234").unwrap_err().code, "HABILITATION");
+    let d = ouvrir("RESP-1", "9876").unwrap();
+    assert_eq!(d["donnees"]["pret"], true, "{d}");
+    assert_eq!(d["donnees"]["infos"]["source"], "P-E01-P01B");
+    assert_eq!(
+        d["donnees"]["sources_figees"][0]["successeur"],
+        "P-E01-P01B"
+    );
+    // Clés propres à la nouvelle source ; consultation réservée ensuite à un opérateur connecté.
+    let cles = dir.path().join("cles-developpement");
+    assert!(cles.join("reel-P01B-ml-dsa-87.graine").exists());
+    assert_eq!(figes().unwrap_err().code, "NON_CONNECTE");
+    requete(
+        &s,
+        json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}),
+    );
+    assert_eq!(figes().unwrap(), page);
+    requete(
+        &s,
+        json!({"type": "OUVRIR_SESSION", "fond": {"coupures": []}}),
+    );
+    let neuf = vendre_cafe(&s);
+    assert!(neuf.contains("P01B") && json!(neuf) != ancien, "{neuf}");
     // Synchronisation non démarrée : la relance est refusée, pas ignorée.
     let e = s
         .traiter_poste(serde_json::from_value(json!({"type": "RELANCER_SYNCHRONISATION"})).unwrap())
         .unwrap_err();
     assert_eq!(e.code, "INTERDIT");
+    s.arreter();
+    drop(s);
+    // Redémarrage ordinaire sur la source successeur.
+    let s = ServicePoste::demarrer(dir.path(), options());
+    assert!(s.demarrage().pret, "{:?}", s.demarrage().refus);
+    s.arreter();
+}
+
+fn vendre_cafe(s: &ServicePoste) -> String {
+    let Reponse::Panier(p) = requete(
+        s,
+        json!({"type": "AJOUTER_LIGNE", "code_article": "CAFE", "quantite_milli": 1000}),
+    ) else {
+        panic!("panier attendu")
+    };
+    let Reponse::Ticket(t) = requete(
+        s,
+        json!({"type": "VALIDER", "reglements": [{"moyen": "CB", "montant": p.totaux.ttc}]}),
+    ) else {
+        panic!("ticket attendu")
+    };
+    t.numero.clone()
+}
+
+/// Écrit une configuration modifiée dans un répertoire neuf.
+fn config_modifiee(f: impl FnOnce(&mut tilo_poste::config::ConfigFichier)) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let jour = tilo_fiscal::temps::DateMetier::nouvelle(2027, 1, 4).unwrap();
+    let mut c = tilo_poste::config::ConfigFichier::developpement(jour).unwrap();
+    f(&mut c);
+    c.ecrire(dir.path()).unwrap();
+    dir
+}
+
+/// Poste relié au serveur : le successeur ne s'ouvre pas localement (enrôlement requis).
+#[test]
+fn successeur_d_un_poste_synchronise_renvoye_a_l_administration() {
+    let dir = config_modifiee(|c| c.synchronisation.active = true);
+    std::fs::write(dir.path().join("fiscal-P-E01-P01.db"), b"illisible").unwrap();
+    let s = ServicePoste::demarrer(dir.path(), options());
+    let d = s.demarrage();
+    assert!(!d.pret && !d.successeur_local);
+    let e = s
+        .traiter_poste(
+            serde_json::from_value(json!({"type": "OUVRIR_SOURCE_SUCCESSEUR",
+                "responsable_id": "RESP-1", "pin": "9876"}))
+            .unwrap(),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "INTERDIT");
+    assert!(e.message.contains("administration"), "{}", e.message);
+}
+
+/// ARC-06, LEG-SECU-01 : un poste d'exploitation ne démarre pas avec des opérateurs codés, des
+/// clés logicielles ou un TPE simulé, et rien n'est écrit dans son répertoire.
+#[test]
+fn exploitation_refusee_avec_des_composants_de_developpement() {
+    let tpe = |c: &mut tilo_poste::config::ConfigFichier| {
+        c.tpe = Some(serde_json::from_value(json!({"adresse": "SIMULE"})).unwrap());
+    };
+    let dir = config_modifiee(|c| {
+        c.developpement = false;
+        tpe(c);
+    });
+    let s = ServicePoste::demarrer(dir.path(), options());
+    let r = s.demarrage().refus.unwrap();
+    assert_eq!(r.code, "COMPOSANTS_DEVELOPPEMENT");
+    for attendu in ["opérateurs", "clés", "simulé"] {
+        assert!(r.message.contains(attendu), "{}", r.message);
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    // Aucune levée de blocage ne contourne ce refus.
+    let e = s
+        .traiter_poste(
+            serde_json::from_value(json!({"type": "RESTAURER_SAUVEGARDE",
+                "responsable_id": "RESP-1", "pin": "9876"}))
+            .unwrap(),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "COMPOSANTS_DEVELOPPEMENT");
+    // Le mode développement reste utilisable, TPE simulé compris.
+    let dir = config_modifiee(tpe);
+    let s = ServicePoste::demarrer(dir.path(), options());
+    assert!(s.demarrage().pret, "{:?}", s.demarrage().refus);
     s.arreter();
 }

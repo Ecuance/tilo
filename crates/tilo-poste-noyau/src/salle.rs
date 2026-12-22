@@ -123,7 +123,7 @@ struct FichierSalle {
 }
 
 /// Registre persistant des commandes de table d'une source.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct RegistreSalle {
     chemin: PathBuf,
     pub(crate) commandes: Vec<CommandeSalle>,

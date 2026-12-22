@@ -91,7 +91,8 @@ pub enum ResultatAccuse {
     Enregistre,
     /// Accusé identique déjà enregistré (idempotence).
     DejaEnregistre,
-    /// Accusé cohérent mais déjà couvert par un accusé plus récent : rien n'est écrit.
+    /// Accusé cohérent mais déjà couvert, par un accusé plus récent ou par un autre accusé du
+    /// même enregistrement (serveur restauré qui signe de nouveau) : rien n'est écrit.
     DejaCouvert,
 }
 
@@ -121,6 +122,25 @@ fn taille(e: &EnregistrementScelle) -> usize {
     e.signatures
         .iter()
         .fold(e.canon.len(), |t, s| t.saturating_add(s.valeur.len()))
+}
+
+impl StoreLocal {
+    /// `seq_fin` des accusés enregistrés au-delà de `apres`, dans l'ordre.
+    pub fn accuses_apres(
+        &self,
+        source: &SourceId,
+        apres: u64,
+    ) -> Result<Vec<u64>, ErreurStoreLocal> {
+        let mut stmt = self.conn.prepare(
+            "SELECT seq_fin FROM accuse WHERE source_id = ?1 AND seq_fin > ?2 ORDER BY seq_fin",
+        )?;
+        let lignes = stmt
+            .query_map(params![source.as_str(), vers_i64(apres)?], |r| {
+                r.get::<_, i64>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        lignes.into_iter().map(vers_u64).collect()
+    }
 }
 
 impl FileEnvoi for StoreLocal {
@@ -200,15 +220,15 @@ impl FileEnvoi for StoreLocal {
             )
             .optional()?;
         if let Some((hash, canon, signatures)) = existant {
-            return if hash.as_slice() == accuse.hash_fin.octets().as_slice()
-                && canon == accuse.canon
-                && signatures == accuse.signatures
-            {
+            return if hash.as_slice() != accuse.hash_fin.octets().as_slice() {
+                Err(ErreurStoreLocal::AccuseRefuse(format!(
+                    "accusé d'un autre enregistrement que celui déjà acquitté pour {source} \
+                     seq {seq_fin}"
+                )))
+            } else if canon == accuse.canon && signatures == accuse.signatures {
                 Ok(ResultatAccuse::DejaEnregistre)
             } else {
-                Err(ErreurStoreLocal::AccuseRefuse(format!(
-                    "accusé différent déjà enregistré pour {source} seq {seq_fin}"
-                )))
+                Ok(ResultatAccuse::DejaCouvert)
             };
         }
         let local: Option<Vec<u8>> = tx

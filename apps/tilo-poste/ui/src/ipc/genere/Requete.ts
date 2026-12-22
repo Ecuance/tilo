@@ -101,7 +101,7 @@ commande_id: string,
 /**
  * Nouvel état.
  */
-etat: string, } | { "type": "TRAITER_DEMANDE_TABLE", 
+etat: string, } | { "type": "MASQUER_AVIS_TABLES" } | { "type": "TRAITER_DEMANDE_TABLE", 
 /**
  * Identifiant de la demande.
  */
