@@ -234,3 +234,81 @@ async fn vente_payee_attend_la_cloture_differee() {
         ]
     );
 }
+
+/// Deux livraisons servies ensemble : une passe sans clôture due n'écrit rien, même si l'autre
+/// instance a inscrit sa version (INV-INALT-14).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn passe_sans_echeance_n_ecrit_rien() {
+    let Some(b) = Banc::nouveau().await else {
+        return;
+    };
+    b.vendre(1, "2027-01-04T10:00:00.000Z").await;
+    let autre = b.autre_instance("cd", "2027-01-04T10:01:00.000Z").await;
+    let suite = b.suite().await;
+    assert_eq!(suite.last().unwrap(), "VERSION_LOGICIEL");
+    for minute in 2..12 {
+        for pv in [&b.pv, &autre] {
+            let t = format!("2027-01-04T10:{minute:02}:00.000Z");
+            assert!(pv.cloturer_echeances(h(&t)).await.unwrap().is_empty());
+        }
+    }
+    assert_eq!(b.suite().await, suite);
+    // Une clôture due reste précédée du changement de version.
+    b.pv.cloturer_echeances(h("2027-01-04T23:00:00.000Z"))
+        .await
+        .unwrap();
+    assert_eq!(
+        b.suite().await[suite.len()..],
+        ["VERSION_LOGICIEL", "J 2027-01-04", "CLOTURE_EFFECTUEE"]
+    );
+}
+
+/// Exercice suivant non réglé : aucun paiement ne s'ouvre ; un paiement ouvert avant et accepté
+/// après est scellé, et sa vente l'est dès que l'exercice est réglé (LEG-CLOT-01, D-CLO-08).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exercice_non_regle_refuse_avant_le_paiement() {
+    let Some(b) = Banc::nouveau().await else {
+        return;
+    };
+    assert_eq!(b.pv.fin_sans_suite().unwrap(), None);
+    let veille = "2028-12-31T22:30:00.000Z";
+    let c = b.commander(1, veille).await;
+    let p =
+        b.pv.initier_paiement(&c.commande_id, h(veille))
+            .await
+            .unwrap();
+    assert_eq!(b.pv.fin_sans_suite().unwrap(), Some(jour(2028, 12, 31)));
+    let apres = "2028-12-31T23:01:00.000Z";
+    let vendre = async |pv: &tilo_poste_virtuel::PosteVirtuel| {
+        pv.sceller_vente_payee(&c.commande_id, &b.ticket(&c, &p), &acceptee(&p), h(apres))
+            .await
+    };
+    for _ in 0..2 {
+        let r = vendre(&b.pv).await;
+        assert!(
+            matches!(r, Err(ErreurPosteVirtuel::ExerciceNonRegle(_))),
+            "{r:?}"
+        );
+    }
+    let suite = b.suite().await;
+    assert_eq!(
+        suite[suite.len() - 5..],
+        [
+            "PAIEMENT ACCEPTEE",
+            "J 2028-12-31",
+            "M 2028-12-31",
+            "A 2028-12-31",
+            "CLOTURE_EFFECTUEE"
+        ]
+    );
+    let nouvelle = b.commander(1, apres).await;
+    let r = b.pv.initier_paiement(&nouvelle.commande_id, h(apres)).await;
+    assert!(
+        matches!(r, Err(ErreurPosteVirtuel::ExerciceNonRegle(_))),
+        "{r:?}"
+    );
+    assert_eq!(b.suite().await, suite, "aucune tentative scellée");
+    let reglee = b.instance_jusqu_en_2029(apres).await;
+    vendre(&reglee).await.unwrap();
+    assert_eq!(b.suite().await.last().unwrap(), "TICKET");
+}

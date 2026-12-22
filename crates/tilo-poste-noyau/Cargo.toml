@@ -19,6 +19,8 @@ tilo-api-types.workspace = true
 tilo-peripheriques.workspace = true
 tilo-tpe.workspace = true
 tilo-referentiel.workspace = true
+# Aléa des identifiants de transaction TPE (déjà employé par tilo-fiscal).
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

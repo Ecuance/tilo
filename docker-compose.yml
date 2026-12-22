@@ -16,9 +16,9 @@ name: tilo
 
 x-env-base: &env-base
   # Une seule base « tilo » : schémas fiscaux (tilo-store-pg) et schéma « backoffice ».
-  # Démonstration : rôle propriétaire de la base (migrations au démarrage). En production, le
-  # serveur se connecte avec le rôle applicatif, jamais avec le rôle de migration.
-  TILO_DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@postgres:5432/tilo"
+  # Tous les services se connectent sous le rôle applicatif « caisse_app », sans UPDATE ni DELETE
+  # sur les tables fiscales ; seules les migrations prennent le rôle propriétaire (I-INA-02).
+  TILO_DATABASE_URL: "postgres://caisse_app:${TILO_PG_MOT_DE_PASSE_APP:-${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}}@postgres:5432/tilo"
   TILO_SERVEUR_SOURCE: "${TILO_SERVEUR_SOURCE:-SRV-E01}"
   TILO_SIREN: "${TILO_SIREN:-000000000}"
   TILO_SERVEUR_LIBELLE: "${TILO_SERVEUR_LIBELLE:-Serveur Tilo (DÉMONSTRATION)}"
@@ -26,12 +26,14 @@ x-env-base: &env-base
   TILO_CLE_ECDSA_P384: /var/lib/tilo/demo/cles/ecdsa-p384.pk8
   RUST_LOG: "${RUST_LOG:-info}"
 
+x-url-migration: &url-migration "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@postgres:5432/tilo"
+
 x-env-backoffice: &env-backoffice
   <<: *env-base
   APP_NAME: "Tilo back-office (DÉMONSTRATION)"
   APP_URL: "${TILO_BACKOFFICE_URL:-http://localhost:8000}"
   DB_CONNECTION: postgres
-  DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@postgres:5432/tilo"
+  DATABASE_URL: "postgres://caisse_app:${TILO_PG_MOT_DE_PASSE_APP:-${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}}@postgres:5432/tilo"
   SESSION_DRIVER: database
   SESSION_ENCRYPT: "true"
   CACHE_STORE: memory
@@ -79,20 +81,55 @@ services:
       - demo:/var/lib/tilo/demo
     restart: "no"
 
+  serveur-migrations:
+    # Schémas fiscaux et rôles, sous le rôle propriétaire ; s'arrête ensuite.
+    image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-serveur:${TILO_VERSION:-edge}"
+    build:
+      <<: *build
+      target: tilo-serveur
+    command: ["migrer"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TILO_MIGRATION_DATABASE_URL: *url-migration
+      RUST_LOG: "${RUST_LOG:-info}"
+    restart: "no"
+
+  roles:
+    # Ouvre la connexion au rôle applicatif, que les migrations créent sans LOGIN. Le mot de passe
+    # est lu dans l'environnement : ni ligne de commande, ni fichier.
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    depends_on:
+      serveur-migrations:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGDATABASE: tilo
+      PGUSER: "${TILO_PG_UTILISATEUR:-tilo}"
+      PGPASSWORD: "${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}"
+      MOT_DE_PASSE_APP: "${TILO_PG_MOT_DE_PASSE_APP:-${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}}"
+    entrypoint: ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", "/roles-admin.sql", "-f", "/mot-de-passe.sql"]
+    volumes:
+      - ./crates/tilo-store-pg/sql/roles-admin.sql:/roles-admin.sql:ro
+      - ./docker/mot-de-passe-app.sql:/mot-de-passe.sql:ro
+    restart: "no"
+
   serveur:
     image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-serveur:${TILO_VERSION:-edge}"
     build:
       <<: *build
       target: tilo-serveur
     depends_on:
-      postgres:
-        condition: service_healthy
+      roles:
+        condition: service_completed_successfully
       amorcage:
         condition: service_completed_successfully
     environment:
       <<: *env-base
-      # Migrations fiscales au démarrage (démonstration).
-      TILO_MIGRER: "1"
+      # Démonstration : une base non conforme est signalée au journal. En production (défaut du
+      # serveur), elle arrête le démarrage ou ouvre le service en lecture seule.
+      TILO_ENVIRONNEMENT: "${TILO_ENVIRONNEMENT:-developpement}"
       TILO_ECOUTE: 0.0.0.0:8443
       TILO_TLS_CERT: /var/lib/tilo/demo/tls/serveur.pem
       TILO_TLS_CLE: /var/lib/tilo/demo/tls/serveur.key
@@ -108,10 +145,12 @@ services:
     build:
       <<: *build
       target: tilo-backoffice
+    # Sous le rôle applicatif, propriétaire des tables du back-office ; le schéma « backoffice »
+    # vient des migrations fiscales, passées d'abord (ARC-01).
     command: ["migrate", "--force"]
     depends_on:
-      postgres:
-        condition: service_healthy
+      roles:
+        condition: service_completed_successfully
       amorcage:
         condition: service_completed_successfully
     environment: *env-backoffice
@@ -151,8 +190,8 @@ services:
     command: ["stdio"]
     stdin_open: true
     depends_on:
-      postgres:
-        condition: service_healthy
+      roles:
+        condition: service_completed_successfully
     environment: &env-mcp
       <<: *env-backoffice
       TILO_MCP_JETON: "${TILO_MCP_JETON:-}"
@@ -177,12 +216,12 @@ services:
     command: ["http"]
     network_mode: host
     depends_on:
-      postgres:
-        condition: service_healthy
+      roles:
+        condition: service_completed_successfully
     environment:
       <<: *env-mcp
-      TILO_DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@127.0.0.1:${TILO_PG_PORT:-55432}/tilo"
-      DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@127.0.0.1:${TILO_PG_PORT:-55432}/tilo"
+      TILO_DATABASE_URL: "postgres://caisse_app:${TILO_PG_MOT_DE_PASSE_APP:-${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}}@127.0.0.1:${TILO_PG_PORT:-55432}/tilo"
+      DATABASE_URL: "postgres://caisse_app:${TILO_PG_MOT_DE_PASSE_APP:-${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}}@127.0.0.1:${TILO_PG_PORT:-55432}/tilo"
       TILO_MCP_HTTP_ADRESSE: "127.0.0.1:${TILO_MCP_PORT:-8765}"
     working_dir: /var/lib/tilo/demo/backoffice
     volumes:
@@ -205,7 +244,7 @@ services:
       amorcage:
         condition: service_completed_successfully
     environment:
-      TILO_DATABASE_URL: "postgres://${TILO_PG_UTILISATEUR:-tilo}:${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}@postgres:5432/tilo"
+      TILO_DATABASE_URL: "postgres://caisse_app:${TILO_PG_MOT_DE_PASSE_APP:-${TILO_PG_MOT_DE_PASSE:?TILO_PG_MOT_DE_PASSE à définir dans .env}}@postgres:5432/tilo"
       TILO_BORNE_TLS_CERT: /var/lib/tilo/demo/tls/serveur.pem
       TILO_BORNE_TLS_CLE: /var/lib/tilo/demo/tls/serveur.key
       RUST_LOG: "${RUST_LOG:-info}"

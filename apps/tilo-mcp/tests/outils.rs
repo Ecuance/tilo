@@ -1252,6 +1252,20 @@ async fn la_gestion_des_comptes_est_bornee_et_journalisee(app: Application) {
     )
     .await;
     assert!(page["total"].as_u64().unwrap() >= 2, "{page}");
+    // Vocabulaire du catalogue normatif (TECH-JET-01, INA § 6.4.2).
+    let mut actions = std::collections::BTreeSet::new();
+    for l in page["elements"].as_array().unwrap() {
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": l["seq"] }),
+        )
+        .await;
+        let d = d.to_string();
+        assert!(!d.contains("VERROUILLAGE"), "{d}");
+        actions.insert(d.contains("DEVERROUILLE"));
+    }
+    assert_eq!(actions.len(), 2, "un verrouillage et un déverrouillage");
     client.cancel().await.unwrap();
 }
 
@@ -1607,17 +1621,35 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     )
     .await;
     let code = format!("T{}", std::process::id() % 100_000);
-    let (err, v) = appeler(
+    let fiche = json!({
+        "code": code,
+        "enseigne": "Pizzeria (test)",
+        "adresse": "1 rue du Test, 75000 Paris",
+        "siret": tilo_enrolement::dev::siret_fictif("123456789"),
+    });
+    // Production : les clés d'une chaîne serveur sont fournies, jamais créées par le serveur MCP ;
+    // sans elles, rien n'est inscrit.
+    let (err, v) = appeler(&client, "etablissement_creer", fiche.clone()).await;
+    assert!(err, "{v}");
+    assert_eq!(erreur(&v), "INDISPONIBLE");
+    assert!(!postes.path().join("serveurs").exists());
+    let (_, v) = appeler(
         &client,
-        "etablissement_creer",
-        json!({
-            "code": code,
-            "enseigne": "Pizzeria (test)",
-            "adresse": "1 rue du Test, 75000 Paris",
-            "siret": tilo_enrolement::dev::siret_fictif("123456789"),
-        }),
+        "etablissement_consulter",
+        json!({ "etablissement": code }),
     )
     .await;
+    assert!(!v.to_string().contains("Pizzeria (test)"), "{v}");
+    let dossier = postes.path().join("serveurs").join(format!("SRV-{code}"));
+    std::fs::create_dir_all(&dossier).unwrap();
+    let pq = SignataireMlDsa87::generer().unwrap().vers_pkcs8().unwrap();
+    let cl = SignataireEcdsaP384::generer()
+        .unwrap()
+        .vers_pkcs8()
+        .unwrap();
+    tilo_tls::fichiers::creer_secret(&dossier.join("mldsa87.pk8"), pq.octets()).unwrap();
+    tilo_tls::fichiers::creer_secret(&dossier.join("ecdsa-p384.pk8"), cl.octets()).unwrap();
+    let (err, v) = appeler(&client, "etablissement_creer", fiche).await;
     assert!(!err, "{v}");
     assert_eq!(v["etablissement"]["territoire"], "METROPOLE");
     let seq = v["etablissement"]["jet"]["seq"].clone();
@@ -1681,12 +1713,11 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     let chaine = format!("SRV-{code}");
     assert_eq!(config["synchronisation"]["serveur_id"], chaine.as_str());
     assert!(
-        postes
+        !postes
             .path()
             .join("serveurs")
             .join(&chaine)
             .join("cles-developpement")
-            .join("serveur-ml-dsa-87.graine")
             .exists()
     );
     assert_eq!(config["etablissement"]["siren"], "123456789");
@@ -1717,6 +1748,76 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     let (err, v) = appeler(&client, "postes_lister", json!({ "etablissement": code })).await;
     assert!(!err, "{v}");
     assert_eq!(v["nombre"], 1);
+
+    // Remplacement de la caisse : confirmation, puis déclaration du responsable exigées ; des
+    // enregistrements encore à transmettre le refusent. Rien n'est inscrit ni préparé.
+    let demande = |plus: Value| {
+        let mut d = json!({
+            "source": source,
+            "motif": "Sauvegarde ancienne restaurée",
+            "responsable": "Mme Martin",
+            "confirmer": true,
+        });
+        for (k, v) in plus.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        d
+    };
+    for refusee in [
+        json!({ "confirmer": false, "aucune_perte": true, "dernier_seq_poste": 0 }),
+        json!({}),
+        json!({ "aucune_perte": true }),
+        json!({ "aucune_perte": true, "dernier_seq_poste": 4 }),
+        json!({ "aucune_perte": true, "dernier_seq_poste": 0, "perte": { "estimations": "x" } }),
+        json!({ "dernier_seq_poste": 4, "perte": { "jusqu_a_seq": 3, "estimations": "x" } }),
+        json!({ "dernier_seq_poste": 4, "perte": { "estimations": "fin de la perte inconnue" } }),
+        json!({ "dernier_seq_poste": 4, "perte": { "jusqu_a_seq": 9, "estimations": "x" } }),
+    ] {
+        let (err, v) = appeler(&client, "poste_remplacer", demande(refusee.clone())).await;
+        assert!(err, "{refusee} : {v}");
+    }
+    let successeur = format!("P-{code}-P01B");
+    assert!(!postes.path().join(&successeur).exists());
+    // Refus de la base (motif trop long) après préparation : dossier mis de côté, outil relançable.
+    let perte = json!({ "perte": { "jusqu_a_seq": 7, "estimations": "Z imprimé n° 3" } });
+    let mut longue = demande(perte.clone());
+    longue["motif"] = json!("m".repeat(300));
+    let (err, _) = appeler(&client, "poste_remplacer", longue).await;
+    assert!(err);
+    assert!(!postes.path().join(&successeur).exists());
+
+    let (err, v) = appeler(&client, "poste_remplacer", demande(perte.clone())).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["poste"]["source"], successeur.as_str());
+    assert_eq!(v["source_precedente"]["dernier_seq"], 0);
+    let dossier = postes.path().join(&successeur);
+    let config: Value =
+        serde_json::from_slice(&std::fs::read(dossier.join("tilo-poste.json")).unwrap()).unwrap();
+    assert_eq!(config["poste"], "P01B");
+    assert_eq!(config["source_precedente"]["source_id"], source.as_str());
+    // Dossier autonome : chemins relatifs, autorité comprise, clés au nom de la source.
+    let ca = config["synchronisation"]["ca_serveur"].as_str().unwrap();
+    assert!(std::path::Path::new(ca).is_relative() && dossier.join(ca).exists());
+    assert!(
+        dossier
+            .join("cles-developpement/reel-P01B-ml-dsa-87.graine")
+            .exists()
+    );
+    let premier = v["poste"]["jet"]["seq"].as_u64().unwrap();
+    for (rang, attendu) in [(1, "SOURCE_REMPLACEE"), (2, "PERTE_DONNEES")] {
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": premier + rang }),
+        )
+        .await;
+        assert!(d.to_string().contains(attendu), "{d}");
+        assert!(d.to_string().contains(&source), "{d}");
+    }
+    let (err, _) = appeler(&client, "poste_remplacer", demande(perte)).await;
+    assert!(err, "déjà remplacée");
+    let (_, v) = appeler(&client, "postes_lister", json!({ "etablissement": code })).await;
+    assert_eq!(v["postes"][0]["remplace_par"], successeur.as_str(), "{v}");
 
     // Liste de prix d'établissement : établissement connu exigé.
     let (err, v) = appeler(
@@ -2144,4 +2245,146 @@ async fn aucune_session_mcp_sans_trace(app: Application) {
         refus,
         Err(tilo_mcp::serveur::ErreurDemarrage::Jet(_))
     ));
+}
+
+/// Instant à `jours` d'aujourd'hui (RFC 3339).
+fn dans(jours: i64) -> String {
+    Horodatage::depuis_ms_unix(maintenant().ms_unix() + jours * 86_400_000)
+        .unwrap()
+        .en_rfc3339()
+}
+
+/// TECH-CAT-04, I-CAT-06 : une modification immédiate n'avance pas un changement programmé, une
+/// modification sur version périmée est refusée ; une promotion se corrige puis s'arrête par de
+/// nouvelles versions (LEG-INALT-01).
+#[laravel::test(app = app_signee)]
+async fn un_changement_programme_et_une_promotion_se_modifient_sans_perte(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let (_, refs) = appeler(&client, "catalogue_references", json!({})).await;
+    let mut article = json!({
+        "code": format!("PROG-{}", compte.id),
+        "libelle": "Avant",
+        "categorie": refs["categories"][0]["valeur"],
+        "classe_fiscale": refs["classes"][0]["valeur"],
+        "nature": "STANDARD",
+        "nature_operation": "BIEN",
+        "unite": "PIECE",
+        "mode_quantite": "ENTIERE",
+        "liste": id_de(&refs, "listes", "BASE"),
+        "prix": "10",
+    });
+    let (err, v) = appeler(&client, "article_creer", article.clone()).await;
+    assert!(!err, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    let champs = article.as_object_mut().unwrap();
+    champs.remove("liste");
+    champs.remove("prix");
+    champs.insert("id".to_owned(), json!(id));
+
+    // Libellé programmé dans dix jours, puis marque changée tout de suite.
+    let mut futur = article.clone();
+    futur["libelle"] = json!("Après");
+    futur["effet"] = json!(dans(10)[..10]);
+    let (err, v) = appeler(&client, "article_modifier", futur).await;
+    assert!(!err, "{v}");
+    let (_, fiche) = appeler(&client, "article_detail", json!({ "id": id })).await;
+    assert_eq!(fiche["article"]["libelle"], "Avant", "{fiche}");
+    assert_eq!(fiche["programmes"].as_array().unwrap().len(), 1, "{fiche}");
+    let mut immediat = article.clone();
+    immediat["unite"] = json!("KG");
+    immediat["mode_quantite"] = json!("PESEE");
+    immediat["version"] = fiche["article"]["version"].clone();
+    let (err, v) = appeler(&client, "article_modifier", immediat).await;
+    assert!(!err, "{v}");
+    let (_, fiche) = appeler(&client, "article_detail", json!({ "id": id })).await;
+    assert_eq!(fiche["article"]["libelle"], "Avant", "{fiche}");
+    assert_eq!(fiche["article"]["unite"], "KG", "{fiche}");
+    assert_eq!(fiche["programmes"].as_array().unwrap().len(), 1, "{fiche}");
+    assert!(fiche["programmes"].to_string().contains("Après"), "{fiche}");
+
+    let (err, v) = appeler(
+        &client,
+        "promotion_creer",
+        json!({
+            "code": format!("PR-{}", compte.id),
+            "libelle": "Remise",
+            "type_valeur": "REMISE_POURCENT",
+            "valeur": "50",
+            "debut": dans(1),
+            "articles": [id],
+        }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let promo = v["id"].as_str().unwrap().to_owned();
+    let (err, v) = appeler(
+        &client,
+        "promotion_corriger",
+        json!({ "id": promo, "type_valeur": "REMISE_POURCENT", "valeur": "5" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let (err, v) = appeler(
+        &client,
+        "promotion_corriger",
+        json!({ "id": promo, "valeur": "5" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE");
+    let (err, v) = appeler(&client, "promotion_arreter", json!({ "id": promo })).await;
+    assert!(!err, "{v}");
+    // Une liste est rendue en texte : le contenu structuré du protocole est un objet.
+    let r = client
+        .call_tool(CallToolRequestParams::new("promotions_lister"))
+        .await
+        .unwrap();
+    let texte = format!("{:?}", r.content);
+    assert!(texte.contains("ANNULEE"), "{texte}");
+    client.cancel().await.unwrap();
+}
+
+/// F-RES-12 : une table invalide au milieu d'un lot n'en crée aucune.
+#[laravel::test(app = app_signee)]
+async fn un_lot_de_bornes_est_controle_avant_d_ecrire(app: Application) {
+    let (_, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let lot = |tables: Value| {
+        json!({
+            "etablissement": "E01", "tables": tables, "libelle": "Borne de table",
+            "url_borne": "https://borne.exemple.fr",
+        })
+    };
+    for tables in [json!(["LOT1", "table invalide"]), json!(["LOT1", "LOT1"])] {
+        let (err, v) = appeler(&client, "borne_enregistrer", lot(tables)).await;
+        assert!(err, "{v}");
+        assert_eq!(erreur(&v), "SAISIE_INVALIDE");
+    }
+    let (_, v) = appeler(&client, "bornes_lister", json!({})).await;
+    assert!(!v.to_string().contains("LOT1"), "{v}");
+    let (err, v) = appeler(&client, "borne_enregistrer", lot(json!(["LOT1", "LOT2"]))).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["bornes"].as_array().unwrap().len(), 2);
+    assert!(v["interruption"].is_null());
+    client.cancel().await.unwrap();
+}
+
+/// Tableau de bord borné : une période de dix ans est refusée, pas calculée.
+#[laravel::test(app = app_lecture)]
+async fn une_periode_trop_longue_est_refusee(app: Application) {
+    let (_, jeton) = compte_et_jeton(Role::Lecteur, Role::Lecteur).await;
+    let client = connecter(&app, &jeton).await;
+    let (err, v) = appeler(
+        &client,
+        "tableau_de_bord",
+        json!({ "du": "2020-01-01", "au": "2030-01-01" }),
+    )
+    .await;
+    assert!(err, "{v}");
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE");
+    let (err, v) = appeler(&client, "tableau_de_bord", json!({})).await;
+    assert!(!err, "{v}");
+    client.cancel().await.unwrap();
 }

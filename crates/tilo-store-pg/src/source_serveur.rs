@@ -114,7 +114,7 @@ impl DepotPg {
         Ok(genese)
     }
 
-    /// Ouvre une écriture sur la source : verrou de tête pris (attente bornée à 5 s), état de
+    /// Ouvre une écriture sur la source : verrou de tête pris (attente bornée, [`crate::DELAI_VERROU`]), état de
     /// chaîne lu sous ce verrou. Refusée pour une source d'une autre nature, inconnue ou bloquée.
     pub async fn ecrire_source(
         &self,
@@ -122,9 +122,6 @@ impl DepotPg {
     ) -> Result<EcritureSource<'_>, ErreurDepot> {
         exiger_web(source)?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SET LOCAL lock_timeout = '5s'")
-            .execute(&mut *tx)
-            .await?;
         let Some((seq, hash, bloquee)) = lire_tete(&mut tx, source.as_str(), true).await? else {
             return Err(ErreurDepot::Enrolement(format!("{source} non enrôlée")));
         };

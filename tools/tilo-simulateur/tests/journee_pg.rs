@@ -38,10 +38,7 @@ const SERVEUR: &str = "SRV-E01";
 const SIREN: &str = "123456789";
 
 async fn base_neuve(rang: u8) -> Option<DepotPg> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let nom = format!("tilo_simulateur_{}_{rang}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
@@ -102,6 +99,7 @@ async fn enroler(serveur: &ServeurSimule, racine: &Path, code: &str, profil: Pro
                 serveur_id: SERVEUR.to_owned(),
                 spki_serveur_pq: spki_pq,
                 spki_serveur_cl: spki_cl,
+                source_precedente: None,
             },
         )
         .unwrap();

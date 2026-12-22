@@ -8,6 +8,7 @@ mod commun;
 mod avoir;
 mod cloture_differee;
 mod falsifications;
+mod paiements;
 mod proprietes;
 mod scenarios;
 mod sessions;

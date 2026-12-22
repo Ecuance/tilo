@@ -6,12 +6,13 @@ use std::sync::Arc;
 use laravel::config::app::Environment;
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
+use laravel::cookie::EncryptCookies;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::{Application, inertia};
 
-use crate::api::{ApiHttp, ApiVente};
+use crate::api::{ApiCache, ApiHttp, ApiVente};
 use crate::config::site::SiteConfig;
-use crate::http::middleware::{HandleInertiaRequests, entetes_securite};
+use crate::http::middleware::{Debit, HandleInertiaRequests, SessionUnique, entetes_securite};
 use crate::origine::Origines;
 use crate::routes;
 
@@ -45,7 +46,7 @@ pub fn configure() -> ApplicationBuilder {
             app.singleton_as(async |app| {
                 let config = app.config().section::<SiteConfig>().clone();
                 let api = ApiHttp::depuis_config(&config).map_err(std::io::Error::other)?;
-                Ok(Arc::new(api) as Arc<dyn ApiVente>)
+                Ok(Arc::new(ApiCache::nouveau(api)) as Arc<dyn ApiVente>)
             });
             app.singleton(async |_| Ok(Origines::nouvelles().map_err(std::io::Error::other)?));
         })
@@ -69,6 +70,8 @@ pub fn configure() -> ApplicationBuilder {
                 )
                 .into());
             }
+            site.verifier_exposition(config.app.env.is_production())
+                .map_err(std::io::Error::other)?;
             Ok(())
         })
         .with_routing(|routing, config| {
@@ -87,7 +90,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             match config.section::<SiteConfig>().mandataires() {
                 Ok(liste) => {
-                    if let Err(e) = middleware.try_trust_proxies(liste) {
+                    if let Err(e) = middleware.try_trust_proxies(liste.unwrap_or_default()) {
                         tracing::error!(erreur = %e,
                             "TILO_MANDATAIRES_CONFIANCE illisible : aucun mandataire de confiance");
                     }
@@ -96,7 +99,13 @@ pub fn configure() -> ApplicationBuilder {
             }
             middleware.append(entetes_securite);
             middleware.web(|web| {
+                // La session se lit et s'écrit en entier : son verrou se prend une fois le cookie
+                // déchiffré, avant qu'elle ne soit lue.
+                web.remove::<EncryptCookies>();
+                web.prepend((EncryptCookies::default(), SessionUnique::default()));
                 web.append(inertia::middleware(HandleInertiaRequests));
+                // Après Inertia : un refus s'affiche dans la page d'erreur du site.
+                web.append(Debit::PAGES);
             });
         })
 }

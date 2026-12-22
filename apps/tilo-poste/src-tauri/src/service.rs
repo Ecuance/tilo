@@ -10,14 +10,17 @@ use std::time::Duration;
 use tilo_domain::reglement::{MoyensPaiement, ReglementSaisi, calculer_rendu};
 use tilo_domain::valeurs::{Code, Montant};
 use tilo_fiscal::jet::VersionLogicielle;
+use tilo_fiscal::numerotation::SourceId;
 use tilo_fiscal::session::Comptage;
 use tilo_poste_noyau::ipc::{
     ComptageDto, FiltreTicketsDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueTicket,
 };
 use tilo_poste_noyau::{
-    ConfigPoste, DemandeRestauration, ErreurIpc, Horloge, OrigineClotureAuto, PosteNoyau, Services,
-    TacheClotureAuto, TacheSync, TacheVerification, base_intacte, derniere_sauvegarde,
-    restaurer_poste,
+    ConfigPoste, DemandeRestauration, DemandeSuccesseur, ErreurIpc, Horloge, OrigineClotureAuto,
+    PosteNoyau, Services, SourceFigee, SuccesseurEnrole, TacheClotureAuto, TacheSync,
+    TacheVerification, adopter_successeur, base_intacte, derniere_sauvegarde, designer_successeur,
+    lire_ticket_fige, restaurer_poste, source_figee, source_remplacee, tickets_figes,
+    transmettre_source_figee,
 };
 
 /// Période du contrôle du Z automatique (précision du Z après l'heure de coupure).
@@ -30,7 +33,7 @@ const PERIODE_VERIFICATION_INTEGRITE: Duration = Duration::from_secs(4 * 3600);
 use crate::config::ConfigFichier;
 use crate::contrat::{
     ReponsePoste, RequetePoste, VERSION_CONTRAT, VueComptage, VueConfigSync, VueDemarrage,
-    VueEvaluationReglements, VueInfosPoste, VueOperateurConnu, VueTicketResume,
+    VueEvaluationReglements, VueInfosPoste, VueOperateurConnu, VueSourceFigee, VueTicketResume,
 };
 use crate::erreurs::{ErreurDemarrage, erreur};
 use crate::{cles, developpement, synchro};
@@ -206,6 +209,7 @@ impl ServicePoste {
         }
         .date_metier;
         let fichier = ConfigFichier::charger_ou_creer(repertoire, aujourd_hui)?;
+        fichier.controler_exploitation()?;
         let horloge: Arc<dyn Horloge> = match &options.horloge {
             Some(h) => h.clone(),
             None => Arc::new(cf(&chemin_cfg, fichier.horloge())?),
@@ -243,6 +247,22 @@ impl ServicePoste {
             synchronisation: vue_sync.clone(),
         });
 
+        if let Some(p) = &fichier.source_precedente {
+            let enrole = SuccesseurEnrole {
+                source: &source,
+                predecesseur: p,
+            };
+            adopter_successeur(
+                repertoire,
+                &enrole,
+                horloge.maintenant()?.horodatage.ms_unix(),
+            )?;
+        }
+        let successeur = source_remplacee(repertoire, &source)?.is_some();
+        let jeu = |mode| cles::jeu(repertoire, mode, &fichier.poste, successeur);
+        if fichier.source_precedente.is_some() {
+            cles::exiger(repertoire, &jeu("reel"))?;
+        }
         let config = ConfigPoste {
             repertoire: repertoire.to_path_buf(),
             source,
@@ -278,8 +298,11 @@ impl ServicePoste {
             horloge,
             authentificateur: Arc::new(developpement::authentificateur()),
             catalogue,
-            signataires: Arc::new(cles::charger_ou_generer(repertoire, "reel")?),
-            signataires_formation: Arc::new(cles::charger_ou_generer(repertoire, "formation")?),
+            signataires: Arc::new(cles::charger_ou_generer(repertoire, &jeu("reel"))?),
+            signataires_formation: Arc::new(cles::charger_ou_generer(
+                repertoire,
+                &jeu("formation"),
+            )?),
         };
         let noyau = match correction_heure {
             // TECH-HORO-01 : heure confirmée par un responsable (HEURE_CORRIGEE avant DEMARRAGE).
@@ -393,8 +416,7 @@ impl ServicePoste {
             return Err(erreur("INTERDIT", "le poste est déjà démarré"));
         }
         let inst = Self::aujourd_hui(&self.options)?;
-        let fichier = ConfigFichier::charger_ou_creer(&self.repertoire, inst.date_metier)
-            .map_err(ErreurIpc::from)?;
+        let fichier = self.configuration(&inst)?;
         let auth = developpement::authentificateur();
         let mut restaurees = 0;
         for source in [fichier.source(), fichier.source_formation()] {
@@ -431,6 +453,136 @@ impl ServicePoste {
             ));
         }
         self.relancer(None)
+    }
+
+    /// Configuration relue hors démarrage, avec le même refus des composants de développement.
+    fn configuration(
+        &self,
+        inst: &tilo_poste_noyau::InstantPoste,
+    ) -> Result<ConfigFichier, ErreurIpc> {
+        let f = ConfigFichier::charger_ou_creer(&self.repertoire, inst.date_metier)?;
+        f.controler_exploitation()?;
+        Ok(f)
+    }
+
+    /// Ouvre la source successeur d'une source figée ou perdue (ADR 0002, D-INA-10), puis
+    /// redémarre. Reprise possible à toute étape : la désignation est idempotente et la
+    /// configuration n'est remplacée qu'ensuite.
+    fn ouvrir_successeur(
+        &self,
+        responsable_id: &str,
+        pin: &str,
+    ) -> Result<VueDemarrage, ErreurIpc> {
+        if self.lire()?.etat.is_ok() {
+            return Err(erreur("INTERDIT", "le poste est déjà démarré"));
+        }
+        let inst = Self::aujourd_hui(&self.options)?;
+        let fichier = self.configuration(&inst)?;
+        let config = |e: String| erreur("CONFIGURATION", e);
+        let source = fichier.source().map_err(config)?;
+        let dossier = if fichier.synchronisation.active {
+            let d = ConfigFichier::dossier_successeur(&self.repertoire, &source).map_err(config)?;
+            Some(d.ok_or_else(|| {
+                erreur(
+                    "INTERDIT",
+                    "poste relié au serveur : la source successeur est enrôlée par \
+                     l'administration, et son dossier déposé dans le répertoire de données",
+                )
+            })?)
+        } else {
+            None
+        };
+        let enrole = dossier.as_ref().and_then(|(s, c)| {
+            c.source_precedente.as_ref().map(|p| SuccesseurEnrole {
+                source: s,
+                predecesseur: p,
+            })
+        });
+        let suivante = |s: &SourceId| {
+            match &dossier {
+                Some((_, d)) => fichier.pour_successeur_enrole(s, d, inst.date_metier),
+                None => fichier.pour_successeur(s, inst.date_metier),
+            }
+            .map_err(config)
+        };
+        // Exercice et jour contrôlés avant toute désignation.
+        suivante(dossier.as_ref().map_or(&source, |(s, _)| s))?;
+        let successeur = designer_successeur(
+            &DemandeSuccesseur {
+                repertoire: &self.repertoire,
+                source: &source,
+                maintenant_ms: inst.horodatage.ms_unix(),
+                enrole,
+            },
+            &developpement::authentificateur(),
+            responsable_id,
+            pin,
+        )?;
+        let suivante = suivante(&successeur)?;
+        if let Some((s, _)) = &dossier {
+            cles::installer(
+                &self.repertoire.join(s.as_str()),
+                &self.repertoire,
+                &suivante.poste,
+            )?;
+        }
+        suivante.ecrire(&self.repertoire)?;
+        self.relancer(None)
+    }
+
+    /// Envoie au serveur ce qu'il n'a pas reçu de la source figée, avant l'enrôlement de son
+    /// successeur (ADR 0002). Aucune écriture dans la chaîne figée.
+    fn transmettre_figee(&self) -> Result<(), ErreurIpc> {
+        let inst = Self::aujourd_hui(&self.options)?;
+        let fichier = self.configuration(&inst)?;
+        if !fichier.synchronisation.active {
+            return Err(erreur("INTERDIT", "poste non relié au serveur"));
+        }
+        let config = |e: String| erreur("CONFIGURATION", e);
+        let source = fichier.source().map_err(config)?;
+        let client = synchro::construire_client_direct(&self.repertoire, &fichier.synchronisation)
+            .map_err(config)?;
+        let bilan = tauri::async_runtime::block_on(transmettre_source_figee(
+            &self.repertoire,
+            &source,
+            &client,
+        ))?;
+        tracing::info!(source = %source, seq_a = ?bilan.seq_a, "source figée transmise");
+        Ok(())
+    }
+
+    /// Sources figées du poste : la source configurée si elle l'est, puis celles qu'elle a
+    /// remplacées, de la plus récente à la plus ancienne.
+    fn sources_figees(&self, source: &SourceId) -> Vec<SourceFigee> {
+        let mut v: Vec<SourceFigee> = Vec::new();
+        let mut courante = source.clone();
+        let mut suivante = source_figee(&self.repertoire, &courante);
+        if matches!(suivante, Ok(None)) {
+            suivante = source_remplacee(&self.repertoire, &courante);
+        }
+        while let Ok(Some(f)) = suivante {
+            let Ok(s) = SourceId::nouveau(&f.source_id) else {
+                break;
+            };
+            if v.iter().any(|x| x.source_id == f.source_id) {
+                break;
+            }
+            courante = s;
+            v.push(f);
+            suivante = source_remplacee(&self.repertoire, &courante);
+        }
+        v
+    }
+
+    /// Consultation d'une source figée : libre tant que le poste est refusé (personne ne peut s'y
+    /// connecter), réservée à un opérateur connecté ensuite.
+    fn source_consultable(&self, source: &str) -> Result<SourceId, ErreurIpc> {
+        if let Ok(p) = &self.lire()?.etat
+            && p.noyau.etat()?.operateur.is_none()
+        {
+            return Err(erreur("NON_CONNECTE", "aucun opérateur connecté"));
+        }
+        SourceId::nouveau(source).map_err(|e| erreur("DONNEE", e.to_string()))
     }
 
     /// Exécute une requête du noyau (commande `tilo`). `ARRET` est réservé à l'application
@@ -476,6 +628,33 @@ impl ServicePoste {
                 let v = self.restaurer(responsable_id, pin, *accepte_plancher_inconnu)?;
                 return Ok(ReponsePoste::Demarrage(Box::new(v)));
             }
+            RequetePoste::OuvrirSourceSuccesseur {
+                responsable_id,
+                pin,
+            } => {
+                let v = self.ouvrir_successeur(responsable_id, pin)?;
+                return Ok(ReponsePoste::Demarrage(Box::new(v)));
+            }
+            RequetePoste::RelancerSynchronisation if self.lire()?.etat.is_err() => {
+                self.transmettre_figee()?;
+                return Ok(ReponsePoste::Ok);
+            }
+            RequetePoste::TicketsFiges { source, filtre } => {
+                let s = self.source_consultable(source)?;
+                return Ok(ReponsePoste::TicketsFiges(tickets_figes(
+                    &self.repertoire,
+                    &s,
+                    filtre,
+                )?));
+            }
+            RequetePoste::TicketFige { source, numero } => {
+                let s = self.source_consultable(source)?;
+                return Ok(ReponsePoste::Ticket(Box::new(lire_ticket_fige(
+                    &self.repertoire,
+                    &s,
+                    numero,
+                )?)));
+            }
             _ => {}
         }
         let g = self.lire()?;
@@ -483,7 +662,10 @@ impl ServicePoste {
         Ok(match requete {
             RequetePoste::Demarrage
             | RequetePoste::CorrigerHeureDemarrage { .. }
-            | RequetePoste::RestaurerSauvegarde { .. } => {
+            | RequetePoste::RestaurerSauvegarde { .. }
+            | RequetePoste::OuvrirSourceSuccesseur { .. }
+            | RequetePoste::TicketsFiges { .. }
+            | RequetePoste::TicketFige { .. } => {
                 return Err(erreur("INTERDIT", "requête de démarrage"));
             }
             RequetePoste::RelancerSynchronisation => match verrou(&p.sync)?.as_ref() {
@@ -534,12 +716,49 @@ impl ServicePoste {
             ),
         };
         // Dernière sauvegarde vérifiée de la base réelle, proposée au responsable en cas de refus.
+        let source = infos
+            .as_ref()
+            .and_then(|i| SourceId::nouveau(&i.source).ok());
         let sauvegarde_disponible = refus
             .as_ref()
-            .and(infos.as_ref())
-            .and_then(|i| tilo_fiscal::numerotation::SourceId::nouveau(&i.source).ok())
-            .and_then(|s| derniere_sauvegarde(&self.repertoire, &s))
+            .and(source.as_ref())
+            .and_then(|s| derniere_sauvegarde(&self.repertoire, s))
             .map(|p| p.display().to_string());
+        let synchronise = infos.as_ref().is_some_and(|i| i.synchronisation.active);
+        let sources_figees = source
+            .as_ref()
+            .map(|s| self.sources_figees(s))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| VueSourceFigee {
+                non_transmis: if synchronise {
+                    f.non_transmis(&self.repertoire)
+                } else {
+                    0
+                },
+                seq: f.seq(),
+                source: f.source_id,
+                motif: f.motif,
+                successeur: f.successeur,
+            })
+            .collect();
+        // Poste synchronisé : une fois l'ancienne source remplacée au serveur, une sauvegarde n'est
+        // plus une issue.
+        let successeur_local = refus.as_ref().is_some_and(|r| {
+            let enrole = || {
+                source.as_ref().is_some_and(|s| {
+                    ConfigFichier::dossier_successeur(&self.repertoire, s)
+                        .inspect_err(|e| tracing::error!(erreur = %e, "dossier illisible"))
+                        .is_ok_and(|d| d.is_some())
+                })
+            };
+            match r.code.as_str() {
+                "SOURCE_FIGEE" => infos.is_some() && (!synchronise || enrole()),
+                "BASE_ALTEREE" | "STOCKAGE" if synchronise => enrole(),
+                "BASE_ALTEREE" | "STOCKAGE" => infos.is_some() && sauvegarde_disponible.is_none(),
+                _ => false,
+            }
+        });
         VueDemarrage {
             version_contrat: VERSION_CONTRAT,
             pret,
@@ -547,6 +766,8 @@ impl ServicePoste {
             repertoire: self.repertoire.display().to_string(),
             infos,
             sauvegarde_disponible,
+            sources_figees,
+            successeur_local,
         }
     }
 

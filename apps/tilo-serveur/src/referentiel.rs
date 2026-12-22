@@ -23,7 +23,9 @@ use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::numerotation::NatureSource;
 use tilo_fiscal::referentiel::decoder_manifeste;
 
-use crate::{EtatServeur, IdentiteClient, erreur_interne, exiger_poste_actif, refus};
+use crate::{
+    EtatServeur, IdentiteClient, erreur_interne, erreur_registre, exiger_poste_actif, refus,
+};
 
 /// Périmètre servi aux postes (seul périmètre publié au MVP).
 const PERIMETRE_DEFAUT: &str = "POSTE";
@@ -122,7 +124,7 @@ pub(crate) async fn tete(
             "REFERENTIEL_ABSENT",
             "aucun jeu publié pour cet établissement",
         ),
-        Err(e) => erreur_interne(&e),
+        Err(e) => erreur_registre(&e),
     }
 }
 
@@ -142,7 +144,7 @@ pub(crate) async fn manifeste(
     match etat.depot.manifeste_jeu(&etab, &hash).await {
         Ok(Some(octets)) => Json(ManifesteDto::nouveau(hash.en_hex(), &octets)).into_response(),
         Ok(None) => refus(StatusCode::NOT_FOUND, "JEU_INCONNU", "jeu non publié"),
-        Err(e) => erreur_interne(&e),
+        Err(e) => erreur_registre(&e),
     }
 }
 
@@ -170,7 +172,7 @@ pub(crate) async fn versions(
     let manifeste = match etat.depot.manifeste_jeu(&etab, &hash).await {
         Ok(Some(m)) => m,
         Ok(None) => return refus(StatusCode::NOT_FOUND, "JEU_INCONNU", "jeu non publié"),
-        Err(e) => return erreur_interne(&e),
+        Err(e) => return erreur_registre(&e),
     };
     let membres: BTreeSet<(String, String, u32)> = match decoder_manifeste(&manifeste) {
         Ok(m) => m
@@ -199,6 +201,6 @@ pub(crate) async fn versions(
                 .collect(),
         })
         .into_response(),
-        Err(e) => erreur_interne(&e),
+        Err(e) => erreur_registre(&e),
     }
 }

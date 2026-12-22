@@ -505,9 +505,14 @@ impl DepotPg {
             return Err(refus("état PRET ou SERVI attendu"));
         }
         let mut tx = self.pool.begin().await?;
+        // Verrou consultatif : `SELECT … FOR UPDATE` exigerait le droit UPDATE, que le rôle
+        // applicatif n'a pas (I-INA-02).
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("restauration.bon:{bon_id}"))
+            .execute(&mut *tx)
+            .await?;
         let existe = sqlx::query(
-            "SELECT 1 FROM restauration.bon_preparation WHERE bon_id = $1 AND etablissement = $2 \
-             FOR UPDATE",
+            "SELECT 1 FROM restauration.bon_preparation WHERE bon_id = $1 AND etablissement = $2",
         )
         .bind(bon_id)
         .bind(etablissement)

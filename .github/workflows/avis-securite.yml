@@ -1,0 +1,34 @@
+# Contrôle hebdomadaire de cargo-deny sur main : un avis RustSec publié entre deux poussées est
+# signalé sans attendre la prochaine modification du dépôt. Même contrôle que le job
+# « cargo-deny » de ci.yml ; rien n'est publié.
+#
+# GitHub suspend les planifications d'un dépôt public sans activité pendant 60 jours.
+name: Avis de sécurité (hebdomadaire)
+
+on:
+  schedule:
+    # Lundi, 05:23 UTC (hors de l'heure pleine, où GitHub retarde les exécutions).
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deny:
+    name: cargo-deny (hebdomadaire)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Licences, sources, interdits, avis de sécurité (workspace, back-office compris)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          arguments: --all-features

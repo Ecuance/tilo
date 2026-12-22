@@ -43,16 +43,62 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 S'y ajoutent :
 
 - `rust-toolchain.toml` (chaîne de compilation figée) ;
+- le **`Cargo.toml` de la racine**, en entier : profils de compilation (dont `overflow-checks = true`
+  en `release`), lints du workspace, versions et fonctionnalités de `[workspace.dependencies]`. Une
+  modification de ces réglages produit un autre binaire fiscal sans changer ni les crates ni
+  `Cargo.lock`. Le fichier n'est pas découpé en sections, pour qu'aucun réglage ne puisse être oublié :
+  l'ajout d'une crate au workspace, même hors périmètre, change donc aussi l'empreinte ;
 - les **entrées de `Cargo.lock`** des crates ci-dessus et de toutes leurs dépendances transitives
   (nom, version, somme de contrôle) : une montée de version d'une dépendance (ex. `aws-lc-rs`,
   `sha2`, `sqlx`) modifie l'empreinte.
 
-Hors périmètre : les IHM (`apps/tilo-poste` côté React, `apps/tilo-backoffice`, `apps/tilo-borne`,
-`apps/tilo-site`),
-le serveur MCP (`apps/tilo-mcp`), les binaires d'assemblage (`apps/tilo-serveur`) et les outils de
-simulation (`tools/tilo-simulateur`). Ils n'effectuent aucun calcul fiscal : ils appellent les crates
-du périmètre (CLAUDE.md, « Règle IHM »). Un binaire hors périmètre qui écrit dans une chaîne fiscale
-le fait exclusivement par `tilo-store-pg`, `tilo-poste-noyau` ou `tilo-poste-virtuel`.
+Non couverts par l'empreinte : les réglages donnés hors du dépôt au moment de la compilation
+(variables `RUSTFLAGS`, `CARGO_PROFILE_*`, fichier `.cargo/config.toml` ; le dépôt n'en contient pas).
+La livraison se fait par les scripts et workflows du dépôt, dont le seul `RUSTFLAGS` est
+`--remap-path-prefix` (contrôle de reproductibilité, `ci.yml`).
+
+### 2.1 Hors périmètre
+
+- les IHM : front React du poste (`apps/tilo-poste/ui`), `apps/tilo-backoffice`, `apps/tilo-borne`,
+  `apps/tilo-site` ;
+- le backend Rust du poste (`apps/tilo-poste/src-tauri`) et le serveur (`apps/tilo-serveur`) ;
+- le serveur MCP (`apps/tilo-mcp`) et les outils de simulation (`tools/tilo-simulateur`).
+
+Ils ne calculent ni prix, ni TVA, ni total, ni empreinte, ni signature : ils appellent les crates du
+périmètre (CLAUDE.md, « Règle IHM »). Un binaire hors périmètre qui écrit dans une chaîne fiscale le
+fait exclusivement par `tilo-store-pg`, `tilo-poste-noyau` ou `tilo-poste-virtuel`, qui contrôlent,
+scellent et numérotent l'écriture.
+
+### 2.2 Code exclu qui décide pourtant de paramètres ou d'écritures
+
+Deux de ces applications ne sont **pas** de simples assemblages. Les fichiers suivants fournissent
+les paramètres du noyau, ou décident de l'écriture à demander et de son moment :
+
+| Fichiers exclus | Ce qu'ils décident |
+|---|---|
+| `apps/tilo-poste/src-tauri/src/config.rs` | identité de l'établissement et du poste, exercices, heure de coupure, fuseau, terminal de paiement |
+| `apps/tilo-poste/src-tauri/src/service.rs` | assemblage et démarrage du noyau, moyens de paiement, tâche du Z automatique, restauration |
+| `apps/tilo-poste/src-tauri/src/cles.rs`, `developpement.rs`, `referentiel.rs` | chargement des clés de signature, opérateurs et catalogue de développement, référentiel appliqué |
+| `apps/tilo-serveur/src/web/config.rs` | sites servis : identité, clés de signature, mise en service, exercices, délai avant `INCONNUE` |
+| `apps/tilo-serveur/src/web/paiement.rs` | traduction de la réponse du prestataire en issue de paiement, moment du ticket et des remboursements |
+| `apps/tilo-serveur/src/web/taches.rs` | issue `INCONNUE` scellée après la coupure, déclenchement des clôtures dues, reprise des remboursements et annulations |
+
+**Conséquence, à connaître de l'organisme certificateur** : une modification de ces fichiers ne
+change **ni l'empreinte du périmètre (§ 3) ni la version majeure du noyau (§ 4)**. Elle reste
+visible autrement : le SHA-512 du binaire change, et il est inscrit au JET `VERSION_LOGICIEL`
+(`build_hash_sha512`) lorsqu'un changement de version est constaté (§ 5). Côté serveur, la version
+de livraison est faite du semver et de l'empreinte du périmètre : une telle modification livrée
+**sans changer le semver** n'y produit aucun événement. Le semver doit donc être incrémenté.
+
+Les règles qui bornent ces décisions sont, elles, dans le périmètre : ordre et contenu des clôtures
+(`tilo-scellement`), refus d'une écriture dans une période close, chaînage et double signature
+(`tilo-fiscal`), règles des paiements en ligne (`tilo-poste-virtuel`).
+
+L'exclusion est un état de fait documenté, pas une position arrêtée : inclure ces fichiers dans
+l'empreinte, ou déplacer leur logique dans `tilo-poste-noyau` et `tilo-poste-virtuel`, reste une
+**décision ouverte** de l'éditeur (LEG-VERS-01, TECH-VERS-01, exigence LNE 20). D'ici là, toute
+modification de ces fichiers est évaluée comme une modification du périmètre dans la PR (CLAUDE.md
+règle 10).
 
 ## 3. Empreinte du périmètre
 
@@ -82,7 +128,9 @@ cargo run -p tilo-version --bin tilo-perimetre
   `<version>+non-publie` : un binaire construit depuis un périmètre modifié mais non publié ne peut
   pas se présenter comme une version justifiée.
 - Contrôle de livraison : `cargo test -p tilo-version -- --ignored` échoue si l'empreinte n'est pas
-  publiée dans le journal.
+  publiée dans le journal. Il est **bloquant** avant la publication des images et la construction
+  du MSI, avec la réussite de la CI sur le même commit
+  (`.github/workflows/controles-livraison.yml`).
 
 ## 5. Inscription dans les enregistrements fiscaux
 
@@ -104,4 +152,4 @@ cargo run -p tilo-version --bin tilo-perimetre
    de la nécessité d'une nouvelle justification.
 3. Si la liste des crates change, mettre à jour `crates/tilo-version/src/perimetre.rs` et ce document
    (le fichier `perimetre.rs` est lui-même dans le périmètre).
-4. Avant livraison : `cargo test -p tilo-version -- --ignored`.
+4. Avant livraison : `cargo test -p tilo-version -- --ignored` (relancé par la livraison, § 4).

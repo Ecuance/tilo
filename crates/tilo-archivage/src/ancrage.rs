@@ -113,10 +113,11 @@ pub async fn ancrer_registre<H: Horodateur>(
 }
 
 /// Dépose le document et son jeton dans le seau WORM (`ancrages/`), verrouillés jusqu'à
-/// `retain_until` (conservation : règle 6).
+/// `retain_until` (conservation : règle 6). Chaque objet est relu : verrou `COMPLIANCE`, rétention
+/// et contenu constatés, comme pour les archives.
 ///
 /// # Errors
-/// Lecture des fichiers ou dépôt refusé.
+/// Lecture des fichiers, dépôt refusé ou verrou non constaté à la relecture.
 pub async fn deposer_ancrage(
     s3: &ClientS3,
     produit: &AncrageProduit,
@@ -130,15 +131,12 @@ pub async fn deposer_ancrage(
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| ErreurArchivage::Configuration("nom de fichier invalide".to_owned()))?;
-        recus.push(
-            s3.deposer(
-                &format!("{PREFIXE_DEPOT}{nom}"),
-                &contenu,
-                retain_until,
-                maintenant,
-            )
-            .await?,
-        );
+        let cle = format!("{PREFIXE_DEPOT}{nom}");
+        let recu = s3.deposer(&cle, &contenu, retain_until, maintenant).await?;
+        // Un seau sans Object Lock peut accepter le dépôt sans appliquer le verrou demandé.
+        s3.controler(&cle, &contenu, retain_until, maintenant)
+            .await?;
+        recus.push(recu);
     }
     Ok(recus)
 }

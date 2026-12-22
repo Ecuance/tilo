@@ -3,7 +3,7 @@
 //! leur contenu ; chaque clé est lue par [`tilo_tls::fichiers::lire_secret`], qui refuse un fichier
 //! lisible par d'autres comptes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,10 +19,11 @@ use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::ticket::Etablissement;
 use tilo_poste_virtuel::{ClesPosteVirtuel, PosteVirtuel, ReglagesPosteVirtuel};
 use tilo_scellement::moteur::ParametresMoteur;
+use tilo_store_pg::vente_en_ligne::EXPIRATION_PAIEMENT_MS;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 
 use super::paiement::{PrestatairePaiement, PrestataireSimule};
-use super::{DELAI_ISSUE_MS, SiteServi, VenteEnLigne};
+use super::{DELAI_ISSUE_MS, SiteServi, TENUE_MAX_MIN, VenteEnLigne};
 
 /// Fichier des sites.
 #[derive(Debug, Deserialize)]
@@ -86,6 +87,10 @@ pub struct ConfigVente {
     /// Attente après la coupure avant de sceller `INCONNUE` un paiement sans issue (minutes).
     #[serde(default)]
     pub delai_issue_min: Option<u16>,
+    /// Tenue d'un créneau pendant une panne du prestataire (minutes, 60 par défaut, 15 au moins) :
+    /// la commande est peut-être payée, sa place reste prise jusque-là.
+    #[serde(default)]
+    pub tenue_max_min: Option<u16>,
     /// Prestataire de paiement.
     pub prestataire: ConfigPrestataire,
 }
@@ -136,6 +141,25 @@ impl ConfigSites {
         serde_json::from_slice(&octets).map_err(|e| format!("{} : {e}", chemin.display()))
     }
 
+    /// Contrôle tout ce qui peut l'être sans écrire : clés lisibles, dates, délais. À appeler avant
+    /// la première écriture du démarrage.
+    pub fn verifier(
+        &self,
+        siren: &Siren,
+        version: &VersionLogicielle,
+        production: bool,
+    ) -> Result<(), String> {
+        let mut vus = BTreeSet::new();
+        for c in &self.sites {
+            if !vus.insert(&c.site) {
+                return Err(format!("site {} décrit deux fois", c.site));
+            }
+            c.preparer(siren, version, production)
+                .map_err(|e| format!("site {} : {e}", c.site))?;
+        }
+        Ok(())
+    }
+
     /// Ouvre chaque site et son poste virtuel.
     pub async fn ouvrir(self, ctx: &Contexte<'_>) -> Result<BTreeMap<String, SiteServi>, String> {
         let mut sites = BTreeMap::new();
@@ -162,16 +186,46 @@ fn secret(chemin: &Path) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("lecture de {} : {e}", chemin.display()))
 }
 
+/// Poste virtuel et prestataire d'un site, contrôlés et prêts à ouvrir.
+struct VentePrete {
+    cles: ClesPosteVirtuel,
+    moteur: ParametresMoteur,
+    reglages: ReglagesPosteVirtuel,
+    prestataire: Arc<PrestataireSimule>,
+}
+
 impl ConfigSite {
-    async fn ouvrir(self, ctx: &Contexte<'_>) -> Result<SiteServi, String> {
+    fn tenue_max(&self) -> Result<u16, String> {
+        let m = self.vente.as_ref().and_then(|v| v.tenue_max_min);
+        let m = m.unwrap_or(TENUE_MAX_MIN);
+        if i64::from(m) * 60_000 < EXPIRATION_PAIEMENT_MS {
+            return Err(format!("tenue_max_min : 15 au moins, {m} reçu"));
+        }
+        Ok(m)
+    }
+
+    fn preparer(
+        &self,
+        siren: &Siren,
+        version: &VersionLogicielle,
+        production: bool,
+    ) -> Result<Option<VentePrete>, String> {
+        self.tenue_max()?;
         let source = SourceId::nouveau(&format!("WEB-{}", self.site)).map_err(|e| e.to_string())?;
+        self.vente
+            .as_ref()
+            .map(|v| v.preparer(source, siren, version, production))
+            .transpose()
+    }
+
+    async fn ouvrir(self, ctx: &Contexte<'_>) -> Result<SiteServi, String> {
         let delai_ms = self
             .vente
             .as_ref()
             .and_then(|v| v.delai_issue_min)
             .map_or(DELAI_ISSUE_MS, |m| i64::from(m) * 60_000);
-        let vente = match self.vente {
-            Some(v) => Some(v.ouvrir(source, ctx).await?),
+        let vente = match self.preparer(&ctx.siren, &ctx.version, ctx.production)? {
+            Some(v) => Some(v.ouvrir(ctx).await?),
             None => None,
         };
         Ok(SiteServi::nouveau(
@@ -184,14 +238,43 @@ impl ConfigSite {
             vente,
             delai_ms,
         )
-        .avec_cloture_retrait(u32::from(self.cloture_retrait_min)))
+        .avec_cloture_retrait(u32::from(self.cloture_retrait_min))
+        .avec_tenue_max(self.tenue_max()?))
+    }
+}
+
+impl VentePrete {
+    async fn ouvrir(self, ctx: &Contexte<'_>) -> Result<VenteEnLigne, String> {
+        let source = self.cles.source.clone();
+        let poste = PosteVirtuel::ouvrir(
+            Arc::clone(ctx.depot),
+            ctx.serveur,
+            self.cles,
+            self.moteur,
+            self.reglages,
+            ctx.maintenant,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(VenteEnLigne {
+            source,
+            poste,
+            prestataire: self.prestataire.clone(),
+            simule: Some(self.prestataire),
+        })
     }
 }
 
 impl ConfigVente {
-    async fn ouvrir(self, source: SourceId, ctx: &Contexte<'_>) -> Result<VenteEnLigne, String> {
+    fn preparer(
+        &self,
+        source: SourceId,
+        siren: &Siren,
+        version: &VersionLogicielle,
+        production: bool,
+    ) -> Result<VentePrete, String> {
         let texte = |e: &dyn core::fmt::Display| e.to_string();
-        let simule = match &self.prestataire {
+        let prestataire = match &self.prestataire {
             ConfigPrestataire::Simule { secret: chemin } => {
                 let octets = secret(chemin)?;
                 if octets.len() < 32 {
@@ -200,9 +283,7 @@ impl ConfigVente {
                         chemin.display()
                     ));
                 }
-                Arc::new(
-                    PrestataireSimule::nouveau(&octets, ctx.production).map_err(|e| texte(&e))?,
-                )
+                Arc::new(PrestataireSimule::nouveau(&octets, production).map_err(|e| texte(&e))?)
             }
         };
         let mut exercices = self
@@ -218,22 +299,20 @@ impl ConfigVente {
             .collect::<Result<Vec<_>, String>>()?
             .into_iter();
         let exercice = exercices.next().ok_or("un exercice au moins est attendu")?;
-        let poste = PosteVirtuel::ouvrir(
-            Arc::clone(ctx.depot),
-            ctx.serveur,
-            ClesPosteVirtuel {
-                source: source.clone(),
+        Ok(VentePrete {
+            cles: ClesPosteVirtuel {
+                source,
                 pq: SignataireMlDsa87::depuis_pkcs8(&secret(&self.cle_mldsa87)?)
                     .map_err(|e| texte(&e))?,
                 cl: SignataireEcdsaP384::depuis_pkcs8(&secret(&self.cle_ecdsa_p384)?)
                     .map_err(|e| texte(&e))?,
             },
-            ParametresMoteur {
+            moteur: ParametresMoteur {
                 etablissement: Etablissement {
-                    siren: ctx.siren.clone(),
-                    siret: self.siret,
-                    nom: self.nom,
-                    adresse: self.adresse,
+                    siren: siren.clone(),
+                    siret: self.siret.clone(),
+                    nom: self.nom.clone(),
+                    adresse: self.adresse.clone(),
                 },
                 exercice,
                 mise_en_service: date(&self.mise_en_service)?,
@@ -243,27 +322,19 @@ impl ConfigVente {
                     version_param: 1,
                 },
             },
-            ReglagesPosteVirtuel {
-                libelle: self.libelle,
+            reglages: ReglagesPosteVirtuel {
+                libelle: self.libelle.clone(),
                 fuseau: Fuseau::Paris,
                 exercices_suivants: exercices.collect(),
                 prestataire: TerminalRef {
-                    code: simule.code().to_owned(),
-                    protocole: simule.protocole().to_owned(),
-                    mode_test: simule.mode_test(),
+                    code: prestataire.code().to_owned(),
+                    protocole: prestataire.protocole().to_owned(),
+                    mode_test: prestataire.mode_test(),
                 },
-                version: ctx.version.clone(),
+                version: version.clone(),
                 justification_version: None,
             },
-            ctx.maintenant,
-        )
-        .await
-        .map_err(|e| texte(&e))?;
-        Ok(VenteEnLigne {
-            source,
-            poste,
-            prestataire: simule.clone(),
-            simule: Some(simule),
+            prestataire,
         })
     }
 }

@@ -230,14 +230,26 @@ impl std::fmt::Debug for TsaSimulee {
 impl TsaSimulee {
     /// Nouvelle TSA (clé et certificat générés en mémoire).
     pub fn nouvelle() -> Result<Self, ErreurArchivage> {
+        Self::avec_certificat(
+            vec![rcgen::ExtendedKeyUsagePurpose::TimeStamping],
+            (2020, 2060),
+        )
+    }
+
+    /// TSA dont le certificat a les usages étendus `usages` et vaut du 1er janvier de la première
+    /// année au 1er janvier de la seconde.
+    fn avec_certificat(
+        usages: Vec<rcgen::ExtendedKeyUsagePurpose>,
+        (debut, fin): (i32, i32),
+    ) -> Result<Self, ErreurArchivage> {
         let paire = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).map_err(horo)?;
         let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).map_err(horo)?;
         params
             .distinguished_name
             .push(rcgen::DnType::CommonName, "TSA simulee Tilo (tests)");
-        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::TimeStamping];
-        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
-        params.not_after = rcgen::date_time_ymd(2060, 1, 1);
+        params.extended_key_usages = usages;
+        params.not_before = rcgen::date_time_ymd(debut, 1, 1);
+        params.not_after = rcgen::date_time_ymd(fin, 1, 1);
         let cert = params.self_signed(&paire).map_err(horo)?;
         let certificat_der = cert.der().to_vec();
         let certificat = Certificate::from_der(&certificat_der).map_err(horo)?;
@@ -402,7 +414,7 @@ impl Horodateur for TsaSimulee {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -424,6 +436,30 @@ mod tests {
         let mut altere = jeton.clone();
         altere[p] ^= 1;
         assert!(verifier_jeton(&altere, &sha512(b"manifeste"), None).is_err());
+    }
+
+    /// AR § 9.4, RFC 3161 § 2.3 : un certificat qui n'est pas celui d'une TSA, ou qui ne valait pas
+    /// à la date du jeton, n'établit pas l'horodatage ; la production d'archive le refuse.
+    #[test]
+    fn certificat_sans_usage_ou_hors_validite_non_verifie() {
+        use rcgen::ExtendedKeyUsagePurpose::{ServerAuth, TimeStamping};
+        let h = sha512(b"manifeste");
+        for (usages, annees, extrait) in [
+            (vec![], (2020, 2060), "id-kp-timeStamping"),
+            (vec![ServerAuth], (2020, 2060), "id-kp-timeStamping"),
+            (vec![TimeStamping], (2020, 2021), "validité"),
+            (vec![TimeStamping], (2059, 2060), "validité"),
+        ] {
+            let tsa = TsaSimulee::avec_certificat(usages, annees).unwrap();
+            let jeton = tsa.jeton(&h, None).unwrap();
+            // Jamais « altéré » : le jeton reste lisible, son origine n'est pas établie.
+            let v = verifier_jeton(&jeton, &h, None).unwrap();
+            let SignatureTsa::NonVerifiee(motif) = &v.signature else {
+                panic!("{extrait} : {:?}", v.signature);
+            };
+            assert!(motif.contains(extrait), "{motif}");
+            assert!(exiger_origine(&v, &BTreeSet::from([tsa.certificat_sha512()])).is_err());
+        }
     }
 
     #[test]

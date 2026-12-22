@@ -15,6 +15,51 @@ Règles :
   (CLAUDE.md règle 10) ;
 - contrôle avant livraison : `cargo test -p tilo-version -- --ignored`.
 
+## [4.0.0] — 2026-12-22
+
+Empreinte du périmètre (SHA-512) : `64c4b034cc5d20cf5a96275d12a701a32d990ae2f0b807a87fcc13bd1eeeede56f15a8799275d0cf4c06b11073fecdf51e03f07fa8901eaa9dc603b49e5776a2`
+
+Justification : `A_ETABLIR` (aucune version n'est encore certifiée). Les quatre critères sont touchés, par
+des contrôles renforcés et sans affaiblissement : à couvrir par la justification initiale.
+
+Corrections du second audit. Canon, chaînage, signatures, calculs de TVA et catalogue des codes du JET
+inchangés : les enregistrements déjà scellés restent vérifiables. Un export ou une archive déjà remis peut
+en revanche recevoir de `tilo-verify` un avertissement nouveau, ou une erreur si ses tentatives de paiement
+sont incohérentes.
+
+- Vérification (`tilo-fiscal`) : tentatives de paiement recoupées avec leur initiale, leurs issues et les
+  règlements (`PAIEMENT_INCOHERENT` ; TECH-PAI-01, LEG-CHAMP-04) ; source citée mais absente
+  (`SOURCE_CITEE_ABSENTE`, INV-INALT-10) ; type d'enregistrement inconnu (`TYPE_INCONNU`) ; contenu non
+  contrôlé des factures signalé (D-FAC-01).
+- Archives : avertissement si les clôtures d'une source s'arrêtent avant la fin de l'exercice, si une source
+  disparaît ou si un exercice est sauté ; usage et validité du certificat d'horodatage contrôlés ; verrou
+  WORM des ancrages relu (LEG-ARCH-03, F-FIS-15).
+- Registre serveur (`tilo-store-pg`) : seules les deux clés liées par la genèse d'une source sont admises, à
+  l'écriture et à chaque lecture ; base contrôlée au démarrage (durabilité, rôle, droits, triggers, registre
+  monotone, schéma), anomalies inscrites au JET (`ANOMALIE_INTEGRITE`) ; facturation d'un ticket sérialisée
+  entre chaînes serveur ; attente d'un verrou bornée ; export écrit en flux (TECH-STO-03, I-INA-02,
+  I-INA-04). Migrations 0017 à 0021, 0025 et 0026.
+- Vente en ligne : aucun paiement ouvert ni vente scellée hors des exercices réglés, un paiement accepté
+  entre-temps étant scellé puis sa vente l'étant après le réglage (LEG-CLOT-01) ; paiement accepté relu
+  jusqu'à sa vente, une commande débitée n'expire plus ; `total_affiche` facultatif, comparé et jamais
+  facturé (TECH-RES-03).
+- Poste (`tilo-poste-noyau`) : une source restaurée sans preuve de sa dernière tête est figée et remplacée
+  par une source successeur (ADR 0002, D-INA-10, TECH-NUM-01) ; une base disparue n'est plus recréée vide ;
+  Z différé (`CLOTURE_DIFFEREE`) tant qu'un paiement par carte est sans issue connue ; `SYNC_OK` cumule tous
+  les lots acquittés avant le Z ; ticket marqué hors ligne dès le premier envoi échoué.
+- Caisse synchronisée remplacée (MS § 7.5) : successeur enrôlé avec `SOURCE_REMPLACEE` et, si une perte est
+  constatée, `PERTE_DONNEES`, dans une seule transaction ; il engage la tête connue du serveur ; une source
+  remplacée n'accepte plus d'enregistrement nouveau ; la source figée transmet d'abord ce que le serveur
+  n'a pas reçu.
+- Prix : prix barré affiché et inscrit au ticket seulement s'il dépasse le prix demandé ; publication refusée
+  si une réduction annoncée repose sur un prix de référence dépassé (LEG-CAT-11, TECH-CAT-11) ; une
+  proposition fiscale n'est décidée qu'une fois.
+- Enrôlement et TLS : autorité refusée si sa clé, son usage ou sa validité ne conviennent pas ; limites de
+  connexion communes (LEG-SECU-01, F-SEC-08).
+- Le `Cargo.toml` racine entre dans l'empreinte du périmètre (TECH-VERS-01).
+- Restes connus : perpétuel de l'ancienne caisse non reporté dans le premier Z (D-EXP-11), pas de Z final d'une
+  source figée (D-EXP-13), dérogations d'archive hors du manifeste (D-A15).
+
 ## [3.0.0] — 2026-12-22
 
 Empreinte du périmètre (SHA-512) : `ef187c0b75589b60f9e37ae9061359530e30475ae0eb58ce67e751004aa1b3a8c516282b31df8a98bda2440c6eb9984d70c58974cf7707426df3cfd640ed28d6`

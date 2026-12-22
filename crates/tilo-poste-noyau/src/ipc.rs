@@ -232,6 +232,8 @@ pub enum Requete {
         /// Nouvel état.
         etat: String,
     },
+    /// Refus du serveur sur les commandes à table, lus par l'opérateur : ne plus les afficher.
+    MasquerAvisTables,
     /// Appel du serveur ou demande d'addition traité.
     TraiterDemandeTable {
         /// Identifiant de la demande.
@@ -809,6 +811,11 @@ pub struct EtatPoste {
     /// poste vend avec le dernier catalogue appliqué.
     #[serde(default)]
     pub erreur_referentiel: Option<String>,
+    /// Paiements par carte acceptés du mode courant que ne cite aucun ticket (panier abandonné,
+    /// règlement retiré, coupure) : le client est débité sans vente. Avertissement permanent,
+    /// non bloquant : utiliser le paiement ou l'annuler au TPE (F-PAI-04).
+    #[serde(default)]
+    pub paiements_sans_ticket: Vec<crate::ipc_tpe::VueTentativeCarte>,
 }
 
 /// Réponse du noyau. Sérialisée `{"type": "...", "donnees": ...}`.
@@ -900,6 +907,8 @@ pub struct VueCommandeTable {
     pub recue_le: String,
     /// Total TTC indicatif calculé par la borne, centimes (le ticket du poste fait foi).
     pub total_ttc: i64,
+    /// Poste qui tient la commande, seul à pouvoir l'encaisser ; absent si elle est libre.
+    pub prise_par: Option<String>,
     /// Lignes.
     pub lignes: Vec<VueLigneCommandeTable>,
 }
@@ -934,6 +943,11 @@ pub struct VueCommandesTable {
     pub erreur: Option<String>,
     /// Commande reprise dans le panier en cours.
     pub reprise: Option<String>,
+    /// Le serveur n'a pas (encore) confirmé que ce poste tient la commande reprise : un autre poste
+    /// peut l'encaisser aussi. Avertissement, non bloquant (vente hors ligne).
+    pub reprise_non_confirmee: bool,
+    /// Refus du serveur à lire, du plus ancien au plus récent (`MASQUER_AVIS_TABLES`).
+    pub avis: Vec<String>,
 }
 
 /// Commande du site à remettre au comptoir (F-WEB-03).

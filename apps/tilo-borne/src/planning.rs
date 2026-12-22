@@ -10,7 +10,9 @@
 //! | `POST /api/cuisine/taches-avance` | tâche d'avance (responsable) |
 //! | `POST /api/cuisine/taches-avance/{id}/retrait` | retrait d'une tâche d'avance (responsable) |
 //!
-//! Le planning est recalculé à chaque lecture par `tilo_preparation::planifier` ; heures,
+//! Les tâches viennent de `tilo_preparation::travail`, partagé avec le choix des créneaux du site
+//! (une commande du site est promise pour le début de son créneau). Le planning est recalculé à
+//! chaque lecture par `tilo_preparation::planifier` ; heures,
 //! quantités et retards sont mis en forme ici, le navigateur n'affiche que. Toute action rend le
 //! planning à jour et peut être renvoyée sans effet double.
 //!
@@ -29,24 +31,26 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use tilo_api_types::commandes_table::EtatCommandeTable;
-use tilo_api_types::restauration::{EtatBon, NatureBon, POSTE_PAR_DEFAUT, PlanSalle};
+use tilo_api_types::restauration::{EtatBon, POSTE_PAR_DEFAUT};
 use tilo_carte::Fuseau;
+use tilo_domain::fuseau::JourLocal;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
-use tilo_preparation::{Capacites, EtatTache, ParametresPreparation, Planning, Tache, planifier};
+use tilo_preparation::travail::{
+    AnnulationSansTache, Bon, CommandeBorne, CommandeSite, Document, EtatConnu, EtatSite,
+    LigneTravail, Reservations, Routage, Sources, TacheAvance, Travail, jours_d_avance,
+};
+use tilo_preparation::{Capacites, EtatTache, ParametresPreparation, Planning, planifier};
 use tilo_store_pg::ErreurDepot;
-use tilo_store_pg::planning::{BonPlanning, SourcesPlanning};
+use tilo_store_pg::planning::SourcesPlanning;
 use tilo_store_pg::preparation::{
     ActionTache, DemandeTache, EtatTacheLu, NouvelleTacheAvance, RefTache, TacheAvanceDuJour,
 };
 use tilo_store_pg::restauration::{EcranCuisine, RoleEcran};
 use tilo_store_pg::vente_en_ligne::EtatCommandeWeb;
 
-use crate::InstantBorne;
 use crate::api::{EtatBorne, erreur, indisponible};
 use crate::cuisine::{acteur, categories, ecran};
 
-const JOUR_MS: i64 = 86_400_000;
 const QUART_MS: i64 = 900_000;
 /// Quarts d'heure de charge montrés au responsable (2 heures).
 const QUARTS: i64 = 8;
@@ -56,85 +60,46 @@ const ALERTE_MS: i64 = 30 * 60_000;
 /// Mot des tâches dont l'heure promise est passée.
 const EN_RETARD: &str = "En retard";
 
-/// Document d'où vient une tâche.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Document {
-    Bon {
-        bon_id: String,
-        etat: EtatBon,
-    },
-    Borne {
-        table: String,
-    },
+/// Ce que l'écran suit d'un document, et que son travail ne dit pas.
+#[derive(Clone, Copy, Debug)]
+enum Suivi<'a> {
+    Bon(EtatBon),
+    Borne,
     Site {
-        site: String,
-        commande_id: String,
+        site: &'a str,
         etat: EtatCommandeWeb,
     },
-    Avance,
 }
 
-/// Ligne à préparer, avant planification.
-#[derive(Clone, Debug)]
+/// Document affiché : origine lisible et suivi.
+struct DocumentLu<'a> {
+    origine: String,
+    suivi: Suivi<'a>,
+}
+
+/// Ligne à préparer et tâche inscrite au registre.
 struct Ligne {
     reference: RefTache,
-    document: Document,
-    /// Document clos : bon prêt ou servi, commande servie ou encaissée.
-    close: bool,
-    origine: String,
-    poste: String,
-    /// Faux : carte indisponible, la ligne s'affiche sur tous les écrans.
-    routee: bool,
-    code_article: Option<String>,
-    libelle: String,
-    prevue_milli: i64,
-    /// Quantité encore à préparer, annulations déduites.
-    restante_milli: i64,
-    duree_s: Option<u64>,
-    promise_ms: Option<i64>,
-    recue_ms: i64,
+    travail: LigneTravail,
     etat: EtatTacheLu,
+    origine: String,
 }
 
 impl Ligne {
-    fn annulee(&self) -> bool {
-        self.restante_milli <= 0
-    }
-
-    /// Affichée : à faire ou en cours. Annulée, elle ne reste que si quelqu'un y travaille.
-    fn affichee(&self) -> bool {
-        match self.etat.etat {
-            EtatTache::AFaire => !self.annulee() && !self.close,
-            EtatTache::EnCours => self.annulee() || !self.close,
-            EtatTache::Terminee | EtatTache::Annulee => false,
-        }
-    }
-
     fn visible(&self, ecran: &EcranCuisine) -> bool {
-        !self.routee
+        !self.travail.routee
             || ecran
                 .poste_preparation
                 .as_ref()
-                .is_none_or(|p| *p == self.poste)
-    }
-
-    /// Commande dont les lignes doivent finir ensemble.
-    fn commande(&self) -> Option<String> {
-        match (&self.document, &self.reference) {
-            (Document::Avance, _) => None,
-            (_, RefTache::LigneBon { bon_id, .. }) => Some(bon_id.clone()),
-            (
-                _,
-                RefTache::LigneBorne { commande_id, .. } | RefTache::LigneSite { commande_id, .. },
-            ) => Some(commande_id.clone()),
-            (_, RefTache::Avance { .. }) => None,
-        }
+                .is_none_or(|p| *p == self.travail.poste)
     }
 }
 
 /// Tout ce qu'il y a à préparer dans l'établissement à un instant.
 struct Cuisine {
     maintenant: i64,
+    sources: SourcesPlanning,
+    travail: Travail,
     lignes: Vec<Ligne>,
     alertes: Vec<String>,
     postes: BTreeMap<String, String>,
@@ -176,40 +141,34 @@ fn heure_saisie(texte: &str) -> Option<u16> {
     (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
-/// Heure lue sur une horloge murale : instant local exprimé comme s'il était UTC.
-fn murale(ms: i64, fuseau: Fuseau) -> i64 {
-    ms.saturating_add(i64::from(fuseau.decalage_min(ms)) * 60_000)
+/// Date d'un jour local, au type du registre.
+fn date_du(jour: JourLocal) -> Result<DateMetier, Response> {
+    DateMetier::depuis_texte(&jour.date().to_string()).map_err(|e| indisponible(&e))
 }
 
-/// Instant d'une heure murale (le décalage est celui de cet instant-là, pas de maintenant).
-fn depuis_murale(murale_ms: i64, fuseau: Fuseau) -> i64 {
-    let decaler = |ms| murale_ms.saturating_sub(i64::from(fuseau.decalage_min(ms)) * 60_000);
-    decaler(decaler(murale_ms))
-}
-
-fn date_murale(murale_ms: i64) -> Result<DateMetier, String> {
-    InstantBorne {
-        ms_unix: murale_ms,
-        tz_min: 0,
-    }
-    .date_metier()
-    .map_err(|e| e.to_string())
+/// Date locale de l'instant.
+fn aujourd_hui(maintenant: i64, fuseau: Fuseau) -> Result<DateMetier, Response> {
+    let jour = fuseau
+        .jour_local(maintenant)
+        .ok_or_else(|| indisponible(&"horloge hors calendrier"))?;
+    date_du(jour)
 }
 
 /// « 12:15 », précédée de la date si ce n'est pas aujourd'hui.
-fn heure(ms: i64, maintenant: i64, fuseau: Fuseau) -> String {
-    let m = murale(ms, fuseau);
-    let minutes = m.rem_euclid(JOUR_MS) / 60_000;
+pub(crate) fn heure(ms: i64, maintenant: i64, fuseau: Fuseau) -> String {
+    let minutes = ms
+        .div_euclid(60_000)
+        .saturating_add(i64::from(fuseau.decalage_min(ms)))
+        .rem_euclid(24 * 60);
     let hm = format!("{:02}:{:02}", minutes / 60, minutes % 60);
-    if m.div_euclid(JOUR_MS) == murale(maintenant, fuseau).div_euclid(JOUR_MS) {
+    let jour = fuseau.jour_local(ms);
+    if jour == fuseau.jour_local(maintenant) {
         return hm;
     }
-    match date_murale(m).map(|d| d.en_texte()) {
-        Ok(d) => match d.split('-').collect::<Vec<_>>().as_slice() {
-            [_, mois, jour] => format!("{jour}/{mois} {hm}"),
-            _ => hm,
-        },
-        Err(_) => hm,
+    let date = jour.map(|j| j.date().to_string()).unwrap_or_default();
+    match date.split('-').collect::<Vec<_>>().as_slice() {
+        [_, mois, jour] => format!("{jour}/{mois} {hm}"),
+        _ => hm,
     }
 }
 
@@ -218,178 +177,125 @@ fn minutes(ms: i64) -> i64 {
     ms.saturating_add(59_999) / 60_000
 }
 
-/// Répartit `quantite_milli` annulée sur les lignes visées : d'abord celles déjà retirées ou pas
-/// commencées, puis en cours, puis terminées ; à égalité, la plus récente. Rend le reste.
-fn deduire(lignes: &mut [Ligne], quantite_milli: i64, visee: impl Fn(&Ligne) -> bool) -> i64 {
-    let avancement = |l: &Ligne| match l.etat.etat {
-        EtatTache::Annulee => 0,
-        EtatTache::AFaire if !l.close => 1,
-        EtatTache::EnCours if !l.close => 2,
-        _ => 3,
-    };
-    let mut visees: Vec<&mut Ligne> = lignes
-        .iter_mut()
-        .filter(|l| !l.annulee() && visee(l))
-        .collect();
-    visees.sort_by_key(|l| (avancement(l), core::cmp::Reverse(l.recue_ms)));
-    let mut reste = quantite_milli;
-    for l in visees {
-        let part = reste.min(l.restante_milli);
-        l.restante_milli -= part;
-        reste -= part;
-    }
-    reste
-}
-
 fn origine_bon(table: Option<&str>) -> String {
     table.map_or_else(|| "Comptoir".to_owned(), |t| format!("Table {t}"))
 }
 
-/// Lignes des documents et des tâches d'avance, sans état ni annulation.
-fn lignes_des_sources(
-    sources: &SourcesPlanning,
-    avance: Vec<(TacheAvanceDuJour, i64, bool)>,
-    plan: Option<&PlanSalle>,
-    categories: Option<&BTreeMap<String, String>>,
-) -> Vec<Ligne> {
-    let poste_de = |article: &str| {
-        let categorie = categories
-            .and_then(|c| c.get(article))
-            .map_or("", String::as_str);
-        plan.and_then(|p| p.poste_pour(categorie, article))
-            .map_or_else(|| POSTE_PAR_DEFAUT.to_owned(), |p| p.code.clone())
-    };
-    let mut lignes = Vec::new();
-    for b in sources.bons.iter().filter(|b| b.nature == NatureBon::Envoi) {
-        lignes.extend(b.lignes.iter().map(|l| Ligne {
-            reference: RefTache::LigneBon {
-                bon_id: b.bon_id.clone(),
-                num: l.num,
-            },
-            document: Document::Bon {
-                bon_id: b.bon_id.clone(),
-                etat: b.etat,
-            },
-            close: b.etat >= EtatBon::Pret,
-            origine: origine_bon(b.table.as_deref()),
-            poste: b.poste.clone(),
-            routee: true,
-            code_article: Some(l.code_article.clone()),
-            libelle: l.libelle.clone(),
-            prevue_milli: l.quantite_milli,
-            restante_milli: l.quantite_milli,
-            duree_s: None,
-            promise_ms: None,
-            recue_ms: b.emis_ms,
-            etat: EtatTacheLu::default(),
-        }));
+/// Situation d'une commande du site, vue de la cuisine.
+const fn etat_site(etat: EtatCommandeWeb) -> EtatSite {
+    match etat {
+        EtatCommandeWeb::EnPaiement => EtatSite::Reservee,
+        EtatCommandeWeb::Payee
+        | EtatCommandeWeb::PayeeARetirer
+        | EtatCommandeWeb::EnPreparation => EtatSite::APreparer,
+        EtatCommandeWeb::Prete | EtatCommandeWeb::Retiree => EtatSite::Close,
+        EtatCommandeWeb::Annulee | EtatCommandeWeb::Expiree => EtatSite::Annulee,
     }
-    for c in &sources.bornes {
-        let annulee = c.etat == EtatCommandeTable::Annulee;
-        lignes.extend(c.lignes.iter().map(|l| Ligne {
-            reference: RefTache::LigneBorne {
-                commande_id: c.commande_id.clone(),
-                num: l.num,
-            },
-            document: Document::Borne {
-                table: c.table.clone(),
-            },
-            close: c.etat >= EtatCommandeTable::Servie,
-            origine: format!("Table {} · borne n° {}", c.table, c.numero),
-            poste: poste_de(&l.code_article),
-            routee: categories.is_some(),
-            code_article: Some(l.code_article.clone()),
-            libelle: l.libelle.clone(),
-            prevue_milli: l.quantite_milli,
-            restante_milli: if annulee { 0 } else { l.quantite_milli },
-            duree_s: None,
-            promise_ms: None,
-            recue_ms: c.recue_ms,
-            etat: EtatTacheLu::default(),
-        }));
-    }
-    for c in &sources.site {
-        let annulee = c.etat == EtatCommandeWeb::Annulee;
-        lignes.extend(c.lignes.iter().map(|l| Ligne {
-            reference: RefTache::LigneSite {
-                commande_id: c.commande_id.clone(),
-                num: l.num,
-            },
-            document: Document::Site {
-                site: c.site.clone(),
-                commande_id: c.commande_id.clone(),
-                etat: c.etat,
-            },
-            close: matches!(c.etat, EtatCommandeWeb::Prete | EtatCommandeWeb::Retiree),
-            origine: format!("Site n° {}", c.numero),
-            poste: poste_de(&l.code_article),
-            routee: categories.is_some(),
-            code_article: Some(l.code_article.clone()),
-            libelle: l.libelle.clone(),
-            prevue_milli: l.quantite_milli,
-            restante_milli: if annulee { 0 } else { l.quantite_milli },
-            duree_s: None,
-            promise_ms: Some(c.promise_ms),
-            recue_ms: c.recue_ms,
-            etat: EtatTacheLu::default(),
-        }));
-    }
-    lignes.extend(avance.into_iter().map(|(t, promise_ms, close)| Ligne {
-        reference: t.tache,
-        document: Document::Avance,
-        close,
-        origine: "D'avance".to_owned(),
-        poste: t.poste,
-        routee: true,
-        code_article: None,
-        libelle: t.libelle,
-        prevue_milli: t.quantite_milli,
-        restante_milli: t.quantite_milli,
-        duree_s: t.duree_s.map(u64::from),
-        promise_ms: Some(promise_ms),
-        recue_ms: t.creee_ms,
-        etat: t.etat,
-    }));
-    lignes
 }
 
-/// Applique les bons d'annulation. Une annulation vise la même ligne de la même commande, envoyée
-/// avant elle ; à défaut (commande de borne reprise en caisse, jamais renvoyée en cuisine), le
-/// même article commandé avant par la borne de la table. Rend les annulations sans tâche visée.
-fn appliquer_annulations<'a>(
-    lignes: &mut [Ligne],
-    bons: &'a [BonPlanning],
-) -> Vec<(&'a BonPlanning, String)> {
-    let envois: BTreeMap<&str, &BonPlanning> = bons
-        .iter()
-        .filter(|b| b.nature == NatureBon::Envoi)
-        .map(|b| (b.bon_id.as_str(), b))
-        .collect();
-    let mut annulations: Vec<&BonPlanning> = bons
-        .iter()
-        .filter(|b| b.nature == NatureBon::Annulation)
-        .collect();
-    annulations.sort_by_key(|b| b.rang);
-    let mut orphelines = Vec::new();
-    for a in annulations {
-        for l in &a.lignes {
-            let reste = deduire(lignes, l.quantite_milli, |x| {
-                matches!(&x.reference, RefTache::LigneBon { bon_id, num }
-                if *num == l.num && envois.get(bon_id.as_str()).is_some_and(|e| {
-                    e.source == a.source && e.commande == a.commande && e.rang < a.rang
-                }))
-            });
-            let reste = deduire(lignes, reste, |x| {
-                matches!(&x.document, Document::Borne { table } if Some(table) == a.table.as_ref())
-                    && x.code_article.as_ref() == Some(&l.code_article)
-                    && x.recue_ms <= a.emis_ms
-            });
-            if reste > 0 {
-                orphelines.push((a, format!("{} × {}", quantite(reste), l.libelle)));
-            }
-        }
+const fn connu(e: &EtatTacheLu) -> EtatConnu {
+    EtatConnu {
+        etat: e.etat,
+        depuis_ms: e.depuis_ms,
     }
-    orphelines
+}
+
+/// Documents lus, dans la forme partagée avec le choix des créneaux.
+fn sources_travail<'a>(
+    lues: &'a SourcesPlanning,
+    avance: &'a [(String, JourLocal, TacheAvanceDuJour)],
+) -> Sources<'a> {
+    Sources {
+        bons: lues
+            .bons
+            .iter()
+            .map(|b| Bon {
+                bon_id: &b.bon_id,
+                source: &b.source,
+                commande: &b.commande,
+                table: b.table.as_deref(),
+                poste: &b.poste,
+                nature: b.nature,
+                rang: b.rang,
+                lignes: &b.lignes,
+                emis_ms: b.emis_ms,
+                etat: b.etat,
+            })
+            .collect(),
+        bornes: lues
+            .bornes
+            .iter()
+            .map(|c| CommandeBorne {
+                commande_id: &c.commande_id,
+                table: &c.table,
+                lignes: &c.lignes,
+                recue_ms: c.recue_ms,
+                etat: c.etat,
+            })
+            .collect(),
+        site: lues
+            .site
+            .iter()
+            .map(|c| CommandeSite {
+                commande_id: &c.commande_id,
+                lignes: &c.lignes,
+                recue_ms: c.recue_ms,
+                creneau_debut_ms: c.promise_ms,
+                etat: etat_site(c.etat),
+            })
+            .collect(),
+        avance: avance
+            .iter()
+            .map(|(id, jour, t)| TacheAvance {
+                id,
+                jour: *jour,
+                libelle: &t.libelle,
+                quantite_milli: t.quantite_milli,
+                poste: &t.poste,
+                duree_s: t.duree_s,
+                echeance_min: t.echeance_min,
+                creee_ms: t.creee_ms,
+                etat: connu(&t.etat),
+            })
+            .collect(),
+    }
+}
+
+/// Documents par identifiant de commande ([`Document::commande`]).
+fn documents(lues: &SourcesPlanning) -> BTreeMap<&str, DocumentLu<'_>> {
+    let bons = lues.bons.iter().map(|b| {
+        let origine = origine_bon(b.table.as_deref());
+        (b.bon_id.as_str(), origine, Suivi::Bon(b.etat))
+    });
+    let bornes = lues.bornes.iter().map(|c| {
+        let origine = format!("Table {} · borne n° {}", c.table, c.numero);
+        (c.commande_id.as_str(), origine, Suivi::Borne)
+    });
+    let site = lues.site.iter().map(|c| {
+        let suivi = Suivi::Site {
+            site: &c.site,
+            etat: c.etat,
+        };
+        (c.commande_id.as_str(), origine_site(c.numero), suivi)
+    });
+    bons.chain(bornes)
+        .chain(site)
+        .map(|(id, origine, suivi)| (id, DocumentLu { origine, suivi }))
+        .collect()
+}
+
+pub(crate) fn origine_site(numero: i64) -> String {
+    format!("Site n° {numero}")
+}
+
+fn alerte(a: &AnnulationSansTache, maintenant: i64, fuseau: Fuseau) -> String {
+    format!(
+        "Annulation à vérifier : {} × {}, {} à {}",
+        quantite(a.quantite_milli),
+        a.libelle,
+        origine_bon(a.table.as_deref()),
+        heure(a.emis_ms, maintenant, fuseau)
+    )
 }
 
 impl Cuisine {
@@ -415,46 +321,52 @@ impl Cuisine {
             .unwrap_or_default();
         let capacites = parametres.capacites().map_err(|e| indisponible(&e))?;
         // Tâches d'avance du jour, et celles de la veille encore en cours (service de nuit).
-        let minuit = murale(maintenant, fuseau).div_euclid(JOUR_MS) * JOUR_MS;
+        let jours = jours_d_avance(fuseau, maintenant)
+            .ok_or_else(|| indisponible(&"horloge hors calendrier"))?;
         let mut avance = Vec::new();
-        for jour in [minuit - JOUR_MS, minuit] {
-            let date = date_murale(jour).map_err(|e| indisponible(&e))?;
+        for jour in jours {
             let taches = depot
-                .taches_avance(etablissement, date)
+                .taches_avance(etablissement, date_du(jour)?)
                 .await
                 .map_err(|e| indisponible(&e))?;
-            avance.extend(taches.into_iter().map(|t| {
-                let echeance = jour + i64::from(t.echeance_min) * 60_000;
-                let close = jour != minuit && t.etat.etat != EtatTache::EnCours;
-                (t, depuis_murale(echeance, fuseau), close)
-            }));
+            avance.extend(taches.into_iter().map(|t| (t.tache.code(), jour, t)));
         }
         let categories = categories(etat, etablissement).await;
-        let mut lignes = lignes_des_sources(&sources, avance, plan.as_ref(), categories.as_ref());
-        let refs: Vec<RefTache> = lignes
-            .iter()
-            .filter(|l| l.document != Document::Avance)
-            .map(|l| l.reference.clone())
-            .collect();
-        let mut etats = depot
+        let routage = Routage {
+            plan: plan.as_ref(),
+            categories: categories.as_ref(),
+        };
+        let releve = sources_travail(&sources, &avance).rassembler(&routage, fuseau, maintenant);
+        let refs: Vec<RefTache> = releve.ids().filter_map(RefTache::depuis_code).collect();
+        let mut lus = depot
             .etats_taches(etablissement, &refs)
             .await
             .map_err(|e| indisponible(&e))?;
-        for l in &mut lignes {
-            if let Some(e) = etats.remove(&l.reference.code()) {
-                l.etat = e;
-            }
-        }
-        let mut alertes: Vec<String> = appliquer_annulations(&mut lignes, &sources.bons)
-            .into_iter()
-            .filter(|(b, _)| b.emis_ms > maintenant - ALERTE_MS)
-            .map(|(b, quoi)| {
-                format!(
-                    "Annulation à vérifier : {quoi}, {} à {}",
-                    origine_bon(b.table.as_deref()),
-                    heure(b.emis_ms, maintenant, fuseau)
-                )
+        let connus = lus.iter().map(|(id, e)| (id.clone(), connu(e))).collect();
+        let travail = releve.avec_etats(&connus);
+        lus.extend(avance.into_iter().map(|(id, _, t)| (id, t.etat)));
+        let origines = documents(&sources);
+        let lignes: Vec<Ligne> = travail
+            .lignes
+            .iter()
+            .filter_map(|l| {
+                // Toujours lisible : les deux crates partagent la forme des identifiants (test).
+                let reference = RefTache::depuis_code(&l.id)?;
+                let document = l.document.commande().and_then(|c| origines.get(c));
+                Some(Ligne {
+                    reference,
+                    etat: lus.remove(&l.id).unwrap_or_default(),
+                    origine: document.map_or_else(|| "D'avance".to_owned(), |d| d.origine.clone()),
+                    travail: l.clone(),
+                })
             })
+            .collect();
+        drop(origines);
+        let mut alertes: Vec<String> = travail
+            .annulations_sans_tache
+            .iter()
+            .filter(|a| a.emis_ms > maintenant - ALERTE_MS)
+            .map(|a| alerte(a, maintenant, fuseau))
             .collect();
         if categories.is_none() {
             alertes.push(
@@ -473,7 +385,7 @@ impl Cuisine {
                 .entry(b.poste.clone())
                 .or_insert_with(|| b.libelle_poste.clone());
         }
-        for l in &lignes {
+        for l in &travail.lignes {
             postes.entry(l.poste.clone()).or_insert_with(|| {
                 if l.poste == POSTE_PAR_DEFAUT {
                     "Cuisine".to_owned()
@@ -484,6 +396,8 @@ impl Cuisine {
         }
         Ok(Cuisine {
             maintenant,
+            sources,
+            travail,
             lignes,
             alertes,
             postes,
@@ -501,36 +415,30 @@ impl Cuisine {
         };
         let acteur = acteur(ecran);
         let etab = ecran.etablissement.as_str();
-        // Par document : (une tâche commencée, une tâche terminée, toutes terminées).
-        let mut documents: Vec<(&Document, bool, bool, bool)> = Vec::new();
-        for l in self.lignes.iter().filter(|l| !l.annulee()) {
+        // Par document : (une tâche commencée, toutes terminées).
+        let mut avancements: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+        for l in self.travail.lignes.iter().filter(|l| !l.annulee()) {
+            let Some(commande) = l.document.commande() else {
+                continue;
+            };
             let finie = l.etat.etat == EtatTache::Terminee;
             let commencee = finie || l.etat.etat == EtatTache::EnCours;
-            match documents.iter_mut().find(|(d, ..)| *d == &l.document) {
-                Some((_, c, f, t)) => {
-                    *c |= commencee;
-                    *f |= finie;
-                    *t &= finie;
-                }
-                None => documents.push((&l.document, commencee, finie, finie)),
-            }
+            let a = avancements.entry(commande).or_insert((false, true));
+            *a = (a.0 || commencee, a.1 && finie);
         }
-        for (document, commencee, finie, toutes) in documents {
-            let issue = match document {
-                Document::Bon { bon_id, etat: e } if *e == EtatBon::Recu && finie && toutes => etat
+        let documents = documents(&self.sources);
+        for (id, (commencee, toutes)) in avancements {
+            let issue = match documents.get(id).map(|d| d.suivi) {
+                Some(Suivi::Bon(EtatBon::Recu)) if toutes => etat
                     .depot
-                    .marquer_bon(etab, bon_id, EtatBon::Pret, &acteur, instant)
+                    .marquer_bon(etab, id, EtatBon::Pret, &acteur, instant)
                     .await
                     .map(|_| ()),
-                Document::Site {
-                    site,
-                    commande_id,
-                    etat: e,
-                } if commencee
-                    && !matches!(e, EtatCommandeWeb::Prete | EtatCommandeWeb::Retiree) =>
+                Some(Suivi::Site { site, etat: e })
+                    if commencee && etat_site(e) == EtatSite::APreparer =>
                 {
                     let mut suites = Vec::new();
-                    if *e != EtatCommandeWeb::EnPreparation {
+                    if e != EtatCommandeWeb::EnPreparation {
                         suites.push(EtatCommandeWeb::EnPreparation);
                     }
                     if toutes {
@@ -540,14 +448,7 @@ impl Cuisine {
                     for suivant in suites {
                         issue = etat
                             .depot
-                            .changer_etat_commande_web(
-                                site,
-                                commande_id,
-                                suivant,
-                                &acteur,
-                                None,
-                                instant,
-                            )
+                            .changer_etat_commande_web(site, id, suivant, &acteur, None, instant)
                             .await
                             .map(|_| ());
                         if issue.is_err() {
@@ -566,27 +467,9 @@ impl Cuisine {
     }
 
     fn planning(&self) -> Planning {
-        let taches: Vec<Tache> = self
-            .lignes
-            .iter()
-            .filter(|l| l.affichee() && !l.annulee())
-            .map(|l| Tache {
-                id: l.reference.code(),
-                commande: l.commande(),
-                poste: l.poste.clone(),
-                libelle: l.libelle.clone(),
-                quantite_milli: l.restante_milli,
-                duree_s: l.duree_s.or_else(|| {
-                    let article = l.code_article.as_deref()?;
-                    self.parametres.duree_article_s(article, l.restante_milli)
-                }),
-                promise_ms: l.promise_ms,
-                recue_ms: l.recue_ms,
-                etat: l.etat.etat,
-                commencee_ms: l.etat.depuis_ms,
-                preparateur: None,
-            })
-            .collect();
+        let taches = self
+            .travail
+            .taches(&self.parametres, Reservations::Ignorees);
         planifier(&taches, &self.capacites, self.maintenant)
     }
 }
@@ -740,11 +623,16 @@ fn tache_vue(
     responsable: bool,
     fuseau: Fuseau,
 ) -> TacheVue {
-    let en_cours = l.etat.etat == EtatTache::EnCours;
-    let avance = l.document == Document::Avance;
-    let signal = if !en_cours || l.restante_milli == l.prevue_milli && !l.annulee() {
+    let Ligne {
+        travail: t,
+        etat: lu,
+        ..
+    } = l;
+    let en_cours = lu.etat == EtatTache::EnCours;
+    let avance = t.document == Document::Avance;
+    let signal = if !en_cours || t.restante_milli == t.prevue_milli && !t.annulee() {
         None
-    } else if l.annulee() {
+    } else if t.annulee() {
         Some(Signal {
             nature: "ANNULEE",
             texte: "Annulée : arrêter la préparation".to_owned(),
@@ -754,53 +642,52 @@ fn tache_vue(
             nature: "REDUITE",
             texte: format!(
                 "Quantité réduite : {} au lieu de {}",
-                quantite(l.restante_milli),
-                quantite(l.prevue_milli)
+                quantite(t.restante_milli),
+                quantite(t.prevue_milli)
             ),
         })
     };
-    let actions = match (en_cours, l.annulee()) {
+    let actions = match (en_cours, t.annulee()) {
         (_, true) => vec!["RETIRER"],
         (false, _) => vec!["PRENDRE"],
         (true, _) if responsable => vec!["TERMINER", "RENDRE", "REAFFECTER"],
         (true, _) => vec!["TERMINER", "RENDRE"],
     };
-    let depasse = l
+    let depasse = t
         .promise_ms
-        .filter(|_| !l.annulee())
+        .filter(|_| !t.annulee())
         .map_or(0, |p| c.maintenant - p);
     let commence = en_cours || debut_ms.is_none_or(|d| d <= c.maintenant);
     TacheVue {
-        id: l.reference.code(),
-        rang: l.etat.rang,
+        id: t.id.clone(),
+        rang: lu.rang,
         groupe: match (avance, commence) {
             (true, _) => "AVANCE",
             (_, true) => "MAINTENANT",
             _ => "ENSUITE",
         },
-        poste: l.poste.clone(),
-        libelle_poste: c.postes.get(&l.poste).unwrap_or(&l.poste).clone(),
-        quantite: quantite(if l.annulee() {
-            l.prevue_milli
+        poste: t.poste.clone(),
+        libelle_poste: c.postes.get(&t.poste).unwrap_or(&t.poste).clone(),
+        quantite: quantite(if t.annulee() {
+            t.prevue_milli
         } else {
-            l.restante_milli
+            t.restante_milli
         }),
-        libelle: l.libelle.clone(),
+        libelle: t.libelle.clone(),
         origine: l.origine.clone(),
-        promesse: l.promise_ms.map(|p| {
+        promesse: t.promise_ms.map(|p| {
             let h = heure(p, c.maintenant, fuseau);
             format!("{} {h}", if avance { "avant" } else { "pour" })
         }),
         debut: debut_ms
             .filter(|_| !commence)
             .map(|d| heure(d, c.maintenant, fuseau)),
-        etat: l.etat.etat.code(),
-        preparateur: l
-            .etat
+        etat: lu.etat.code(),
+        preparateur: lu
             .preparateur
             .clone()
-            .or_else(|| l.etat.preparateur_id.as_ref().map(|_| "effacé".to_owned())),
-        preparateur_id: l.etat.preparateur_id.clone(),
+            .or_else(|| lu.preparateur_id.as_ref().map(|_| "effacé".to_owned())),
+        preparateur_id: lu.preparateur_id.clone(),
         retard: if depasse > 0 {
             Some(format!("{EN_RETARD} de {} min", minutes(depasse)))
         } else if retard_ms > 0 {
@@ -866,7 +753,7 @@ async fn pilotage(
     let premier = c.maintenant.div_euclid(QUART_MS) * QUART_MS;
     let du_poste = |code: &str| e.poste_preparation.as_deref().is_none_or(|p| p == code);
     let postes: Vec<(&String, &String)> = c.postes.iter().filter(|(p, _)| du_poste(p)).collect();
-    let aujourd_hui = date_murale(murale(c.maintenant, fuseau)).map_err(|x| indisponible(&x))?;
+    let aujourd_hui = aujourd_hui(c.maintenant, fuseau)?;
     let definies = etat
         .depot
         .taches_avance_definies(&e.etablissement, aujourd_hui)
@@ -924,13 +811,13 @@ async fn vue(etat: &EtatBorne, e: &EcranCuisine) -> Result<Response, Response> {
     let lignes: BTreeMap<String, &Ligne> = c
         .lignes
         .iter()
-        .filter(|l| l.affichee() && l.visible(e))
-        .map(|l| (l.reference.code(), l))
+        .filter(|l| l.travail.affichee() && l.visible(e))
+        .map(|l| (l.travail.id.clone(), l))
         .collect();
     // Tâches annulées en cours d'abord : quelqu'un travaille pour rien.
     let mut taches: Vec<TacheVue> = lignes
         .values()
-        .filter(|l| l.annulee())
+        .filter(|l| l.travail.annulee())
         .map(|l| tache_vue(&c, l, None, 0, responsable, fuseau))
         .collect();
     taches.extend(planning.taches.iter().filter_map(|t| {
@@ -1070,7 +957,7 @@ async fn agir(
     let Some(l) = c
         .lignes
         .iter()
-        .find(|l| l.visible(&e) && l.reference.code() == code)
+        .find(|l| l.visible(&e) && l.travail.id == code)
     else {
         return Err(erreur(
             StatusCode::NOT_FOUND,
@@ -1082,13 +969,13 @@ async fn agir(
     if l.etat.rang == demande.rang {
         let retrait = action == ActionTache::Etat(EtatTache::Annulee);
         let rendue = action == ActionTache::Etat(EtatTache::AFaire);
-        if retrait && !l.annulee() {
+        if retrait && !l.travail.annulee() {
             return Err(refus_tache("cette tâche n'est pas annulée"));
         }
-        if l.annulee() && !retrait && !rendue {
+        if l.travail.annulee() && !retrait && !rendue {
             return Err(refus_tache("tâche annulée : ne pas la préparer"));
         }
-        if l.close && !l.annulee() {
+        if l.travail.close && !l.travail.annulee() {
             return Err(refus_tache("commande déjà prête"));
         }
     }
@@ -1146,9 +1033,7 @@ async fn ajouter(
     let maintenant = etat.horloge.ms_unix();
     let a_partir_du = match s.a_partir_du.as_deref().filter(|d| !d.is_empty()) {
         Some(d) => DateMetier::depuis_texte(d).map_err(|_| refus("date invalide"))?,
-        None => {
-            date_murale(murale(maintenant, etat.config.fuseau)).map_err(|x| indisponible(&x))?
-        }
+        None => aujourd_hui(maintenant, etat.config.fuseau)?,
     };
     let duree_s = s
         .duree_min
@@ -1177,8 +1062,7 @@ async fn retirer(etat: &EtatBorne, entetes: &HeaderMap, id: &str) -> Result<Resp
     let e = ecran(etat, entetes).await?;
     exiger_responsable(&e)?;
     let inconnue = || erreur(StatusCode::NOT_FOUND, "TACHE", "tâche d'avance inconnue");
-    let aujourd_hui = date_murale(murale(etat.horloge.ms_unix(), etat.config.fuseau))
-        .map_err(|x| indisponible(&x))?;
+    let aujourd_hui = aujourd_hui(etat.horloge.ms_unix(), etat.config.fuseau)?;
     let reference = RefTache::depuis_code(&format!("AVANCE:{id}:{}", aujourd_hui.en_texte()))
         .ok_or_else(inconnue)?;
     let connue = etat
@@ -1214,29 +1098,38 @@ async fn retirer(etat: &EtatBorne, entetes: &HeaderMap, id: &str) -> Result<Resp
     vue(etat, &e).await
 }
 
-/// Termine les tâches restantes d'un bon marqué « prêt » ou « servi » depuis l'écran de cuisine,
-/// par la suite prévue (prise puis fin). Rend l'état du bon avant l'appel, s'il est affichable.
-///
-/// Les tâches passent **avant** le bon : une panne entre les deux laisse un bon dont toutes les
-/// tâches sont terminées, que la lecture suivante du planning marque « prêt ».
+/// Termine les tâches restantes d'un bon qui **vient** d'être marqué « prêt » ou « servi » depuis
+/// l'écran de cuisine, par la suite prévue (prise puis fin). Une panne ici est sans suite : les
+/// tâches d'un bon clos ne sont plus affichées et n'occupent plus la cuisine.
 pub(crate) async fn terminer_bon(
     etat: &EtatBorne,
     e: &EcranCuisine,
     bon: &str,
-) -> Result<Option<EtatBon>, Response> {
-    let c = Cuisine::charger(etat, &e.etablissement).await?;
-    let instant = Horodatage::depuis_ms_unix(c.maintenant).map_err(|x| indisponible(&x))?;
+) -> Result<(), ErreurDepot> {
+    let maintenant = etat.horloge.ms_unix();
+    let instant = Horodatage::depuis_ms_unix(maintenant)
+        .map_err(|x| ErreurDepot::Preparation(x.to_string()))?;
     let acteur = acteur(e);
-    let mut avant = None;
-    for l in &c.lignes {
-        match &l.document {
-            Document::Bon { bon_id, etat } if bon_id == bon => avant = Some(*etat),
-            _ => continue,
-        }
+    let sources = etat
+        .depot
+        .sources_planning(&e.etablissement, instant)
+        .await?;
+    let releve = sources_travail(&sources, &[]).rassembler(
+        &Routage::default(),
+        etat.config.fuseau,
+        maintenant,
+    );
+    let refs: Vec<RefTache> = releve.ids().filter_map(RefTache::depuis_code).collect();
+    let lus = etat.depot.etats_taches(&e.etablissement, &refs).await?;
+    let connus = lus.iter().map(|(id, e)| (id.clone(), connu(e))).collect();
+    for l in releve.avec_etats(&connus).lignes {
         // Une tâche annulée en cours reste signalée jusqu'à ce que quelqu'un la retire.
-        if l.annulee() {
+        if l.document.commande() != Some(bon) || l.annulee() {
             continue;
         }
+        let Some(reference) = RefTache::depuis_code(&l.id) else {
+            continue;
+        };
         let mut courant = l.etat.etat;
         while matches!(courant, EtatTache::AFaire | EtatTache::EnCours) {
             let suivant = if courant == EtatTache::AFaire {
@@ -1248,7 +1141,7 @@ pub(crate) async fn terminer_bon(
                 .depot
                 .changer_tache(
                     &e.etablissement,
-                    &l.reference,
+                    &reference,
                     suivant,
                     None,
                     &acteur,
@@ -1260,11 +1153,11 @@ pub(crate) async fn terminer_bon(
                 Ok(false) => break,
                 // Un autre écran agit en même temps : repartir de l'état qu'il a laissé.
                 Err(ErreurDepot::TacheIndisponible { courant, .. }) => courant,
-                Err(x) => return Err(indisponible(&x)),
+                Err(x) => return Err(x),
             };
         }
     }
-    Ok(avant)
+    Ok(())
 }
 
 fn reponse(r: Result<Response, Response>) -> Response {
@@ -1319,8 +1212,9 @@ pub fn routes(r: axum::Router<EtatBorne>) -> axum::Router<EtatBorne> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
     use super::*;
-    use tilo_api_types::restauration::LigneBon;
-    use tilo_store_pg::planning::CommandeBornePlanning;
+    use tilo_api_types::commandes_table::EtatCommandeTable;
+    use tilo_api_types::restauration::{LigneBon, NatureBon};
+    use tilo_store_pg::planning::{BonPlanning, CommandeBornePlanning, CommandeSitePlanning};
 
     #[test]
     fn quantites_et_heures_saisies() {
@@ -1347,19 +1241,84 @@ mod tests {
     /// Passage à l'heure d'été du 28 mars 2027 à Paris : 17:00 reste 17:00.
     #[test]
     fn echeance_a_l_heure_du_mur() {
-        let minuit = Horodatage::depuis_rfc3339("2027-03-28T00:00:00.000Z")
+        let midi = Horodatage::depuis_rfc3339("2027-03-28T10:00:00.000Z")
             .unwrap()
             .ms_unix();
-        let instant = depuis_murale(minuit + 17 * 3_600_000, Fuseau::Paris);
+        let jour = Fuseau::Paris.jour_local(midi).unwrap();
+        let instant = Fuseau::Paris.instant_mural(jour, 17 * 60);
         assert_eq!(
             Horodatage::depuis_ms_unix(instant).unwrap().en_rfc3339(),
             "2027-03-28T15:00:00.000Z"
         );
-        assert_eq!(heure(instant, instant, Fuseau::Paris), "17:00");
+        assert_eq!(heure(instant, midi, Fuseau::Paris), "17:00");
         assert_eq!(
-            heure(instant + JOUR_MS, instant, Fuseau::Paris),
+            heure(instant + 86_400_000, midi, Fuseau::Paris),
             "29/03 17:00"
         );
+    }
+
+    const COMMANDE: &str = "00000000-0000-4000-8000-000000000001";
+
+    /// Les identifiants du travail partagé sont ceux des tâches inscrites au registre : sans cela,
+    /// une tâche terminée reviendrait à l'écran. Chaque ligne d'une commande garde son origine.
+    #[test]
+    fn identifiants_du_travail_relus_par_le_registre() {
+        let lignes = bon(1, NatureBon::Envoi, 1).lignes;
+        let sources = SourcesPlanning {
+            bons: vec![bon(1, NatureBon::Envoi, 1)],
+            bornes: vec![CommandeBornePlanning {
+                commande_id: COMMANDE.into(),
+                numero: 7,
+                table: "T1".into(),
+                lignes: lignes.clone(),
+                recue_ms: 1,
+                etat: EtatCommandeTable::Recue,
+            }],
+            site: vec![CommandeSitePlanning {
+                commande_id: COMMANDE.replace('1', "2"),
+                numero: 41,
+                site: "SHOP1".into(),
+                lignes,
+                recue_ms: 1,
+                promise_ms: 900_000,
+                etat: EtatCommandeWeb::Payee,
+            }],
+        };
+        let jour = Fuseau::Paris.jour_local(1_000).unwrap();
+        let tache = RefTache::Avance {
+            tache_avance_id: COMMANDE.into(),
+            date: date_du(jour).unwrap(),
+        };
+        let avance = [(
+            tache.code(),
+            jour,
+            TacheAvanceDuJour {
+                tache,
+                libelle: "Pâtons".into(),
+                quantite_milli: 1000,
+                poste: "CUISINE".into(),
+                duree_s: None,
+                echeance_min: 600,
+                creee_ms: 0,
+                etat: EtatTacheLu::default(),
+            },
+        )];
+        let travail = sources_travail(&sources, &avance)
+            .rassembler(&Routage::default(), Fuseau::Paris, 1_000)
+            .avec_etats(&BTreeMap::new());
+        assert_eq!(travail.lignes.len(), 4);
+        let documents = documents(&sources);
+        let mut origines = Vec::new();
+        for l in &travail.lignes {
+            assert_eq!(RefTache::depuis_code(&l.id).unwrap().code(), l.id);
+            origines.extend(l.document.commande().map(|c| documents[c].origine.as_str()));
+        }
+        assert_eq!(
+            origines,
+            ["Table T1", "Table T1 · borne n° 7", "Site n° 41"]
+        );
+        // F-RES-07 : promise pour le début du créneau.
+        assert_eq!(travail.lignes[2].promise_ms, Some(900_000));
     }
 
     fn bon(rang: u32, nature: NatureBon, quantite: i64) -> BonPlanning {
@@ -1383,8 +1342,27 @@ mod tests {
         }
     }
 
-    fn restantes(lignes: &[Ligne]) -> Vec<i64> {
-        lignes.iter().map(|l| l.restante_milli / 1000).collect()
+    fn travail(sources: &SourcesPlanning, en_cours: &[&str]) -> Travail {
+        let etats = en_cours
+            .iter()
+            .map(|id| {
+                let etat = EtatTache::EnCours;
+                (
+                    (*id).to_owned(),
+                    EtatConnu {
+                        etat,
+                        depuis_ms: Some(1),
+                    },
+                )
+            })
+            .collect();
+        sources_travail(sources, &[])
+            .rassembler(&Routage::default(), Fuseau::Paris, 1_000)
+            .avec_etats(&etats)
+    }
+
+    fn restantes(t: &Travail) -> Vec<i64> {
+        t.lignes.iter().map(|l| l.restante_milli / 1000).collect()
     }
 
     #[test]
@@ -1398,15 +1376,12 @@ mod tests {
             ],
             ..SourcesPlanning::default()
         };
-        let lignes = || lignes_des_sources(&sources, vec![], None, None);
-        let mut l = lignes();
-        assert!(appliquer_annulations(&mut l, &sources.bons).is_empty());
-        assert_eq!(restantes(&l), [1, 0, 1]);
+        let t = travail(&sources, &[]);
+        assert!(t.annulations_sans_tache.is_empty());
+        assert_eq!(restantes(&t), [1, 0, 1]);
         // L'envoi 2 est en cours : l'envoi 1, pas commencé, est retiré en premier.
-        let mut l = lignes();
-        l[1].etat.etat = EtatTache::EnCours;
-        appliquer_annulations(&mut l, &sources.bons);
-        assert_eq!(restantes(&l), [0, 1, 1]);
+        let t = travail(&sources, &["BON:P:C:2:CUISINE:1"]);
+        assert_eq!(restantes(&t), [0, 1, 1]);
     }
 
     /// Commande de borne reprise en caisse : le bon d'annulation porte une autre commande.
@@ -1415,7 +1390,7 @@ mod tests {
         let mut sources = SourcesPlanning {
             bons: vec![bon(2, NatureBon::Annulation, 3)],
             bornes: vec![CommandeBornePlanning {
-                commande_id: "c".into(),
+                commande_id: COMMANDE.into(),
                 numero: 7,
                 table: "T1".into(),
                 lignes: bon(1, NatureBon::Envoi, 2).lignes,
@@ -1424,13 +1399,14 @@ mod tests {
             }],
             ..SourcesPlanning::default()
         };
-        let mut l = lignes_des_sources(&sources, vec![], None, None);
-        let orphelines = appliquer_annulations(&mut l, &sources.bons);
-        assert_eq!(restantes(&l), [0]);
-        assert_eq!(orphelines[0].1, "1 × Pizza", "le reste est signalé");
+        let t = travail(&sources, &[]);
+        assert_eq!(restantes(&t), [0]);
+        assert_eq!(
+            alerte(&t.annulations_sans_tache[0], 2, Fuseau::Paris),
+            "Annulation à vérifier : 1 × Pizza, Table T1 à 01:00",
+            "le reste est signalé"
+        );
         sources.bornes[0].table = "T2".into();
-        let mut l = lignes_des_sources(&sources, vec![], None, None);
-        appliquer_annulations(&mut l, &sources.bons);
-        assert_eq!(restantes(&l), [2], "autre table");
+        assert_eq!(restantes(&travail(&sources, &[])), [2], "autre table");
     }
 }

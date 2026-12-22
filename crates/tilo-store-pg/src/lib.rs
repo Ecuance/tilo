@@ -26,6 +26,7 @@ pub mod borne;
 pub mod catalogue;
 pub mod consultation;
 mod controle;
+pub mod demarrage;
 pub mod export;
 pub mod facturation;
 pub mod organisation;
@@ -35,6 +36,7 @@ pub mod restauration;
 pub mod retrait_web;
 pub mod source_serveur;
 pub mod suivi_web;
+mod trousseau;
 pub mod vente_en_ligne;
 
 use std::collections::BTreeMap;
@@ -84,7 +86,34 @@ const TYPES_TRACE: [&str; 10] = [
 pub enum ErreurDepot {
     /// Erreur PostgreSQL ou de connexion.
     #[error("base de données : {0}")]
-    Sql(#[from] sqlx::Error),
+    Sql(#[source] sqlx::Error),
+    /// Verrou tenu par une autre transaction au-delà de [`DELAI_VERROU`] : rien n'est écrit,
+    /// l'opération peut être recommencée telle quelle (ADR 0002).
+    #[error("registre occupé par une autre écriture : réessayer")]
+    VerrouOccupe,
+    /// L'objet a changé depuis la version que l'auteur avait sous les yeux : rien n'est écrit.
+    #[error(
+        "{objet} modifié entre-temps : version {courante} en vigueur, version {attendue} attendue"
+    )]
+    VersionPerimee {
+        /// Objet (table et identifiant).
+        objet: String,
+        /// Version affichée à la saisie (0 : objet absent).
+        attendue: u32,
+        /// Version courante (0 : objet absent).
+        courante: u32,
+    },
+    /// Période d'agrégation vide ou de plus de [`consultation::JOURS_AGREGES_MAX`] jours.
+    #[error("période de {0} jour(s) refusée : 1 à 366 jours")]
+    PeriodeRefusee(i32),
+    /// Proposition de paramètres fiscaux déjà acceptée ou refusée : rien n'est écrit.
+    #[error("proposition {reference} déjà décidée ({decision})")]
+    PropositionDecidee {
+        /// Référence de la proposition.
+        reference: String,
+        /// Décision inscrite (`VALIDEE` ou `REFUSEE`).
+        decision: String,
+    },
     /// Échec de migration.
     #[error("migration : {0}")]
     Migration(#[from] sqlx::migrate::MigrateError),
@@ -137,6 +166,44 @@ pub enum ErreurDepot {
     VenteEnLigne(String),
 }
 
+/// Attente maximale d'un verrou, posée sur chaque connexion du dépôt (valeur PostgreSQL) : une
+/// transaction bloquée ne doit pas épuiser le pool (ADR 0002). Les migrations en sont exemptées.
+pub const DELAI_VERROU: &str = "5s";
+
+/// SQLSTATE `lock_not_available` : [`DELAI_VERROU`] dépassé.
+const VERROU_INDISPONIBLE: &str = "55P03";
+
+impl From<sqlx::Error> for ErreurDepot {
+    fn from(e: sqlx::Error) -> Self {
+        let occupe = e
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .is_some_and(|c| c == VERROU_INDISPONIBLE);
+        if occupe {
+            ErreurDepot::VerrouOccupe
+        } else {
+            ErreurDepot::Sql(e)
+        }
+    }
+}
+
+/// Refuse une écriture fondée sur une version qui n'est plus la courante. À appeler sous le verrou
+/// qui sérialise les versions de l'objet ; `None` : aucune version attendue.
+fn exiger_version(
+    objet: impl FnOnce() -> String,
+    attendue: Option<u32>,
+    courante: u32,
+) -> Result<(), ErreurDepot> {
+    match attendue {
+        Some(attendue) if attendue != courante => Err(ErreurDepot::VersionPerimee {
+            objet: objet(),
+            attendue,
+            courante,
+        }),
+        _ => Ok(()),
+    }
+}
+
 fn scellement(detail: impl ToString) -> ErreurDepot {
     ErreurDepot::Scellement(detail.to_string())
 }
@@ -164,6 +231,14 @@ fn operateur(auteur: &tilo_fiscal::auteur::AuteurAction) -> tilo_fiscal::jet::Re
         id: auteur.compte.clone(),
         nom_affiche: auteur.libelle(),
     }
+}
+
+async fn regler_delai_verrou(c: &mut sqlx::PgConnection, delai: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT set_config('lock_timeout', $1, false)")
+        .bind(delai)
+        .execute(c)
+        .await?;
+    Ok(())
 }
 
 /// Tête d'une chaîne telle que connue du serveur.
@@ -239,7 +314,7 @@ pub enum ResultatLot {
         /// Description.
         motif: String,
     },
-    /// Source bloquée : intervention humaine.
+    /// Source bloquée, ou remplacée par une source successeur : intervention humaine.
     SourceBloquee,
     /// Source non enrôlée.
     SourceInconnue,
@@ -396,12 +471,16 @@ impl DepotPg {
     pub async fn connecter(url: &str) -> Result<Self, ErreurDepot> {
         let pool = PgPoolOptions::new()
             .max_connections(16)
+            .after_connect(|c, _| {
+                Box::pin(async move { regler_delai_verrou(c, DELAI_VERROU).await })
+            })
             .connect(url)
             .await?;
         Ok(Self::depuis_pool(pool, RegistrePolitiques::par_defaut()))
     }
 
-    /// Construit le dépôt sur un pool existant.
+    /// Construit le dépôt sur un pool existant, dont l'appelant règle `lock_timeout`
+    /// ([`DELAI_VERROU`]).
     #[must_use]
     pub fn depuis_pool(pool: PgPool, politiques: RegistrePolitiques) -> Self {
         DepotPg {
@@ -423,10 +502,14 @@ impl DepotPg {
         Ok(())
     }
 
-    /// Applique les migrations embarquées (rôle de migration uniquement).
+    /// Applique les migrations embarquées (rôle de migration uniquement), sans délai de verrou :
+    /// elles attendent la fin des transactions en cours.
     pub async fn migrer(&self) -> Result<(), ErreurDepot> {
-        MIGRATIONS.run(&self.pool).await?;
-        Ok(())
+        let mut connexion = self.pool.acquire().await?;
+        regler_delai_verrou(&mut connexion, "0").await?;
+        let issue = MIGRATIONS.run(&mut *connexion).await;
+        regler_delai_verrou(&mut connexion, DELAI_VERROU).await?;
+        Ok(issue?)
     }
 
     /// Enrôle une source : calcule la genèse, inscrit la source, ses clés et sa tête (trigger).
@@ -491,7 +574,7 @@ impl DepotPg {
         }
         sqlx::query(
             "INSERT INTO fiscal.source (source_id, nature, siren, libelle, genese_hash, \
-             source_precedente) VALUES ($1, $2, $3, $4, $5, $6)",
+             source_precedente, tete_precedente) VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(demande.source_id.as_str())
         .bind(demande.source_id.nature().code())
@@ -499,6 +582,12 @@ impl DepotPg {
         .bind(&demande.libelle)
         .bind(genese.octets().as_slice())
         .bind(demande.source_precedente.as_ref().map(|(s, _)| s.as_str()))
+        .bind(
+            demande
+                .source_precedente
+                .as_ref()
+                .map(|(_, tete)| tete.octets().as_slice()),
+        )
         .execute(&mut **tx)
         .await?;
         for cle in [pq, cl] {
@@ -634,9 +723,6 @@ impl DepotPg {
         }
 
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SET LOCAL lock_timeout = '5s'")
-            .execute(&mut *tx)
-            .await?;
         // 1. Verrou de la tête (ADR 0002, I-INA-01).
         let Some((dernier_seq, dernier_hash, bloquee)) =
             lire_tete(&mut tx, source.as_str(), true).await?
@@ -748,6 +834,13 @@ impl DepotPg {
             });
         }
 
+        // Source remplacée (ADR 0002, TECH-NUM-01) : la genèse du successeur engage cette tête,
+        // la chaîne ne s'allonge plus. Un renvoi de ce qui est déjà reçu reste acquitté.
+        if source_remplacee(&mut tx, source).await? {
+            tracing::warn!(source = %source, de_seq, "lot d'une source remplacée : refusé");
+            return sans_accuse(ResultatLot::SourceBloquee);
+        }
+
         // 3. Vérification complète par tilo-fiscal, chronologie et contenu.
         let refus = self
             .refus_des_nouveaux(&mut tx, source, (dernier_seq, dernier_hash), &nouveaux)
@@ -805,7 +898,7 @@ impl DepotPg {
         let depart = self
             .etat_chaine(tx, source, dernier_seq, dernier_hash)
             .await?;
-        let trousseau = charger_trousseau(tx, source).await?;
+        let trousseau = trousseau::de_la_genese(tx, source).await?;
         let verificateurs: Vec<&dyn Verificateur> = self
             .verificateurs
             .iter()
@@ -1428,50 +1521,91 @@ fn enregistrement_sans_signatures(
     })
 }
 
+/// Enregistrements relus par page, signatures comprises (mémoire bornée des lectures longues).
+const PAGE_ENREGISTREMENTS: i64 = 200;
+
 /// Relit un enregistrement scellé complet (en-tête, canon, hash, signatures).
 async fn charger_enregistrement(
     tx: &mut Transaction<'_, Postgres>,
     source: &str,
     seq: i64,
 ) -> Result<EnregistrementScelle, ErreurDepot> {
-    let ligne = sqlx::query(
+    charger_page(tx, source, seq.saturating_sub(1), seq)
+        .await?
+        .pop()
+        .ok_or_else(|| sqlx::Error::RowNotFound.into())
+}
+
+/// Page d'enregistrements complets (signatures comprises) de `]apres, jusqu_a]`, dans l'ordre de la
+/// chaîne : [`PAGE_ENREGISTREMENTS`] au plus, vide à la fin de l'intervalle.
+async fn charger_page(
+    tx: &mut Transaction<'_, Postgres>,
+    source: &str,
+    apres: i64,
+    jusqu_a: i64,
+) -> Result<Vec<EnregistrementScelle>, ErreurDepot> {
+    let mut page = sqlx::query(
         "SELECT source_id, seq, type_enr, num_doc, hash_alg, canon_v, politique_id, prev_hash, \
-         prev_type_hash, hash, canon FROM fiscal.enregistrement WHERE source_id = $1 AND seq = $2",
+         prev_type_hash, hash, canon FROM fiscal.enregistrement \
+         WHERE source_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq LIMIT $4",
     )
     .bind(source)
-    .bind(seq)
-    .fetch_one(&mut **tx)
-    .await?;
-    let mut enr = enregistrement_sans_signatures(&ligne)?;
+    .bind(apres)
+    .bind(jusqu_a)
+    .bind(PAGE_ENREGISTREMENTS)
+    .fetch_all(&mut **tx)
+    .await?
+    .iter()
+    .map(enregistrement_sans_signatures)
+    .collect::<Result<Vec<_>, _>>()?;
+    let (Some(premier), Some(dernier)) = (page.first(), page.last()) else {
+        return Ok(page);
+    };
+    let bornes = (
+        vers_i64(premier.en_tete.seq.get())?,
+        vers_i64(dernier.en_tete.seq.get())?,
+    );
     let lignes = sqlx::query(
-        "SELECT role, alg_id, key_id, valeur FROM fiscal.signature \
-         WHERE source_id = $1 AND seq = $2 ORDER BY idx",
+        "SELECT seq, role, alg_id, key_id, valeur FROM fiscal.signature \
+         WHERE source_id = $1 AND seq BETWEEN $2 AND $3 ORDER BY seq, idx",
     )
     .bind(source)
-    .bind(seq)
+    .bind(bornes.0)
+    .bind(bornes.1)
     .fetch_all(&mut **tx)
     .await?;
-    for l in lignes {
-        let role: String = l.try_get("role")?;
-        let alg: i32 = l.try_get("alg_id")?;
-        let key_id: Vec<u8> = l.try_get("key_id")?;
-        let valeur: Vec<u8> = l.try_get("valeur")?;
-        let role = match role.as_str() {
+    // Les deux suites sont triées par position.
+    let mut enregistrements = page.iter_mut().peekable();
+    for ligne in &lignes {
+        let seq = vers_u64(ligne.try_get("seq")?)?;
+        while enregistrements
+            .next_if(|e| e.en_tete.seq.get() < seq)
+            .is_some()
+        {}
+        if let Some(e) = enregistrements.peek_mut()
+            && e.en_tete.seq.get() == seq
+        {
+            e.signatures.push(signature_depuis(ligne)?);
+        }
+    }
+    Ok(page)
+}
+
+fn signature_depuis(l: &sqlx::postgres::PgRow) -> Result<SignatureEnregistrement, ErreurDepot> {
+    let role: String = l.try_get("role")?;
+    let alg: i32 = l.try_get("alg_id")?;
+    let key_id: Vec<u8> = l.try_get("key_id")?;
+    Ok(SignatureEnregistrement {
+        alg_id: AlgId::depuis_code(u16::try_from(alg).map_err(|_| donnee("alg_id hors plage"))?),
+        key_id: KeyId::depuis_octets(*empreinte(&key_id)?.octets()),
+        role: match role.as_str() {
             "EMETTEUR" => RoleSignature::Emetteur,
             "SURSIGNATURE" => RoleSignature::Sursignature,
             "TEMOIN" => RoleSignature::Temoin,
             autre => return Err(donnee(format!("rôle de signature inconnu {autre}"))),
-        };
-        enr.signatures.push(SignatureEnregistrement {
-            alg_id: AlgId::depuis_code(
-                u16::try_from(alg).map_err(|_| donnee("alg_id hors plage"))?,
-            ),
-            key_id: KeyId::depuis_octets(*empreinte(&key_id)?.octets()),
-            role,
-            valeur,
-        });
-    }
-    Ok(enr)
+        },
+        valeur: l.try_get("valeur")?,
+    })
 }
 
 /// Lit (et verrouille si demandé) la tête d'une source.
@@ -1498,28 +1632,18 @@ async fn lire_tete(
     Ok(Some((vers_u64(seq)?, empreinte(&hash)?, bloquee)))
 }
 
-async fn charger_trousseau(
+/// Vrai si une source successeur a été enrôlée pour `source` (ADR 0002). À lire sous le verrou de
+/// sa tête.
+async fn source_remplacee(
     tx: &mut Transaction<'_, Postgres>,
     source: &SourceId,
-) -> Result<Trousseau, ErreurDepot> {
-    let lignes =
-        sqlx::query("SELECT key_id, alg_id, spki_der FROM fiscal.cle_source WHERE source_id = $1")
-            .bind(source.as_str())
-            .fetch_all(&mut **tx)
-            .await?;
-    let mut trousseau = Trousseau::new();
-    for ligne in lignes {
-        let key_id: Vec<u8> = ligne.try_get("key_id")?;
-        let alg: i32 = ligne.try_get("alg_id")?;
-        let spki: Vec<u8> = ligne.try_get("spki_der")?;
-        let alg = u16::try_from(alg).map_err(|_| donnee("alg_id hors plage"))?;
-        let cle = CleVerification::nouvelle(AlgId::depuis_code(alg), spki, Some(source.clone()));
-        if *cle.key_id() != KeyId::depuis_octets(*empreinte(&key_id)?.octets()) {
-            return Err(donnee("key_id différent du SHA-512 du SPKI"));
-        }
-        trousseau.ajouter(cle).map_err(donnee)?;
-    }
-    Ok(trousseau)
+) -> Result<bool, ErreurDepot> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM fiscal.source WHERE source_precedente = $1)",
+    )
+    .bind(source.as_str())
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 /// Horodatage du dernier enregistrement horodaté de la source jusqu'à `jusqu_a` (projection du

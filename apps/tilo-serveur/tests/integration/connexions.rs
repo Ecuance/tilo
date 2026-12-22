@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Service mTLS réel sur la boucle locale (sans base) : ressources bornées face à un client muet
 //! ou trop nombreux (F-SEC-08), révocation et transition des certificats de poste (MS § 5.1).
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -197,4 +197,47 @@ async fn certificats_anciens_acceptes_et_revoques_refuses() {
     assert!(requete(adresse, &pki, revoque).await.is_err());
     let mauvais_usage = pki.feuille("P-E01-P03", 4, serveur);
     assert!(requete(adresse, &pki, mauvais_usage).await.is_err());
+}
+
+/// Arrêt (SIGTERM) : la requête en cours aboutit, une connexion au repos est fermée aussitôt, et
+/// une requête qui n'en finit pas ne retient pas l'arrêt au-delà du délai de vidange (F-SEC-08).
+#[tokio::test]
+async fn arret_laisse_finir_les_requetes_en_cours() {
+    let pki = Pki::nouvelle();
+    for (duree, aboutit) in [(300, true), (60_000, false)] {
+        let (chaine, cle) = pki.feuille("SRV-E01", 1, vec![]);
+        let config = tilo_tls::config_serveur(chaine, cle, pki.racines()).unwrap();
+        let ecouteur = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = ecouteur.local_addr().unwrap();
+        let routeur = Router::new().route(
+            "/",
+            get(move || async move {
+                tokio::time::sleep(Duration::from_millis(duree)).await;
+                "bonjour"
+            }),
+        );
+        let (arreter, arret) = tokio::sync::oneshot::channel::<()>();
+        let limites = Limites {
+            vidange: Duration::from_secs(2),
+            ..Limites::default()
+        };
+        let service = tokio::spawn(async move {
+            let arret = async {
+                let _ = arret.await;
+            };
+            servir_avec(ecouteur, Arc::new(config), routeur, arret, limites).await
+        });
+        // Au repos : poignée de main jamais commencée.
+        let mut muette = TcpStream::connect(adresse).await.unwrap();
+        let poste = pki.feuille("P-E01-P03", 2, vec![]);
+        let (reponse, ()) = tokio::join!(requete(adresse, &pki, poste), async {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            arreter.send(()).unwrap();
+        });
+        assert_eq!(reponse.is_ok_and(|r| r.ends_with("bonjour")), aboutit);
+        assert!(fermee(&mut muette, Duration::from_millis(500)).await);
+        let fin = tokio::time::timeout(Duration::from_secs(3), service).await;
+        fin.expect("arrêt retenu").unwrap().unwrap();
+        assert!(TcpStream::connect(adresse).await.is_err());
+    }
 }

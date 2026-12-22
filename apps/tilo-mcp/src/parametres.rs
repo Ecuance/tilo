@@ -155,7 +155,11 @@ pub struct CreationArticle {
 pub struct ModificationArticle {
     /// Identifiant (UUID) de l'article.
     pub id: String,
-    /// Nouveau contenu complet de l'article.
+    /// Version lue par article_consulter (champ `version`) : seuls les champs qui en diffèrent
+    /// sont modifiés. Absente : le contenu donné est l'état voulu à la date d'effet. Dans les
+    /// deux cas, les changements programmés ensuite sont conservés.
+    pub version: Option<u32>,
+    /// Contenu complet de l'article.
     #[serde(flatten)]
     pub article: Article,
 }
@@ -203,6 +207,43 @@ pub struct Promotion {
     /// Priorité.
     pub priorite: Option<i32>,
     /// Annonce de réduction (prix barré) : prix de référence 30 jours calculé et figé.
+    pub annonce_reduction: Option<bool>,
+}
+
+/// Arrêt d'une promotion.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ArretPromotion {
+    /// Identifiant (UUID) de la promotion (voir promotions_lister).
+    pub id: String,
+}
+
+/// Correction d'une promotion : les champs absents ne changent pas. Une fois la promotion
+/// commencée, seuls le libellé et la fin se corrigent.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CorrectionPromotion {
+    /// Identifiant (UUID) de la promotion (voir promotions_lister).
+    pub id: String,
+    /// Libellé imprimé.
+    pub libelle: Option<String>,
+    /// `PRIX_FIXE`, `REMISE_POURCENT` ou `REMISE_MONTANT` ; à donner avec `valeur`.
+    pub type_valeur: Option<String>,
+    /// Valeur (euros ou pourcentage, `12,5`) ; à donner avec `type_valeur`.
+    pub valeur: Option<String>,
+    /// Début (RFC 3339, jamais passé).
+    pub debut: Option<String>,
+    /// Fin exclue (RFC 3339) ; chaîne vide : sans fin.
+    pub fin: Option<String>,
+    /// Établissements ; `[]` : partout.
+    pub etablissements: Option<Vec<String>>,
+    /// Articles ciblés (UUID).
+    pub articles: Option<Vec<String>>,
+    /// Quantité minimale (`2`).
+    pub quantite_min: Option<String>,
+    /// Cumulable.
+    pub cumulable: Option<bool>,
+    /// Priorité.
+    pub priorite: Option<i32>,
+    /// Annonce de réduction (prix barré).
     pub annonce_reduction: Option<bool>,
 }
 
@@ -456,6 +497,37 @@ pub struct EnrolementPoste {
     pub libelle: String,
     /// Rôle : `SALLE` (sur place), `COMPTOIR` (comptoir et vente à emporter) ou `BAR`.
     pub role: String,
+}
+
+/// Perte d'enregistrements constatée par un responsable.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PerteDeclaree {
+    /// Dernier numéro d'enregistrement émis par la caisse, s'il est connu.
+    pub jusqu_a_seq: Option<u64>,
+    /// Estimations du responsable (Z imprimés, relevés du TPE), jamais rédigées par l'agent.
+    pub estimations: String,
+}
+
+/// Remplacement d'une caisse dont la source est figée ou perdue.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemplacementPoste {
+    /// Doit valoir `true` : l'action est inscrite en ajout seul et ne peut pas être annulée.
+    pub confirmer: Option<bool>,
+    /// Source à remplacer (`P-E01-P01`).
+    pub source: String,
+    /// Libellé de la nouvelle source ; absent : celui de l'ancienne.
+    pub libelle: Option<String>,
+    /// Motif (sauvegarde ancienne restaurée, base perdue, vol…).
+    pub motif: String,
+    /// Nom du responsable qui déclare le remplacement et, le cas échéant, la perte.
+    pub responsable: String,
+    /// Dernier numéro d'enregistrement affiché par la caisse figée ; absent seulement si elle est
+    /// perdue ou ne peut plus rien transmettre.
+    pub dernier_seq_poste: Option<u64>,
+    /// `true` : le responsable déclare qu'aucun enregistrement ne manque (sinon : `perte`).
+    pub aucune_perte: Option<bool>,
+    /// Perte constatée (JET PERTE_DONNEES) ; exclusif de `aucune_perte`.
+    pub perte: Option<PerteDeclaree>,
 }
 
 /// Publication du catalogue.

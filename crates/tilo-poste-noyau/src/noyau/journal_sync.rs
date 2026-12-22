@@ -6,8 +6,7 @@
 
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::jet::CodeJet;
-use tilo_store_local::FileEnvoi as _;
-use tilo_sync::BilanSync;
+use tilo_store_local::{AccuseReception, FileEnvoi as _, ResultatAccuse};
 
 use super::Coeur;
 use crate::erreurs::ErreurNoyau;
@@ -30,15 +29,12 @@ pub(crate) struct AgregatSyncOk {
 }
 
 impl AgregatSyncOk {
-    /// Cumule un bilan de synchronisation réussie.
-    fn cumuler(&mut self, b: &BilanSync) {
-        let (Some(de), Some(a)) = (b.seq_de, b.seq_a) else {
-            return;
-        };
-        if b.lots == 0 || (de == a && Some(de) == self.seq_dernier) {
+    /// Cumule un lot acquitté, du `seq` `de` au `seq` `a`.
+    fn cumuler(&mut self, de: u64, a: u64) {
+        if de > a || (de == a && Some(de) == self.seq_dernier) {
             return;
         }
-        self.lots = self.lots.saturating_add(b.lots);
+        self.lots = self.lots.saturating_add(1);
         self.seq_de = Some(self.seq_de.map_or(de, |x| x.min(de)));
         self.seq_a = Some(self.seq_a.map_or(a, |x| x.max(a)));
     }
@@ -49,10 +45,57 @@ impl AgregatSyncOk {
 }
 
 impl Coeur {
-    /// Prend en compte une synchronisation réussie et écrit le `SYNC_OK` agrégé s'il est dû
-    /// (premier acquittement depuis le démarrage, ou une heure après le précédent).
-    pub(crate) fn journaliser_sync_ok(&mut self, bilan: &BilanSync, inst: InstantPoste) {
-        self.sync.sync_ok.cumuler(bilan);
+    /// Enregistre un accusé vérifié et le compte pour le prochain `SYNC_OK`, sous le même
+    /// verrou : un Z ne peut pas passer entre les deux, et un cycle qui échoue ensuite ne perd
+    /// rien. Un accusé déjà couvert n'acquitte rien de nouveau.
+    pub(crate) fn enregistrer_accuse(
+        &mut self,
+        accuse: &AccuseReception,
+    ) -> Result<(), ErreurNoyau> {
+        let avant = self.dernier_acquitte()?;
+        let r = self
+            .reel
+            .store
+            .enregistrer_accuse(accuse)
+            .map_err(ErreurNoyau::depuis_store)?;
+        if r == ResultatAccuse::Enregistre {
+            self.sync
+                .sync_ok
+                .cumuler(avant.saturating_add(1), accuse.seq_fin.get());
+        }
+        Ok(())
+    }
+
+    fn dernier_acquitte(&self) -> Result<u64, ErreurNoyau> {
+        Ok(self
+            .reel
+            .store
+            .dernier_acquitte(&self.reel.source)
+            .map_err(ErreurNoyau::depuis_store)?
+            .map_or(0, |(s, _)| s.get()))
+    }
+
+    /// Au démarrage : retrouve dans la base les accusés que le dernier `SYNC_OK` ne résume pas
+    /// (coupure ou arrêt avant son écriture).
+    pub(crate) fn reprendre_sync_ok(&mut self) -> Result<(), ErreurNoyau> {
+        let (seq_dernier, resume) = self.reel.dernier_sync_ok.unzip();
+        self.sync.sync_ok.seq_dernier = seq_dernier;
+        let mut precedent = resume.unwrap_or(0);
+        let accuses = self
+            .reel
+            .store
+            .accuses_apres(&self.reel.source, precedent)
+            .map_err(ErreurNoyau::depuis_store)?;
+        for a in accuses {
+            self.sync.sync_ok.cumuler(precedent.saturating_add(1), a);
+            precedent = a;
+        }
+        Ok(())
+    }
+
+    /// Écrit le `SYNC_OK` agrégé s'il est dû (premier acquittement depuis le démarrage, ou une
+    /// heure après le précédent), que le cycle ait abouti ou non.
+    pub(crate) fn journaliser_sync_ok(&mut self, inst: InstantPoste) {
         let du =
             self.sync.sync_ok.en_attente()
                 && self.sync.sync_ok.dernier_ecrit_ms.is_none_or(|d| {
@@ -122,29 +165,19 @@ impl Coeur {
 mod tests {
     use super::*;
 
-    fn bilan(lots: u32, de: u64, a: u64) -> BilanSync {
-        BilanSync {
-            lots,
-            seq_de: Some(de),
-            seq_a: Some(a),
-            renvois: 0,
-            tentatives_reprises: 0,
-        }
-    }
-
     #[test]
     fn cycle_vide_et_auto_acquittement_ignores() {
         let mut a = AgregatSyncOk::default();
-        a.cumuler(&BilanSync::default());
+        a.cumuler(1, 0);
         assert!(!a.en_attente());
         a.seq_dernier = Some(12);
-        a.cumuler(&bilan(1, 12, 12));
+        a.cumuler(12, 12);
         assert!(
             !a.en_attente(),
             "le seul acquittement du SYNC_OK précédent est ignoré"
         );
-        a.cumuler(&bilan(1, 12, 14));
-        a.cumuler(&bilan(2, 15, 20));
-        assert_eq!((a.lots, a.seq_de, a.seq_a), (3, Some(12), Some(20)));
+        a.cumuler(12, 14);
+        a.cumuler(15, 20);
+        assert_eq!((a.lots, a.seq_de, a.seq_a), (2, Some(12), Some(20)));
     }
 }

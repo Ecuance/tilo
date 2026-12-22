@@ -125,7 +125,15 @@ impl EtatRetraits {
             action,
         };
         self.appliquer(&e);
-        if !self.suivi.a_envoyer.contains(&e) {
+        // Doublon d'un appui répété seulement : réserver, rendre, puis réserver de nouveau sont
+        // trois demandes à transmettre dans l'ordre.
+        let derniere = self
+            .suivi
+            .a_envoyer
+            .iter()
+            .rev()
+            .find(|x| x.commande_id == e.commande_id);
+        if derniere != Some(&e) {
             self.suivi.a_envoyer.push_back(e);
         }
     }
@@ -301,6 +309,7 @@ impl Coeur {
                 commande.numero
             )));
         }
+        self.abandonner_panier_vide();
         // Toutes les lignes doivent être vendables avant d'en ajouter une seule.
         let regime = Some(RegimeConsommation::AEmporter);
         let inst = self.maintenant()?;
@@ -483,5 +492,22 @@ impl PosteNoyau {
         Ok(ErreurNoyau::Metier(format!(
             "commandes du site : {message}"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hors ligne, réserver, rendre, puis réserver de nouveau : la dernière demande compte.
+    #[test]
+    fn seconde_reservation_transmise_apres_une_liberation() {
+        use ActionRetraitDto::{Liberer, Reserver};
+        let mut e = EtatRetraits::ouvrir(Path::new("/nonexistent"), "P-E01-P01");
+        for a in [Reserver, Reserver, Liberer, Reserver] {
+            e.mettre_en_file("c1", a);
+        }
+        let file: Vec<_> = e.suivi.a_envoyer.iter().map(|x| x.action.clone()).collect();
+        assert_eq!(file, [Reserver, Liberer, Reserver]);
     }
 }

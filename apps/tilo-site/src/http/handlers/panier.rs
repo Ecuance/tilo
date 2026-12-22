@@ -5,7 +5,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{annoncer, calculer, indisponible, vue_panier};
+use super::{annoncer, calculer, indisponible, vue_changement, vue_panier};
 use crate::api::ApiVente;
 use crate::session::Achat;
 
@@ -51,7 +51,11 @@ pub async fn show(api: Inject<dyn ApiVente>, session: Session) -> Page {
     achat.garder(&session);
     inertia::render(
         "Panier",
-        props! { panier => panier.as_ref().map(vue_panier), avis => avis },
+        props! {
+            changement => panier.as_ref().and_then(|p| vue_changement(&achat, p)),
+            panier => panier.as_ref().map(vue_panier),
+            avis => avis,
+        },
     )
 }
 
@@ -71,6 +75,8 @@ pub async fn store(session: Session, Valid(geste): Valid<Geste>) -> laravel::Res
             "Ce panier est complet : 99 pièces par article et 60 articles différents au plus.",
         )?;
     }
+    // Le client a changé son panier : l'ancien total ne se compare plus à rien.
+    achat.total_refuse = None;
     achat.garder(&session);
     Ok(Redirect::to(match geste.retour {
         Retour::Carte => "/",

@@ -17,11 +17,12 @@ import {Rapports} from './ecrans/Rapports';
 import {RefusDemarrage} from './ecrans/RefusDemarrage';
 import {Salle} from './ecrans/Salle';
 import {Retraits} from './ecrans/Retraits';
+import {SourcesFigees} from './ecrans/SourcesFigees';
 import {Tables} from './ecrans/Tables';
 import {TicketRemis} from './ecrans/TicketRemis';
 import {Tickets} from './ecrans/Tickets';
 import {Vente} from './ecrans/Vente';
-import {formaterDateMetier} from './format/montant';
+import {formaterCentimes, formaterDateMetier} from './format/montant';
 import {dansTauri} from './ipc/client';
 import {useClient} from './ipc/ClientContext';
 import {
@@ -85,6 +86,9 @@ function Demarrage() {
         refus={demarrage.refus ?? {code: 'INATTENDUE', message: 'Poste non démarré.'}}
         repertoire={demarrage.repertoire}
         sauvegardeDisponible={demarrage.sauvegarde_disponible}
+        sourcesFigees={demarrage.sources_figees}
+        successeurLocal={demarrage.successeur_local}
+        synchronise={demarrage.infos?.synchronisation.active ?? false}
         onRedemarre={setDemarrage}
       />
     );
@@ -213,7 +217,12 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
   } else if (ecran === 'z') {
     contenu = <ClotureZ onCloture={() => void rafraichir()} />;
   } else if (ecran === 'rapports') {
-    contenu = <Rapports moyens={moyens} />;
+    contenu = (
+      <VStack gap={4}>
+        <Rapports moyens={moyens} />
+        <SourcesFigees sources={demarrage.sources_figees} etablissement={etablissement} moyens={moyens} />
+      </VStack>
+    );
   } else if (!session) {
     contenu = <OuvertureSession onOuverte={() => aller('vente')} />;
   } else if (ecran === 'paiement') {
@@ -256,7 +265,7 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
   } else if (ecran === 'retraits') {
     contenu = <Retraits onPanier={setPanier} onEncaisser={() => setEcran('vente')} />;
   } else if (ecran === 'tables') {
-    contenu = <Tables onPanier={setPanier} onEncaisser={() => setEcran('vente')} />;
+    contenu = <Tables source={chaine.tete.source_id} onPanier={setPanier} onEncaisser={() => setEcran('vente')} />;
   } else if (ecran === 'especes') {
     contenu = <Especes />;
   } else if (ecran === 'fermeture') {
@@ -367,6 +376,15 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
             status="warning"
             title={`Journée du ${formaterDateMetier(etat.journee_non_cloturee)} non clôturée`}
             description="La clôture Z de secours sera produite dès la fermeture de la session, ou lancez-la depuis l'onglet Clôture Z."
+          />
+        )}
+        {etat.paiements_sans_ticket.length > 0 && (
+          <Banner
+            status="warning"
+            title="Carte débitée sans ticket : annulez le paiement ou enregistrez la vente"
+            description={`${etat.paiements_sans_ticket
+              .map((t) => `${t.tentative} (${formaterCentimes(t.montant)})`)
+              .join(', ')}. À régulariser depuis l'écran de paiement ou la clôture Z.`}
           />
         )}
         <Erreur erreur={erreur} onFermer={() => setErreur(null)} />

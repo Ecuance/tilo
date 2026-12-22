@@ -8,10 +8,11 @@
 //! - même assujetti (SIREN) et même mode (réel ou école) ;
 //! - chaînage `archive_precedente` (nom, SHA-512 du ZIP et du manifeste de l'archive de rang
 //!   précédent ; aucune pour la première), AR § 8.3 ;
-//! - exercices successifs sans chevauchement ;
+//! - exercices successifs sans chevauchement ; un exercice sauté est signalé ;
 //! - continuité par source : `seq_debut` = `seq_fin` + 1 et `prev_hash_entree` = `hash_sortie`
 //!   de la dernière archive qui couvre la source, sans trou ni recouvrement ; une source nouvelle
-//!   part de la genèse (`seq` 1), AR § 4.2 ;
+//!   part de la genèse (`seq` 1) ; une source qui n'est plus couverte est signalée une fois,
+//!   AR § 4.2 ;
 //! - continuité du grand total perpétuel : `perpetuel_debut` d'une source = `perpetuel_fin` de
 //!   ses derniers totaux de contrôle (CLAUDE.md règle 5).
 //!
@@ -27,7 +28,7 @@ use tilo_fiscal::archive::{ManifesteArchiveV1, PerpetuelResume};
 use tilo_fiscal::hachage::{Empreinte512, sha512};
 use tilo_fiscal::numerotation::{Seq, SourceId};
 
-use crate::archive::{OptionsArchive, chemins, verifier_fichier_archive};
+use crate::archive::{OptionsArchive, chemins, sources_disparues, verifier_fichier_archive};
 use crate::lecture::ErreurLecture;
 use crate::rapport::{AnomalieRapport, GRAVITE_INCOMPLET, GRAVITE_INTEGRITE, Rapport};
 use crate::zip::lire_zip;
@@ -167,6 +168,29 @@ fn controler_fin(r: &mut RapportSerie, dernier: &(u32, String), attendue: Option
     }
 }
 
+/// Exercice sauté et sources qui ne sont plus couvertes entre deux archives successives (AR § 4.1,
+/// § 4.2) : avertissements, car un poste peut être arrêté et un exercice sans activité.
+fn signaler_lacunes(r: &mut RapportSerie, p: &Lue, a: &Lue) {
+    let (fin, debut) = (p.manifeste.exercice.1, a.manifeste.exercice.0);
+    if fin.lendemain().is_ok_and(|attendu| attendu < debut) {
+        r.avertissements.push(format!(
+            "{} : exercice du {} alors que {} finit le {} : période sans archive (AR § 4.1)",
+            a.nom,
+            debut.en_texte(),
+            p.nom,
+            fin.en_texte()
+        ));
+    }
+    let couvertes = p.manifeste.couverture.iter();
+    let avant = couvertes.map(|c| (&c.source_id, c.seq_fin));
+    for (source, seq_fin) in sources_disparues(avant, &a.manifeste.couverture) {
+        r.avertissements.push(format!(
+            "{source} : couverte jusqu'à seq {seq_fin} par {} et absente de {} (source arrêtée ou remplacée, ou retirée ; AR § 4.2)",
+            p.nom, a.nom
+        ));
+    }
+}
+
 /// Comme [`verifier_dossier`], avec le rang de la dernière archive attendue, connu hors du
 /// répertoire (journal d'archivage, dépôt WORM).
 #[allow(clippy::too_many_lines)]
@@ -286,6 +310,10 @@ pub fn verifier_dossier_jusqu_a(
         }
         // Chaînage archive_precedente (rang précédent seulement s'il est le prédécesseur direct).
         let predecesseur = precedente.filter(|p| p.rang.checked_add(1) == Some(a.rang));
+        // Une archive manquante (SERIE_TROU) expliquerait à elle seule ces lacunes.
+        if let Some(p) = predecesseur {
+            signaler_lacunes(&mut r, p, a);
+        }
         match (&m.archive_precedente, predecesseur) {
             (None, None) if a.rang == 1 => {}
             (Some(cite), Some(p)) => {

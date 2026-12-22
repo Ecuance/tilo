@@ -38,6 +38,7 @@ export type {VueCommandesRetrait} from './genere/VueCommandesRetrait';
 export type {VueDemandeTable} from './genere/VueDemandeTable';
 export type {VueLigneCommandeTable} from './genere/VueLigneCommandeTable';
 export type {VueDemarrage} from './genere/VueDemarrage';
+export type {VueSourceFigee} from './genere/VueSourceFigee';
 export type {VueEvaluationReglements} from './genere/VueEvaluationReglements';
 export type {VueEspecesX} from './genere/VueEspecesX';
 export type {VueFermeture} from './genere/VueFermeture';
@@ -129,7 +130,10 @@ export const TITRES_ERREURS: Record<string, string> = {
   REPERTOIRE: 'Répertoire de données inaccessible',
   CLES: 'Clés de signature indisponibles',
   VERSION: 'Version logicielle indéterminée',
+  SOURCE_FIGEE: 'Numérotation figée après une restauration',
+  COMPOSANTS_DEVELOPPEMENT: "Poste non prêt pour l'exploitation",
   SAUVEGARDE: 'Sauvegarde ou restauration refusée',
+  SYNCHRONISATION: 'Envoi au serveur en échec',
   PLANCHER_INCONNU: 'Dernier numéro transmis au serveur inconnu',
   SAUVEGARDE_ABSENTE: 'Aucune sauvegarde disponible',
   REPONSE_INATTENDUE: 'Réponse inattendue',

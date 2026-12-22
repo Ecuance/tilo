@@ -2,12 +2,14 @@
 //! Planning de préparation (F-RES-07) : exemples et propriétés du calcul à rebours.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use std::collections::BTreeMap;
+mod ancien;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use tilo_preparation::{
     CapacitePoste, Capacites, ErreurPreparation, EtatTache, ParametresPreparation, Planning, Tache,
-    TachePlanifiee, TempsPreparation, nom_preparateur, planifier,
+    TachePlanifiee, TempsPreparation, nom_preparateur, planifier, promesses_tenables,
 };
 
 const MIN: i64 = 60_000;
@@ -574,5 +576,76 @@ proptest! {
         let p = planifier(&entree, &capacites(&[("FOUR", 9), ("BAR", 9)]), h(0));
         prop_assert_eq!(p.taches.len(), durees.len());
         prop_assert!(p.taches.iter().all(|t| t.fin_ms == h(30) && t.retard_ms == 0));
+    }
+}
+
+/// Poste très chargé : nombreuses tâches serrées, promises ou non, durées variées.
+fn service_charge() -> impl Strategy<Value = Vec<Tache>> {
+    let une = (
+        0_usize..2,
+        proptest::option::of(0_u8..12),
+        1_u64..25,
+        proptest::option::weighted(0.8, 0_i64..90),
+        -30_i64..1,
+        0_u8..12,
+    );
+    proptest::collection::vec(une, 0..90).prop_map(|v| {
+        v.into_iter()
+            .enumerate()
+            .map(|(i, (poste, cmd, duree, promise, recue, etat))| {
+                let t = Tache {
+                    commande: cmd.map(|c| format!("c{c}")),
+                    ..tache(&format!("t{i:02}"), POSTES[poste], duree, promise, recue)
+                };
+                if etat == 0 { en_cours(t, recue) } else { t }
+            })
+            .collect()
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 2048, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// DOM-08 : même planning que le calcul d'origine, au millième de seconde.
+    #[test]
+    fn identique_au_calcul_d_origine(
+        entree in prop_oneof![taches(false), taches(true), service_charge()],
+        four in 1_u16..5, bar in 1_u16..3, maintenant in prop_oneof![Just(h(0)), any::<i64>()],
+    ) {
+        let c = capacites(&[("FOUR", four), ("BAR", bar)]);
+        for instant in [h(0), maintenant] {
+            prop_assert_eq!(
+                planifier(&entree, &c, instant),
+                ancien::planifier(&entree, &c, instant)
+            );
+        }
+    }
+
+    /// DOM-08 : le calcul groupé des créneaux rend la réponse du calcul d'origine, refait en
+    /// entier pour chaque créneau.
+    #[test]
+    fn creneaux_identiques_au_calcul_d_origine(
+        entree in prop_oneof![taches(false), service_charge()],
+        lignes in proptest::collection::vec((0_usize..3, 1_u64..30), 1..4),
+        promesses in proptest::collection::vec(-20_i64..180, 0..6),
+        four in 1_u16..4,
+    ) {
+        let c = capacites(&[("FOUR", four), ("BAR", 1)]);
+        let ajoutee: Vec<Tache> = lignes.iter().enumerate().map(|(i, (p, d))| Tache {
+            commande: Some("TYPE".to_owned()),
+            ..tache(&format!("TYPE:{i}"), POSTES[*p], *d, None, 0)
+        }).collect();
+        let en_retard = |taches: &[Tache]| -> BTreeSet<String> {
+            ancien::planifier(taches, &c, h(0)).taches.into_iter()
+                .filter(|t| t.retard_ms > 0).map(|t| t.tache.id).collect()
+        };
+        let deja = en_retard(&entree);
+        let attendu: Vec<bool> = promesses.iter().map(|p| {
+            let mut toutes = entree.clone();
+            toutes.extend(ajoutee.iter().cloned().map(|t| Tache { promise_ms: Some(h(*p)), ..t }));
+            en_retard(&toutes).is_subset(&deja)
+        }).collect();
+        let instants: Vec<i64> = promesses.iter().map(|p| h(*p)).collect();
+        prop_assert_eq!(promesses_tenables(&entree, &ajoutee, &instants, &c, h(0)), attendu);
     }
 }

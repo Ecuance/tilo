@@ -14,10 +14,11 @@
 //! | démarrage avec une session ouverte | — | Z **non** produit : confirmation par un opérateur habilité (`CLOTURE_Z`), encaissement bloqué par le moteur |
 //!
 //! Un panier en cours dans la chaîne réelle reporte le Z au contrôle suivant (commande ouverte,
-//! CL § 5.3 ; `delai_report_z_auto`). L'opérateur des clôtures automatiques est absent
+//! CL § 5.3 ; `delai_report_z_auto`). Un paiement par carte sans issue le diffère de même, avec un
+//! JET `CLOTURE_DIFFEREE` par journée (INV-11). L'opérateur des clôtures automatiques est absent
 //! (« système »). Le mode formation n'est pas concerné.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tilo_fiscal::cloture::{ClotureScellee, Declenchement};
@@ -60,8 +61,8 @@ impl Coeur {
     fn cloture_automatique(
         &mut self,
         origine: OrigineClotureAuto,
-    ) -> Result<Vec<ClotureScellee>, ErreurNoyau> {
-        let mut faites = Vec::new();
+        faites: &mut Vec<ClotureScellee>,
+    ) -> Result<(), ErreurNoyau> {
         for _ in 0..JOURNEES_MAX {
             let inst = self.maintenant()?;
             let aujourd_hui = inst.date_metier;
@@ -91,6 +92,15 @@ impl Coeur {
             } else {
                 Declenchement::Secours
             };
+            // Paiement sans issue : Z différé et tracé, repris au contrôle suivant.
+            match self.exiger_paiements_resolus(Mode::Reel, inst) {
+                Ok(()) => {}
+                Err(ErreurNoyau::Interdit(motif)) => {
+                    tracing::warn!(journee = %jour.en_texte(), %motif, "Z automatique différé");
+                    break;
+                }
+                Err(e) => return Err(e),
+            }
             // « Plus un SYNC_OK à chaque Z » (D-INA-09).
             self.vider_sync_ok(inst)?;
             let x = Ctx {
@@ -108,27 +118,35 @@ impl Coeur {
             );
             faites.extend(clotures);
         }
-        Ok(faites)
+        Ok(())
     }
 }
 
 impl PosteNoyau {
     /// Contrôle de clôture automatique de la chaîne réelle (voir le module) : produit les Z des
     /// journées antérieures non clôturées quand les conditions sont réunies, et rend les
-    /// clôtures scellées (vide si rien n'était dû ou si le Z est reporté).
+    /// clôtures scellées (vide si rien n'était dû ou si le Z est reporté). Comme le Z manuel, il
+    /// est suivi d'une sauvegarde vérifiée, faite hors du verrou (F-ADM-04) : appel bloquant.
     pub fn cloture_automatique(
         &self,
         origine: OrigineClotureAuto,
     ) -> Result<Vec<VueCloture>, ErreurNoyau> {
-        let clotures = self.verrou()?.cloture_automatique(origine)?;
-        Ok(clotures.iter().map(vue_cloture).collect())
+        let mut faites = Vec::new();
+        let issue = self.verrou()?.cloture_automatique(origine, &mut faites);
+        if !faites.is_empty()
+            && let Err(e) = self.sauvegarder(None)
+        {
+            tracing::error!(erreur = %e, "sauvegarde après Z automatique en échec");
+        }
+        issue?;
+        Ok(faites.iter().map(vue_cloture).collect())
     }
 
     /// Démarre le contrôle périodique des clôtures automatiques (tâche tokio : à appeler dans
     /// un runtime). La période fixe la précision du Z automatique après la coupure.
     #[must_use]
     pub fn demarrer_clotures_automatiques(&self, periode: Duration) -> TacheClotureAuto {
-        TacheClotureAuto::demarrer(self.coeur.clone(), periode)
+        TacheClotureAuto::demarrer(self.clone(), periode)
     }
 }
 
@@ -140,7 +158,7 @@ pub struct TacheClotureAuto {
 }
 
 impl TacheClotureAuto {
-    fn demarrer(coeur: Arc<Mutex<Coeur>>, periode: Duration) -> Self {
+    fn demarrer(poste: PosteNoyau, periode: Duration) -> Self {
         let arret = Arc::new(Notify::new());
         let a = arret.clone();
         let tache = tokio::spawn(async move {
@@ -149,17 +167,22 @@ impl TacheClotureAuto {
                     () = a.notified() => break,
                     () = tokio::time::sleep(periode) => {}
                 }
-                let resultat = match coeur.lock() {
-                    Ok(mut c) => c.cloture_automatique(OrigineClotureAuto::Periodique),
-                    Err(_) => {
+                // Signatures et sauvegarde vérifiée : hors des fils de l'exécuteur asynchrone.
+                let p = poste.clone();
+                let resultat = tokio::task::spawn_blocking(move || {
+                    p.cloture_automatique(OrigineClotureAuto::Periodique)
+                })
+                .await;
+                match resultat {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(ErreurNoyau::Verrou)) => {
                         tracing::error!(
                             "verrou du noyau empoisonné : arrêt des clôtures automatiques"
                         );
                         break;
                     }
-                };
-                if let Err(e) = resultat {
-                    tracing::error!(erreur = %e, "Z automatique en échec");
+                    Ok(Err(e)) => tracing::error!(erreur = %e, "Z automatique en échec"),
+                    Err(e) => tracing::error!(erreur = %e, "Z automatique interrompu"),
                 }
             }
         });

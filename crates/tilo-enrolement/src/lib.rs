@@ -12,6 +12,8 @@
 //!   algorithme TLS admis, ADR 0001), lue dans `<racine>/autorite/` (`ca.pem`, `ca.cle.pem`) ;
 //!   elle signe les certificats clients mTLS des postes (CN = `source_id`, MS § 7.2 étape 1). En
 //!   production, elle est **fournie** par l'exploitant (PKI des postes, MS § 7.1) : jamais créée.
+//!   Si le certificat du serveur vient d'une autre PKI, déposer son autorité à côté, dans
+//!   `ca-serveur.pem` : les postes préparés s'y fieront.
 //! - [`DossierPoste`] : répertoire de données d'un poste enrôlé (`<racine>/<source>/`), au format
 //!   du poste Tauri (`tilo-poste.json`, `cles-developpement/`) : clés logicielles de signature
 //!   ML-DSA-87 (graine) et ECDSA P-384 (PKCS#8) de la chaîne réelle et de la chaîne de formation
@@ -36,7 +38,7 @@ use std::time::{Duration, SystemTime};
 use aws_lc_rs::signature::{ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair};
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
-    KeyIdMethod, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P384_SHA384,
+    KeyIdMethod, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, PublicKeyData as _,
 };
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject as _;
@@ -160,6 +162,29 @@ pub(crate) fn parametres_autorite(cn: &str) -> Result<CertificateParams, ErreurP
     Ok(p)
 }
 
+/// Refuse une autorité dont les certificats émis seraient tous rejetés par le serveur : clé d'une
+/// autre autorité ou d'un autre algorithme, certificat qui n'est pas d'autorité, ou périmé.
+fn controler_autorite(certificat: &CertificateDer<'_>, cle: &KeyPair) -> Result<(), String> {
+    let (_, c) = x509_parser::parse_x509_certificate(certificat).map_err(|e| e.to_string())?;
+    if !cle.is_compatible(&PKCS_ECDSA_P384_SHA384) {
+        return Err("clé ECDSA P-384 attendue (ADR 0001)".to_owned());
+    }
+    if c.public_key().raw != cle.subject_public_key_info() {
+        return Err("ca.cle.pem n'est pas la clé de ce certificat".to_owned());
+    }
+    if !c.is_ca() {
+        return Err("ce n'est pas un certificat d'autorité (basicConstraints CA)".to_owned());
+    }
+    if !c.validity().is_valid() {
+        return Err(format!(
+            "certificat valable du {} au {}",
+            c.validity().not_before,
+            c.validity().not_after
+        ));
+    }
+    Ok(())
+}
+
 /// Autorité de certification des postes (ECDSA P-384 / SHA-384).
 pub struct AutoriteEnrolement {
     pub(crate) repertoire: PathBuf,
@@ -205,6 +230,9 @@ impl AutoriteEnrolement {
         // Émetteur lu dans le certificat fourni (nom distinctif, identifiant de clé) : contrôlé
         // dès le chargement.
         Issuer::from_ca_cert_der(&certificat_der, &cle).map_err(crypto)?;
+        controler_autorite(&certificat_der, &cle).map_err(|motif| {
+            ErreurPki::Dossier(format!("autorité {} refusée : {motif}", cert.display()))
+        })?;
         Ok(AutoriteEnrolement {
             repertoire,
             cle,
@@ -229,6 +257,19 @@ impl AutoriteEnrolement {
     #[must_use]
     pub fn chemin_certificat(&self) -> PathBuf {
         self.repertoire.join("ca.pem")
+    }
+
+    /// Autorité qui a signé le certificat **du serveur**, à laquelle les postes se fient : le
+    /// fichier `ca-serveur.pem` du même dossier s'il existe (PKI distinctes, MS § 7.1), sinon
+    /// l'autorité des postes elle-même.
+    #[must_use]
+    pub fn chemin_autorite_serveur(&self) -> PathBuf {
+        let distincte = self.repertoire.join("ca-serveur.pem");
+        if distincte.exists() {
+            distincte
+        } else {
+            self.chemin_certificat()
+        }
     }
 
     /// Magasin de racines contenant l'autorité.
@@ -343,6 +384,42 @@ pub struct VenteFichier {
     pub regimes_proposes: Vec<String>,
 }
 
+/// Dernier Z d'une source remplacée, tel que le serveur l'a reçu (CL § 4.6 ; centimes TTC).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DernierZFichier {
+    /// Numéro du Z.
+    pub numero: u64,
+    /// Date métier (`AAAA-MM-JJ`).
+    pub date: String,
+    /// Hash du Z (hexadécimal).
+    pub hash: String,
+    /// Grand total perpétuel.
+    pub perpetuel_ttc: i64,
+    /// Grand total perpétuel en valeur absolue.
+    pub perpetuel_abs_ttc: i64,
+    /// Tickets depuis l'origine.
+    pub nb_tickets: i64,
+}
+
+/// Source remplacée par celle du dossier (ADR 0002, MS § 5.5) : sa tête connue du serveur, que le
+/// poste engage dans la genèse de sa chaîne, à l'identique du serveur.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePrecedenteFichier {
+    /// Source remplacée.
+    pub source_id: String,
+    /// Numéro de la tête (0 : aucun enregistrement reçu).
+    pub seq: u64,
+    /// Hash de la tête (hexadécimal ; genèse si `seq` vaut 0).
+    pub hash: String,
+    /// Motif du remplacement.
+    pub motif: String,
+    /// Responsable qui l'a déclaré.
+    pub responsable: String,
+    /// Dernier Z reçu par le serveur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dernier_z: Option<DernierZFichier>,
+}
+
 /// `tilo-poste.json` d'un poste enrôlé : champs du format du poste Tauri (`ConfigFichier`),
 /// sans les champs facultatifs (périphériques simulés par défaut). Les champs inconnus du poste
 /// Tauri (périphériques…) sont ignorés à la relecture.
@@ -382,6 +459,9 @@ pub struct ConfigPosteFichier {
     /// Catalogue statique de développement (faux : référentiel publié par le serveur).
     #[serde(default)]
     pub catalogue_developpement: Option<bool>,
+    /// Source remplacée, pour une source successeur seulement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_precedente: Option<SourcePrecedenteFichier>,
     /// Paramètres de vente.
     pub vente: VenteFichier,
 }
@@ -419,8 +499,27 @@ impl CoupleTls {
     }
 
     fn ecrire(&self, autorite: &AutoriteEnrolement, source: &SourceId) -> Result<(), ErreurPki> {
-        if self.certificat().exists() && self.cle().exists() {
-            return Ok(());
+        match (self.certificat().exists(), self.cle().exists()) {
+            (true, true) => return Ok(()),
+            (true, false) => {
+                return Err(ErreurPki::Dossier(format!(
+                    "{} sans sa clé : le déplacer, puis émettre un nouveau certificat",
+                    self.certificat().display()
+                )));
+            }
+            // Émission interrompue après la clé : elle n'a jamais eu de certificat, donc jamais
+            // servi. Écartée, non effacée.
+            (false, true) => {
+                let instant = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_err(crypto)?
+                    .as_millis();
+                let ecartee = self
+                    .repertoire
+                    .join(format!("{}.cle.sans-certificat-{instant}.pem", self.nom));
+                std::fs::rename(self.cle(), &ecartee).map_err(|e| fichier(&ecartee, e))?;
+            }
+            (false, false) => {}
         }
         let (cert, cle) = autorite.emettre_client(source)?;
         ecrire_secret(&self.cle(), cle.as_bytes())?;
@@ -495,9 +594,10 @@ impl DossierSite {
         self.couple.cle()
     }
 
-    /// Émet le premier certificat ; refusé s'il existe déjà ([`DossierSite::renouveler`]).
+    /// Émet le premier certificat ; refusé s'il existe déjà ([`DossierSite::renouveler`]). Une
+    /// émission interrompue avant l'écriture du certificat est reprise avec une nouvelle clé.
     pub fn emettre(&self, autorite: &AutoriteEnrolement) -> Result<(), ErreurPki> {
-        if self.certificat().exists() || self.cle_certificat().exists() {
+        if self.certificat().exists() {
             return Err(ErreurPki::Dossier(format!(
                 "certificat déjà émis dans {} : le renouveler",
                 self.couple.repertoire.display()
@@ -691,6 +791,8 @@ pub struct PreparationPoste {
     pub spki_serveur_pq: Vec<u8>,
     /// Clé publique ECDSA P-384 du serveur (SPKI DER).
     pub spki_serveur_cl: Vec<u8>,
+    /// Source remplacée, si le poste est le successeur d'un autre (ADR 0002).
+    pub source_precedente: Option<SourcePrecedenteFichier>,
 }
 
 /// Nombre d'exercices civils suivants écrits dans la configuration d'un poste.
@@ -710,12 +812,20 @@ impl DossierPoste {
     /// serveur et `tilo-poste.json` (synchronisation active, référentiel du serveur). Refuse un
     /// dossier qui contient déjà des clés ou une configuration (aucune clé n'est écrasée).
     /// Renvoie les signataires de la chaîne réelle (clés publiques à enrôler).
+    ///
+    /// Le dossier d'un successeur est à déposer dans le répertoire du poste remplacé : ses jeux de
+    /// clés portent le code du poste (`reel-P01B`, une clé ne signe qu'une source) et ses chemins
+    /// sont relatifs au dossier, autorité du serveur comprise.
     pub fn preparer(
         &self,
         autorite: &AutoriteEnrolement,
         p: &PreparationPoste,
     ) -> Result<(SignataireMlDsa87, SignataireEcdsaP384), ErreurPki> {
-        if self.cles_presentes("reel") || self.config().exists() {
+        let jeu = |mode: &str| match p.source_precedente {
+            Some(_) => format!("{mode}-{}", p.poste),
+            None => mode.to_owned(),
+        };
+        if self.cles_presentes(&jeu("reel")) || self.config().exists() {
             return Err(ErreurPki::Dossier(format!(
                 "le dossier {} existe déjà : le déplacer avant de réenrôler (aucune clé n'est \
                  écrasée)",
@@ -730,11 +840,24 @@ impl DossierPoste {
                 ErreurPki::Dossier(format!("mise en service illisible : {}", p.mise_en_service))
             })?;
         let source = format!("P-{}-{}", p.etab_id, p.poste);
-        let cles = self.generer_cles("reel")?;
-        self.generer_cles("formation")?;
+        let cles = self.generer_cles(&jeu("reel"))?;
+        self.generer_cles(&jeu("formation"))?;
         self.ecrire_certificat(autorite, &source)?;
         self.ecrire_cles_serveur(&p.spki_serveur_pq, &p.spki_serveur_cl)?;
         let (cle_pq, cle_cl) = self.cles_serveur();
+        let mut ca_serveur = autorite.chemin_autorite_serveur();
+        if p.source_precedente.is_some() {
+            let copie = self.repertoire.join("serveur").join("ca-serveur.pem");
+            ecrire_nouveau(&copie, &lire(&ca_serveur)?)?;
+            ca_serveur = copie;
+        }
+        let chemin = |c: &Path| {
+            let relatif = p
+                .source_precedente
+                .as_ref()
+                .and_then(|_| c.strip_prefix(&self.repertoire).ok());
+            relatif.unwrap_or(c).display().to_string()
+        };
         let config = ConfigPosteFichier {
             developpement: true,
             etab_id: p.etab_id.clone(),
@@ -757,13 +880,14 @@ impl DossierPoste {
                 url_serveur: p.url_serveur.clone(),
                 serveur_id: p.serveur_id.clone(),
                 periode_secondes: 30,
-                ca_serveur: autorite.chemin_certificat().display().to_string(),
-                certificat_poste: self.certificat().display().to_string(),
-                cle_poste: self.cle_certificat().display().to_string(),
-                cle_serveur_ml_dsa_87: cle_pq.display().to_string(),
-                cle_serveur_ecdsa_p384: cle_cl.display().to_string(),
+                ca_serveur: chemin(&ca_serveur),
+                certificat_poste: chemin(&self.certificat()),
+                cle_poste: chemin(&self.cle_certificat()),
+                cle_serveur_ml_dsa_87: chemin(&cle_pq),
+                cle_serveur_ecdsa_p384: chemin(&cle_cl),
             },
             catalogue_developpement: Some(false),
+            source_precedente: p.source_precedente.clone(),
             vente: VenteFichier {
                 territoire: p.territoire.clone(),
                 regime_defaut: p.regime_defaut.clone(),
@@ -875,6 +999,66 @@ mod tests {
         ecrire_secret(&d.join("ca.cle.pem"), paire.serialize_pem().as_bytes()).unwrap();
         ecrire_nouveau(&d.join("ca.pem"), cert.pem().as_bytes()).unwrap();
         AutoriteEnrolement::charger(racine).unwrap()
+    }
+
+    /// Autorité fournie inutilisable : refusée au chargement, pas à la première connexion.
+    #[test]
+    fn autorite_inutilisable_refusee_au_chargement() {
+        let deposer = |p: CertificateParams, signe: &KeyPair, deposee: &KeyPair| {
+            let dir = tempfile::tempdir().unwrap();
+            let d = dir.path().join(AutoriteEnrolement::DOSSIER);
+            let cert = p.self_signed(signe).unwrap();
+            ecrire_secret(&d.join("ca.cle.pem"), deposee.serialize_pem().as_bytes()).unwrap();
+            ecrire_nouveau(&d.join("ca.pem"), cert.pem().as_bytes()).unwrap();
+            AutoriteEnrolement::charger(dir.path()).map_err(|e| e.to_string())
+        };
+        let cle = || KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
+        let (a, b) = (cle(), cle());
+        let bonne = || parametres_autorite("Essai").unwrap();
+        assert!(deposer(bonne(), &a, &a).is_ok());
+        let refus = |r: Result<AutoriteEnrolement, String>, motif: &str| {
+            let e = r.unwrap_err();
+            assert!(e.contains(motif), "{e}");
+        };
+        refus(deposer(bonne(), &a, &b), "n'est pas la clé");
+        refus(
+            deposer(parametres("Essai", &[]).unwrap(), &a, &a),
+            "certificat d'autorité",
+        );
+        let mut perimee = bonne();
+        perimee.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        perimee.not_after = rcgen::date_time_ymd(2021, 1, 1);
+        refus(deposer(perimee, &a, &a), "valable du");
+        let p256 = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        refus(deposer(bonne(), &p256, &p256), "P-384");
+    }
+
+    /// Émission coupée entre la clé et le certificat : relancée, elle aboutit.
+    #[test]
+    fn emission_interrompue_reprise() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = autorite_fournie(dir.path());
+        let s = DossierSite::nouveau(dir.path(), "SHOP1").unwrap();
+        s.emettre(&a).unwrap();
+        std::fs::remove_file(s.certificat()).unwrap();
+        s.emettre(&a).unwrap();
+        let (chaine, cle) = charger_certificat(&s.certificat(), &s.cle_certificat()).unwrap();
+        assert!(tilo_tls::config_client(a.racines().unwrap(), chaine, cle).is_ok());
+        // Clé perdue : le certificat en service n'est pas remplacé en silence.
+        let d = DossierPoste::nouveau(dir.path(), "P-PIZZ-P01");
+        d.ecrire_certificat(&a, "P-PIZZ-P01").unwrap();
+        std::fs::remove_file(d.cle_certificat()).unwrap();
+        assert!(d.ecrire_certificat(&a, "P-PIZZ-P01").is_err());
+    }
+
+    #[test]
+    fn autorite_du_serveur_distincte_si_fournie() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = autorite_fournie(dir.path());
+        assert_eq!(a.chemin_autorite_serveur(), a.chemin_certificat());
+        let distincte = dir.path().join("autorite").join("ca-serveur.pem");
+        ecrire_nouveau(&distincte, b"").unwrap();
+        assert_eq!(a.chemin_autorite_serveur(), distincte);
     }
 
     fn validite_et_usages(cert: &Path) -> (i64, bool, bool, Vec<u8>) {

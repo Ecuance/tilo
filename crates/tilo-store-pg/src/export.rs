@@ -5,8 +5,16 @@
 //!
 //! Contenu : toutes les chaînes du registre (postes, sites et chaînes serveur `SRV-*` avec leurs
 //! accusés `ACCUSE_RECEPTION` et publications `REFERENTIEL_PUBLIE`), les sources avec leur genèse
-//! et, comme tête attendue, le registre monotone `fiscal.tete_chaine` (ADR 0002), le trousseau
-//! (`fiscal.cle_source`) et les jeux de référentiel publiés (`referentiel.jeu` + canons).
+//! et, comme tête attendue, le registre monotone `fiscal.tete_chaine` (ADR 0002), le trousseau et
+//! les jeux de référentiel publiés (`referentiel.jeu` + canons). Le trousseau ne contient que
+//! les clés liées par la genèse de chaque source, dont les paramètres sont exportés
+//! (`genese_parametres`) : `tilo-verify` la recalcule (TECH-STO-03). Une clé étrangère à la genèse
+//! est comptée dans [`ResumeExportPg::cles_ecartees`] ; ce qu'elle aurait signé ressort alors comme
+//! signé d'une clé inconnue.
+//!
+//! L'export est écrit **en flux**, page par page : la mémoire ne dépend pas du nombre
+//! d'enregistrements (archivage.md § 11.2, § 14). S'il échoue, les fichiers déjà écrits sont
+//! supprimés.
 //!
 //! L'export se termine par `manifeste.json` (SHA-512 et taille de chaque fichier écrit).
 //!
@@ -25,10 +33,11 @@
 //! segment de reprise : l'export est refusé si une chaîne ne commence pas à `seq = 1`.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, Write as _};
+use std::path::{Path, PathBuf};
 
+use aws_lc_rs::digest;
 use sqlx::Row;
 use tilo_fiscal::attestation_export::{ExportCanonV1, PerimetreSource};
 use tilo_fiscal::auteur::AuteurAction;
@@ -41,13 +50,11 @@ use tilo_fiscal::hachage::{Empreinte512, sha512};
 use tilo_fiscal::jet::{CodeJet, RoleRef};
 use tilo_fiscal::numerotation::{Seq, SourceId};
 use tilo_fiscal::referentiel::decoder_manifeste;
-use tilo_fiscal::signature::AlgId;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
-use tilo_fiscal::trousseau::CleVerification;
 
 use super::{
-    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, donnee, empreinte, operateur,
-    scellement, vers_u64,
+    ChaineServeur, DepotPg, ErreurDepot, charger_page, donnee, empreinte, operateur, scellement,
+    trousseau, vers_i64, vers_u64,
 };
 
 /// Résumé d'un export écrit par le serveur.
@@ -61,6 +68,8 @@ pub struct ResumeExportPg {
     pub jeux: usize,
     /// Clés publiques du trousseau.
     pub cles: usize,
+    /// Clés du registre étrangères à la genèse de leur source : non exportées (TECH-STO-03).
+    pub cles_ecartees: usize,
     /// Périmètre : tête de chaque source dans l'instantané (genèse pour une chaîne vide).
     pub perimetre: Vec<PerimetreSource>,
     /// Fichiers listés par le manifeste.
@@ -99,29 +108,111 @@ fn erreur_io(chemin: &Path, e: &std::io::Error) -> ErreurDepot {
     ErreurDepot::Export(format!("{} : {e}", chemin.display()))
 }
 
-/// Écrit un fichier neuf : un export existant n'est jamais écrasé. Rend l'entrée du manifeste.
-fn ecrire_neuf(
-    racine: &Path,
-    relatif: &str,
-    contenu: &[u8],
-) -> Result<FichierManifeste, ErreurDepot> {
-    let chemin = racine.join(relatif);
-    if let Some(parent) = chemin.parent() {
-        fs::create_dir_all(parent).map_err(|e| erreur_io(parent, &e))?;
+/// Fichiers d'un export en cours d'écriture : ce qu'il a créé est supprimé s'il n'aboutit pas.
+struct Ecriture<'r> {
+    racine: &'r Path,
+    fichiers: Vec<PathBuf>,
+    dossiers: Vec<PathBuf>,
+    aboutie: bool,
+}
+
+impl<'r> Ecriture<'r> {
+    const fn nouvelle(racine: &'r Path) -> Self {
+        Ecriture {
+            racine,
+            fichiers: Vec::new(),
+            dossiers: Vec::new(),
+            aboutie: false,
+        }
     }
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&chemin)
-        .map_err(|e| erreur_io(&chemin, &e))?;
-    f.write_all(contenu)
-        .and_then(|()| f.sync_all())
-        .map_err(|e| erreur_io(&chemin, &e))?;
-    Ok(FichierManifeste {
-        chemin: relatif.to_owned(),
-        sha512: sha512(contenu),
-        taille: u64::try_from(contenu.len()).map_err(|_| export("fichier trop grand"))?,
-    })
+
+    /// Ouvre un fichier neuf : un export existant n'est jamais écrasé.
+    fn ouvrir(&mut self, relatif: &'static str) -> Result<FichierNeuf, ErreurDepot> {
+        let chemin = self.racine.join(relatif);
+        for dossier in [Some(self.racine), chemin.parent()].into_iter().flatten() {
+            if !dossier.exists() {
+                fs::create_dir_all(dossier).map_err(|e| erreur_io(dossier, &e))?;
+                self.dossiers.push(dossier.to_owned());
+            }
+        }
+        let fichier = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&chemin)
+            .map_err(|e| erreur_io(&chemin, &e))?;
+        self.fichiers.push(chemin.clone());
+        Ok(FichierNeuf {
+            relatif,
+            chemin,
+            sortie: BufWriter::new(fichier),
+            hachage: digest::Context::new(&digest::SHA512),
+            taille: 0,
+        })
+    }
+
+    fn ecrire(
+        &mut self,
+        relatif: &'static str,
+        contenu: &[u8],
+    ) -> Result<FichierManifeste, ErreurDepot> {
+        let mut f = self.ouvrir(relatif)?;
+        f.ajouter(contenu)?;
+        f.finir()
+    }
+}
+
+impl Drop for Ecriture<'_> {
+    fn drop(&mut self) {
+        if self.aboutie {
+            return;
+        }
+        for f in &self.fichiers {
+            if let Err(e) = fs::remove_file(f) {
+                tracing::error!(fichier = %f.display(), erreur = %e,
+                    "export interrompu : suppression impossible");
+            }
+        }
+        // Dossiers créés par cet export, vides désormais.
+        for d in self.dossiers.iter().rev() {
+            let _ = fs::remove_dir(d);
+        }
+    }
+}
+
+/// Fichier écrit au fil de l'eau, empreinte et taille calculées au passage.
+struct FichierNeuf {
+    relatif: &'static str,
+    chemin: PathBuf,
+    sortie: BufWriter<File>,
+    hachage: digest::Context,
+    taille: u64,
+}
+
+impl FichierNeuf {
+    fn ajouter(&mut self, octets: &[u8]) -> Result<(), ErreurDepot> {
+        self.sortie
+            .write_all(octets)
+            .map_err(|e| erreur_io(&self.chemin, &e))?;
+        self.hachage.update(octets);
+        self.taille = u64::try_from(octets.len())
+            .ok()
+            .and_then(|n| self.taille.checked_add(n))
+            .ok_or_else(|| export("fichier trop grand"))?;
+        Ok(())
+    }
+
+    /// Écrit sur disque et rend l'entrée du manifeste.
+    fn finir(mut self) -> Result<FichierManifeste, ErreurDepot> {
+        self.sortie
+            .flush()
+            .and_then(|()| self.sortie.get_ref().sync_all())
+            .map_err(|e| erreur_io(&self.chemin, &e))?;
+        Ok(FichierManifeste {
+            chemin: self.relatif.to_owned(),
+            sha512: empreinte(self.hachage.finish().as_ref())?,
+            taille: self.taille,
+        })
+    }
 }
 
 impl DepotPg {
@@ -140,6 +231,7 @@ impl DepotPg {
             enregistrements: 0,
             jeux: 0,
             cles: 0,
+            cles_ecartees: 0,
             perimetre: Vec::new(),
             fichiers: 0,
             manifeste_sha512: sha512(b""),
@@ -151,13 +243,16 @@ impl DepotPg {
         )
         .fetch_all(&mut *tx)
         .await?;
+        let mut ecriture = Ecriture::nouvelle(repertoire);
+        let mut enregistrements = ecriture.ouvrir(chemins::ENREGISTREMENTS)?;
+        let mut signatures = ecriture.ouvrir(chemins::SIGNATURES)?;
         let mut sources = Vec::with_capacity(lignes.len());
-        let mut enregistrements = String::new();
-        let mut signatures = String::new();
+        let mut cles = Vec::new();
         for l in lignes {
             let id: String = l.try_get("source_id")?;
             let source = SourceId::nouveau(&id).map_err(donnee)?;
             let genese: Vec<u8> = l.try_get("genese_hash")?;
+            let genese = empreinte(&genese)?;
             let dernier_seq: Option<i64> = l.try_get("dernier_seq")?;
             let dernier_hash: Option<Vec<u8>> = l.try_get("dernier_hash")?;
             let tete_attendue = match (dernier_seq, dernier_hash) {
@@ -167,73 +262,58 @@ impl DepotPg {
                 )),
                 _ => None,
             };
-            let positions: Vec<i64> = sqlx::query_scalar(
-                "SELECT seq FROM fiscal.enregistrement WHERE source_id = $1 ORDER BY seq",
-            )
-            .bind(&id)
-            .fetch_all(&mut *tx)
-            .await?;
-            if positions.first().is_some_and(|s| *s != 1) {
-                return Err(ErreurDepot::Export(format!(
-                    "chaîne {id} partiellement purgée : export en segment de reprise non pris en charge"
-                )));
+            let mut tete = (0_u64, genese);
+            loop {
+                let page = charger_page(&mut tx, &id, vers_i64(tete.0)?, i64::MAX).await?;
+                let (Some(premier), Some(dernier)) = (page.first(), page.last()) else {
+                    break;
+                };
+                if tete.0 == 0 && premier.en_tete.seq.get() != 1 {
+                    return Err(export(format!(
+                        "chaîne {id} partiellement purgée : export en segment de reprise non pris en charge"
+                    )));
+                }
+                tete = (dernier.en_tete.seq.get(), dernier.hash);
+                let (e, s) = export::jsonl(&page).map_err(|e| export(e.to_string()))?;
+                enregistrements.ajouter(e.as_bytes())?;
+                signatures.ajouter(s.as_bytes())?;
+                resume.enregistrements = resume.enregistrements.saturating_add(page.len());
             }
-            let mut chaine = Vec::with_capacity(positions.len());
-            for seq in positions {
-                chaine.push(charger_enregistrement(&mut tx, &id, seq).await?);
-            }
-            let (e, s) = export::jsonl(&chaine).map_err(|e| ErreurDepot::Export(e.to_string()))?;
-            enregistrements.push_str(&e);
-            signatures.push_str(&s);
-            resume.enregistrements = resume.enregistrements.saturating_add(chaine.len());
-            let genese = empreinte(&genese)?;
-            resume.perimetre.push(match chaine.last() {
-                Some(d) => PerimetreSource {
-                    source_id: source.clone(),
-                    seq_fin: d.en_tete.seq.get(),
-                    hash_fin: d.hash,
-                },
-                None => PerimetreSource {
-                    source_id: source.clone(),
-                    seq_fin: 0,
-                    hash_fin: genese,
-                },
+            resume.perimetre.push(PerimetreSource {
+                source_id: source.clone(),
+                seq_fin: tete.0,
+                hash_fin: tete.1,
+            });
+            let connues = trousseau::cles_source(&mut tx, &source).await?;
+            resume.cles_ecartees = resume.cles_ecartees.saturating_add(connues.ecartees);
+            let parametres = connues.liees.map(|(parametres, liees)| {
+                cles.extend(liees);
+                parametres
             });
             sources.push(SourceExportee {
                 source_id: source,
                 genese,
-                parametres: None,
+                parametres,
                 tete_attendue,
             });
         }
         resume.sources = sources.len();
-
-        let mut cles = Vec::new();
-        for l in
-            sqlx::query("SELECT alg_id, spki_der, source_id FROM fiscal.cle_source ORDER BY key_id")
-                .fetch_all(&mut *tx)
-                .await?
-        {
-            let alg: i32 = l.try_get("alg_id")?;
-            let spki: Vec<u8> = l.try_get("spki_der")?;
-            let source: String = l.try_get("source_id")?;
-            cles.push(CleVerification::nouvelle(
-                AlgId::depuis_code(u16::try_from(alg).map_err(|_| donnee("alg_id hors plage"))?),
-                spki,
-                Some(SourceId::nouveau(&source).map_err(donnee)?),
-            ));
-        }
         resume.cles = cles.len();
+        let mut fichiers = vec![enregistrements.finir()?, signatures.finir()?];
 
-        let mut jeux = String::new();
-        let lignes = sqlx::query(
-            "SELECT DISTINCT ON (jeu_hash) jeu_hash, manifeste FROM referentiel.jeu ORDER BY jeu_hash, jet_seq",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        for l in lignes {
-            let h: Vec<u8> = l.try_get("jeu_hash")?;
-            let manifeste: Vec<u8> = l.try_get("manifeste")?;
+        // Aucun jeu publié : pas de fichier.
+        let mut jeux: Option<FichierNeuf> = None;
+        let empreintes: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT DISTINCT jeu_hash FROM referentiel.jeu ORDER BY jeu_hash")
+                .fetch_all(&mut *tx)
+                .await?;
+        for h in empreintes {
+            let manifeste: Vec<u8> = sqlx::query_scalar(
+                "SELECT manifeste FROM referentiel.jeu WHERE jeu_hash = $1 ORDER BY jet_seq LIMIT 1",
+            )
+            .bind(&h)
+            .fetch_one(&mut *tx)
+            .await?;
             let mut versions = BTreeMap::new();
             for m in decoder_manifeste(&manifeste).map_err(donnee)? {
                 let canon: Option<Vec<u8>> = sqlx::query_scalar(
@@ -250,39 +330,29 @@ impl DepotPg {
                     versions.insert((m.domaine, m.objet_id, m.version), c);
                 }
             }
-            jeux.push_str(&ligne_jeu(&JeuExporte {
+            let mut ligne = ligne_jeu(&JeuExporte {
                 jeu_hash: empreinte(&h)?,
                 manifeste,
                 versions,
-            }));
-            jeux.push('\n');
+            });
+            ligne.push('\n');
+            let sortie = match &mut jeux {
+                Some(f) => f,
+                None => jeux.insert(ecriture.ouvrir(chemins::JEUX)?),
+            };
+            sortie.ajouter(ligne.as_bytes())?;
             resume.jeux = resume.jeux.saturating_add(1);
         }
         tx.commit().await?;
-
-        let mut fichiers = vec![
-            ecrire_neuf(
-                repertoire,
-                chemins::ENREGISTREMENTS,
-                enregistrements.as_bytes(),
-            )?,
-            ecrire_neuf(repertoire, chemins::SIGNATURES, signatures.as_bytes())?,
-        ];
-        if !jeux.is_empty() {
-            fichiers.push(ecrire_neuf(repertoire, chemins::JEUX, jeux.as_bytes())?);
+        if let Some(f) = jeux {
+            fichiers.push(f.finir()?);
         }
-        fichiers.push(ecrire_neuf(
-            repertoire,
-            chemins::SOURCES,
-            document_sources(&sources).as_bytes(),
-        )?);
-        fichiers.push(ecrire_neuf(
-            repertoire,
-            chemins::TROUSSEAU,
-            document_trousseau(&cles).as_bytes(),
-        )?);
+
+        fichiers.push(ecriture.ecrire(chemins::SOURCES, document_sources(&sources).as_bytes())?);
+        fichiers.push(ecriture.ecrire(chemins::TROUSSEAU, document_trousseau(&cles).as_bytes())?);
         let manifeste = document_manifeste(&fichiers).map_err(|e| export(e.to_string()))?;
-        ecrire_neuf(repertoire, chemins::MANIFESTE, &manifeste)?;
+        ecriture.ecrire(chemins::MANIFESTE, &manifeste)?;
+        ecriture.aboutie = true;
         resume.fichiers = fichiers.len();
         resume.manifeste_sha512 = sha512(&manifeste);
         Ok(resume)

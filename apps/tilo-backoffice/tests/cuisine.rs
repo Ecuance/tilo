@@ -96,7 +96,7 @@ async fn droit_et_second_facteur_exiges(app: Application) -> laravel::Result<()>
             .acting_as(&gestionnaire)
             .json(corps)
             .await
-            .assert_forbidden();
+            .assert_invalid(&["second_facteur"]);
     }
     Ok(())
 }

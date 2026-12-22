@@ -36,7 +36,7 @@ cp .env.exemple .env && echo "TILO_PG_MOT_DE_PASSE=$(openssl rand -hex 24)" >> .
 docker compose up -d
 ```
 
-Back-office sur <http://localhost:8000> (premier compte : `docker compose exec backoffice tilo-backoffice compte:creer admin "Administrateur" --role ADMIN`), serveur fiscal mTLS sur `localhost:8443`. Images publiées sur `ghcr.io/ecuance` : `tilo-serveur`, `tilo-backoffice`, `tilo-mcp`, `tilo-site`, `tilo-verify` (Apache-2.0 OR MIT) et `tilo-demo-amorcage`.
+Back-office sur <http://localhost:8000> (premier compte : `docker compose exec backoffice tilo-backoffice compte:creer admin "Administrateur" --role ADMIN`), serveur fiscal mTLS sur `localhost:8443`. Images publiées sur `ghcr.io/ecuance` : `tilo-serveur`, `tilo-backoffice`, `tilo-mcp`, `tilo-site`, `tilo-verify` (Apache-2.0 OR MIT), `tilo-outils` (certificats et archivage) et `tilo-demo-amorcage`.
 
 > **Démonstration ≠ production fiscale** : clés et certificats jetables générés dans un volume, ni horodatage, ni stockage WORM, ni sauvegarde. Détails et passage en production : [docs/deploiement/docker.md](docs/deploiement/docker.md).
 
@@ -50,7 +50,7 @@ cargo deny check
 bun scripts/verifier-docs.mjs   # cohérence documentaire
 ```
 
-Ces contrôles, les tests PostgreSQL 18, les fronts JavaScript (gérés par **bun** : `bun install --frozen-lockfile`, build, Vitest, licences) et une compilation Windows sont exécutés par la CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) à chaque push sur `main` et sur chaque PR. Les images Docker sont construites et essayées (compose de bout en bout) sur chaque PR, puis publiées sur ghcr.io depuis `main` et les tags `v*` ([.github/workflows/docker.yml](.github/workflows/docker.yml)). Dependabot propose chaque semaine les mises à jour (Cargo, bun, actions, images Docker) ; les correctifs et versions mineures dont la CI est verte sont fusionnés automatiquement, les versions majeures restent à revue humaine.
+Ces contrôles, les tests PostgreSQL 18, les fronts JavaScript (gérés par **bun** : `bun install --frozen-lockfile`, build, Vitest, licences) et une compilation Windows sont exécutés par la CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) à chaque push sur `main` et sur chaque PR. Les images Docker sont construites et essayées (compose de bout en bout) sur chaque PR, puis publiées sur ghcr.io depuis `main` et les tags `v*` ([.github/workflows/docker.yml](.github/workflows/docker.yml)), seulement si la CI a réussi sur le même commit et si l'empreinte du périmètre fiscal est publiée. `cargo-deny` est aussi relancé chaque semaine. Dependabot propose chaque semaine les mises à jour (Cargo, bun, actions, images Docker) ; les correctifs et versions mineures dont la CI est verte sont fusionnés automatiquement, les versions majeures restent à revue humaine.
 
 ## Licence
 

@@ -598,6 +598,26 @@ impl StoreLocal {
         Ok(genese_hash)
     }
 
+    /// Source remplacée par `source`, si celle-ci est une source successeur (ADR 0002).
+    pub fn source_precedente(
+        &self,
+        source: &SourceId,
+    ) -> Result<Option<SourcePrecedente>, ErreurStoreLocal> {
+        let (id, tete): (Option<String>, Option<Vec<u8>>) = self.conn.query_row(
+            "SELECT source_precedente, tete_precedente FROM source WHERE source_id = ?1",
+            [source.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        id.zip(tete)
+            .map(|(id, tete)| {
+                Ok(SourcePrecedente {
+                    source_id: SourceId::nouveau(&id).map_err(donnee)?,
+                    tete: empreinte(&tete)?,
+                })
+            })
+            .transpose()
+    }
+
     /// Sources tenues par la base.
     pub fn sources(&self) -> Result<Vec<SourceId>, ErreurStoreLocal> {
         let mut stmt = self

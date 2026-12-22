@@ -6,7 +6,8 @@ import type {Action, DemandeAction, Planning, Tache} from './api/types';
 const PERIODE_MS = 2000;
 /** Après une action, les boutons de la tâche changent de sens : pas de double appui. */
 const VERROU_MS = 800;
-const CLE_ENVOIS = 'tilo-planning-envois';
+/** Actions sans réponse, par écran : elles survivent à un redémarrage de la tablette. */
+export const cleEnvois = (ecran: string) => `tilo-planning-envois:${ecran}`;
 
 export const VERBES: Record<Action, string> = {
   PRENDRE: 'Prendre',
@@ -30,9 +31,9 @@ export interface Envoi {
 export const enErreur = (e: unknown) =>
   e instanceof ErreurPlanning ? e : new ErreurPlanning('ERREUR', 'Erreur inattendue de l’écran.');
 
-function envoisGardes(): Envoi[] {
+function envoisGardes(ecran: string): Envoi[] {
   try {
-    const lus = JSON.parse(window.sessionStorage.getItem(CLE_ENVOIS) ?? '[]') as Envoi[];
+    const lus = JSON.parse(window.localStorage.getItem(cleEnvois(ecran)) ?? '[]') as Envoi[];
     return lus.map((e) => ({...e, echec: true}));
   } catch {
     return [];
@@ -45,7 +46,7 @@ export function usePlanning(client: ClientPlanning) {
   const [injoignable, setInjoignable] = useState(false);
   const [fatale, setFatale] = useState<string | null>(null);
   const [refus, setRefus] = useState<string[]>([]);
-  const [envois, setEnvois] = useState<Envoi[]>(envoisGardes);
+  const [envois, setEnvois] = useState<Envoi[]>(() => envoisGardes(client.ecran));
   const [verrous, setVerrous] = useState<string[]>([]);
   const file = useRef(envois);
   const enVol = useRef(new Set<string>());
@@ -55,8 +56,8 @@ export function usePlanning(client: ClientPlanning) {
   const majFile = useCallback((suivants: Envoi[]) => {
     file.current = suivants;
     setEnvois(suivants);
-    window.sessionStorage.setItem(CLE_ENVOIS, JSON.stringify(suivants));
-  }, []);
+    window.localStorage.setItem(cleEnvois(client.ecran), JSON.stringify(suivants));
+  }, [client]);
 
   const echec = useCallback((e: ErreurPlanning) => {
     if (e.code === 'JETON') setFatale(e.message);

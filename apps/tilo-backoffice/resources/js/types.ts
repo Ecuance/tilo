@@ -10,7 +10,7 @@ export interface Compte {
 }
 
 export interface Partage {
-  auth: {compte: Compte | null; peut_gerer_catalogue: boolean; second_facteur: boolean; droits?: string[]};
+  auth: {compte: Compte | null; peut_gerer_catalogue: boolean; second_facteur: boolean; verification?: 'VERIFIER' | 'ENROLER' | null; droits?: string[]};
   [cle: string]: unknown;
 }
 
@@ -127,6 +127,8 @@ export interface VueArticle {
   version: number;
   effet: string;
   actif: boolean;
+  /** Prochain changement programmé (AAAA-MM-JJ). */
+  change_le: string | null;
   prix: {liste: string; debut: string; fin: string | null; palier: string; montant: string}[];
 }
 

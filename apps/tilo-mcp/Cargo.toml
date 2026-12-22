@@ -52,6 +52,8 @@ base64.workspace = true
 tilo-verify.workspace = true
 # QR code des jetons de borne (F-RES-12, module qr), SVG sans dépendance d'image ; MIT OR Apache-2.0.
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+# Contrôle de l'adresse publique des bornes sur l'hôte exact (déjà au graphe) ; MIT OR Apache-2.0.
+url = "2.5.9"
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde.workspace = true
 serde_json.workspace = true

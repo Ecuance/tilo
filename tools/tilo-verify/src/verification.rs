@@ -10,15 +10,21 @@
 //!    corrections, recalcul des clôtures et du grand total perpétuel, sessions et espèces,
 //!    impressions et duplicatas, miroirs JET, référentiel, accusés, archives.
 //! 4. Ancre de confiance externe : chaque clé du trousseau doit y figurer (archivage.md § 14.1).
+//! 5. Périmètre : une source citée par l'ancre, un accusé, un `EXPORT` ou une `ARCHIVE` mais absente
+//!    de l'export est listée au rapport et rend l'export incomplet (INV-INALT-10), sauf périmètre
+//!    déclaré partiel ([`verifier_export_partiel`]).
 //!
 //! Aucune correction automatique : tout écart est rapporté (CLAUDE.md règle 1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tilo_fiscal::chaine::{
     ContexteVerification, EnregistrementScelle, EtatChaine, TeteAttendue, verifier_chaine,
 };
-use tilo_fiscal::controle::{ChaineControlee, EntreeControle, GraviteControle, controler};
+use tilo_fiscal::controle::{
+    BilanControle, ChaineControlee, EntreeControle, GraviteControle, controler,
+};
+use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::verifier_journal;
 use tilo_fiscal::numerotation::{NatureSource, NumDoc, Seq, SourceId};
@@ -26,8 +32,9 @@ use tilo_fiscal::signature::{Verificateur, verificateurs_croises};
 
 use crate::lecture::{Ancre, ChaineLue, ErreurLecture, Export, Position};
 use crate::rapport::{
-    AnomalieRapport, CompteRapport, GRAVITE_INCOMPLET, GRAVITE_INTEGRITE, Rapport, RapportPieces,
-    RapportSource, ResumeManifeste, Tete, Verdict, code_nature,
+    AnomalieRapport, CONSTAT_AVERTISSEMENT, CONSTAT_INFORMATION, CompteRapport, GRAVITE_INCOMPLET,
+    GRAVITE_INTEGRITE, Rapport, RapportPieces, RapportSource, ResumeManifeste, SourceAbsente, Tete,
+    Verdict, code_nature,
 };
 
 /// Options de vérification.
@@ -39,6 +46,18 @@ pub struct Options {
     /// Exiger dans `tetes` une tête pour chaque source (sinon : entrée incomplète, code 2). Une tête
     /// déclarée par l'export lui-même ne suffit pas (INV-INALT-10).
     pub exiger_tete: bool,
+}
+
+/// Périmètre attendu de l'entrée vérifiée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Perimetre {
+    /// Toute source citée doit être présente.
+    Complet,
+    /// Export partiel, déclaré comme tel par l'utilisateur (`--perimetre-partiel`).
+    Partiel,
+    /// Archive : son manifeste signé, vérifié par ailleurs, déclare son périmètre et couvre
+    /// `sources.json`.
+    Archive,
 }
 
 /// Implémentations utilisées, pour le rapport.
@@ -108,7 +127,21 @@ pub fn verifier_export_avec(
     options: &Options,
     archives_verifiees_ailleurs: &[Empreinte512],
 ) -> Result<Rapport, ErreurLecture> {
-    verifier(export, options, archives_verifiees_ailleurs, false)
+    verifier(
+        export,
+        options,
+        archives_verifiees_ailleurs,
+        Perimetre::Complet,
+    )
+}
+
+/// Comme [`verifier_export`], pour un export dont le périmètre est **volontairement partiel** (un
+/// seul poste, par exemple) : une source citée mais absente est un avertissement, toujours listé.
+pub fn verifier_export_partiel(
+    export: &Export,
+    options: &Options,
+) -> Result<Rapport, ErreurLecture> {
+    verifier(export, options, &[], Perimetre::Partiel)
 }
 
 /// Vérifie les chaînes d'une archive, dont les têtes et les reprises de `preuves/sources.json` sont
@@ -122,16 +155,91 @@ pub(crate) fn verifier_chaines_archive(
         tetes: export.tetes_declarees(),
         exiger_tete: true,
     };
-    verifier(export, &options, archives_verifiees_ailleurs, true)
+    verifier(
+        export,
+        &options,
+        archives_verifiees_ailleurs,
+        Perimetre::Archive,
+    )
 }
 
-/// `declarations_signees` : `sources.json` est couvert par un manifeste signé, vérifié par ailleurs.
+/// Sources citées par les enregistrements ou par l'ancre et absentes de l'export (INV-INALT-10).
+///
+/// - Une source `F-*` de l'ancre n'est pas attendue dans un export réel : le mode école a son
+///   stockage séparé (CLAUDE.md règle 4).
+/// - L'export d'**un** poste ne contient jamais la chaîne du serveur : simple information.
+/// - Une archive d'exercice ne contient pas la chaîne d'un serveur qui n'a rien écrit cette année-là
+///   (`SRV-A` avant la première archive) : simple information si seule l'ancre la cite.
+/// - Une source terminée, couverte par l'archive précédente, n'est pas manquante.
+fn sources_absentes(
+    export: &Export,
+    bilan: &BilanControle,
+    perimetre: Perimetre,
+) -> Vec<SourceAbsente> {
+    let mut absentes: BTreeMap<SourceId, SourceAbsente> = BTreeMap::new();
+    let nouvelle = |s: &SourceId| SourceAbsente {
+        source_id: s.as_str().to_owned(),
+        seq_max: None,
+        cite_par: Vec::new(),
+        constat: "",
+    };
+    for (s, c) in &bilan.sources_absentes {
+        let mut a = nouvelle(s);
+        a.seq_max = Some(c.seq_max);
+        a.cite_par = c.cite_par.iter().cloned().collect();
+        absentes.insert(s.clone(), a);
+    }
+    if let Some(Ancre::ParSource(cles)) = &export.ancre {
+        let formation = |s: &SourceId| s.mode() == Mode::Formation;
+        let citees: BTreeSet<&SourceId> = cles
+            .values()
+            .flatten()
+            .filter(|s| !formation(s) || export.sources.keys().any(formation))
+            .filter(|s| !bilan.sources_archivees.contains_key(*s))
+            .collect();
+        for s in citees {
+            absentes
+                .entry(s.clone())
+                .or_insert_with(|| nouvelle(s))
+                .cite_par
+                .push("ancre de confiance externe".to_owned());
+        }
+    }
+    // Une source déclarée sans enregistrement est déjà rapportée (SOURCE_SANS_ENREGISTREMENT).
+    absentes.retain(|s, _| !export.sources.contains_key(s));
+    let serveur = |s: &SourceId| {
+        matches!(
+            s.nature(),
+            NatureSource::ServeurEtablissement | NatureSource::ServeurAssujetti
+        )
+    };
+    let export_de_poste = export.sources.len() == 1
+        && export
+            .sources
+            .keys()
+            .all(|s| matches!(s.nature(), NatureSource::Poste | NatureSource::Formation));
+    absentes
+        .into_iter()
+        .map(|(s, mut a)| {
+            let sans_ecriture = perimetre == Perimetre::Archive && a.seq_max.is_none();
+            a.constat = if serveur(&s) && (export_de_poste || sans_ecriture) {
+                CONSTAT_INFORMATION
+            } else if perimetre == Perimetre::Complet {
+                GRAVITE_INCOMPLET
+            } else {
+                CONSTAT_AVERTISSEMENT
+            };
+            a
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_lines)]
 fn verifier(
     export: &Export,
     options: &Options,
     archives_verifiees_ailleurs: &[Empreinte512],
-    declarations_signees: bool,
+    perimetre: Perimetre,
 ) -> Result<Rapport, ErreurLecture> {
     if let Some(inconnue) = options
         .tetes
@@ -173,7 +281,10 @@ fn verifier(
                 )
             });
         }
-        if let Some(seq) = declaree.reprise_seq.filter(|_| !declarations_signees) {
+        if let Some(seq) = declaree
+            .reprise_seq
+            .filter(|_| perimetre != Perimetre::Archive)
+        {
             avertissements.push(format!(
                 "source {source_id} : reprise après seq {seq} déclarée par l'export : les enregistrements antérieurs ne sont pas vérifiés ici (archive de la période à vérifier)"
             ));
@@ -297,8 +408,10 @@ fn verifier(
         pieces: &export.pieces.enregistrements,
         jeux: &export.jeux,
         archives_verifiees_ailleurs,
+        perimetre_partiel: perimetre == Perimetre::Partiel,
     };
     let bilan = controler(&entree);
+    let absentes = sources_absentes(export, &bilan, perimetre);
     let mut anomalies_generales: Vec<AnomalieRapport> = Vec::new();
     for a in bilan.anomalies {
         let gravite = match a.gravite {
@@ -340,6 +453,28 @@ fn verifier(
         }
     }
     avertissements.extend(bilan.avertissements);
+    for a in &absentes {
+        if a.constat == GRAVITE_INCOMPLET {
+            anomalies_generales.push(AnomalieRapport {
+                code: "SOURCE_CITEE_ABSENTE",
+                invariant: "INV-INALT-10",
+                message: format!(
+                    "{} : source retirée de l'export, ou export partiel à déclarer (--perimetre-partiel)",
+                    a.description()
+                ),
+                index: None,
+                seq: None,
+                position: None,
+                type_enr: None,
+                gravite: GRAVITE_INCOMPLET,
+            });
+        } else if a.constat == CONSTAT_AVERTISSEMENT {
+            avertissements.push(format!(
+                "{} : ses enregistrements ne sont pas vérifiés ici (INV-INALT-10)",
+                a.description()
+            ));
+        }
+    }
     let controles_par_type = bilan
         .par_type
         .into_iter()
@@ -480,6 +615,7 @@ fn verifier(
         sources,
         pieces,
         anomalies_generales,
+        sources_absentes: absentes,
         avertissements,
         controles_ancrage: Vec::new(),
         manifeste_export: export.manifeste.as_ref().map(|m| ResumeManifeste {

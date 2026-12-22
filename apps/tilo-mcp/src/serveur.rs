@@ -21,12 +21,13 @@ use crate::config::ConfigMcp;
 use crate::contexte::{Contexte, ORIGINE, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    ChangementPrix, ChangementRole, CreationArticle, CreationCategorie, CreationCompte,
-    CreationEtablissement, CreationListe, Enregistrement, EnrolementPoste, EtablissementFacultatif,
-    EtatCompte, FiltresClotures, FiltresJet, FiltresListe, IdArticle, ModificationArticle,
-    ModificationCategorie, Periode, ProductionArchive, Promotion, PropositionClasse,
-    PropositionRegleTva, PropositionTaux, Publication, RefusPropositions, ReservationCategorie,
-    Seuil, SourceFacultative, ValidationPropositions, VerificationArchive,
+    ArretPromotion, ChangementPrix, ChangementRole, CorrectionPromotion, CreationArticle,
+    CreationCategorie, CreationCompte, CreationEtablissement, CreationListe, Enregistrement,
+    EnrolementPoste, EtablissementFacultatif, EtatCompte, FiltresClotures, FiltresJet,
+    FiltresListe, IdArticle, ModificationArticle, ModificationCategorie, Periode,
+    ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
+    Publication, RefusPropositions, RemplacementPoste, ReservationCategorie, Seuil,
+    SourceFacultative, ValidationPropositions, VerificationArchive,
 };
 use crate::{consultation, diagnostic, gestion, justification, organisation};
 
@@ -39,7 +40,8 @@ groupée en lot (paramètre lot), puis une seule décision par lot : par un huma
 (politique HUMAIN, défaut) ou par propositions_valider (politique AGENT_MANDATE, voir identite). Publication et archivage : confirmer=true après relecture \
 (catalogue_apercu). Montants saisis en euros (« 1,80 »), jamais de flottant. Magasins : etablissement_creer puis \
 poste_enroler (clés, certificat mTLS et configuration du poste préparés sans manipulation), catalogue_publier \
-publie un jeu par établissement.";
+publie un jeu par établissement. Caisse figée ou perdue : poste_remplacer (confirmer=true ; motif, responsable et \
+constat de perte déclarés par un responsable, jamais supposés).";
 
 /// Erreur de démarrage.
 #[derive(Debug, thiserror::Error)]
@@ -710,6 +712,50 @@ impl ServeurMcp {
             .await
     }
 
+    /// Arrête une promotion : en cours, elle finit maintenant ; à venir, elle est annulée. Nouvelle
+    /// version (ajout seul), appliquée aux postes par catalogue_publier.
+    #[tool(
+        name = "promotion_arreter",
+        annotations(
+            title = "Arrêter une promotion",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn promotion_arreter(
+        &self,
+        Parameters(p): Parameters<ArretPromotion>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("promotion_arreter", move |c| {
+            gestion::promotion_arreter(c, p)
+        })
+        .await
+    }
+
+    /// Corrige une promotion par une nouvelle version (champs absents inchangés) ; commencée, seuls
+    /// le libellé et la fin changent. À publier par catalogue_publier.
+    #[tool(
+        name = "promotion_corriger",
+        annotations(
+            title = "Corriger une promotion",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn promotion_corriger(
+        &self,
+        Parameters(p): Parameters<CorrectionPromotion>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("promotion_corriger", move |c| {
+            gestion::promotion_corriger(c, p)
+        })
+        .await
+    }
+
     /// Valide par mandat un lot entier (ids, lot ou toutes) de propositions de l'agent :
     /// politique AGENT_MANDATE seulement (sinon refus POLITIQUE_HUMAIN) ; confirmer=true.
     #[tool(
@@ -1033,8 +1079,8 @@ impl ServeurMcp {
         .await
     }
 
-    /// Enrôle une caisse (P01…, rôle SALLE, COMPTOIR ou BAR) : source P-<etab>-<poste>, clés de
-    /// démonstration ML-DSA-87 + ECDSA P-384, certificat mTLS, configuration du poste ; JET
+    /// Enrôle une caisse (P01…, rôle SALLE, COMPTOIR ou BAR) : source P-<etab>-<poste>, clés
+    /// ML-DSA-87 + ECDSA P-384, certificat mTLS, configuration du poste ; JET
     /// CLE_ENROLEMENT et PARAM_FISCAL_MODIFIE (mandat).
     #[tool(
         name = "poste_enroler",
@@ -1052,6 +1098,30 @@ impl ServeurMcp {
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("poste_enroler", move |c| organisation::poste_enroler(c, p))
             .await
+    }
+
+    /// Remplace une caisse dont la source est figée (sauvegarde ancienne restaurée) ou perdue :
+    /// source successeur (P01 → P01B), clés, certificat mTLS et dossier de caisse ; JET
+    /// SOURCE_REMPLACEE et, si des enregistrements manquent, PERTE_DONNEES (mandat, confirmer).
+    /// L'ancienne source n'accepte ensuite plus aucun enregistrement : la faire transmettre avant.
+    #[tool(
+        name = "poste_remplacer",
+        annotations(
+            title = "Remplacer une caisse",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn poste_remplacer(
+        &self,
+        Parameters(p): Parameters<RemplacementPoste>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("poste_remplacer", move |c| {
+            organisation::poste_remplacer(c, p)
+        })
+        .await
     }
 
     /// Caisses enrôlées (toutes ou d'un établissement) et état de leur synchronisation.

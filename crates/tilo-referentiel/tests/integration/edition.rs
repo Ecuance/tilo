@@ -10,8 +10,9 @@
 
 use tilo_fiscal::temps::DateMetier;
 use tilo_referentiel::edition::{
-    chronologie_prix, chronologie_taux, prix_reference_30j, prochaine_version,
-    verifier_codes_barres_uniques,
+    chronologie_prix, chronologie_taux, etablissements_connus, prix_reference_30j,
+    prochaine_version, references_en_baisse, verifier_codes_barres_uniques,
+    verifier_reduction_annoncee,
 };
 use tilo_referentiel::exemple::catalogue_test;
 use tilo_referentiel::modele::{
@@ -265,4 +266,241 @@ fn prix_de_reference_hors_metropole() {
             prix_reference_30j(&jeu(), article, &e01, ms(debut)).unwrap(),
         );
     }
+}
+
+const PROMO: &str = "00000000-0000-4000-8000-000000000921";
+const DEBUT: &str = "2027-01-10T00:00:00.000Z";
+
+fn version(id: &str, numero: u32, publiee: &str, contenu: serde_json::Value) -> VersionScellee {
+    let v = serde_json::json!({"id": id, "version": numero, "valide_depuis": publiee,
+        "effet": &publiee[..10], "contenu": contenu});
+    VersionScellee::nouvelle(serde_json::from_value(v).unwrap()).unwrap()
+}
+
+fn uuid(n: u32) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
+/// Promotion sur un article, annoncée si `reference` est donnée.
+fn promotion(
+    (id, numero): (&str, u32),
+    article: &str,
+    valeur: serde_json::Value,
+    (debut, fin): (&str, Option<&str>),
+    reference: Option<i64>,
+) -> VersionScellee {
+    let mut c = serde_json::json!({"code": format!("P{}", &id[33..]), "libelle": "Promotion",
+        "valeur": valeur, "debut": debut, "cibles": [{"article": article}],
+        "quantite_min_milli": 1000, "cumulable": false, "priorite": 99, "actif": true});
+    if let Some(f) = fin {
+        c["fin"] = f.into();
+    }
+    if let Some(r) = reference {
+        c["annonce_reduction"] = true.into();
+        c["prix_reference"] = serde_json::json!([{"article": article, "montant": r,
+            "methode": "PLUS_BAS_30J", "fenetre_debut": "2026-12-11T00:00:00.000Z",
+            "fenetre_fin": debut}]);
+    }
+    version(
+        id,
+        numero,
+        "2026-12-01T00:00:00.000Z",
+        serde_json::json!({"regle_prix": c}),
+    )
+}
+
+/// Catalogue de test et une liste du site (`WEB`) : café à 1,60 € (1,80 € au poste).
+fn versions_avec_site() -> Vec<VersionScellee> {
+    let mut v = versions();
+    let publiee = "2026-12-01T00:00:00.000Z";
+    v.push(version(
+        &uuid(910),
+        1,
+        publiee,
+        serde_json::json!({"liste_prix": {
+        "code": "WEB", "type_liste": "CANAL", "base_prix": "TTC", "priorite": 50, "actif": true}}),
+    ));
+    v.push(version(
+        &uuid(911),
+        1,
+        publiee,
+        serde_json::json!({"prix": {
+        "liste": uuid(910), "article": CAFE, "actif": true,
+        "periodes": [{"palier_milli": 0, "debut": publiee, "montant": 160}]}}),
+    ));
+    v
+}
+
+/// DOM-02 : la référence est le plus bas prix du poste **et** du site.
+#[test]
+fn prix_de_reference_au_plus_bas_du_poste_et_du_site() {
+    let jeu = JeuCatalogue::construire(versions_avec_site()).unwrap();
+    let e01 = ["E01".to_owned()];
+    assert_eq!(
+        prix_reference_30j(&jeu, CAFE, &e01, ms(DEBUT)).unwrap(),
+        160
+    );
+}
+
+#[test]
+fn etablissement_cite_par_un_seul_article_connu() {
+    let mut vs = versions();
+    let mut mug = vs
+        .iter()
+        .find(|v| v.version.id == MUG)
+        .unwrap()
+        .version
+        .clone();
+    mug.version = 2;
+    let Contenu::Article(a) = &mut mug.contenu else {
+        panic!()
+    };
+    a.etablissements = vec!["E09".to_owned()];
+    vs.push(VersionScellee::nouvelle(mug).unwrap());
+    let connus = etablissements_connus(&vs, Some("E08"));
+    assert_eq!(connus, ["E01", "E02", "E08", "E09"]);
+}
+
+/// DOM-01 : −10 % annoncé après une promotion de 50 % : 9,00 € contre une référence de 5,00 €.
+#[test]
+fn reduction_annoncee_au_dessus_de_la_reference_refusee() {
+    let demi = promotion(
+        (&uuid(920), 1),
+        MUG,
+        serde_json::json!({"remise_pourcent": 5000}),
+        ("2026-12-20T00:00:00.000Z", Some("2026-12-31T00:00:00.000Z")),
+        None,
+    );
+    let e01 = ["E01".to_owned()];
+    let controle = |valeur: serde_json::Value, reference: i64| {
+        let mut vs = versions();
+        vs.push(demi.clone());
+        vs.push(promotion(
+            (PROMO, 1),
+            MUG,
+            valeur,
+            (DEBUT, None),
+            Some(reference),
+        ));
+        let jeu = JeuCatalogue::construire(vs).unwrap();
+        let calculee = prix_reference_30j(&jeu, MUG, &e01, ms(DEBUT)).unwrap();
+        (calculee, verifier_reduction_annoncee(&jeu, PROMO, &e01))
+    };
+    let (calculee, issue) = controle(serde_json::json!({"remise_pourcent": 1000}), 500);
+    assert_eq!(calculee, 500);
+    let message = issue.unwrap_err().to_string();
+    assert!(
+        message.contains("MUG") && message.contains("9,00 €") && message.contains("5,00 €"),
+        "{message}"
+    );
+    // Prix égal à la référence, ou promotion qui ne réduit rien : aucune réduction.
+    assert!(
+        controle(serde_json::json!({"prix_fixe": 500}), 500)
+            .1
+            .is_err()
+    );
+    assert!(
+        controle(serde_json::json!({"prix_fixe": 1200}), 1000)
+            .1
+            .is_err()
+    );
+    // Vraie réduction.
+    controle(serde_json::json!({"prix_fixe": 499}), 500)
+        .1
+        .unwrap();
+    let jeu = jeu();
+    assert!(
+        verifier_reduction_annoncee(&jeu, PROMO, &e01).is_err(),
+        "inconnue"
+    );
+}
+
+/// Le contrôle porte aussi sur le site : 5 % sur la caisse (1,71 €) ne suffisent pas si la
+/// référence est le prix du site.
+#[test]
+fn reduction_annoncee_controlee_sur_chaque_canal() {
+    let mut vs = versions_avec_site();
+    let remise = serde_json::json!({"remise_pourcent": 500});
+    vs.push(promotion(
+        (PROMO, 1),
+        CAFE,
+        remise,
+        (DEBUT, None),
+        Some(160),
+    ));
+    let jeu = JeuCatalogue::construire(vs).unwrap();
+    let e01 = ["E01".to_owned()];
+    let m = verifier_reduction_annoncee(&jeu, PROMO, &e01)
+        .unwrap_err()
+        .to_string();
+    assert!(m.contains("1,71 €") && m.contains("1,60 €"), "{m}");
+}
+
+/// DOM-06 : le prix baisse entre la saisie d'une réduction annoncée et son début.
+#[test]
+fn reference_en_baisse_avant_le_debut_signalee() {
+    let debut = "2027-01-20T00:00:00.000Z";
+    let valeur = serde_json::json!({"remise_pourcent": 2000});
+    let e01 = ["E01".to_owned()];
+    let mut vs = versions();
+    vs.push(promotion(
+        (PROMO, 1),
+        MUG,
+        valeur.clone(),
+        (debut, None),
+        Some(1000),
+    ));
+    let baisses = |vs: &[VersionScellee], maintenant: &str| {
+        let jeu = JeuCatalogue::construire(vs.to_vec()).unwrap();
+        references_en_baisse(&jeu, &e01, ms(maintenant)).unwrap()
+    };
+    let le_5 = "2027-01-05T00:00:00.000Z";
+    assert!(baisses(&vs, le_5).is_empty());
+    // Le 5, le mug passe de 10 € à 8 € dans la liste de E01.
+    let prix = vs
+        .iter()
+        .filter(|v| matches!(&v.version.contenu, Contenu::Prix(p) if p.article == MUG))
+        .find(|v| {
+            let Contenu::Prix(p) = &v.version.contenu else {
+                return false;
+            };
+            p.periodes[0].montant == 1000
+        })
+        .unwrap()
+        .version
+        .clone();
+    let Contenu::Prix(p) = &prix.contenu else {
+        panic!()
+    };
+    let nouveau = |montant: i64| {
+        let mut v = prix.clone();
+        v.version += 1;
+        v.valide_depuis = le_5.to_owned();
+        v.effet = "2027-01-05".to_owned();
+        v.contenu = Contenu::Prix(tilo_referentiel::modele::ContenuPrix {
+            periodes: vec![periode(le_5, None, montant)],
+            ..p.clone()
+        });
+        VersionScellee::nouvelle(v).unwrap()
+    };
+    let mut hausse = vs.clone();
+    hausse.push(nouveau(1200));
+    assert!(
+        baisses(&hausse, le_5).is_empty(),
+        "une hausse reste prudente"
+    );
+    vs.push(nouveau(800));
+    let b = baisses(&vs, le_5);
+    assert_eq!(b.len(), 1);
+    assert_eq!((b[0].figee, b[0].recalculee, b[0].version), (1000, 800, 1));
+    assert_eq!(
+        (b[0].promotion_id.as_str(), b[0].article.as_str()),
+        (PROMO, MUG)
+    );
+    assert!(b[0].to_string().contains("de 10,00 € à 8,00 €"), "{}", b[0]);
+    // Commencée : la référence reste figée.
+    assert!(baisses(&vs, debut).is_empty());
+    // Une nouvelle version à la bonne référence remplace la première.
+    vs.push(promotion((PROMO, 2), MUG, valeur, (debut, None), Some(800)));
+    assert!(baisses(&vs, le_5).is_empty());
 }

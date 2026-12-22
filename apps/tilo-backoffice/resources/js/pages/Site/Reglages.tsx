@@ -5,6 +5,7 @@ import {Banner, Button, Card, Heading, Text, TextArea, TextInput, VStack} from '
 import {Gabarit} from '../../composants/Gabarit';
 import {ChampCase, ChampChoix} from '../../composants/Champs';
 import {useEnvoi} from '../../composants/envoi';
+import {Grille} from '../../composants/Grille';
 
 interface Creneau {
   jour: number;
@@ -47,7 +48,7 @@ const COLONNES = [
   ['delai', 'Délai minimal (min)'],
 ] as const;
 
-function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSite | null; etablissements: string[]; fige: boolean}) {
+function FormulaireSite({reglages, etablissements, fige, onFini}: {reglages: ReglagesSite | null; etablissements: string[]; fige: boolean; onFini?: () => void}) {
   const nouveau = !reglages;
   const [site, setSite] = useState(reglages?.site ?? '');
   const [etablissement, setEtablissement] = useState(reglages?.etablissement ?? etablissements[0] ?? '');
@@ -61,7 +62,7 @@ function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSit
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          envoyer('/site/reglages', {site, etablissement, libelle, actif, version: reglages?.version ?? 0, creneaux});
+          envoyer('/site/reglages', {site, etablissement, libelle, actif, version: reglages?.version ?? 0, creneaux}, onFini);
         }}>
         <VStack gap={3}>
           <Heading level={2}>{nouveau ? 'Nouveau site' : `Site ${site}`}</Heading>
@@ -74,18 +75,18 @@ function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSit
                 valeur={etablissement}
                 choix={etablissements.map((e) => ({valeur: e, libelle: e}))}
                 onChange={setEtablissement}
+                fige={fige}
               />
             </>
           )}
           {!nouveau && <Text>Retrait à l’établissement {etablissement}.</Text>}
           <TextInput label="Libellé" value={libelle} onChange={setLibelle} isDisabled={fige} />
-          <ChampCase libelle="Le site prend des commandes" valeur={actif} onChange={setActif} />
+          <ChampCase libelle="Le site prend des commandes" valeur={actif} onChange={setActif} fige={fige} />
           <Heading level={3}>Créneaux de retrait</Heading>
           {creneaux.length === 0 ? (
             <Text>Aucun créneau : aucune commande n’est possible.</Text>
           ) : (
-            <table className="tableau">
-              <caption className="sr-only">Créneaux de retrait</caption>
+            <Grille legende="Créneaux de retrait" saisie>
               <thead>
                 <tr>
                   <th scope="col">Jour</th>
@@ -100,7 +101,7 @@ function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSit
               <tbody>
                 {creneaux.map((c, i) => (
                   <tr key={i}>
-                    <td>
+                    <td data-titre="Jour">
                       <select aria-label={`Jour, ligne ${i + 1}`} value={String(c.jour)} disabled={fige} onChange={(e) => changer(i, {jour: Number(e.currentTarget.value)})}>
                         {JOURS.map((j) => (
                           <option key={j.valeur} value={j.valeur}>
@@ -110,7 +111,7 @@ function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSit
                       </select>
                     </td>
                     {COLONNES.map(([champ, titre]) => (
-                      <td key={champ}>
+                      <td key={champ} data-titre={titre}>
                         <TextInput label={`${titre}, ligne ${i + 1}`} isLabelHidden value={c[champ]} onChange={(v) => changer(i, {[champ]: v})} isDisabled={fige} />
                       </td>
                     ))}
@@ -124,7 +125,7 @@ function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSit
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Grille>
           )}
           {!fige && (
             <>
@@ -134,6 +135,7 @@ function FormulaireSite({reglages, etablissements, fige}: {reglages: ReglagesSit
                 onClick={() => setCreneaux((l) => [...l, {...(l[l.length - 1] ?? {jour: 1, debut: '', fin: '', duree: '', capacite: '', delai: ''})}])}
               />
               <Button type="submit" label={nouveau ? 'Créer le site' : 'Enregistrer le site'} variant="primary" isLoading={enCours} />
+              {onFini && <Button label="Annuler" variant="secondary" onClick={onFini} />}
             </>
           )}
         </VStack>
@@ -204,7 +206,13 @@ export default function Reglages({sites, reglages, etablissements, ecriture_poss
           {!fige && <Button label="Créer un autre site" variant="secondary" onClick={() => setCreation(true)} />}
         </>
       )}
-      {(creation || !reglages) && <FormulaireSite key="nouveau" reglages={null} etablissements={etablissements} fige={fige} />}
+      {(creation || !reglages) && <FormulaireSite
+          key="nouveau"
+          reglages={null}
+          etablissements={etablissements}
+          fige={fige}
+          {...(reglages && {onFini: () => setCreation(false)})}
+        />}
     </Gabarit>
   );
 }

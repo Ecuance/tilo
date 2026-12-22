@@ -205,6 +205,26 @@ impl Coeur {
         }
     }
 
+    /// Abandonne l'identifiant d'un panier vide : le lien d'une commande (table, site) est levé et
+    /// la vente suivante reçoit un identifiant neuf, donc jamais citée pour cette commande
+    /// (TECH-RES-02). Le panier d'une table ouverte en salle garde le sien.
+    pub(super) fn abandonner_panier_vide(&mut self) {
+        let vide = self
+            .panier
+            .as_ref()
+            .filter(|p| p.panier.lignes().is_empty())
+            .map(|p| p.commande.clone());
+        let Some(id) = vide.filter(|_| self.salle_active.is_none()) else {
+            return;
+        };
+        // Le régime « à emporter » venait de la commande du site, pas de l'opérateur.
+        if self.lien_retrait(&id).is_some() {
+            self.regime_ticket = None;
+        }
+        self.oublier_panier_vide();
+        self.panier = None;
+    }
+
     /// Au démarrage : met les états de travail (attente, tables, commandes de borne) en accord
     /// avec la chaîne, qui fait foi. Ce qui est encaissé en est retiré ; une part de table non
     /// encaissée est rendue à sa table.

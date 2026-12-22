@@ -40,19 +40,7 @@ pub fn demande_ecran(poste: Option<&str>, role: RoleEcran) -> DemandeEcran {
 }
 
 pub async fn base_neuve(rang: u8) -> Option<(DepotPg, String)> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
-    // Préfixe de base de test reconnu par tilo-essais-pg (celui des tests de la borne).
-    let nom = format!("tilo_borne_api_{}_7{rang}", std::process::id());
-    let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
-    cluster.creer_base_neuve(&nom).await.unwrap();
-    let (base, _) = url.rsplit_once('/').unwrap();
-    let url = format!("{base}/{nom}");
-    let depot = DepotPg::connecter(&url).await.unwrap();
-    depot.migrer().await.unwrap();
-    Some((depot, url))
+    crate::commun::base_neuve(&format!("7{rang}")).await
 }
 
 pub fn auteur() -> AuteurAction {

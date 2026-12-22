@@ -4,8 +4,8 @@
 //!
 //! - **Accès** : certificat client `WEB-<site>`, qui n'ouvre que les routes de son site et aucune
 //!   route de poste ; un certificat de poste n'ouvre aucune de ces routes.
-//! - **Calcul** : carte, panier et commande sont calculés ici par `tilo-carte` ; aucun montant reçu
-//!   n'est lu (TECH-RES-03).
+//! - **Calcul** : carte, panier et commande sont calculés ici par `tilo-carte` ; le total affiché au
+//!   client, s'il est envoyé, est comparé et jamais facturé (TECH-RES-03).
 //! - **Vente** : une commande payée en ligne est scellée dans `WEB-<site>` par
 //!   [`tilo_poste_virtuel`] ([`paiement`], [`taches`]) ; une commande à payer au retrait n'écrit
 //!   rien de fiscal, elle est encaissée par un poste (D-FON-03).
@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -48,8 +49,8 @@ use tilo_store_pg::vente_en_ligne::{
 };
 use tilo_store_pg::{DepotPg, ErreurDepot};
 
-use crate::{IdentiteClient, erreur_interne, refus};
-use paiement::{Conclusion, ErreurPrestataire, PrestatairePaiement, PrestataireSimule};
+use crate::{IdentiteClient, borner_lecture_du_corps, erreur_interne, erreur_registre, refus};
+use paiement::{ErreurPrestataire, PrestatairePaiement, PrestataireSimule};
 
 /// Taille maximale d'un corps : une commande de 60 lignes tient en quelques Ko.
 const TAILLE_MAX: usize = 64 * 1024;
@@ -59,10 +60,10 @@ const PAR_MINUTE: usize = 60;
 const PAR_ORIGINE: usize = 6;
 /// Mémoire du limiteur (10 minutes).
 const FENETRE_MS: i64 = 600_000;
-/// Paiements ouverts au plus pour une commande.
-const PAIEMENTS_MAX: i64 = 5;
 /// Délai par défaut après la coupure avant de sceller `INCONNUE` une issue introuvable.
 pub const DELAI_ISSUE_MS: i64 = 15 * 60_000;
+/// Durée par défaut de tenue d'un créneau quand le prestataire est injoignable (minutes).
+pub const TENUE_MAX_MIN: u16 = 60;
 
 /// Horloge du serveur.
 pub type Horloge = Arc<dyn Fn() -> Result<Horodatage, String> + Send + Sync>;
@@ -89,6 +90,8 @@ pub struct SiteServi {
     delai_issue_ms: i64,
     /// Minutes après la journée du créneau avant de clore une commande jamais retirée.
     cloture_retrait_min: u32,
+    /// Tenue d'un créneau dont le paiement ne peut pas être relu, faute de prestataire joignable.
+    tenue_max_ms: i64,
     jeux: Mutex<VecDeque<Arc<CatalogueVente>>>,
     recentes: Mutex<VecDeque<(i64, Option<String>)>>,
 }
@@ -110,6 +113,7 @@ impl SiteServi {
             vente,
             delai_issue_ms,
             cloture_retrait_min: 0,
+            tenue_max_ms: i64::from(TENUE_MAX_MIN) * 60_000,
             jeux: Mutex::default(),
             recentes: Mutex::default(),
         }
@@ -123,10 +127,28 @@ impl SiteServi {
         self
     }
 
+    /// Durée maximale de tenue d'un créneau pendant une panne du prestataire (défaut
+    /// [`TENUE_MAX_MIN`]) : la commande est peut-être payée, mais sa place ne reste pas prise
+    /// indéfiniment. Au moins le délai d'expiration ordinaire.
+    #[must_use]
+    pub fn avec_tenue_max(mut self, minutes: u16) -> Self {
+        self.tenue_max_ms = i64::from(minutes) * 60_000;
+        self
+    }
+
+    /// Rend la dernière place prise par `origine` : la commande n'a pas été créée.
+    fn rendre(&self, origine: Option<&str>) {
+        let origine = origine_retenue(origine);
+        let mut recentes = self.recentes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = recentes.iter().rposition(|(_, o)| *o == origine) {
+            recentes.remove(i);
+        }
+    }
+
     /// Admet une création de commande, dans la limite du site et de l'origine. Seules les demandes
     /// admises sont retenues : la mémoire est bornée.
     fn admettre(&self, origine: Option<&str>, maintenant_ms: i64) -> bool {
-        let origine: Option<String> = origine.map(|o| o.chars().take(128).collect());
+        let origine = origine_retenue(origine);
         let mut recentes = self.recentes.lock().unwrap_or_else(PoisonError::into_inner);
         let depuis = |fenetre: i64| maintenant_ms.saturating_sub(fenetre);
         recentes.retain(|(t, _)| *t > depuis(FENETRE_MS));
@@ -170,6 +192,11 @@ impl SiteServi {
             )
         })
     }
+}
+
+/// Étiquette d'origine gardée en mémoire, de longueur bornée.
+fn origine_retenue(origine: Option<&str>) -> Option<String> {
+    origine.map(|o| o.chars().take(128).collect())
 }
 
 /// État partagé des sites.
@@ -263,7 +290,10 @@ impl IntoResponse for ErreurWeb {
                 self.to_string(),
             ),
             ErreurWeb::Prestataire(_)
-            | ErreurWeb::Vente(ErreurPosteVirtuel::ClotureDifferee { .. }) => {
+            | ErreurWeb::Vente(
+                ErreurPosteVirtuel::ClotureDifferee { .. }
+                | ErreurPosteVirtuel::ExerciceNonRegle(_),
+            ) => {
                 tracing::warn!(erreur = %self, "paiement en ligne momentanément indisponible");
                 refus(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -279,6 +309,9 @@ impl IntoResponse for ErreurWeb {
                 codes::DUPLICATA_RESPONSABLE,
                 self.to_string(),
             ),
+            ErreurWeb::Depot(e) | ErreurWeb::Vente(ErreurPosteVirtuel::Depot(e)) => {
+                erreur_registre(e)
+            }
             autre => erreur_interne(autre),
         }
     }
@@ -371,6 +404,9 @@ pub fn routeur(etat: EtatWeb) -> Router {
         .route("/v1/web/{site}/commandes/{id}/ticket", post(ticket))
         .route("/v1/web/{site}/paiements/notification", post(notifier))
         .route("/v1/web/{site}/paiements/simulation", post(simuler))
+        .layer(middleware::from_fn(|r, suite| {
+            borner_lecture_du_corps(r, suite, TAILLE_MAX)
+        }))
         .layer(DefaultBodyLimit::max(TAILLE_MAX))
         .with_state(etat)
 }
@@ -543,9 +579,6 @@ async fn commander(
             if mode == ModePaiementWeb::EnLigne {
                 s.vente()?;
             }
-            if !s.admettre(d.origine.as_deref(), maintenant.ms_unix()) {
-                return Err(limite());
-            }
             let catalogue = s.catalogue_courant(&etat.depot).await?;
             if !catalogue
                 .jeu_hash()
@@ -560,7 +593,20 @@ async fn commander(
             }
             let local = instant(maintenant);
             let p = catalogue.calculer(&d.lignes, local)?;
-            etat.depot
+            if d.total_affiche.is_some_and(|t| t != p.total_ttc) {
+                return Err(ErreurWeb::refus(
+                    StatusCode::CONFLICT,
+                    codes::CARTE_CHANGEE,
+                    "un prix a changé : le panier est à recalculer",
+                ));
+            }
+            // Compté après le contrôle de la saisie : une faute de frappe n'est pas un essai.
+            let origine = d.origine.as_deref();
+            if !s.admettre(origine, maintenant.ms_unix()) {
+                return Err(limite());
+            }
+            let r = etat
+                .depot
                 .creer_commande_web(&NouvelleCommandeWeb {
                     site: s.site.clone(),
                     cle,
@@ -576,10 +622,14 @@ async fn commander(
                     recue_le: maintenant,
                     tz_min: local.tz_min,
                 })
-                .await?
+                .await;
+            if matches!(r, Err(_) | Ok(ReceptionCommandeWeb::CreneauIndisponible)) {
+                s.rendre(origine);
+            }
+            r?
         }
     };
-    let (statut, c) = match reception {
+    let (statut, mut c) = match reception {
         ReceptionCommandeWeb::Nouvelle(c) => (StatusCode::CREATED, c),
         ReceptionCommandeWeb::DejaRecue(c) => (StatusCode::OK, c),
         ReceptionCommandeWeb::CleReutilisee => {
@@ -607,16 +657,15 @@ async fn commander(
         && let Some(v) = &s.vente
     {
         // Commande enregistrée : un prestataire indisponible n'empêche pas de la rendre.
-        match s.ouvrir_paiement(v, &c, maintenant).await {
-            Ok((p, url)) => {
-                paiement = Some(PaiementAOuvrirDto {
-                    transaction_id: p.transaction_id,
-                    url,
-                });
-            }
+        match s.reprendre_ou_ouvrir(&etat.depot, v, &c, maintenant).await {
+            Ok(p) => paiement = Some(p),
             Err(e) => {
                 tracing::warn!(site = %s.site, commande = %c.commande_id, erreur = %e,
                     "paiement non ouvert");
+                // Un paiement précédent a pu être conclu : la commande est rendue à jour.
+                if let Some(relue) = etat.depot.commande_web(&s.site, &c.commande_id).await? {
+                    c = relue;
+                }
             }
         }
     }
@@ -659,48 +708,10 @@ async fn payer(
     let s = etat.site(&site, identite.as_deref()).await?;
     let c = etat.suivie(s, &id, &entetes).await?;
     let v = s.vente()?;
-    let maintenant = etat.maintenant()?;
-    let impossible = |motif: &str| {
-        ErreurWeb::refus(
-            StatusCode::CONFLICT,
-            codes::PAIEMENT_REFUSE,
-            motif.to_owned(),
-        )
-    };
-    if c.etat != EtatCommandeWeb::EnPaiement {
-        return Err(impossible("aucun paiement attendu pour cette commande"));
-    }
-    // Issue du paiement précédent relue d'abord : jamais deux paiements ouverts à la fois.
-    let en_cours = v
-        .poste
-        .paiements_en_attente()
-        .await?
-        .into_iter()
-        .find(|p| p.commande_id == c.commande_id);
-    let reprise = match &en_cours {
-        None => false,
-        Some(p) => match s.conclure(&etat.depot, v, p, maintenant).await {
-            Ok(Conclusion::Vendue(_)) => return Err(impossible("commande déjà payée")),
-            Ok(Conclusion::Alerte) => {
-                return Err(impossible(
-                    "paiement à vérifier : contacter l'établissement",
-                ));
-            }
-            Ok(Conclusion::Echec) => false,
-            // Page jamais ouverte chez le prestataire : la même transaction est reprise.
-            Ok(Conclusion::SansIssue)
-            | Err(ErreurWeb::Prestataire(ErreurPrestataire::Inexploitable(_))) => true,
-            Err(e) => return Err(e),
-        },
-    };
-    if !reprise && etat.depot.nombre_paiements_web(&c.commande_id).await? >= PAIEMENTS_MAX {
-        return Err(impossible("trop de tentatives de paiement"));
-    }
-    let (p, url) = s.ouvrir_paiement(v, &c, maintenant).await?;
-    Ok(Json(PaiementAOuvrirDto {
-        transaction_id: p.transaction_id,
-        url,
-    }))
+    let p = s
+        .reprendre_ou_ouvrir(&etat.depot, v, &c, etat.maintenant()?)
+        .await?;
+    Ok(Json(p))
 }
 
 async fn ticket(

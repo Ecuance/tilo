@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use tilo_domain::calcul::brut;
 use tilo_domain::restauration::{
     BonPreparationDto, COUVERTS_MAX, LigneAEnvoyer, LigneCouvert, NatureBon, PartScission,
-    PlanSalle, SortiePreparation, bons_differentiels, code_valide, parts_egales, parts_par_couvert,
-    parts_par_montants,
+    PlanSalle, SortiePreparation, bons_differentiels, code_valide, etat_envoye, parts_egales,
+    parts_par_couvert, parts_par_montants,
 };
 use tilo_domain::valeurs::{BasePrix, Montant};
 use tilo_domain::vente::Panier;
@@ -105,6 +105,7 @@ fn lignes_panier(p: &Panier) -> Vec<LigneAEnvoyer> {
             libelle: l.ligne.libelle.as_str().to_owned(),
             categorie: l.ligne.categorie.as_str().to_owned(),
             quantite_milli: l.ligne.quantite.milliemes(),
+            poste: None,
         })
         .collect()
 }
@@ -505,6 +506,8 @@ impl Coeur {
         let formation = self.mode == Mode::Formation;
         let emis = inst.horodatage.en_rfc3339();
         let reg = self.salle_mut();
+        // Rendu tel quel si l'écriture échoue : un bon non imprimé ne doit pas passer pour envoyé.
+        let avant = reg.clone();
         let c = reg
             .commande_mut(&table)
             .ok_or_else(|| ErreurNoyau::DocumentInconnu(format!("table {table}")))?;
@@ -578,7 +581,7 @@ impl Coeur {
                 emis_le: emis.clone(),
             });
         }
-        c.envoye = lignes.into_iter().map(|l| (l.num, l)).collect();
+        c.envoye = etat_envoye(&lignes, &c.envoye, plan.as_ref());
         c.panier = fige;
         let n = dtos.len();
         reg.tracer(
@@ -590,7 +593,10 @@ impl Coeur {
         if !formation {
             reg.mettre_bons_en_file(dtos);
         }
-        reg.enregistrer()?;
+        if let Err(e) = reg.enregistrer() {
+            *reg = avant;
+            return Err(e);
+        }
         let vue = VueEnvoi {
             table,
             bons: vues,

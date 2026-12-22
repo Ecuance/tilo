@@ -281,6 +281,21 @@ async fn encaissement_au_retrait_scelle_par_le_poste_seulement() {
     assert!(vue.avis.unwrap().contains(POSTE_2));
     interdit(&p, &seconde.commande_id);
 
+    // Panier de commande vidé ligne à ligne : le lien est levé, la vente suivante, sans rapport,
+    // ne solde pas la commande (F-WEB-03, TECH-RES-02).
+    let vide = p.encaisser_retrait(id).unwrap();
+    for l in &vide.lignes {
+        p.retirer_ligne(l.num, None).unwrap();
+    }
+    assert_eq!(p.commandes_retrait().unwrap().reprise, None);
+    let autre = p.ajouter_ligne("BIERE", 1000).unwrap();
+    assert_ne!(autre.commande, vide.commande, "identifiant abandonné");
+    p.valider(&[cb(autre.totaux.ttc)]).unwrap();
+    p.synchroniser_commandes_table(&client).await.unwrap();
+    let c = depot.commande_web("SHOP1", id).await.unwrap().unwrap();
+    assert_ne!(c.etat, EtatCommandeWeb::Retiree);
+    assert_eq!(c.ticket, None);
+
     // Encaissement : au régime « à emporter », au total annoncé, mise en attente comprise.
     let panier = p.encaisser_retrait(id).unwrap();
     assert_eq!(panier.totaux.ttc, premiere.total_ttc);

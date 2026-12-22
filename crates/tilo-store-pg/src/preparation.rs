@@ -468,6 +468,29 @@ impl DepotPg {
         auteur: &AuteurAction,
         maintenant: Horodatage,
     ) -> Result<TempsEnregistres, ErreurDepot> {
+        self.definir_temps_preparation_depuis(
+            serveur,
+            etablissement,
+            parametres,
+            None,
+            auteur,
+            maintenant,
+        )
+        .await
+    }
+
+    /// Comme [`DepotPg::definir_temps_preparation`], seulement si la version courante est
+    /// `attendue` (0 : temps jamais définis) ; sinon [`ErreurDepot::VersionPerimee`]. `None` :
+    /// aucun contrôle.
+    pub async fn definir_temps_preparation_depuis(
+        &self,
+        serveur: &ChaineServeur,
+        etablissement: &str,
+        parametres: &ParametresPreparation,
+        attendue: Option<u32>,
+        auteur: &AuteurAction,
+        maintenant: Horodatage,
+    ) -> Result<TempsEnregistres, ErreurDepot> {
         etablissement_valide(etablissement)?;
         parametres.valider().map_err(refus)?;
         self.verifier_postes_preparation(
@@ -481,6 +504,11 @@ impl DepotPg {
         // La tête de la chaîne serveur est verrouillée : la version lue est la dernière.
         let mut etat = self.etat_serveur(&mut tx, serveur).await?;
         let courant = temps_courants(&mut *tx, etablissement).await?;
+        crate::exiger_version(
+            || format!("temps de préparation de {etablissement}"),
+            attendue,
+            courant.as_ref().map_or(0, |c| c.version),
+        )?;
         if let Some(c) = courant.as_ref().filter(|c| c.hash_contenu == hash_contenu) {
             return Ok(TempsEnregistres {
                 version: c.version,

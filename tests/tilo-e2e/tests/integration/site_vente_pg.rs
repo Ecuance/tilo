@@ -99,6 +99,7 @@ async fn parcours(app: &Application) {
         "mode": "EN_LIGNE",
         "cle": p["cle"],
         "jeu_hash": p["panier"]["jeu_hash"],
+        "total_affiche": p["panier"]["total_affiche"],
     });
     n.poster("/commandes", formulaire).await.assert_redirect();
     let paiement = n.destination();
@@ -141,8 +142,7 @@ async fn parcours(app: &Application) {
 
 #[test]
 fn achat_en_ligne_de_la_carte_au_ticket() {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("ignoré : TILO_TEST_DATABASE_URL absente");
+    let Some(url) = tilo_essais_pg::url_de_test() else {
         return;
     };
     let rt = tokio::runtime::Builder::new_multi_thread()

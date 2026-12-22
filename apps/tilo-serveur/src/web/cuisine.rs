@@ -1,92 +1,77 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Créneaux tenables en cuisine (F-WEB-03, F-RES-07).
 //!
-//! **Règle** : un créneau est plein en cuisine si, en ajoutant une **commande type** promise pour
-//! sa fin, le planning dépasse cette fin, ou met en retard une tâche qui ne l'était pas. La
-//! commande type est la commande de durée médiane parmi les cinquante dernières commandes en
-//! ligne de l'établissement sur trente jours ; à défaut, l'article de durée médiane de la carte.
+//! **Règle** ([`promesses_tenables`]) : un créneau est plein en cuisine si une **commande type**
+//! promise pour son **début** ne peut pas être prête à l'heure, ou met en retard une tâche qui ne
+//! l'était pas. La commande type est la commande de durée médiane parmi les cinquante dernières
+//! commandes en ligne de l'établissement sur trente jours ; à défaut, l'article de durée médiane de
+//! la carte.
 //!
+//! - Le travail déjà connu est construit par [`tilo_preparation::travail`], comme sur l'écran de
+//!   cuisine ; s'y ajoutent les commandes dont le paiement est en cours, qui tiennent leur place.
 //! - Sans temps de préparation configurés, la règle ne ferme aucun créneau.
 //! - Elle ne filtre que les créneaux **proposés** : une commande envoyée avant que le planning ne
 //!   change n'est pas refusée ; la capacité en nombre de commandes reste, elle, garantie.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use tilo_carte::{CatalogueVente, Fuseau};
 use tilo_domain::catalogue::Canal;
-use tilo_domain::commandes_table::{EtatCommandeTable, LigneCommandeTableDto};
-use tilo_domain::restauration::{EtatBon, NatureBon, POSTE_PAR_DEFAUT, PlanSalle};
-use tilo_fiscal::temps::Horodatage;
-use tilo_preparation::{Capacites, EtatTache, ParametresPreparation, Tache, planifier};
+use tilo_domain::commandes_table::LigneCommandeTableDto;
+use tilo_domain::restauration::{LigneBon, PlanSalle};
+use tilo_fiscal::temps::{DateMetier, Horodatage};
+use tilo_preparation::travail::{
+    Bon, CommandeBorne, CommandeSite, EtatConnu, EtatSite, Reservations, Routage, Sources,
+    TacheAvance, jours_d_avance,
+};
+use tilo_preparation::{Capacites, EtatTache, ParametresPreparation, Tache, promesses_tenables};
 use tilo_store_pg::DepotPg;
 use tilo_store_pg::preparation::RefTache;
-use tilo_store_pg::vente_en_ligne::CreneauLibre;
+use tilo_store_pg::vente_en_ligne::{CreneauLibre, EtatCommandeWeb};
 
 use super::{ErreurWeb, decaler, instant};
-use tilo_carte::CatalogueVente;
 
 /// Commandes retenues pour la commande type (30 jours).
 const HISTORIQUE_MS: i64 = 30 * 86_400_000;
 
-/// Paramètres d'un établissement pour transformer des lignes en tâches.
-struct Cuisine<'a> {
+/// Réglages de cuisine d'un établissement.
+struct Cuisine {
     parametres: ParametresPreparation,
     capacites: Capacites,
     plan: Option<PlanSalle>,
-    categories: BTreeMap<&'a str, &'a str>,
+    categories: BTreeMap<String, String>,
 }
 
-impl Cuisine<'_> {
-    fn poste(&self, code_article: &str) -> String {
-        let categorie = self.categories.get(code_article).copied().unwrap_or("");
-        self.plan
-            .as_ref()
-            .and_then(|p| p.poste_pour(categorie, code_article))
-            .map_or_else(|| POSTE_PAR_DEFAUT.to_owned(), |p| p.code.clone())
-    }
-
-    fn tache(
-        &self,
-        id: String,
-        commande: &str,
-        (code_article, quantite_milli): (&str, i64),
-        recue_ms: i64,
-        promise_ms: Option<i64>,
-    ) -> Tache {
-        Tache {
-            id,
-            commande: Some(commande.to_owned()),
-            poste: self.poste(code_article),
-            libelle: String::new(),
-            quantite_milli,
-            duree_s: self
-                .parametres
-                .duree_article_s(code_article, quantite_milli),
-            promise_ms,
-            recue_ms,
-            etat: EtatTache::AFaire,
-            commencee_ms: None,
-            preparateur: None,
+impl Cuisine {
+    fn routage(&self) -> Routage<'_> {
+        Routage {
+            plan: self.plan.as_ref(),
+            categories: Some(&self.categories),
         }
     }
 
-    fn commande(
+    /// Tâches d'une commande type ; son heure promise est celle du créneau essayé.
+    fn commande_type<'a>(
         &self,
-        prefixe: &str,
-        id: &str,
-        lignes: &[LigneCommandeTableDto],
+        lignes: impl Iterator<Item = (&'a str, i64)>,
         recue_ms: i64,
-        promise_ms: Option<i64>,
     ) -> Vec<Tache> {
         (1_u32..)
             .zip(lignes)
-            .map(|(num, l)| {
-                self.tache(
-                    format!("{prefixe}:{id}:{num}"),
-                    id,
-                    (&l.code_article, l.quantite_milli),
-                    recue_ms,
-                    promise_ms,
-                )
+            .map(|(num, (code_article, quantite_milli))| Tache {
+                id: format!("TYPE:{num}"),
+                commande: Some("TYPE".to_owned()),
+                poste: self.routage().poste(code_article),
+                libelle: String::new(),
+                quantite_milli,
+                duree_s: self
+                    .parametres
+                    .duree_article_s(code_article, quantite_milli),
+                promise_ms: None,
+                recue_ms,
+                etat: EtatTache::AFaire,
+                commencee_ms: None,
+                preparateur: None,
             })
             .collect()
     }
@@ -109,15 +94,6 @@ impl Cuisine<'_> {
         let milieu = commandes.len() / 2;
         commandes.into_iter().nth(milieu)
     }
-
-    fn en_retard(&self, taches: &[Tache], maintenant_ms: i64) -> BTreeSet<String> {
-        planifier(taches, &self.capacites, maintenant_ms)
-            .taches
-            .into_iter()
-            .filter(|t| t.retard_ms > 0)
-            .map(|t| t.tache.id)
-            .collect()
-    }
 }
 
 /// Ne garde que les créneaux où une commande type peut encore être tenue.
@@ -137,6 +113,7 @@ pub(super) async fn creneaux_tenables(
     {
         return Ok(creneaux);
     }
+    let ms = maintenant.ms_unix();
     let carte = catalogue.carte(instant(maintenant))?;
     let cuisine = Cuisine {
         capacites: temps.parametres.capacites().map_err(ErreurWeb::interne)?,
@@ -148,29 +125,25 @@ pub(super) async fn creneaux_tenables(
         categories: carte
             .articles
             .iter()
-            .map(|a| (a.code.as_str(), a.categorie.as_str()))
+            .map(|a| (a.code.clone(), a.categorie.clone()))
             .collect(),
     };
-    let taches = taches_en_cours(depot, etablissement, &cuisine, maintenant).await?;
     let recentes: Vec<Vec<Tache>> = depot
         .commandes_web_recentes(etablissement, decaler(maintenant, -HISTORIQUE_MS)?)
         .await?
         .iter()
-        .map(|c| cuisine.commande("TYPE", "TYPE", &c.lignes, maintenant.ms_unix(), None))
+        .map(|c| {
+            let lignes = c.lignes.iter();
+            cuisine.commande_type(
+                lignes.map(|l| (l.code_article.as_str(), l.quantite_milli)),
+                ms,
+            )
+        })
         .collect();
     let candidates = if recentes.is_empty() {
-        carte
-            .articles
-            .iter()
-            .map(|a| {
-                vec![cuisine.tache(
-                    "TYPE:TYPE:1".to_owned(),
-                    "TYPE",
-                    (&a.code, 1000),
-                    maintenant.ms_unix(),
-                    None,
-                )]
-            })
+        let articles = carte.articles.iter();
+        articles
+            .map(|a| cuisine.commande_type(std::iter::once((a.code.as_str(), 1000)), ms))
             .collect()
     } else {
         recentes
@@ -178,124 +151,193 @@ pub(super) async fn creneaux_tenables(
     let Some(type_) = cuisine.mediane(candidates) else {
         return Ok(creneaux);
     };
-    let ms = maintenant.ms_unix();
-    let deja = cuisine.en_retard(&taches, ms);
+    let taches = travail_connu(depot, etablissement, &cuisine, maintenant).await?;
+    let promesses: Vec<i64> = creneaux.iter().map(|c| c.creneau.debut.ms_unix()).collect();
+    let tenables = promesses_tenables(&taches, &type_, &promesses, &cuisine.capacites, ms);
     Ok(creneaux
         .into_iter()
-        .filter(|c| {
-            let mut toutes = taches.clone();
-            toutes.extend(type_.iter().cloned().map(|t| Tache {
-                promise_ms: Some(c.creneau.fin.ms_unix()),
-                ..t
-            }));
-            cuisine.en_retard(&toutes, ms).is_subset(&deja)
-        })
+        .zip(tenables)
+        .filter_map(|(c, tenable)| tenable.then_some(c))
         .collect())
 }
 
-/// Travail déjà connu : commandes en ligne, de borne, bons des postes, tâches d'avance du jour.
-async fn taches_en_cours(
+const fn etat_site(e: EtatCommandeWeb) -> EtatSite {
+    match e {
+        EtatCommandeWeb::EnPaiement => EtatSite::Reservee,
+        EtatCommandeWeb::Payee
+        | EtatCommandeWeb::PayeeARetirer
+        | EtatCommandeWeb::EnPreparation => EtatSite::APreparer,
+        EtatCommandeWeb::Prete | EtatCommandeWeb::Retiree => EtatSite::Close,
+        EtatCommandeWeb::Expiree | EtatCommandeWeb::Annulee => EtatSite::Annulee,
+    }
+}
+
+fn lignes_bon(lignes: &[LigneCommandeTableDto]) -> Vec<LigneBon> {
+    (1..)
+        .zip(lignes)
+        .map(|(num, l)| LigneBon {
+            num,
+            code_article: l.code_article.clone(),
+            libelle: l.libelle.clone(),
+            quantite_milli: l.quantite_milli,
+        })
+        .collect()
+}
+
+/// Travail déjà connu : bons des postes, commandes des bornes et du site, tâches d'avance.
+async fn travail_connu(
     depot: &DepotPg,
     etablissement: &str,
-    cuisine: &Cuisine<'_>,
+    cuisine: &Cuisine,
     maintenant: Horodatage,
 ) -> Result<Vec<Tache>, ErreurWeb> {
-    let mut taches = Vec::new();
-    for c in depot
+    let ms = maintenant.ms_unix();
+    let lues = depot.sources_planning(etablissement, maintenant).await?;
+    // Paiements en cours compris, absents de l'écran de cuisine.
+    let site: Vec<_> = depot
         .commandes_web_en_cuisine(etablissement, maintenant)
         .await?
-    {
-        taches.extend(cuisine.commande(
-            "WEB",
-            &c.commande_id,
-            &c.lignes,
-            c.recue_le.ms_unix(),
-            Some(c.creneau.fin.ms_unix()),
-        ));
+        .into_iter()
+        .map(|c| (lignes_bon(&c.lignes), c))
+        .collect();
+    let jours = jours_d_avance(Fuseau::Paris, ms)
+        .ok_or_else(|| ErreurWeb::interne("instant hors calendrier"))?;
+    let mut avance = Vec::new();
+    for jour in jours {
+        let date =
+            DateMetier::depuis_texte(&jour.date().to_string()).map_err(ErreurWeb::interne)?;
+        for t in depot.taches_avance(etablissement, date).await? {
+            avance.push((jour, t.tache.code(), t));
+        }
     }
-    let ms = |texte: &str| -> Result<i64, ErreurWeb> {
-        Ok(Horodatage::depuis_rfc3339(texte)
-            .map_err(ErreurWeb::interne)?
-            .ms_unix())
-    };
-    let mut suivies: Vec<(RefTache, Tache)> = Vec::new();
-    let file = depot.file_commandes_table(etablissement).await?;
-    for c in file
-        .commandes
-        .iter()
-        .filter(|c| c.etat < EtatCommandeTable::Servie)
-    {
-        let lignes = cuisine.commande("BORNE", &c.commande_id, &c.lignes, ms(&c.recue_le)?, None);
-        for (num, t) in (1_u32..).zip(lignes) {
-            suivies.push((
-                RefTache::LigneBorne {
-                    commande_id: c.commande_id.clone(),
-                    num,
+    let sources = Sources {
+        bons: lues
+            .bons
+            .iter()
+            .map(|b| Bon {
+                bon_id: &b.bon_id,
+                source: &b.source,
+                commande: &b.commande,
+                table: b.table.as_deref(),
+                poste: &b.poste,
+                nature: b.nature,
+                rang: b.rang,
+                lignes: &b.lignes,
+                emis_ms: b.emis_ms,
+                etat: b.etat,
+            })
+            .collect(),
+        bornes: lues
+            .bornes
+            .iter()
+            .map(|c| CommandeBorne {
+                commande_id: &c.commande_id,
+                table: &c.table,
+                lignes: &c.lignes,
+                recue_ms: c.recue_ms,
+                etat: c.etat,
+            })
+            .collect(),
+        site: site
+            .iter()
+            .map(|(lignes, c)| CommandeSite {
+                commande_id: &c.commande_id,
+                lignes,
+                recue_ms: c.recue_le.ms_unix(),
+                creneau_debut_ms: c.creneau.debut.ms_unix(),
+                etat: etat_site(c.etat),
+            })
+            .collect(),
+        avance: avance
+            .iter()
+            .map(|(jour, id, t)| TacheAvance {
+                id,
+                jour: *jour,
+                libelle: &t.libelle,
+                quantite_milli: t.quantite_milli,
+                poste: &t.poste,
+                duree_s: t.duree_s,
+                echeance_min: t.echeance_min,
+                creee_ms: t.creee_ms,
+                etat: EtatConnu {
+                    etat: t.etat.etat,
+                    depuis_ms: t.etat.depuis_ms,
                 },
-                t,
-            ));
-        }
-    }
-    for b in depot
-        .bons_cuisine(etablissement, None)
+            })
+            .collect(),
+    };
+    let releve = sources.rassembler(&cuisine.routage(), Fuseau::Paris, ms);
+    let refs: Vec<RefTache> = releve.ids().filter_map(RefTache::depuis_code).collect();
+    let etats: BTreeMap<String, EtatConnu> = depot
+        .etats_taches(etablissement, &refs)
         .await?
-        .iter()
-        .filter(|b| b.nature == NatureBon::Envoi && b.etat == EtatBon::Recu)
-    {
-        for l in &b.lignes {
-            let r = RefTache::LigneBon {
-                bon_id: b.bon_id.clone(),
-                num: l.num,
+        .into_iter()
+        .map(|(id, e)| {
+            let connu = EtatConnu {
+                etat: e.etat,
+                depuis_ms: e.depuis_ms,
             };
-            let t = Tache {
-                poste: b.poste_preparation.clone(),
-                ..cuisine.tache(
-                    r.code(),
-                    &b.bon_id,
-                    (&l.code_article, l.quantite_milli),
-                    ms(&b.emis_le)?,
-                    None,
-                )
-            };
-            suivies.push((r, t));
+            (id, connu)
+        })
+        .collect();
+    Ok(releve
+        .avec_etats(&etats)
+        .taches(&cuisine.parametres, Reservations::Comptees))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use tilo_domain::commandes_table::EtatCommandeTable;
+    use tilo_domain::restauration::{EtatBon, NatureBon};
+
+    use super::*;
+
+    /// Les états des tâches sont lus par leur identifiant : celui du travail de la cuisine doit
+    /// être celui du registre, sinon toute tâche paraîtrait à faire.
+    #[test]
+    fn identifiants_du_travail_lus_par_le_registre() {
+        let uuid = "00000000-0000-4000-8000-000000000001";
+        let lignes = [LigneBon {
+            num: 1,
+            code_article: "CAFE".to_owned(),
+            libelle: "Café".to_owned(),
+            quantite_milli: 1000,
+        }];
+        let sources = Sources {
+            bons: vec![Bon {
+                bon_id: "B1",
+                source: "P-E01-P01",
+                commande: "C1",
+                table: None,
+                poste: "BAR",
+                nature: NatureBon::Envoi,
+                rang: 1,
+                lignes: &lignes,
+                emis_ms: 0,
+                etat: EtatBon::Recu,
+            }],
+            bornes: vec![CommandeBorne {
+                commande_id: uuid,
+                table: "T1",
+                lignes: &lignes,
+                recue_ms: 0,
+                etat: EtatCommandeTable::Recue,
+            }],
+            site: vec![CommandeSite {
+                commande_id: uuid,
+                lignes: &lignes,
+                recue_ms: 0,
+                creneau_debut_ms: 0,
+                etat: EtatSite::APreparer,
+            }],
+            avance: Vec::new(),
+        };
+        let releve = sources.rassembler(&Routage::default(), Fuseau::Paris, 0);
+        let ids: Vec<&str> = releve.ids().collect();
+        assert_eq!(ids.len(), 3);
+        for id in ids {
+            assert_eq!(RefTache::depuis_code(id).unwrap().code(), id);
         }
     }
-    let refs: Vec<RefTache> = suivies.iter().map(|(r, _)| r.clone()).collect();
-    let etats = depot.etats_taches(etablissement, &refs).await?;
-    taches.extend(suivies.into_iter().map(|(r, t)| {
-        let e = etats.get(&r.code());
-        Tache {
-            etat: e.map_or(EtatTache::AFaire, |e| e.etat),
-            commencee_ms: e.and_then(|e| e.depuis_ms),
-            ..t
-        }
-    }));
-    let local = instant(maintenant);
-    // Minuit local du jour, en ms Unix.
-    let decalage = i64::from(local.tz_min) * 60_000;
-    let depuis_minuit = maintenant
-        .ms_unix()
-        .checked_add(decalage)
-        .ok_or_else(|| ErreurWeb::interne("instant hors plage"))?
-        .rem_euclid(86_400_000);
-    let minuit = maintenant.ms_unix().saturating_sub(depuis_minuit);
-    for a in depot
-        .taches_avance(etablissement, local.date_metier()?)
-        .await?
-    {
-        taches.push(Tache {
-            id: a.tache.code(),
-            commande: None,
-            poste: a.poste,
-            libelle: a.libelle,
-            quantite_milli: a.quantite_milli,
-            duree_s: a.duree_s.map(u64::from),
-            promise_ms: Some(minuit.saturating_add(i64::from(a.echeance_min) * 60_000)),
-            recue_ms: a.creee_ms,
-            etat: a.etat.etat,
-            commencee_ms: a.etat.depuis_ms,
-            preparateur: None,
-        });
-    }
-    Ok(taches)
 }

@@ -21,20 +21,24 @@ use app::services::politique_fiscale::{self, POLITIQUE_V};
 use app::services::registre::maintenant;
 use serde_json::{Value, json};
 use tilo_enrolement::{
-    AutoriteEnrolement, DossierPoste, EtablissementFichier, PreparationPoste, cles_chaine_serveur,
+    AutoriteEnrolement, DernierZFichier, DossierPoste, EtablissementFichier, PreparationPoste,
+    SourcePrecedenteFichier, cles_chaine_serveur,
 };
+use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::numerotation::{Siren, SourceId};
-use tilo_fiscal::signature::Signataire as _;
+use tilo_fiscal::signature::{Signataire as _, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_store_pg::organisation::{
-    EtablissementEnregistre, FicheEtablissement, FichePoste, PosteEnregistre, ProfilPoste,
-    ValidationOrganisation,
+    EtablissementEnregistre, FicheEtablissement, FichePoste, PerteConstatee, PosteEnregistre,
+    ProfilPoste, Remplacement, ValidationOrganisation,
 };
 use tilo_store_pg::{ChaineServeur, Enrolement};
 
 use crate::config::{PolitiqueValidation, VAR_POLITIQUE};
-use crate::contexte::{Contexte, registre};
+use crate::contexte::{Contexte, exiger_confirmation, registre};
 use crate::erreurs::ErreurOutil;
-use crate::parametres::{CreationEtablissement, EnrolementPoste, EtablissementFacultatif};
+use crate::parametres::{
+    CreationEtablissement, EnrolementPoste, EtablissementFacultatif, RemplacementPoste,
+};
 
 fn vide(o: Option<&str>) -> Option<String> {
     o.map(str::trim)
@@ -124,16 +128,63 @@ fn vue_poste(p: &PosteEnregistre, racine: Option<&PathBuf>) -> Value {
         "version": p.version,
         "enrole_le": p.valide_depuis,
         "jet": { "source": p.jet.0, "seq": p.jet.1, "enrolement_seq": p.jet_enrolement_seq },
+        "remplace_par": p.remplace_par,
         "dossier": racine.map(|r| DossierPoste::nouveau(r, &p.source).repertoire.display().to_string()),
     })
 }
 
+/// Clés ML-DSA-87 + ECDSA P-384 de la chaîne serveur `source`, fournies par l'exploitant dans
+/// `<racine>/serveurs/<source>/` : fichiers de `tilo-backoffice cles:generer`, ou dossier
+/// `cles-developpement/` d'une installation antérieure. Jamais créées ici : seule la
+/// fonctionnalité de démonstration `pki-dev`, qu'aucun binaire livré n'active, le fait.
+fn cles_fournies(
+    racine: &std::path::Path,
+    source: &str,
+) -> Result<(SignataireMlDsa87, SignataireEcdsaP384), ErreurOutil> {
+    let dossier = racine.join(tilo_enrolement::DOSSIER_SERVEURS).join(source);
+    let (pq, cl) = (dossier.join("mldsa87.pk8"), dossier.join("ecdsa-p384.pk8"));
+    if pq.exists() || cl.exists() {
+        let lire = |chemin: &std::path::Path| {
+            tilo_tls::fichiers::lire_secret(chemin).map_err(|e| {
+                ErreurOutil::Indisponible(format!("lecture de {} : {e}", chemin.display()))
+            })
+        };
+        return Ok((
+            SignataireMlDsa87::depuis_pkcs8(&lire(&pq)?)
+                .map_err(|e| ErreurOutil::Technique(e.to_string()))?,
+            SignataireEcdsaP384::depuis_pkcs8(&lire(&cl)?)
+                .map_err(|e| ErreurOutil::Technique(e.to_string()))?,
+        ));
+    }
+    #[cfg(not(feature = "pki-dev"))]
+    if !tilo_enrolement::cles_chaine_serveur_presentes(racine, source) {
+        return Err(ErreurOutil::Indisponible(format!(
+            "clés de la chaîne {source} absentes : l'exploitant les génère par « tilo-backoffice \
+             cles:generer {} » avant toute écriture pour cet établissement",
+            dossier.display()
+        )));
+    }
+    cles_chaine_serveur(racine, source).map_err(pki)
+}
+
 /// Chaîne serveur propre à l'établissement `code` (`SRV-<code>`, ses postes n'acceptent que ses
-/// publications, schema-catalogue-prix § 6.4), enrôlée au registre (idempotent) avec des clés de
-/// **démonstration** ML-DSA-87 + ECDSA P-384 conservées hors dépôt
-/// (`<TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<code>/`). `None` pour l'établissement de la chaîne
-/// principale (`TILO_SERVEUR_SOURCE`).
+/// publications, schema-catalogue-prix § 6.4), enrôlée au registre (idempotent) avec les clés
+/// fournies ([`cles_fournies`]). `None` pour l'établissement de la chaîne principale
+/// (`TILO_SERVEUR_SOURCE`).
 pub async fn chaine_etablissement(
+    ctx: &Contexte,
+    registre: &app::services::registre::Registre,
+    code: &str,
+) -> Result<Option<ChaineServeur>, ErreurOutil> {
+    let Some(chaine) = preparer_chaine(ctx, registre, code)? else {
+        return Ok(None);
+    };
+    registre.depot().enroler_serveur(&chaine).await?;
+    Ok(Some(chaine))
+}
+
+/// Comme [`chaine_etablissement`], sans rien écrire au registre.
+fn preparer_chaine(
     ctx: &Contexte,
     registre: &app::services::registre::Registre,
     code: &str,
@@ -146,8 +197,7 @@ pub async fn chaine_etablissement(
         .map_err(|e| ErreurOutil::Saisie(e.to_string()))?;
     let racine = ctx.config.postes_repertoire.clone().ok_or_else(|| {
         ErreurOutil::Indisponible(
-            "répertoire des clés de démonstration non configuré (TILO_MCP_POSTES_REPERTOIRE)"
-                .to_owned(),
+            "répertoire des clés non configuré (TILO_MCP_POSTES_REPERTOIRE)".to_owned(),
         )
     })?;
     let siren =
@@ -155,7 +205,7 @@ pub async fn chaine_etablissement(
             ErreurOutil::Indisponible("SIREN non configuré (TILO_SIREN)".to_owned())
         })?;
     let siren = Siren::nouveau(&siren).map_err(|e| ErreurOutil::Saisie(e.to_string()))?;
-    let (pq, cl) = cles_chaine_serveur(&racine, source.as_str()).map_err(pki)?;
+    let (pq, cl) = cles_fournies(&racine, source.as_str())?;
     let chaine = ChaineServeur::nouvelle(
         source,
         &format!("Serveur {code}"),
@@ -164,7 +214,6 @@ pub async fn chaine_etablissement(
         cl,
         principale.version().clone(),
     )?;
-    registre.depot().enroler_serveur(&chaine).await?;
     Ok(Some(chaine))
 }
 
@@ -177,6 +226,8 @@ pub async fn etablissement_creer(
     exiger_mandat(&ctx)?;
     let registre = registre().await?;
     let serveur = registre.serveur()?;
+    // Un établissement sans clés de chaîne ne pourrait rien publier : vérifié avant d'écrire.
+    preparer_chaine(&ctx, &registre, &p.code.trim().to_ascii_uppercase())?;
     registre.depot().enroler_serveur(serveur).await?;
     let auteur = ctx.auteur_action()?;
     politique_fiscale::tracer_si_changee(
@@ -303,7 +354,7 @@ pub async fn postes_lister(
     Ok(json!({ "postes": vues, "nombre": vues.len() }))
 }
 
-/// Enrôle un poste : dossier de démonstration (clés, certificat mTLS, configuration) puis
+/// Enrôle un poste : son dossier (clés, certificat mTLS, configuration) puis
 /// source, fiche et JET en une transaction (`enroler_poste`).
 pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
@@ -321,6 +372,108 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
         profil,
     }
     .valider()?;
+    inscrire_poste(ctx, fiche, None).await
+}
+
+/// Source à remplacer, telle que le serveur la connaît, et déclaration du responsable.
+struct Predecesseur {
+    source: SourceId,
+    seq: u64,
+    hash: Empreinte512,
+    remplacement: Remplacement,
+}
+
+/// Enrôle la source **successeur** d'une caisse dont la source est figée ou perdue (ADR 0002,
+/// D-INA-10, TECH-NUM-01) : même dossier que `poste_enroler`, à déposer dans le répertoire de
+/// données du poste, et JET `SOURCE_REMPLACEE` puis, si une perte est constatée,
+/// `PERTE_DONNEES` (MS § 5.5, § 7.5) dans la transaction de l'enrôlement.
+pub async fn poste_remplacer(ctx: Contexte, p: RemplacementPoste) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    exiger_mandat(&ctx)?;
+    exiger_confirmation(p.confirmer, "remplacement d'une caisse")?;
+    let source = SourceId::nouveau(p.source.trim().to_ascii_uppercase().as_str())
+        .map_err(|e| ErreurOutil::Saisie(e.to_string()))?;
+    let registre = registre().await?;
+    let depot = registre.depot();
+    let postes = depot.postes(None).await?;
+    let ancien = postes
+        .iter()
+        .find(|x| x.source == source.as_str())
+        .ok_or_else(|| ErreurOutil::Introuvable(format!("caisse {source} inconnue")))?;
+    if let Some(s) = &ancien.remplace_par {
+        return Err(ErreurOutil::Saisie(format!(
+            "{source} est déjà remplacée par {s}"
+        )));
+    }
+    let tete = depot
+        .tete(&source)
+        .await?
+        .ok_or_else(|| ErreurOutil::Introuvable(format!("source {source} non enrôlée")))?;
+    let seq = tete.dernier_seq;
+    // Ce que la caisse détient encore est d'abord transmis, même si une perte est déclarée : elle
+    // porte alors sur les enregistrements émis après cette tête, en général en nombre inconnu.
+    if let Some(n) = p.dernier_seq_poste.filter(|n| *n > seq) {
+        return Err(a_transmettre(&source, seq, n));
+    }
+    let perte = match (p.aucune_perte.unwrap_or(false), p.perte) {
+        (true, None) if p.dernier_seq_poste.is_some() => None,
+        (true, None) => {
+            return Err(ErreurOutil::Saisie(
+                "aucune_perte : indiquer dernier_seq_poste, le numéro affiché par la caisse"
+                    .to_owned(),
+            ));
+        }
+        (false, Some(d)) => Some(PerteConstatee {
+            jusqu_a_seq: d.jusqu_a_seq,
+            estimations: d.estimations,
+        }),
+        _ => {
+            return Err(ErreurOutil::Saisie(
+                "déclaration du responsable exigée : soit aucune_perte=true, soit perte".to_owned(),
+            ));
+        }
+    };
+    let profil = ProfilPoste::depuis_code(&ancien.profil)
+        .ok_or_else(|| ErreurOutil::Technique(format!("rôle {} inconnu", ancien.profil)))?;
+    let fiche = FichePoste {
+        etablissement: ancien.etablissement.clone(),
+        code: depot
+            .code_successeur(&ancien.etablissement, &ancien.code)
+            .await?,
+        libelle: vide(p.libelle.as_deref()).unwrap_or_else(|| ancien.libelle.clone()),
+        profil,
+    }
+    .valider_successeur(&source)?;
+    let predecesseur = Predecesseur {
+        source,
+        seq,
+        hash: tete.dernier_hash,
+        remplacement: Remplacement {
+            motif: p.motif,
+            responsable: p.responsable,
+            perte,
+        },
+    };
+    inscrire_poste(ctx, fiche, Some(predecesseur)).await
+}
+
+fn a_transmettre(source: &SourceId, recu: u64, poste: u64) -> ErreurOutil {
+    ErreurOutil::Saisie(format!(
+        "{source} : la caisse détient l'enregistrement n° {poste}, le serveur s'arrête au n° \
+         {recu} ; les faire d'abord transmettre depuis la caisse (« Transmettre au serveur »), \
+         le serveur n'en acceptera plus après le remplacement. Si la caisse ne peut plus rien \
+         transmettre, la tenir pour perdue : perte déclarée, sans dernier_seq_poste"
+    ))
+}
+
+/// Inscrit une caisse, ou la source successeur d'une caisse : dossier, puis source, fiche et JET
+/// en une transaction.
+async fn inscrire_poste(
+    ctx: Contexte,
+    fiche: FichePoste,
+    predecesseur: Option<Predecesseur>,
+) -> Result<Value, ErreurOutil> {
+    let profil = fiche.profil;
     let source = fiche.source()?;
     let formation = fiche.source_formation()?;
     let registre = registre().await?;
@@ -360,6 +513,24 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
     let chaine_etab = propre.as_ref().unwrap_or(serveur);
     let (spki_pq, spki_cl) = chaine_etab.spki_publics();
     let aujourd_hui = maintenant()?.en_rfc3339();
+    let source_precedente = match &predecesseur {
+        Some(a) => Some(SourcePrecedenteFichier {
+            source_id: a.source.as_str().to_owned(),
+            seq: a.seq,
+            hash: a.hash.en_hex(),
+            motif: a.remplacement.motif.clone(),
+            responsable: a.remplacement.responsable.clone(),
+            dernier_z: depot.dernier_z(&a.source).await?.map(|z| DernierZFichier {
+                numero: z.cloture.numero_niveau,
+                date: z.cloture.date_fin.en_texte(),
+                hash: z.reference.hash.en_hex(),
+                perpetuel_ttc: z.cloture.perpetuel.ttc,
+                perpetuel_abs_ttc: z.cloture.perpetuel.abs_ttc,
+                nb_tickets: z.cloture.perpetuel.nb_tickets,
+            }),
+        }),
+        None => None,
+    };
     let (pq, cl) = dossier
         .preparer(
             &autorite,
@@ -381,6 +552,7 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
                 serveur_id: chaine_etab.source_id().as_str().to_owned(),
                 spki_serveur_pq: spki_pq,
                 spki_serveur_cl: spki_cl,
+                source_precedente,
             },
         )
         .map_err(|e| match e {
@@ -398,29 +570,67 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
     )
     .await?;
     let mandataire = ctx.auteur();
-    let poste = depot
-        .enroler_poste(
-            serveur,
-            &fiche,
-            &Enrolement {
-                siren,
-                source_id: source.clone(),
-                libelle: fiche.libelle.clone(),
-                spki_pq: pq.spki_der().to_vec(),
-                spki_cl: cl.spki_der().to_vec(),
-                source_precedente: None,
-            },
-            &auteur,
-            ValidationOrganisation::Mandat {
-                mandataire: &mandataire,
-                politique_v: POLITIQUE_V,
-            },
-            maintenant()?,
-        )
-        .await?;
+    let demande = Enrolement {
+        siren,
+        source_id: source.clone(),
+        libelle: fiche.libelle.clone(),
+        spki_pq: pq.spki_der().to_vec(),
+        spki_cl: cl.spki_der().to_vec(),
+        source_precedente: predecesseur.as_ref().map(|a| (a.source.clone(), a.hash)),
+    };
+    let validation = ValidationOrganisation::Mandat {
+        mandataire: &mandataire,
+        politique_v: POLITIQUE_V,
+    };
+    let instant = maintenant()?;
+    let poste = match &predecesseur {
+        None => {
+            depot
+                .enroler_poste(serveur, &fiche, &demande, &auteur, validation, instant)
+                .await?
+        }
+        Some(a) => {
+            let r = depot
+                .remplacer_poste(
+                    serveur,
+                    &fiche,
+                    &demande,
+                    &a.remplacement,
+                    &auteur,
+                    validation,
+                    instant,
+                )
+                .await;
+            // Rien n'est inscrit : le dossier préparé ne sert plus (un lot reçu entre-temps change
+            // la tête). Mis de côté, jamais effacé, pour que l'outil puisse être relancé.
+            if r.is_err() {
+                let ecart = dossier
+                    .repertoire
+                    .with_extension(format!("abandonne-{}", instant.ms_unix()));
+                if let Err(e) = std::fs::rename(&dossier.repertoire, &ecart) {
+                    tracing::error!(erreur = %e, "dossier de caisse abandonné non déplacé");
+                }
+            }
+            r?
+        }
+    };
     tracing::info!(auteur = %mandataire, source = %source, "MCP : poste enrôlé");
+    let suite = match &predecesseur {
+        None => {
+            "catalogue_publier (jeu de l'établissement), puis démarrage du poste ou du simulateur sur ce dossier".to_owned()
+        }
+        Some(a) => format!(
+            "copier le dossier {source} tel quel dans le répertoire de données de la caisse {}, puis « Ouvrir la nouvelle numérotation » sur la caisse ; caisse neuve : l'ouvrir directement sur ce dossier",
+            a.source
+        ),
+    };
     Ok(json!({
         "poste": vue_poste(&poste, Some(&racine)),
+        "source_precedente": predecesseur.as_ref().map(|a| json!({
+            "source": a.source.as_str(),
+            "dernier_seq": a.seq,
+            "perte_declaree": a.remplacement.perte.is_some(),
+        })),
         "source_formation": formation.as_str(),
         "cles": {
             "ml_dsa_87": pq.key_id().court(),
@@ -434,6 +644,6 @@ pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, E
         },
         "configuration": dossier.config().display().to_string(),
         "validation": tilo_store_pg::catalogue::MENTION_MANDAT,
-        "suite": "catalogue_publier (jeu de l'établissement), puis démarrage du poste ou du simulateur sur ce dossier",
+        "suite": suite,
     }))
 }

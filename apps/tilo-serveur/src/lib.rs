@@ -21,6 +21,7 @@
 //! (`tilo-store-pg`).
 
 pub mod commandes_table;
+pub mod demarrage;
 mod referentiel;
 pub mod tls;
 pub mod web;
@@ -35,10 +36,12 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use tilo_api_types::{AccuseDto, EnregistrementDto, LotDto, RefusDto, TeteDto};
+use tilo_api_types::{
+    AccuseDto, CODE_LECTURE_SEULE, CODE_OCCUPE, EnregistrementDto, LotDto, RefusDto, TeteDto,
+};
 use tilo_fiscal::numerotation::{NatureSource, SourceId};
 use tilo_fiscal::temps::Horodatage;
-use tilo_store_pg::{ChaineServeur, DepotPg, IssueLot, ResultatLot};
+use tilo_store_pg::{ChaineServeur, DepotPg, ErreurDepot, IssueLot, ResultatLot};
 
 /// Taille maximale d'un lot (MS § 7.2 : 8 Mo, plus la marge du base64 et du JSON).
 pub const TAILLE_MAX_CORPS: usize = 12 * 1024 * 1024;
@@ -104,15 +107,40 @@ pub fn routeur(etat: EtatServeur) -> Router {
             "/v1/etablissements/{etab}/bons-preparation",
             post(commandes_table::bons_preparation),
         )
-        .layer(middleware::from_fn(borner_lecture_du_corps))
+        .layer(middleware::from_fn(|r, suite| {
+            borner_lecture_du_corps(r, suite, TAILLE_MAX_CORPS)
+        }))
         .layer(DefaultBodyLimit::max(TAILLE_MAX_CORPS))
         .with_state(etat)
 }
 
+/// Serveur en **lecture seule**, après une anomalie d'intégrité relevée au démarrage (INA § 3.2
+/// règle 3) : consultations et référentiel restent servis, toute écriture et la vente en ligne sont
+/// refusées en 503. Les postes continuent d'encaisser hors ligne et renverront leurs lots.
+pub fn lecture_seule(app: Router) -> Router {
+    app.layer(middleware::from_fn(
+        async |requete: Request, suite: Next| -> Response {
+            let chemin = requete.uri().path();
+            // Lecture malgré sa méthode : la liste des versions demandées est dans le corps.
+            let versions = chemin.contains("/referentiel/jeux/") && chemin.ends_with("/versions");
+            let consultation =
+                (requete.method().is_safe() || versions) && !chemin.starts_with("/v1/web/");
+            if consultation {
+                return suite.run(requete).await;
+            }
+            refus(
+                StatusCode::SERVICE_UNAVAILABLE,
+                CODE_LECTURE_SEULE,
+                "serveur en lecture seule : anomalie d'intégrité à traiter par l'exploitant",
+            )
+        },
+    ))
+}
+
 /// Reçoit le corps en entier, dans une taille et un délai bornés, avant tout traitement.
-async fn borner_lecture_du_corps(requete: Request, suite: Next) -> Response {
+async fn borner_lecture_du_corps(requete: Request, suite: Next, taille_max: usize) -> Response {
     let (tete, corps) = requete.into_parts();
-    match tokio::time::timeout(DELAI_CORPS, to_bytes(corps, TAILLE_MAX_CORPS)).await {
+    match tokio::time::timeout(DELAI_CORPS, to_bytes(corps, taille_max)).await {
         Ok(Ok(octets)) => {
             suite
                 .run(Request::from_parts(tete, Body::from(octets)))
@@ -171,7 +199,7 @@ async fn exiger_poste_actif(
                 "source non enrôlée",
             ))
         }
-        Err(e) => Err(erreur_interne(&e)),
+        Err(e) => Err(erreur_registre(&e)),
     }
 }
 
@@ -198,6 +226,19 @@ fn erreur_interne(e: &dyn core::fmt::Display) -> Response {
     )
 }
 
+/// Erreur du registre : 503 à réessayer si une autre écriture tient la chaîne, sinon 500.
+fn erreur_registre(e: &ErreurDepot) -> Response {
+    if matches!(e, ErreurDepot::VerrouOccupe) {
+        tracing::warn!("registre occupé : requête à réessayer");
+        return refus(
+            StatusCode::SERVICE_UNAVAILABLE,
+            CODE_OCCUPE,
+            "registre occupé : réessayer dans quelques secondes",
+        );
+    }
+    erreur_interne(e)
+}
+
 /// Heure serveur (NTP) : la seule horloge du protocole côté serveur (MS § 7.4).
 pub fn maintenant() -> Result<Horodatage, String> {
     let ms = std::time::SystemTime::now()
@@ -211,7 +252,7 @@ pub fn maintenant() -> Result<Horodatage, String> {
 async fn sante(State(etat): State<EtatServeur>) -> Response {
     match etat.depot.verifier_connexion().await {
         Ok(()) => (StatusCode::OK, "ok").into_response(),
-        Err(e) => erreur_interne(&e),
+        Err(e) => erreur_registre(&e),
     }
 }
 
@@ -273,7 +314,7 @@ async fn tete(
             "SOURCE_INCONNUE",
             "source non enrôlée",
         ),
-        Err(e) => erreur_interne(&e),
+        Err(e) => erreur_registre(&e),
     }
 }
 
@@ -305,7 +346,7 @@ async fn lots(
         .await;
     match issue {
         Ok(issue) => reponse_lot(&source, issue),
-        Err(e) => erreur_interne(&e),
+        Err(e) => erreur_registre(&e),
     }
 }
 

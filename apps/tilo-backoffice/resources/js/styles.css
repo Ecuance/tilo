@@ -26,6 +26,22 @@ body {
   background: var(--color-background-surface, #fff);
 }
 
+.navigation-tete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.menu-bouton {
+  display: none;
+}
+
 .navigation a {
   padding: 0.5rem 0.75rem;
   border-radius: 0.375rem;
@@ -41,6 +57,29 @@ body {
 .contenu {
   padding: 1.5rem 2rem;
   max-width: 80rem;
+  min-width: 0;
+}
+
+/* L'ombre d'un bord signale les colonnes cachées de ce côté. */
+.grille {
+  position: relative;
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--color-background-surface, #fff) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-background-surface, #fff) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 25%), transparent) left / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 25%), transparent) right / 0.75rem 100% no-repeat scroll,
+    var(--color-background-surface, #fff);
+}
+
+.grille .tableau {
+  background: transparent;
+}
+
+.contenu a:not([class]),
+.contenu a.lien-fichier {
+  color: var(--color-text-accent, #0b5cad);
+  text-decoration: underline;
 }
 
 .tableau {
@@ -60,6 +99,10 @@ body {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.tableau input {
+  width: 4.5rem;
 }
 
 .filtre {
@@ -138,4 +181,82 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+fieldset {
+  min-width: 0;
+}
+
+.empreinte,
+.contenu li {
+  overflow-wrap: anywhere;
+}
+
+/* Téléphone : une colonne, menu replié. */
+@media (max-width: 48rem) {
+  .gabarit {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .navigation {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-primary, #ddd);
+  }
+
+  .menu {
+    display: none;
+  }
+
+  .menu-ouvert {
+    display: flex;
+  }
+
+  .menu-bouton {
+    display: block;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--color-border-primary, #ccc);
+    border-radius: 0.375rem;
+    background: transparent;
+    font: inherit;
+  }
+
+  .contenu {
+    padding: 1rem;
+  }
+
+  .tableau-saisie,
+  .tableau-saisie tbody,
+  .tableau-saisie tr,
+  .tableau-saisie th,
+  .tableau-saisie td {
+    display: block;
+  }
+
+  .tableau-saisie thead {
+    display: none;
+  }
+
+  .tableau-saisie tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--color-border-primary, #ccc);
+  }
+
+  .tableau-saisie th,
+  .tableau-saisie td {
+    padding: 0.25rem 0;
+    border: 0;
+  }
+
+  .tableau-saisie td[data-titre] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .tableau-saisie td[data-titre]::before {
+    content: attr(data-titre);
+  }
 }

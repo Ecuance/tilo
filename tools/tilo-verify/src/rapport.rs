@@ -18,6 +18,11 @@ pub const GRAVITE_INTEGRITE: &str = "INTEGRITE";
 /// Gravité d'une anomalie : élément nécessaire absent de l'export (code de sortie 2).
 pub const GRAVITE_INCOMPLET: &str = "INCOMPLET";
 
+/// Constat sur une source absente : avertissement (périmètre partiel déclaré, ou archive).
+pub const CONSTAT_AVERTISSEMENT: &str = "AVERTISSEMENT";
+/// Constat sur une source absente : simple information, sans effet sur le verdict.
+pub const CONSTAT_INFORMATION: &str = "INFORMATION";
+
 /// Verdict global (archivage.md § 14.4 ; le plus grave l'emporte : 1 > 2 > 3 > 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -123,6 +128,34 @@ pub struct RapportSource {
     pub anomalies: Vec<AnomalieRapport>,
 }
 
+/// Source citée par un enregistrement ou par l'ancre, mais absente de l'export (INV-INALT-10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceAbsente {
+    /// Source.
+    pub source_id: String,
+    /// Plus haute position citée (absente si seule l'ancre cite la source).
+    pub seq_max: Option<u64>,
+    /// Ce qui la cite, en français.
+    pub cite_par: Vec<String>,
+    /// `INCOMPLET` (code 2), `AVERTISSEMENT` (code 3) ou `INFORMATION`.
+    pub constat: &'static str,
+}
+
+impl SourceAbsente {
+    /// Description en français.
+    #[must_use]
+    pub fn description(&self) -> String {
+        let jusqu_a = self
+            .seq_max
+            .map_or_else(String::new, |s| format!(", jusqu'à seq {s},"));
+        format!(
+            "source {} absente mais citée{jusqu_a} par {}",
+            self.source_id,
+            self.cite_par.join(", ")
+        )
+    }
+}
+
 /// Rapport complet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Rapport {
@@ -154,6 +187,8 @@ pub struct Rapport {
     pub pieces: RapportPieces,
     /// Anomalies hors chaîne (signatures sans enregistrement, clés hors ancre, jeux…).
     pub anomalies_generales: Vec<AnomalieRapport>,
+    /// Sources citées mais absentes de l'export ou de l'archive.
+    pub sources_absentes: Vec<SourceAbsente>,
     /// Avertissements (n'affectent pas le verdict).
     pub avertissements: Vec<String>,
     /// Contrôles faits sur l'ancrage externe (`--ancrage`), en français.
@@ -362,6 +397,13 @@ impl Rapport {
             );
             for a in &self.anomalies_generales {
                 let _ = writeln!(t, "  - {}", ligne_anomalie(a, usize::MAX));
+            }
+        }
+        if !self.sources_absentes.is_empty() {
+            let _ = writeln!(t);
+            let _ = writeln!(t, "Sources citées mais absentes :");
+            for a in &self.sources_absentes {
+                let _ = writeln!(t, "  - {} ({})", a.description(), a.constat);
             }
         }
         if !self.avertissements.is_empty() {

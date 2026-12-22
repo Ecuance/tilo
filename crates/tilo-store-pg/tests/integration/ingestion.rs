@@ -13,10 +13,11 @@ use crate::commun;
 use std::sync::Arc;
 
 use commun::ticket_reel::ticket_date;
-use commun::{Poste, base_neuve, ticket};
+use commun::{Poste, base_neuve, proprietaire, ticket};
 use sqlx::Row;
 use tilo_fiscal::numerotation::SourceId;
 use tilo_store_pg::ResultatLot;
+use tilo_store_pg::demarrage::AnomalieDemarrage;
 
 fn accepte(r: &ResultatLot) -> (u64, u64, bool) {
     match r {
@@ -182,6 +183,7 @@ async fn fork_et_falsification_en_quarantaine() {
     );
 }
 
+// TECH-MULTI-01 : clés propres à chaque source.
 #[tokio::test]
 async fn cle_d_une_autre_source_refusee() {
     let Some((depot, _)) = base_neuve().await else {
@@ -266,16 +268,18 @@ async fn ingestions_concurrentes_du_meme_lot() {
     );
 }
 
+// TECH-STO-01 : ajout seul imposé par la base du serveur.
 #[tokio::test]
 async fn base_refuse_modification_suppression_et_trou() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let poste = Poste::nouveau("P-E01-P03");
     let mut etat = poste.enroler(&depot).await;
     let lot = poste.tickets(&mut etat, 1, 2);
     depot.ingerer_lot(&poste.source, &lot, b"{}").await.unwrap();
-    let pool = depot.pool();
+    let pool = &proprio;
     // LEG-INALT-01 : UPDATE, DELETE, TRUNCATE refusés même pour le propriétaire.
     for sql in [
         "UPDATE fiscal.enregistrement SET canon = '\\x00' WHERE seq = 1",
@@ -305,17 +309,19 @@ async fn base_refuse_modification_suppression_et_trou() {
     assert_eq!(tete.dernier_hash, lot[1].hash);
 }
 
+// TECH-STO-01 : le rôle applicatif ne peut ni modifier, ni supprimer, ni retirer un trigger.
 #[tokio::test]
 async fn role_applicatif_moindre_privilege() {
-    let Some((depot, url)) = base_neuve().await else {
+    let Some((_, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     // Rôle de cluster : LOGIN donné ici pour le test seulement (sql/roles-admin.sql en réel).
     // Sous verrou de cluster : un autre processus de test peut migrer ou modifier le rôle en même
     // temps (« tuple concurrently updated » observé, docs/dev/productivite.md).
     let cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
     sqlx::query("ALTER ROLE caisse_app LOGIN PASSWORD 'tilo_test_app'")
-        .execute(depot.pool())
+        .execute(&proprio)
         .await
         .unwrap();
     drop(cluster);
@@ -323,6 +329,15 @@ async fn role_applicatif_moindre_privilege() {
     let (_, hote_base) = reste.split_once('@').unwrap();
     let url_app = format!("{prefixe}://caisse_app:tilo_test_app@{hote_base}");
     let app = tilo_store_pg::DepotPg::connecter(&url_app).await.unwrap();
+    // Connecté comme en production, le service n'a rien de trop (INA § 3.2 règle 1).
+    let controle = app.controler_demarrage().await.unwrap();
+    assert!(
+        controle
+            .anomalies
+            .iter()
+            .all(|a| matches!(a, AnomalieDemarrage::Parametre { .. })),
+        "{controle:?}"
+    );
 
     let poste = Poste::nouveau("P-E01-P03");
     let mut etat = poste.enroler(&app).await;

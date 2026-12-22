@@ -8,7 +8,8 @@
 //!   cite (CAT § 8.1 règle 1). Une version déjà présente avec le même contenu est ignorée
 //!   (import idempotent) ; avec un autre contenu, l'import est refusé (jamais de réécriture).
 //! - [`DepotPg::publier_catalogue`] : calcule le jeu de l'établissement de la chaîne serveur
-//!   (`SRV-<etab>`), refuse un jeu incohérent (instantané `tilo-domain` à chaque bascule), puis
+//!   (`SRV-<etab>`), refuse un jeu incohérent (instantané `tilo-domain` à chaque bascule) ou une
+//!   réduction annoncée dont le prix de référence a baissé avant son début (LEG-CAT-11), puis
 //!   inscrit le jeu et le JET `REFERENTIEL_PUBLIE` doublement signé dans la même transaction.
 //! - lecture pour l'API : publication courante, manifeste, versions par clé (empreinte revérifiée
 //!   à chaque lecture).
@@ -27,12 +28,13 @@ use tilo_fiscal::hachage::{Empreinte512, sha512};
 use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::referentiel::{PublicationJeu, decoder_manifeste};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
-use tilo_referentiel::modele::{Contenu, ValeurPromotion};
+use tilo_referentiel::edition::{derniere_version, etablissements_connus, references_en_baisse};
+use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
 
 use crate::{
     ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, donnee, empreinte, operateur,
-    vers_i64,
+    vers_i64, vers_u64,
 };
 
 /// Bilan d'un import.
@@ -77,6 +79,43 @@ pub enum ValidationFiscale<'a> {
     Mandat(&'a MandatValidation),
 }
 
+/// Version d'un objet que l'auteur avait sous les yeux.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VersionAttendue {
+    /// Domaine de l'objet.
+    pub domaine: Domaine,
+    /// Identifiant.
+    pub id: String,
+    /// Dernière version connue (0 : objet absent).
+    pub version: u32,
+}
+
+/// Conditions d'un import, contrôlées sous le verrou qui sérialise les versions.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConditionsImport<'a> {
+    /// Versions courantes exigées ; sinon [`ErreurDepot::VersionPerimee`].
+    pub attendues: &'a [VersionAttendue],
+    /// Propositions acceptées par cet import (un lot, D-MCP-02) : leurs décisions `VALIDEE` sont
+    /// inscrites dans la même transaction ; [`ErreurDepot::PropositionDecidee`] si l'une est déjà
+    /// décidée.
+    pub propositions: &'a [String],
+}
+
+/// Décision inscrite d'une proposition de paramètres (migration 0020).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionProposition {
+    /// Référence choisie par l'appelant.
+    pub reference: String,
+    /// Vrai : acceptée, versions inscrites ; faux : refusée.
+    pub validee: bool,
+    /// Compte qui a décidé.
+    pub auteur: String,
+    /// Instant.
+    pub decidee_le: Horodatage,
+    /// Premier et dernier JET des versions inscrites (source, positions).
+    pub jets: Option<(String, u64, u64)>,
+}
+
 /// Aperçu (lecture seule) du jeu que publierait [`DepotPg::publier_catalogue`] à un instant :
 /// rien n'est inscrit, ni jeu ni JET.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +147,71 @@ pub struct PublicationCatalogue {
     pub nouvelle: bool,
     /// Versions du jeu.
     pub nb_versions: usize,
+}
+
+const VALIDEE: &str = "VALIDEE";
+
+/// Inscrit la même décision pour chaque proposition d'un lot, dans l'ordre des références : deux
+/// lots qui se recoupent ne s'attendent jamais l'un l'autre.
+async fn inscrire_decisions(
+    tx: &mut Transaction<'_, Postgres>,
+    references: &[String],
+    validee: bool,
+    auteur: &AuteurAction,
+    maintenant: Horodatage,
+    jets: Option<(String, u64, u64)>,
+) -> Result<(), ErreurDepot> {
+    for reference in references.iter().collect::<BTreeSet<_>>() {
+        inscrire_decision(tx, reference, validee, auteur, maintenant, jets.clone()).await?;
+    }
+    Ok(())
+}
+
+/// Inscrit la décision d'une proposition, une seule fois : la clé primaire départage deux
+/// décisions simultanées, la seconde attend la fin de la première.
+async fn inscrire_decision(
+    tx: &mut Transaction<'_, Postgres>,
+    reference: &str,
+    validee: bool,
+    auteur: &AuteurAction,
+    maintenant: Horodatage,
+    jets: Option<(String, u64, u64)>,
+) -> Result<(), ErreurDepot> {
+    if reference.is_empty() || reference.chars().count() > 200 {
+        return Err(refus("référence de proposition : 1 à 200 caractères"));
+    }
+    let (source, premier, dernier) = match jets {
+        Some((s, p, d)) => (Some(s), Some(vers_i64(p)?), Some(vers_i64(d)?)),
+        None => (None, None, None),
+    };
+    let inscrite = sqlx::query(
+        "INSERT INTO referentiel.decision_proposition (reference, decision, auteur, decidee_le, \
+         jet_source_id, jet_premier, jet_dernier) VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7) \
+         ON CONFLICT (reference) DO NOTHING",
+    )
+    .bind(reference)
+    .bind(if validee { VALIDEE } else { "REFUSEE" })
+    .bind(auteur.libelle())
+    .bind(maintenant.en_rfc3339())
+    .bind(source)
+    .bind(premier)
+    .bind(dernier)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if inscrite == 1 {
+        return Ok(());
+    }
+    let decision: String = sqlx::query_scalar(
+        "SELECT decision FROM referentiel.decision_proposition WHERE reference = $1",
+    )
+    .bind(reference)
+    .fetch_one(&mut **tx)
+    .await?;
+    Err(ErreurDepot::PropositionDecidee {
+        reference: reference.to_owned(),
+        decision,
+    })
 }
 
 fn refus(m: impl Into<String>) -> ErreurDepot {
@@ -183,6 +287,28 @@ impl DepotPg {
         validation: ValidationFiscale<'_>,
         maintenant: Horodatage,
     ) -> Result<BilanImport, ErreurDepot> {
+        self.importer_catalogue_sous_conditions(
+            serveur,
+            versions,
+            auteur,
+            validation,
+            ConditionsImport::default(),
+            maintenant,
+        )
+        .await
+    }
+
+    /// Comme [`DepotPg::importer_catalogue_valide`], sous [`ConditionsImport`] : tout est écrit
+    /// (versions, JET, décision), ou rien.
+    pub async fn importer_catalogue_sous_conditions(
+        &self,
+        serveur: &ChaineServeur,
+        versions: &[VersionScellee],
+        auteur: &AuteurAction,
+        validation: ValidationFiscale<'_>,
+        conditions: ConditionsImport<'_>,
+        maintenant: Horodatage,
+    ) -> Result<BilanImport, ErreurDepot> {
         let mut triees: Vec<&VersionScellee> = versions.iter().collect();
         triees.sort_by(|a, b| {
             (a.version.domaine(), &a.version.id, a.version.version).cmp(&(
@@ -224,6 +350,21 @@ impl DepotPg {
         };
         let mut tx = self.pool.begin().await?;
         let mut etat = self.etat_serveur(&mut tx, serveur).await?;
+        for a in conditions.attendues {
+            let courante: i32 = sqlx::query_scalar(
+                "SELECT coalesce(max(version), 0) FROM referentiel.version_canon \
+                 WHERE domaine = $1 AND objet_id = $2",
+            )
+            .bind(a.domaine.code())
+            .bind(&a.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            crate::exiger_version(
+                || format!("{} {}", a.domaine.code(), a.id),
+                Some(a.version),
+                u32::try_from(courante).map_err(donnee)?,
+            )?;
+        }
         let mut bilan = BilanImport::default();
         for v in triees {
             let dom = v.version.domaine();
@@ -324,6 +465,12 @@ impl DepotPg {
             bilan.jet_premier.get_or_insert(seq);
             bilan.jet_dernier = Some(seq);
         }
+        let jets = bilan
+            .jet_premier
+            .zip(bilan.jet_dernier)
+            .map(|(p, d)| (serveur.source_id.as_str().to_owned(), p, d));
+        let acceptees = conditions.propositions;
+        inscrire_decisions(&mut tx, acceptees, true, auteur, maintenant, jets).await?;
         tx.commit().await?;
         tracing::info!(
             inserees = bilan.inserees,
@@ -331,6 +478,57 @@ impl DepotPg {
             "catalogue importé"
         );
         Ok(bilan)
+    }
+
+    /// Refuse les propositions d'un lot, toutes ou aucune. [`ErreurDepot::PropositionDecidee`] si
+    /// l'une est déjà décidée, y compris par une acceptation simultanée : ses versions sont alors
+    /// en vigueur.
+    pub async fn refuser_propositions(
+        &self,
+        references: &[String],
+        auteur: &AuteurAction,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurDepot> {
+        let mut tx = self.pool.begin().await?;
+        inscrire_decisions(&mut tx, references, false, auteur, maintenant, None).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Décision inscrite d'une proposition ; `None` : pas encore décidée. Permet au back-office de
+    /// réparer sa propre copie après une interruption.
+    pub async fn decision_proposition(
+        &self,
+        reference: &str,
+    ) -> Result<Option<DecisionProposition>, ErreurDepot> {
+        let ligne = sqlx::query(concat!(
+            "SELECT reference, decision, auteur, ",
+            crate::vente_en_ligne::utc!("decidee_le"),
+            " AS decidee_le, jet_source_id, jet_premier, jet_dernier \
+             FROM referentiel.decision_proposition WHERE reference = $1"
+        ))
+        .bind(reference)
+        .fetch_optional(&self.pool)
+        .await?;
+        ligne
+            .map(|l| {
+                let decision: String = l.try_get("decision")?;
+                let source: Option<String> = l.try_get("jet_source_id")?;
+                let premier: Option<i64> = l.try_get("jet_premier")?;
+                let dernier: Option<i64> = l.try_get("jet_dernier")?;
+                let jets = match (source, premier, dernier) {
+                    (Some(s), Some(p), Some(d)) => Some((s, vers_u64(p)?, vers_u64(d)?)),
+                    _ => None,
+                };
+                Ok(DecisionProposition {
+                    reference: l.try_get("reference")?,
+                    validee: decision == VALIDEE,
+                    auteur: l.try_get("auteur")?,
+                    decidee_le: crate::vente_en_ligne::horodatage(&l, "decidee_le")?,
+                    jets,
+                })
+            })
+            .transpose()
     }
 
     /// Publie le jeu courant de l'établissement de `serveur` (`SRV-<etab>`) pour `perimetre`
@@ -407,11 +605,8 @@ impl DepotPg {
         for l in lignes {
             versions.push(lire_version(&l)?);
         }
-        let jeu = JeuCatalogue::construire(versions)
-            .and_then(|j| j.pour_etablissement(&etab, t, aujourd_hui))
-            .map_err(|e| refus(e.to_string()))?;
-        jeu.verifier_coherence(&etab, t, aujourd_hui)
-            .map_err(|e| refus(format!("jeu incohérent, publication refusée : {e}")))?;
+        let (jeu, coherence) = jeu_a_publier(versions, &etab, t, aujourd_hui)?;
+        coherence.map_err(refus)?;
         let jeu_hash = jeu.jeu_hash();
         let precedent = sqlx::query(
             "SELECT jeu_hash, manifeste, jet_source_id, jet_seq FROM referentiel.jeu \
@@ -520,12 +715,7 @@ impl DepotPg {
         for l in lignes {
             versions.push(lire_version(&l)?);
         }
-        let jeu = JeuCatalogue::construire(versions)
-            .and_then(|j| j.pour_etablissement(etablissement, t, aujourd_hui))
-            .map_err(|e| refus(e.to_string()))?;
-        let coherence = jeu
-            .verifier_coherence(etablissement, t, aujourd_hui)
-            .map_err(|e| e.to_string());
+        let (jeu, coherence) = jeu_a_publier(versions, etablissement, t, aujourd_hui)?;
         let jeu_hash = jeu.jeu_hash();
         let source = tilo_fiscal::referentiel::source_publication(etablissement)
             .map_err(|e| refus(e.to_string()))?;
@@ -654,6 +844,59 @@ impl DepotPg {
         }
         Ok(resultat)
     }
+}
+
+/// Jeu de l'établissement et motif qui empêcherait sa publication : jeu incohérent, ou réduction
+/// annoncée dont le prix de référence a baissé avant son début (LEG-CAT-11, TECH-CAT-11).
+fn jeu_a_publier(
+    versions: Vec<VersionScellee>,
+    etab: &str,
+    t: i64,
+    aujourd_hui: DateMetier,
+) -> Result<(JeuCatalogue, Result<(), String>), ErreurDepot> {
+    let complet = JeuCatalogue::construire(versions).map_err(|e| refus(e.to_string()))?;
+    let jeu = complet
+        .pour_etablissement(etab, t, aujourd_hui)
+        .map_err(|e| refus(e.to_string()))?;
+    let verdict = match jeu.verifier_coherence(etab, t, aujourd_hui) {
+        Err(e) => Err(format!("jeu incohérent, publication refusée : {e}")),
+        Ok(()) => references_a_jour(&complet, &jeu, etab, t),
+    };
+    Ok((jeu, verdict))
+}
+
+/// Les prix des 30 jours passés ne sont que dans l'historique `complet` ; seules les promotions
+/// publiées dans `jeu` comptent.
+fn references_a_jour(
+    complet: &JeuCatalogue,
+    jeu: &JeuCatalogue,
+    etab: &str,
+    t: i64,
+) -> Result<(), String> {
+    let connus = etablissements_connus(complet.versions(), Some(etab));
+    let baisses = references_en_baisse(complet, &connus, t).map_err(|e| e.to_string())?;
+    let dernier = |domaine: Domaine, id: &str| derniere_version(complet.versions(), domaine, id);
+    let motifs: Vec<String> = baisses
+        .iter()
+        .filter(|b| {
+            jeu.versions().iter().any(|v| {
+                v.version.domaine() == Domaine::ReglePrix
+                    && v.version.id == b.promotion_id
+                    && v.version.version == b.version
+            })
+        })
+        .map(|b| {
+            let article = match dernier(Domaine::Article, &b.article).map(|v| &v.version.contenu) {
+                Some(Contenu::Article(a)) => a.code.as_str(),
+                _ => b.article.as_str(),
+            };
+            b.to_string().replace(&b.article, article)
+        })
+        .collect();
+    if motifs.is_empty() {
+        return Ok(());
+    }
+    Err(format!("publication refusée : {}", motifs.join(" ; ")))
 }
 
 /// Relit une version de la vue `version_canon` : canon strict, empreinte et clé revérifiées.

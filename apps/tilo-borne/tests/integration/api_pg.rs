@@ -30,19 +30,7 @@ use tilo_store_pg::{ChaineServeur, DepotPg};
 use tower::ServiceExt as _;
 
 async fn base_neuve(rang: u8) -> Option<DepotPg> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
-    let nom = format!("tilo_borne_api_{}_{rang}", std::process::id());
-    // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
-    let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
-    // Nom construit localement (pid, rang du test) : pas d'entrée externe.
-    cluster.creer_base_neuve(&nom).await.unwrap();
-    let (base, _) = url.rsplit_once('/').unwrap();
-    let depot = DepotPg::connecter(&format!("{base}/{nom}")).await.unwrap();
-    depot.migrer().await.unwrap();
-    Some(depot)
+    Some(crate::commun::base_neuve(&rang.to_string()).await?.0)
 }
 
 fn auteur() -> AuteurAction {
@@ -252,19 +240,20 @@ async fn api_de_la_borne_pg() {
         .unwrap()
         .unwrap();
     assert_eq!(suivante.etat, EtatCommandeTable::EnPreparation);
-    assert!(
-        depot
-            .changer_etat_commande_table(
-                "E01",
-                &commande_id,
-                &changer(EtatCommandeTable::PriseEnCharge),
-                "P-E01-P01",
-                t1
-            )
-            .await
-            .is_err(),
-        "retour en arrière refusé"
-    );
+    // Prise par un poste d'une commande déjà en préparation : l'état ne recule pas (F-RES-12).
+    let prise = depot
+        .changer_etat_commande_table(
+            "E01",
+            &commande_id,
+            &changer(EtatCommandeTable::PriseEnCharge),
+            "P-E01-P01",
+            t1,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(prise.etat, EtatCommandeTable::EnPreparation);
+    assert_eq!(prise.prise_par.as_deref(), Some("P-E01-P01"));
     assert!(
         depot
             .changer_etat_commande_table(
@@ -547,6 +536,36 @@ async fn commande_renvoyee_une_seule_fois_pg() {
             .len(),
         4
     );
+}
+
+/// SB-01 : le total montré au client est comparé au total recalculé ; il n'est jamais facturé
+/// (F-RES-12, TECH-RES-03).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn total_affiche_different_commande_refusee_pg() {
+    let Some((depot, _, app, jetons)) = salle(5, &["T1"]).await else {
+        return;
+    };
+    let jeton = Some(jetons[0].as_str());
+    let (_, panier) = appel(&app, "POST", "/api/panier", jeton, Some(cafes(2000, None))).await;
+    let total = panier["total_ttc"].as_i64().unwrap();
+    let avec = |t: i64| {
+        let mut c = cafes(2000, Some(CLE));
+        c["total_affiche"] = json!(t);
+        Some(c)
+    };
+    let (s, e) = appel(&app, "POST", "/api/commandes", jeton, avec(total - 60)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    assert_eq!(e["code"], "CARTE_CHANGEE");
+    let file = depot.file_commandes_table("E01").await.unwrap();
+    assert!(file.commandes.is_empty(), "rien n'est enregistré");
+    // Total confirmé : la même clé sert, et la commande porte le total recalculé.
+    let (s, c) = appel(&app, "POST", "/api/commandes", jeton, avec(total)).await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_eq!(c["total_ttc"], total);
+    // Renvoi d'une commande déjà reçue : rendue telle quelle, même si le prix a bougé depuis.
+    let (s, c2) = appel(&app, "POST", "/api/commandes", jeton, avec(total - 60)).await;
+    assert_eq!(s, StatusCode::OK, "{c2}");
+    assert_eq!(c2["commande_id"], c["commande_id"]);
 }
 
 /// Un jeton de table photographié ne peut pas inonder la cuisine : débit et nombre de commandes

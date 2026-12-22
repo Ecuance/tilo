@@ -3,6 +3,7 @@
 //! (base `tilo_backoffice_test` et ses copies numérotées, jamais la base de développement).
 
 use laravel::Application;
+use laravel::config::database::ConnectionConfig;
 use laravel::foundation::ApplicationBuilder;
 
 /// Nom de la base de test du back-office (copies `tilo_backoffice_test_unit_N` créées par
@@ -32,6 +33,18 @@ pub fn configure() -> ApplicationBuilder {
             ("QUEUE_CONNECTION", "sync"),
             ("SESSION_DRIVER", "memory"),
         ])
+        // Base jetable sans les migrations de tilo-store-pg : son schéma est créé ici.
+        .with_config(|config, env| {
+            config
+                .database
+                .add_connection(
+                    "postgres",
+                    ConnectionConfig::new("postgres://postgres@127.0.0.1/tilo_dev")
+                        .initialize("CREATE SCHEMA IF NOT EXISTS backoffice")
+                        .initialize("SET search_path TO backoffice"),
+                )
+                .apply_env(env);
+        })
         .with_env("DATABASE_URL", url_base_de_test(&fiscal))
         .with_env("TILO_DATABASE_URL", fiscal)
         .refresh_database()

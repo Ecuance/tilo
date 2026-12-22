@@ -73,7 +73,7 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `categorie_reserver`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
 | Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`), `ancrage_produire` (F-FIS-15 : têtes de chaîne horodatées RFC 3161, déposées en WORM si `TILO_S3_*` est configuré ; à planifier chaque jour) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) ; le rôle `GESTIONNAIRE`, qui porte ces deux droits, s'attribue par `tilo-backoffice` seulement |
-| Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
+| Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `poste_remplacer` (`confirmer`), `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
 | Bornes de table (F-RES-12) | `borne_enregistrer` (une borne par table : jeton remis une fois, URL, QR code SVG ; URL de base : paramètre `url_borne` ou `TILO_BORNE_URL_PUBLIQUE`), `bornes_lister`, `borne_revoquer` (`confirmer`) ; JET `PARAM_MODIFIE` | `CATALOGUE_GERER` |
 | Restauration (F-RES-01, F-RES-02, F-RES-07) | `plan_salle_lire`, `plan_salle_definir`, `routage_cuisine_definir`, `bons_cuisine_lister`, `ecran_cuisine_enregistrer`, `ecrans_cuisine_lister`, `ecran_cuisine_revoquer` (`confirmer`) | `CATALOGUE_GERER` |
 | Cuisine (F-RES-07, F-WEB-03) | `temps_preparation_lire`, `temps_preparation_definir` (rubrique absente conservée), `preparateurs_lister`, `preparateur_creer`, `preparateur_modifier`, `preparateur_effacer` (`confirmer`), `taches_avance_lister` ; JET `PARAM_MODIFIE`, jamais le prénom | `CATALOGUE_GERER` |
@@ -112,15 +112,31 @@ Précisions sur les outils ajoutés :
   `PARAM_FISCAL_MODIFIE` (domaine `ETABLISSEMENT` ou `POSTE`, précédé de `CLE_ENROLEMENT` pour un
   poste) dans la chaîne serveur principale, d'auteur `MCP:<compte>`. Chaque établissement non
   principal reçoit sa **propre chaîne serveur `SRV-<etab>`** (exigée par `tilo-fiscal` pour la
-  publication de son référentiel) ; ses clés de **démonstration** sont rangées sous
-  `<TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<etab>/cles-developpement/`.
+  publication de son référentiel). Ses clés sont **fournies par l'exploitant**, jamais créées par le
+  serveur MCP : `tilo-backoffice cles:generer <TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<etab>`
+  avant `etablissement_creer`, qui n'inscrit rien sans elles (les clés d'une installation antérieure,
+  sous `cles-developpement/`, restent lues ; seule la fonctionnalité `pki-dev` en crée).
 - `poste_enroler` produit un dossier de poste de **démonstration** hors dépôt
   (`<TILO_MCP_POSTES_REPERTOIRE>/P-<etab>-<poste>/`) : clés ML-DSA-87 + ECDSA P-384, certificat
   mTLS signé par l'autorité de développement, configuration pointant vers `TILO_MCP_SERVEUR_URL`
   et SPKI de la chaîne `SRV-<etab>`. Jamais pour la production (clés en clair sur disque).
+- `poste_remplacer` enrôle la source **successeur** (`P01` → `P01B`) d'une caisse figée ou perdue
+  (ADR 0002, D-INA-10), avec les JET `SOURCE_REMPLACEE` et, si une perte est déclarée,
+  `PERTE_DONNEES`. Dans l'ordre : 1. si la caisse figée fonctionne, « Transmettre au serveur » ;
+  2. `poste_remplacer` avec le numéro qu'elle affiche (`dernier_seq_poste`) et la déclaration du
+  responsable (`aucune_perte` ou `perte`) ; 3. copier le dossier `P-<etab>-<poste>B` dans le
+  répertoire de données de la caisse, puis « Ouvrir la nouvelle numérotation ». Ensuite, le serveur
+  refuse (423) tout enregistrement nouveau de l'ancienne source.
 - `catalogue_publier` publie chaque établissement visé par sa chaîne `SRV-<etab>` ; la réponse
-  reprend la première publication au premier niveau, puis `publications` et `ignores` (un
-  établissement non principal sans `TILO_MCP_POSTES_REPERTOIRE` est ignoré).
+  reprend la première publication au premier niveau, puis `publications`, `refus` (établissement et
+  motif : un refus n'arrête pas les suivants) et `ignores` (un établissement non principal sans
+  `TILO_MCP_POSTES_REPERTOIRE` est ignoré).
+- `promotion_corriger` / `promotion_arreter` : nouvelle version, à publier. Une promotion commencée ne
+  change plus que de libellé et de fin (LEG-CAT-11) ; à venir, elle est annulée par l'arrêt.
+- `article_modifier` : les changements déjà programmés sont conservés et le contenu modifié y est
+  reporté ; `version` (rendue par `article_consulter`) limite la modification aux champs changés.
+- `borne_enregistrer` contrôle toutes les tables avant d'écrire ; si une écriture échoue ensuite,
+  `interruption` accompagne les bornes déjà créées et leurs jetons.
 
 Chaque outil d'écriture porte les annotations MCP (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`). Les erreurs sont structurées : `REFUS`, `POLITIQUE_HUMAIN`, `CONFIRMATION_REQUISE`,
@@ -142,7 +158,7 @@ Mêmes variables que le back-office (`DATABASE_URL`, `TILO_DATABASE_URL`, `TILO_
 | `TILO_MCP_PUBLICATION` | `AUTORISEE` pour permettre `catalogue_publier` | interdite |
 | `TILO_MCP_GESTION_COMPTES` | `AUTORISEE` pour créer, changer de rôle, réactiver | interdite |
 | `TILO_MCP_VALIDATION_FISCALE` | `AGENT_MANDATE` : l'agent valide ses propositions fiscales par mandat (D-MCP-02) | `HUMAIN` |
-| `TILO_MCP_POSTES_REPERTOIRE` | racine des dossiers de poste et des clés de chaîne `SRV-<etab>` de démonstration (hors dépôt) | `~/.local/mcp/tilo-postes` |
+| `TILO_MCP_POSTES_REPERTOIRE` | racine des dossiers de poste et des clés fournies des chaînes `SRV-<etab>` (hors dépôt) | `~/.local/mcp/tilo-postes` |
 | `TILO_MCP_SERVEUR_URL` | URL du serveur de synchronisation écrite dans la configuration des postes enrôlés | `https://127.0.0.1:8443` |
 | `TILO_MCP_ARCHIVES_REPERTOIRE` | répertoire des archives vérifiables par `archive_verifier` | — |
 | `TILO_MCP_HTTP_ADRESSE` | adresse du mode HTTP (boucle locale seulement) | `127.0.0.1:8765` |

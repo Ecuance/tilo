@@ -48,7 +48,7 @@ fn auteur() -> AuteurAction {
 }
 
 /// Base neuve, chaîne serveur enrôlée et plan de salle avec les postes FOUR et BAR.
-async fn banc() -> Option<(DepotPg, String, ChaineServeur)> {
+pub(crate) async fn banc() -> Option<(DepotPg, String, ChaineServeur)> {
     let (depot, url) = base_neuve().await?;
     let serveur = ChaineServeur::nouvelle(
         SourceId::nouveau("SRV-E01").unwrap(),
@@ -926,8 +926,10 @@ async fn tache_d_avance_renvoyee_sans_doublon() {
         .retirer_tache_avance(E, id, jour(10), ACTEUR, t0())
         .await
         .unwrap();
+    // Même échéance et même création que la première : l'identifiant, fixe, les départage.
+    let sauce = "0b6a8f5e-3a53-4c1e-9f0e-1f2a3b4c5d6f";
     depot
-        .ajouter_tache_avance(E, &avance("Sauce", &[]), ACTEUR, t0())
+        .enregistrer_tache_avance(E, sauce, &avance("Sauce", &[]), ACTEUR, t0())
         .await
         .unwrap();
     let noms = async |j| {

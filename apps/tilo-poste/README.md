@@ -28,6 +28,23 @@ hors dépôt). Opérateurs de développement : **CAISSE-1 / 1234** (caissier) et
 (responsable : autorise le mode formation). Base altérée → écran « Démarrage refusé », aucune
 opération possible.
 
+**Exploitation** (`developpement: false`) : démarrage refusé (`COMPOSANTS_DEVELOPPEMENT`) tant que
+les opérateurs sont dans le programme, que les clés sont logicielles ou que le TPE est simulé
+(LEG-SECU-01). Aujourd'hui, aucun poste ne démarre donc dans ce mode : il faut d'abord le
+référentiel d'opérateurs (F-SEC-02) et les clés matérielles (F-SEC-07).
+
+**Après une restauration** : si des tickets ont pu être perdus, la source est figée et consultable
+(`SOURCE_FIGEE`). Un poste local ouvre sa source successeur (`P01` → `P01B`, `tilo-poste.json`
+réécrit, clés propres `cles-developpement/reel-P01B-*`) sur accord d'un responsable (ADR 0002,
+D-INA-10). Poste synchronisé, dans l'ordre :
+
+1. « Transmettre au serveur » : envoie les enregistrements de la source figée qu'il n'a pas reçus ;
+   il les refuse une fois la source remplacée ;
+2. l'administrateur enrôle le successeur (outil MCP `poste_remplacer`) ;
+3. le dossier `P-<etab>-P01B` est copié tel quel **dans** le répertoire de données ;
+4. « Ouvrir la nouvelle numérotation » (responsable) : clés du dossier reprises, réglages de la
+   caisse conservés. Sur une machine neuve, l'application s'ouvre directement sur ce dossier.
+
 ### Ouvrir un dossier de poste enrôlé (développement)
 
 La variable de **développement** `TILO_POSTE_REPERTOIRE` remplace le répertoire de données Tauri

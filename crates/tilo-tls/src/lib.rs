@@ -17,6 +17,7 @@
 //! (ML-KEM-1024). Certificats TLS ML-DSA : à reprendre quand la pile les prendra en charge
 //! (MS § 7.1 [à vérifier]).
 
+pub mod connexions;
 pub mod fichiers;
 
 use std::sync::Arc;

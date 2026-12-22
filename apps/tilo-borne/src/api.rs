@@ -8,7 +8,7 @@
 //! | `GET /api/borne` | borne, établissement, table, mentions |
 //! | `GET /api/carte` | catégories et articles (prix TTC sur place, `tilo-domain`) |
 //! | `POST /api/panier` | panier calculé (affichage) |
-//! | `POST /api/commandes` | envoi de la commande : **recalculée** ici, puis conservée (ajout seul) ; `cle` facultative : renvoi sans doublon |
+//! | `POST /api/commandes` | envoi de la commande : **recalculée** ici, puis conservée (ajout seul) ; `cle` facultative : renvoi sans doublon ; `total_affiche` : refus si le total a changé |
 //! | `GET /api/commandes` | suivi des commandes de la table (reçue, en préparation, servie…) |
 //! | `POST /api/demandes` | appel du serveur ou demande d'addition |
 //! | `GET /sante` | vivacité |
@@ -145,7 +145,8 @@ impl EtatBorne {
 /// Erreur rendue au navigateur.
 #[derive(Debug, Serialize)]
 pub struct ErreurApi {
-    /// Code stable (`JETON`, `SAISIE`, `CATALOGUE`, `CLE_REUTILISEE`, `LIMITE`, `INDISPONIBLE`).
+    /// Code stable (`JETON`, `SAISIE`, `CATALOGUE`, `CARTE_CHANGEE`, `CLE_REUTILISEE`,
+    /// `LIMITE`, `INDISPONIBLE`).
     pub code: &'static str,
     /// Message en français.
     pub message: String,
@@ -281,6 +282,10 @@ pub struct DemandeCommande {
     /// UUID tiré pour ce panier et conservé jusqu'à la réponse (renvoi sans doublon).
     #[serde(default)]
     pub cle: Option<String>,
+    /// Total TTC montré au client (centimes) : comparé au total recalculé, jamais facturé
+    /// (TECH-RES-03). S'il diffère, la commande est refusée (`CARTE_CHANGEE`).
+    #[serde(default)]
+    pub total_affiche: Option<i64>,
 }
 
 impl DemandeCommande {
@@ -344,6 +349,17 @@ async fn envoyer_commande(
         Ok(p) => p,
         Err(e) => return erreur_calcul(&e),
     };
+    // Prix programmé ou plage horaire passée depuis l'affichage : le client confirme d'abord.
+    if demande
+        .total_affiche
+        .is_some_and(|t| t != calcule.total_ttc)
+    {
+        return erreur(
+            StatusCode::CONFLICT,
+            tilo_api_types::web::codes::CARTE_CHANGEE,
+            "un prix a changé : vérifiez le nouveau total avant d'envoyer",
+        );
+    }
     let horodatage = match instant.horodatage() {
         Ok(h) => h,
         Err(e) => return indisponible(&e),

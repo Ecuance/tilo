@@ -3,6 +3,7 @@ import {Button, Card, Heading, Text, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
 import {formaterCentimes} from '../format/montant';
+import {PaiementCarte} from './PaiementCarte';
 import {useClient} from '../ipc/ClientContext';
 import {LIBELLES_NIVEAUX, versErreur, type ErreurIpc, type VueCloture} from '../ipc/contrat';
 
@@ -40,6 +41,8 @@ export function ClotureZ({onCloture}: {onCloture: () => void}) {
             <input type="checkbox" checked={forcerMensuelle} onChange={(e) => setForcerMensuelle(e.target.checked)} />{' '}
             Clôturer aussi le mois (dernier Z du mois)
           </label>
+          {/* Un paiement sans issue connue diffère le Z (CLOTURE_DIFFEREE) : il se régularise ici. */}
+          <PaiementCarte montant={null} />
           <Button label="Effectuer la clôture Z" className="tactile" variant="primary" clickAction={cloturer} />
         </>
       )}

@@ -53,7 +53,7 @@ ou **hors poste** (serveur, back-office, outils).
 | F-SYN-01, 02, 05, 07 | Hors ligne, synchronisation, référentiel, enrôlement | fait |  |
 | F-SYN-03 | Contrôles serveur | hors poste |  |
 | F-SYN-04, 06 | État réseau, heure fiable | partiel | seuils hors ligne et NTP à faire |
-| F-SYN-08, 09 | Remplacement de poste, rétention locale | manquant |  |
+| F-SYN-08, 09 | Remplacement de poste, rétention locale | partiel | source successeur ouverte localement après une perte de données ; remplacement d'un poste synchronisé et rétention à faire |
 | F-SEC-02, 04, 08 | Authentification, accord responsable, mTLS | fait |  |
 | F-SEC-01, 03, 07 | Rôles, verrouillage, clés | partiel | deux rôles ; 5 échecs de PIN verrouillent le compte (5 min, doublées à chaque échec, 1 h au plus), accords de responsable compris ; clés matérielles à faire |
 | F-SEC-05, 06 | Administration, double validation | hors poste |  |
@@ -63,7 +63,7 @@ ou **hors poste** (serveur, back-office, outils).
 | F-FIS-08 à 10, 12, 15, 20 | Archives, horodatage, WORM, `tilo-verify`, ancrage, dossier | hors poste |  |
 | F-INT-04 | API caisse ↔ serveur | fait |  |
 | F-ADM-01, 03 | Mise en service, migrations | partiel |  |
-| F-ADM-04 | Sauvegardes | fait | après chaque Z et à la demande ; restauration sur accord, plancher lu dans `dernier-accuse-<source>.json`, sinon second accord (`PLANCHER_INCONNU`) |
+| F-ADM-04 | Sauvegardes | fait | après chaque Z et à la demande ; restauration sur accord, plancher lu dans `dernier-accuse-<source>.json`, sinon second accord (`PLANCHER_INCONNU`) ; source restaurée figée si sa tête n'est pas prouvée être la dernière émise |
 | F-ADM-02, 06 | Mises à jour signées, interventions | manquant | D-IHM-06 ouverte |
 | F-ADM-07 | Parc de postes | hors poste |  |
 | F-ACC-05, 06 | Français, formats | fait |  |
@@ -174,6 +174,31 @@ isolation de la formation, bon d'avoir émis par un retour puis consommé sans d
 (annulation qui restitue le solde, ventilation au rapport X et au Z). Propriété (`proptest`,
 `attente.rs`) : tout panier mis en attente se rejoue à l'identique après aller-retour JSON.
 
+## Continuité après incident
+
+- **Source figée** (ADR 0002, D-INA-10, TECH-NUM-01 ; `noyau/succession.rs`) : une sauvegarde
+  restaurée ne continue la même source que si la base remplacée était lisible, intègre et de même
+  tête. Sinon la source est figée (`source-figee-<source>.json`, erreur `SOURCE_FIGEE`), sans
+  aucune écriture dans sa chaîne ; ses tickets se lisent par `tickets_figes` et `lire_ticket_fige`.
+  Un accusé du serveur ne prouve rien : des ventes hors ligne ont pu le suivre.
+- **Source successeur** : `designer_successeur` (responsable) donne `P01B`, puis `P01C`. La genèse
+  engage la dernière tête connue ; `RESTAURATION` et `COMPTEURS_REPORT` sont scellés avec
+  l'enrôlement. Refusé si la base de la source peut continuer. Reste à faire : poste synchronisé
+  (enrôlement au serveur, `SOURCE_REMPLACEE`, `PERTE_DONNEES`), envoi des enregistrements de la
+  source figée jamais transmis, perpétuel reporté dans le premier Z (CL § 4.6), reprise des tables
+  et des paniers en attente.
+- **Base disparue** : une source déjà ouverte (`source-ouverte-<source>.json`, ou une sauvegarde)
+  dont la base manque est refusée (`BASE_ALTEREE`), jamais recréée vide. L'effacement de tout le
+  répertoire n'est pas détectable sans le serveur ou un TPM.
+- **Sauvegardes** : `<base>-n<seq>-<ms>.db`, classées par numéro puis par heure ; la copie qui vient
+  d'être vérifiée n'est jamais effacée. Le Z automatique sauvegarde comme le Z manuel.
+- **Z différé** : une tentative de carte sans issue connue refuse le Z (JET `CLOTURE_DIFFEREE`, une
+  fois par journée). Issue : interroger le TPE, ou `FORCER_INCONNUE` avec un responsable, même sans
+  TPE intégré. Un paiement accepté sans ticket ne bloque rien : `EtatPoste.paiements_sans_ticket`.
+- **Commandes à table** : une commande prise par un autre poste est refusée en ligne ; hors ligne
+  elle se reprend avec `reprise_non_confirmee`, et un conflit constaté ensuite reste dans `avis`
+  jusqu'à `MASQUER_AVIS_TABLES`.
+
 ## Écarts et reste à faire
 
 - Périphériques (`peripheriques.rs`, `noyau/impression.rs`, crate `tilo-peripheriques`) :
@@ -183,8 +208,8 @@ isolation de la formation, bon d'avoir émis par un retour puis consommé sans d
   LEG-TICKET-01). Échec du pilote du tiroir ou de l'imprimante (rapport X) : JET
   `PERIPHERIQUE_ERREUR` (ALERTE, `bloquant: false`), la vente continue. Non fait : envoi
   électronique des justificatifs.
-- `SYNC_OK` agrégé (au plus un par heure + un avant chaque Z, D-INA-09) : la fenêtre d'une heure
-  repart à zéro au redémarrage ; `CLE_ENROLEMENT` sans attestation matérielle
+- `SYNC_OK` agrégé (au plus un par heure + un avant chaque Z, D-INA-09), cumulé à
+  l'enregistrement de chaque accusé et repris au redémarrage ; `CLE_ENROLEMENT` sans attestation matérielle
   (`empreinte_attestation = AUCUNE`, clés logicielles).
 - `HorlogeSysteme` à fuseau fixe (pas de changement d'heure), `ntp` non vérifié.
 - Référentiel du serveur (`referentiel.rs`, `noyau/referentiel.rs`, D-CAT-20) :

@@ -52,7 +52,9 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
     };
   }, [client, appliquer]);
 
-  if (!vue?.terminal.integre) return null;
+  // Sans TPE intégré, seules les tentatives déjà scellées restent à traiter (clôture du jour).
+  const integre = vue?.terminal.integre ?? false;
+  if (!vue || (!integre && vue.tentatives.length === 0)) return null;
 
   const forcer = async (transaction_id: string, responsable: AutorisationDto | null) => {
     const v = await client.tpe({action: 'FORCER_INCONNUE', transaction_id, motif, responsable});
@@ -100,7 +102,7 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
     <Card padding={4}>
       <VStack gap={3}>
         <HStack justify="between" align="center">
-          <Heading level={2}>Carte bancaire (TPE {vue.terminal.code})</Heading>
+          <Heading level={2}>{integre ? `Carte bancaire (TPE ${vue.terminal.code ?? ''})` : 'Paiements par carte à régulariser'}</Heading>
           {vue.terminal.mode_test && <Text color="secondary">TPE de test : aucun débit réel</Text>}
         </HStack>
         {attente ? (
@@ -108,7 +110,7 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
             Attente du TPE : présentez ou insérez la carte sur le terminal…
           </Text>
         ) : (
-          onAccepte && <Button
+          integre && onAccepte && <Button
             label={montant ? `Payer ${formaterCentimes(montant)} par carte` : 'Payer par carte'}
             className="tactile"
             variant="primary"
@@ -125,9 +127,13 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
         {enSuspens.length > 0 && (
           <VStack gap={2} aria-label="Paiements à reprendre">
             <Text weight="bold">
-              Paiement interrompu : issue inconnue. Ne représentez pas la carte, reprenez d'abord (interrogation du TPE).
+              {integre
+                ? "Paiement interrompu : issue inconnue. Ne représentez pas la carte, reprenez d'abord (interrogation du TPE)."
+                : "Paiement interrompu : issue inconnue. Vérifiez le journal du TPE, puis inscrivez le motif et l'accord d'un responsable."}
             </Text>
-            <Button label="Reprendre (interroger le TPE)" variant="primary" clickAction={() => agir({action: 'RECONCILIER'})} />
+            {integre && (
+              <Button label="Reprendre (interroger le TPE)" variant="primary" clickAction={() => agir({action: 'RECONCILIER'})} />
+            )}
             <HStack gap={2} align="end">
               <TextInput label="Motif si le TPE reste muet" value={motif} onChange={setMotif} />
               {enSuspens.map((t) => (
@@ -158,12 +164,14 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
                       onClick={() => onAccepte({moyen: t.moyen, montant: t.montant, ref_externe: t.reference_reglement})}
                     />
                   )}
-                  <Button
-                    label="Annuler au TPE"
-                    size="sm"
-                    variant="ghost"
-                    clickAction={() => agir({action: 'ANNULER', transaction_id: t.transaction_id})}
-                  />
+                  {integre && (
+                    <Button
+                      label="Annuler au TPE"
+                      size="sm"
+                      variant="ghost"
+                      clickAction={() => agir({action: 'ANNULER', transaction_id: t.transaction_id})}
+                    />
+                  )}
                 </HStack>
               </HStack>
             ))}

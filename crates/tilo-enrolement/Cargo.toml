@@ -13,6 +13,9 @@ tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 # Certificats clients mTLS des postes (MIT OR Apache-2.0) ; x509-parser : lecture de l'autorité
 # fournie par l'exploitant (nom distinctif de l'émetteur).
 rcgen = { workspace = true, features = ["x509-parser"] }
+# Contrôle de cette autorité au chargement : clé, usage, validité (MIT OR Apache-2.0, déjà tirée
+# par rcgen).
+x509-parser.workspace = true
 rustls.workspace = true
 tilo-tls.workspace = true
 clap = { workspace = true, features = ["derive"] }
@@ -29,7 +32,6 @@ pki-dev = []
 
 [dev-dependencies]
 tempfile.workspace = true
-x509-parser.workspace = true
 
 [lints]
 workspace = true

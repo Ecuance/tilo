@@ -224,6 +224,7 @@ fn ticket_pc437_sans_euro() {
     assert!(octets.windows(4).any(|w| w == [b'C', b'a', b'f', 0x82]));
 }
 
+// TECH-ECOLE-01, LEG-SECU-04 : mentions « FORMATION » et « SIMULATION – FACTICE » sur le ticket.
 #[test]
 fn formation_mentions_et_simulation() {
     let lignes = (1..=7)

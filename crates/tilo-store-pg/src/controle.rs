@@ -27,7 +27,7 @@ use tilo_fiscal::jet::{ErreurJet, EvenementJet};
 use tilo_fiscal::numerotation::{SourceId, TypeEnr};
 use tilo_fiscal::signature::{AlgId, RoleSignature};
 
-use crate::{ErreurDepot, donnee, enregistrement_sans_signatures, vers_i64};
+use crate::{DepotPg, ErreurDepot, donnee, enregistrement_sans_signatures, vers_i64};
 
 /// Suite donnée à un refus de contenu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +292,22 @@ impl<'s> CloturesConnues<'s> {
         page.append(&mut self.liste);
         self.liste = page;
         Ok(())
+    }
+}
+
+impl DepotPg {
+    /// Dernier Z accepté d'une source (perpétuels à reporter par son successeur, CL § 4.6).
+    pub async fn dernier_z(
+        &self,
+        source: &SourceId,
+    ) -> Result<Option<ClotureScellee>, ErreurDepot> {
+        let mut tx = self.pool.begin().await?;
+        let mut connues = CloturesConnues::nouvelles(source);
+        while connues.precedente(Niveau::J).is_none() && !connues.epuisees {
+            connues.reculer(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(connues.precedente(Niveau::J).cloned())
     }
 }
 

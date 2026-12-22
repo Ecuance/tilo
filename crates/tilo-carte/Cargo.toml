@@ -14,6 +14,8 @@ tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-referentiel.workspace = true
 tilo-api-types.workspace = true
 thiserror.workspace = true
+# Journal technique seulement (article omis de la carte), jamais le JET.
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

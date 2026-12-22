@@ -12,7 +12,7 @@ use tilo_store_pg::vente_en_ligne::{
     EtatCommandeWeb, ModePaiementWeb, PAR_TELEPHONE_MAX, ReceptionCommandeWeb,
 };
 
-use crate::commun::base_neuve;
+use crate::commun::{base_neuve, proprietaire};
 use crate::vente_en_ligne::{MATIN, MIDI, auteur, commande, creer, h, nombre, places, site};
 
 const P1: &str = "P-E01-P01";
@@ -46,8 +46,8 @@ async fn reservation_simultanee_un_seul_poste() {
         "{a:?} / {b:?}"
     );
     let (gagnant, perdant) = if a.is_ok() { (P1, P2) } else { (P2, P1) };
-    let file = depot.file_retraits("E01").await.unwrap();
-    assert_eq!(file[0].reservee_par.as_deref(), Some(gagnant));
+    let file = depot.file_retraits("E01", h(MATIN)).await.unwrap();
+    assert_eq!(file.commandes[0].reservee_par.as_deref(), Some(gagnant));
     // Renvoi du gagnant : sans seconde écriture. Le perdant ne libère rien.
     depot
         .reserver_retrait("E01", &id, gagnant, h(MATIN))
@@ -350,9 +350,10 @@ async fn coordonnees_effacees_trente_jours_apres() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn textes_versionnes_et_tables_en_ajout_seul() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let srv = site(&depot, 5).await;
     assert!(depot.textes_site("SHOP1").await.unwrap().is_none());
     let mut textes = TextesSite {
@@ -421,7 +422,7 @@ async fn textes_versionnes_et_tables_en_ajout_seul() {
             format!("TRUNCATE web.{table} CASCADE"),
         ] {
             let e = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
-                .execute(depot.pool())
+                .execute(&proprio)
                 .await
                 .unwrap_err();
             assert!(e.to_string().contains("append-only"), "{sql} : {e}");

@@ -7,7 +7,8 @@
 //! TILO_TEST_DATABASE_URL=postgres://… cargo run -p tilo-borne --example planning_demo
 //! ```
 //!
-//! Affiche les adresses à ouvrir (préparateur et responsable). HTTP clair sur la boucle locale :
+//! Affiche les adresses à ouvrir (préparateur, responsable, écran des bons, et la borne si `ui/dist` est
+//! construit). HTTP clair sur la boucle locale :
 //! développement seulement. La base porte le préfixe des bases de test : `tilo-nettoyer-bases-test`
 //! la supprime.
 
@@ -200,7 +201,7 @@ async fn main() -> Result<(), Echec> {
     depot
         .enregistrer_bons_preparation(E, "P-E01-P01", &bons, dans(0)?)
         .await?;
-    let borne = depot
+    let enregistree = depot
         .enregistrer_borne(
             &srv,
             &DemandeBorne {
@@ -211,8 +212,8 @@ async fn main() -> Result<(), Echec> {
             &auteur,
             hier,
         )
-        .await?
-        .borne;
+        .await?;
+    let (borne, jeton_borne) = (enregistree.borne, enregistree.jeton);
     let jeu = "00".repeat(64);
     let cafes = [ligne("CAFE", "Café", 3)];
     depot
@@ -310,6 +311,12 @@ async fn main() -> Result<(), Echec> {
             .await?
             .jeton;
         println!("{libelle} : http://{ecoute}/cuisine/planning#jeton={jeton}");
+        println!("  écran des bons : http://{ecoute}/cuisine#jeton={jeton}");
+    }
+    // Borne de table, si sa PWA est construite.
+    let pwa = Statique::nouveau(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/dist")).ok();
+    if pwa.is_some() {
+        println!("Borne de table : http://{ecoute}/#jeton={jeton_borne}");
     }
     let front = Statique::nouveau(concat!(env!("CARGO_MANIFEST_DIR"), "/ui-cuisine/dist"))?;
     let etat = EtatBorne::nouveau(
@@ -319,7 +326,7 @@ async fn main() -> Result<(), Echec> {
     );
     axum::serve(
         ecouteur,
-        tilo_borne::routeur_avec_planning(etat, None, Some(front)),
+        tilo_borne::routeur_avec_planning(etat, pwa, Some(front)),
     )
     .await?;
     Ok(())

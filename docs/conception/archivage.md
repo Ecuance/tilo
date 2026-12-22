@@ -646,8 +646,8 @@ Avec la **clé de lecture** (distincte de la clé d'écriture), pour chaque dest
 |---|---|
 | 0 | Conforme : aucun écart, toutes les signatures exigées valides sous la politique déclarée et sous la politique de lecture |
 | 1 | **Anomalie d'intégrité** : hash, signature, chaînage, Merkle, manifeste, sceau ou totaux incohérents (falsification ou corruption) |
-| 2 | **Incomplet / discontinu** : fichier ou entrée manquant, trou ou recouvrement entre archives, source absente |
-| 3 | Conforme **avec avertissements** : par exemple ancre de confiance externe non fournie, algorithme déclassé par la politique de lecture mais preuve maintenue par ML-DSA-87 et ERS, réponse OCSP absente |
+| 2 | **Incomplet / discontinu** : fichier ou entrée manquant, trou ou recouvrement entre archives, source absente (export : source citée par l'ancre, un accusé, un `EXPORT` ou une `ARCHIVE`, sauf périmètre déclaré partiel, `--perimetre-partiel`), type d'enregistrement inconnu |
+| 3 | Conforme **avec avertissements** : par exemple ancre de confiance externe non fournie, algorithme déclassé par la politique de lecture mais preuve maintenue par ML-DSA-87 et ERS, réponse OCSP absente, source dont les clôtures s'arrêtent avant la fin de l'exercice (§ 4.2 : la date d'arrêt des données est donnée), source couverte par l'archive précédente et absente de celle-ci, exercice sauté dans une série, jeton RFC 3161 dont le certificat n'a pas l'usage `id-kp-timeStamping` ou ne valait pas à sa date (§ 9.4), contenu non contrôlé (`FACTURE`, D-FAC-01) |
 | 4 | Format ou version non pris en charge (archive plus récente que l'outil) |
 | 64 | Erreur d'utilisation (arguments) |
 | 70 | Erreur interne de l'outil |

@@ -5,6 +5,16 @@ use std::net::IpAddr;
 
 use aws_lc_rs::hmac;
 
+/// Ce qui identifie un client par son adresse : IPv4, ou préfixe /56 d'une IPv6, dont un abonné
+/// change librement ([`tilo_tls::connexions::origine`]).
+#[must_use]
+pub fn reseau(ip: IpAddr) -> Vec<u8> {
+    match tilo_tls::connexions::origine(ip) {
+        IpAddr::V4(a) => a.octets().to_vec(),
+        IpAddr::V6(a) => a.octets().to_vec(),
+    }
+}
+
 /// Calcule les étiquettes. La clé est tirée au démarrage et ne quitte pas la mémoire : une
 /// étiquette ne permet pas de retrouver l'adresse.
 pub struct Origines(hmac::Key);
@@ -17,16 +27,11 @@ impl Origines {
         Ok(Origines(hmac::Key::new(hmac::HMAC_SHA512, &cle)))
     }
 
-    /// Étiquette d'une adresse. En IPv6, le réseau /64 : un abonné en change librement les 64
-    /// derniers bits.
+    /// Étiquette d'une adresse ([`reseau`]).
     #[must_use]
     pub fn etiquette(&self, ip: IpAddr) -> String {
-        let octets = match ip.to_canonical() {
-            IpAddr::V4(a) => a.octets().to_vec(),
-            IpAddr::V6(a) => a.octets().iter().take(8).copied().collect(),
-        };
         // 128 caractères : la longueur que le serveur retient.
-        hex::encode(hmac::sign(&self.0, &octets))
+        hex::encode(hmac::sign(&self.0, &reseau(ip)))
     }
 }
 
@@ -43,7 +48,8 @@ mod tests {
         assert_eq!(e("192.0.2.1"), e("::ffff:192.0.2.1"));
         assert_ne!(e("192.0.2.1"), e("192.0.2.2"));
         assert_eq!(e("2001:db8::1"), e("2001:db8::ffff:1"));
-        assert_ne!(e("2001:db8::1"), e("2001:db8:0:1::1"));
+        assert_eq!(e("2001:db8::1"), e("2001:db8:0:1::1"));
+        assert_ne!(e("2001:db8::1"), e("2001:db8:0:100::1"));
         assert_eq!(e("192.0.2.1").len(), 128);
         let autre = Origines::nouvelles().unwrap();
         assert_ne!(

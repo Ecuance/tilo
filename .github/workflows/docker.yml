@@ -6,7 +6,8 @@
 # - main et tags v* : construction UNIQUE, images poussées par empreinte (sans étiquette), puis
 #   tirées par empreinte pour les essais (compose de bout en bout) ; le job de publication
 #   étiquette ensuite EXACTEMENT ces empreintes (edge, sha-<court>, semver) sans reconstruire.
-#   Une image qui échoue aux essais reste sans étiquette.
+#   Une image qui échoue aux essais reste sans étiquette, de même si la CI du même commit n'a pas
+#   réussi ou si l'empreinte du périmètre fiscal n'est pas publiée (controles-livraison.yml).
 #
 # Attestations de provenance et SBOM produites par BuildKit ; pas de signature cosign
 # « keyless » (ECDSA P-256 de Sigstore, interdit par l'ADR 0001) : décision ouverte D-DEP-01.
@@ -50,6 +51,9 @@ jobs:
           filters: |
             docker:
               - 'crates/**'
+              # Compilés dans les binaires (tilo-version, dossier de justification de tilo-mcp).
+              - 'CHANGELOG-FISCAL.md'
+              - 'docs/certification/**'
               - 'apps/tilo-serveur/**'
               - 'apps/tilo-backoffice/**'
               - 'apps/tilo-mcp/**'
@@ -68,6 +72,16 @@ jobs:
               - 'bunfig.toml'
               - 'packages/**'
               - '.github/workflows/docker.yml'
+              - '.github/workflows/controles-livraison.yml'
+
+  # Bloquant pour la publication (job « publier »), en parallèle de la construction.
+  controles:
+    name: Contrôles de livraison
+    if: github.event_name == 'push' && github.repository == 'Ecuance/tilo'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/controles-livraison.yml
 
   construire:
     name: Images (construction et essai compose)
@@ -88,6 +102,7 @@ jobs:
       borne: ${{ steps.borne.outputs.digest }}
       site: ${{ steps.site.outputs.digest }}
       verify: ${{ steps.verify.outputs.digest }}
+      outils: ${{ steps.outils.outputs.digest }}
       amorcage: ${{ steps.amorcage.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -238,6 +253,22 @@ jobs:
           sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
+      - name: tilo-outils
+        id: outils
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: tilo-outils
+          platforms: linux/amd64
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-outils', env.REGISTRE) || format('{0}/tilo-outils:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
+          build-args: TILO_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=tilo-docker
       - name: tilo-demo-amorcage
         id: amorcage
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -264,6 +295,7 @@ jobs:
           EMPREINTE_BORNE: ${{ steps.borne.outputs.digest }}
           EMPREINTE_SITE: ${{ steps.site.outputs.digest }}
           EMPREINTE_VERIFY: ${{ steps.verify.outputs.digest }}
+          EMPREINTE_OUTILS: ${{ steps.outils.outputs.digest }}
           EMPREINTE_AMORCAGE: ${{ steps.amorcage.outputs.digest }}
         run: |
           set -eu
@@ -278,16 +310,21 @@ jobs:
           tirer tilo-borne "$EMPREINTE_BORNE"
           tirer tilo-site "$EMPREINTE_SITE"
           tirer tilo-verify "$EMPREINTE_VERIFY"
+          tirer tilo-outils "$EMPREINTE_OUTILS"
           tirer tilo-demo-amorcage "$EMPREINTE_AMORCAGE"
 
       - name: Images construites (taille, version, utilisateur)
         run: |
           set -eu
-          for image in tilo-backoffice tilo-serveur tilo-mcp tilo-borne tilo-site tilo-verify tilo-demo-amorcage; do
+          for image in tilo-backoffice tilo-serveur tilo-mcp tilo-borne tilo-site tilo-verify tilo-outils tilo-demo-amorcage; do
             docker image inspect "$REGISTRE/$image:ci" \
               --format "$image : {{.Size}} octets, utilisateur {{.Config.User}}, licence {{index .Config.Labels \"org.opencontainers.image.licenses\"}}"
           done
           docker run --rm "$REGISTRE/tilo-verify:ci" --version
+          for outil in tilo-certificat-site tilo-renouveler-certificat tilo-archivage; do
+            docker run --rm "$REGISTRE/tilo-outils:ci" "$outil" --help > /dev/null \
+              || { echo "::error::$outil ne démarre pas"; exit 1; }
+          done
           docker run --rm --entrypoint /usr/local/bin/tilo-borne "$REGISTRE/tilo-borne:ci" 2>&1 | grep -q "TILO_DATABASE_URL" \
             || { echo "::error::tilo-borne ne démarre pas (diagnostic TILO_DATABASE_URL attendu)"; exit 1; }
           docker run --rm -e APP_KEY="base64:$(head -c 32 /dev/zero | base64)" "$REGISTRE/tilo-site:ci" 2>&1 | grep -q "TILO_SITE manquante" \
@@ -387,6 +424,16 @@ jobs:
           exit-code: "0"
           format: table
           skip-setup-trivy: true
+      - name: Trivy (tilo-outils, informatif)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRE }}/tilo-outils:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          skip-setup-trivy: true
       - name: Trivy (tilo-demo-amorcage, informatif)
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -401,7 +448,7 @@ jobs:
   # Étiquetage des empreintes construites et essayées ci-dessus : aucune reconstruction.
   publier:
     name: Publication (${{ matrix.image }})
-    needs: construire
+    needs: [controles, construire]
     if: github.event_name == 'push' && github.repository == 'Ecuance/tilo'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -436,6 +483,10 @@ jobs:
             sortie: verify
             licence: "Apache-2.0 OR MIT"
             description: "Vérificateur d'intégrité autonome des exports et archives Tilo"
+          - image: tilo-outils
+            sortie: outils
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "Outils d'exploitation Tilo : certificats mTLS des postes et des sites, archivage fiscal"
           - image: tilo-demo-amorcage
             sortie: amorcage
             licence: "LicenseRef-Tilo-Proprietaire"

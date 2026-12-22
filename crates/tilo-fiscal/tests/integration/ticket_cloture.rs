@@ -208,6 +208,7 @@ fn annulation_exemple() -> TicketCanonV1 {
     t
 }
 
+// LEG-DATA-01 : numéro, horodatage, caisse, lignes, taux, règlements et corrections dans le canon.
 #[test]
 fn ticket_vecteur_fige_et_aller_retour() {
     let t = vente_exemple();

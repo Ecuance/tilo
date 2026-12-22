@@ -2,12 +2,13 @@ import {Link} from '@inertiajs/react';
 import {Button} from '@astryxdesign/core';
 
 import {useEnvoi} from '../composants/envoi';
+import {Changement} from '../composants/Changement';
 import {Etapes} from '../composants/Etapes';
 import {Gabarit} from '../composants/Gabarit';
-import type {VuePanier} from '../types';
+import type {TotalChange, VuePanier} from '../types';
 
 /** Panier calculé par le serveur. */
-export default function Panier({panier, avis}: {panier: VuePanier | null; avis: string | null}) {
+export default function Panier({changement, panier, avis}: {changement: TotalChange | null; panier: VuePanier | null; avis: string | null}) {
   const {envoyer} = useEnvoi();
   const geste = (article: string, action: string) => envoyer('/panier', {article, action, retour: 'PANIER'});
   if (!panier) {
@@ -23,6 +24,7 @@ export default function Panier({panier, avis}: {panier: VuePanier | null; avis: 
   return (
     <Gabarit titre="Votre panier" avis={avis}>
       <Etapes actuelle={1} />
+      <Changement changement={changement} />
       <ul className="lignes carton">
         {panier.lignes.map((l) => (
           <li key={l.code} className="ligne">

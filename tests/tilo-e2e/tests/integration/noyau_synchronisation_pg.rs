@@ -83,10 +83,7 @@ impl Autorite {
 }
 
 async fn base_neuve() -> Option<(DepotPg, String)> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let nom = format!("tilo_poste_noyau_{}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
@@ -119,6 +116,7 @@ async fn attendre(
     }
 }
 
+// TECH-STO-06 : ventes hors ligne, puis synchronisation complète et sans trou.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     let Some((depot, url_test)) = base_neuve().await else {
@@ -182,8 +180,7 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     config.delai_initial = Duration::from_millis(20);
     config.delai_max = Duration::from_millis(100);
     config.delai_requete = Duration::from_secs(10);
-    let client = ClientSync::nouveau(config.clone(), tls.clone()).unwrap();
-    let client_apres_z = ClientSync::nouveau(config, tls).unwrap();
+    let client = ClientSync::nouveau(config, tls).unwrap();
 
     let p = b.demarrer();
     let tache = p.demarrer_synchronisation(client, Duration::from_millis(100));
@@ -234,12 +231,9 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     })
     .await;
 
-    // L'accusé est visible (en_attente_sync = 0) un instant avant que la tâche consigne le bilan
-    // de son cycle : l'arrêt attend la fin de ce cycle, sans quoi le Z pourrait passer avant.
-    tache.arreter().await;
-    // Z : il est précédé du SYNC_OK des acquittements en attente (D-INA-09).
+    // Z dès que l'accusé est visible, tâche en marche : il est précédé du SYNC_OK des
+    // acquittements en attente (D-INA-09), même si le cycle n'est pas terminé.
     p.cloture_z(None).unwrap();
-    let tache = p.demarrer_synchronisation(client_apres_z, Duration::from_millis(100));
     attendre(&p, "Z synchronisé", |e| e.en_attente_sync == 0).await;
     let etat = p.etat().unwrap();
     let tete = depot_test.tete(&source).await.unwrap().unwrap();

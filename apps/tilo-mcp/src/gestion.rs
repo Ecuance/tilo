@@ -22,16 +22,17 @@ use app::services::edition::{
 use app::services::exports::{self, Exports};
 use app::services::mots_de_passe;
 use app::services::politique_fiscale;
-use app::services::registre::maintenant;
+use app::services::registre::{Registre, maintenant};
 use laravel::hash::PasswordHash;
 use laravel::model::{create, update};
 use serde_json::{Value, json};
+use tilo_fiscal::auteur::AuteurAction;
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::hachage::sha512;
 use tilo_fiscal::jet::CodeJet;
 use tilo_referentiel::VersionScellee;
-use tilo_referentiel::modele::ValeurPromotion;
+use tilo_referentiel::modele::{Contenu, Domaine};
 use tilo_store_pg::catalogue::BilanImport;
 
 use crate::archivage::DemandeArchive;
@@ -39,10 +40,11 @@ use crate::config::{PolitiqueValidation, VAR_POLITIQUE};
 use crate::contexte::{Contexte, exiger_confirmation, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    Article, ChangementPrix, ChangementRole, CreationArticle, CreationCategorie, CreationCompte,
-    CreationListe, EtatCompte, ModificationArticle, ModificationCategorie, ProductionArchive,
-    Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux, Publication,
-    RefusPropositions, ReservationCategorie, SelectionPropositions, ValidationPropositions,
+    ArretPromotion, Article, ChangementPrix, ChangementRole, CorrectionPromotion, CreationArticle,
+    CreationCategorie, CreationCompte, CreationListe, EtatCompte, ModificationArticle,
+    ModificationCategorie, ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva,
+    PropositionTaux, Publication, RefusPropositions, ReservationCategorie, SelectionPropositions,
+    ValidationPropositions,
 };
 
 fn vide(o: Option<&str>) -> Option<String> {
@@ -78,6 +80,7 @@ fn donnees_article(a: &Article) -> DonneesArticle {
         codes_barres: a.codes_barres.clone().unwrap_or_default(),
         etablissements: a.etablissements.clone(),
         effet: a.effet.clone(),
+        lue: None,
     }
 }
 
@@ -92,7 +95,7 @@ async fn ecrire(ctx: &Contexte, versions: &[VersionScellee]) -> Result<BilanImpo
     }
     let registre = registre().await?;
     registre.serveur()?;
-    let bilan = catalogue::ecrire(&registre, versions, &ctx.auteur_action()?, &[])
+    let bilan = catalogue::ecrire(&registre, versions, &ctx.auteur_action()?)
         .await?
         .map_err(ErreurOutil::Saisie)?;
     tracing::info!(
@@ -114,6 +117,13 @@ fn bilan(b: &BilanImport, objet: &str, id: &str) -> Value {
     })
 }
 
+fn id_cree(versions: &[VersionScellee]) -> Result<String, ErreurOutil> {
+    versions
+        .first()
+        .map(|v| v.version.id.clone())
+        .ok_or_else(|| ErreurOutil::Technique("aucune version créée".to_owned()))
+}
+
 /// Crée un article (version 1) et son prix initial facultatif.
 pub async fn article_creer(ctx: Contexte, p: CreationArticle) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
@@ -123,8 +133,8 @@ pub async fn article_creer(ctx: Contexte, p: CreationArticle) -> Result<Value, E
     let maintenant_ms = maintenant()?.ms_unix();
     let article =
         edition::version_article(&versions, None, &donnees_article(&p.article), maintenant_ms)?;
-    let id = article.version.id.clone();
-    let mut nouvelles = vec![article];
+    let id = id_cree(&article)?;
+    let mut nouvelles = article;
     if let (Some(liste), Some(prix)) = (vide(p.liste.as_deref()), vide(p.prix.as_deref())) {
         ctx.exiger(Droit::PrixGerer)?;
         let mut avec = versions.clone();
@@ -136,13 +146,13 @@ pub async fn article_creer(ctx: Contexte, p: CreationArticle) -> Result<Value, E
             debut_ms: maintenant_ms,
             fin_ms: None,
         };
-        nouvelles.push(edition::version_prix(&avec, &id, &donnees, maintenant_ms)?);
+        nouvelles.extend(edition::version_prix(&avec, &id, &donnees, maintenant_ms)?);
     }
     let b = ecrire(&ctx, &nouvelles).await?;
     Ok(bilan(&b, "article", &id))
 }
 
-/// Nouvelle version d'un article.
+/// Nouvelle version d'un article ; ses changements programmés sont conservés (TECH-CAT-04).
 pub async fn article_modifier(ctx: Contexte, p: ModificationArticle) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
     let registre = registre().await?;
@@ -151,10 +161,13 @@ pub async fn article_modifier(ctx: Contexte, p: ModificationArticle) -> Result<V
     let v = edition::version_article(
         &versions,
         Some(&p.id),
-        &donnees_article(&p.article),
+        &DonneesArticle {
+            lue: p.version,
+            ..donnees_article(&p.article)
+        },
         maintenant()?.ms_unix(),
     )?;
-    let b = ecrire(&ctx, &[v]).await?;
+    let b = ecrire(&ctx, &v).await?;
     Ok(bilan(&b, "article", &p.id))
 }
 
@@ -213,7 +226,7 @@ pub async fn prix_changer(ctx: Contexte, p: ChangementPrix) -> Result<Value, Err
         fin_ms: ms_saisi(p.fin.as_deref())?,
     };
     let v = edition::version_prix(&versions, &p.article, &donnees, maintenant_ms)?;
-    let b = ecrire(&ctx, &[v]).await?;
+    let b = ecrire(&ctx, &v).await?;
     Ok(bilan(&b, "prix", &p.article))
 }
 
@@ -231,8 +244,8 @@ pub async fn categorie_creer(ctx: Contexte, p: CreationCategorie) -> Result<Valu
         effet: vide(p.effet.as_deref()),
     };
     let v = edition::version_categorie(&versions, None, &donnees, maintenant()?.ms_unix())?;
-    let id = v.version.id.clone();
-    let b = ecrire(&ctx, &[v]).await?;
+    let id = id_cree(&v)?;
+    let b = ecrire(&ctx, &v).await?;
     Ok(bilan(&b, "categorie", &id))
 }
 
@@ -246,21 +259,18 @@ pub async fn categorie_modifier(
     let registre = registre().await?;
     registre.serveur()?;
     let versions = registre.depot().versions_catalogue_completes().await?;
-    let code = match tilo_referentiel::edition::derniere_version(
-        &versions,
-        tilo_referentiel::modele::Domaine::Categorie,
-        &p.id,
-    )
-    .map(|v| &v.version.contenu)
-    {
-        Some(tilo_referentiel::modele::Contenu::Categorie(c)) => c.code.clone(),
-        _ => {
-            return Err(ErreurOutil::Introuvable(format!(
-                "catégorie {} inconnue",
-                p.id
-            )));
-        }
-    };
+    let code =
+        match tilo_referentiel::edition::derniere_version(&versions, Domaine::Categorie, &p.id)
+            .map(|v| &v.version.contenu)
+        {
+            Some(Contenu::Categorie(c)) => c.code.clone(),
+            _ => {
+                return Err(ErreurOutil::Introuvable(format!(
+                    "catégorie {} inconnue",
+                    p.id
+                )));
+            }
+        };
     let donnees = DonneesCategorie {
         code,
         libelle: p.libelle.clone(),
@@ -269,7 +279,7 @@ pub async fn categorie_modifier(
         effet: vide(p.effet.as_deref()),
     };
     let v = edition::version_categorie(&versions, Some(&p.id), &donnees, maintenant()?.ms_unix())?;
-    let b = ecrire(&ctx, &[v]).await?;
+    let b = ecrire(&ctx, &v).await?;
     Ok(bilan(&b, "categorie", &p.id))
 }
 
@@ -328,16 +338,7 @@ pub async fn promotion_creer(ctx: Contexte, p: Promotion) -> Result<Value, Erreu
     registre.serveur()?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let maintenant_ms = maintenant()?.ms_unix();
-    let valeur = match p.type_valeur.as_str() {
-        "PRIX_FIXE" => ValeurPromotion::PrixFixe(edition::centimes(&p.valeur)?),
-        "REMISE_POURCENT" => ValeurPromotion::RemisePourcent(edition::points_de_base(&p.valeur)?),
-        "REMISE_MONTANT" => ValeurPromotion::RemiseMontant(edition::centimes(&p.valeur)?),
-        autre => {
-            return Err(ErreurOutil::Saisie(format!(
-                "type de valeur {autre} inconnu"
-            )));
-        }
-    };
+    let valeur = edition::valeur_promotion(&p.type_valeur, &p.valeur)?;
     let donnees = DonneesPromotion {
         code: p.code.clone(),
         libelle: p.libelle.clone(),
@@ -365,11 +366,75 @@ pub async fn promotion_creer(ctx: Contexte, p: Promotion) -> Result<Value, Erreu
     Ok(bilan(&b, "promotion", &id))
 }
 
+/// Arrête une promotion par une nouvelle version (ajout seul, LEG-INALT-01) ; à publier.
+pub async fn promotion_arreter(ctx: Contexte, p: ArretPromotion) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    ctx.exiger(Droit::PrixGerer)?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let v = edition::arret_promotion(&versions, p.id.trim(), maintenant()?.ms_unix())?;
+    let b = ecrire(&ctx, &[v]).await?;
+    Ok(bilan(&b, "promotion", p.id.trim()))
+}
+
+/// Corrige une promotion par une nouvelle version ; les champs absents ne changent pas.
+pub async fn promotion_corriger(
+    ctx: Contexte,
+    p: CorrectionPromotion,
+) -> Result<Value, ErreurOutil> {
+    ctx.exiger_gestionnaire()?;
+    ctx.exiger(Droit::PrixGerer)?;
+    let registre = registre().await?;
+    registre.serveur()?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let id = p.id.trim();
+    let actuelle = tilo_referentiel::edition::derniere_version(&versions, Domaine::ReglePrix, id)
+        .map(|v| &v.version.contenu);
+    let Some(Contenu::ReglePrix(r)) = actuelle else {
+        return Err(ErreurOutil::Introuvable(format!("promotion {id} inconnue")));
+    };
+    let mut d = DonneesPromotion::depuis(r)?;
+    match (&p.type_valeur, &p.valeur) {
+        (None, None) => {}
+        (Some(t), Some(v)) => d.valeur = edition::valeur_promotion(t, v)?,
+        _ => {
+            return Err(ErreurOutil::Saisie(
+                "type_valeur et valeur se donnent ensemble".to_owned(),
+            ));
+        }
+    }
+    if let Some(debut) = ms_saisi(p.debut.as_deref())? {
+        d.debut_ms = debut;
+    }
+    if p.fin.is_some() {
+        d.fin_ms = ms_saisi(p.fin.as_deref())?;
+    }
+    if let Some(q) = vide(p.quantite_min.as_deref()) {
+        d.quantite_min_milli = edition::milliemes(&q)?;
+    }
+    d.libelle = p.libelle.unwrap_or(d.libelle);
+    d.etablissements = p.etablissements.unwrap_or(d.etablissements);
+    d.articles = p.articles.unwrap_or(d.articles);
+    d.cumulable = p.cumulable.unwrap_or(d.cumulable);
+    d.priorite = p.priorite.unwrap_or(d.priorite);
+    d.annonce_reduction = p.annonce_reduction.unwrap_or(d.annonce_reduction);
+    let v = edition::correction_promotion(
+        &versions,
+        id,
+        &d,
+        registre.etablissement().as_deref(),
+        maintenant()?.ms_unix(),
+    )?;
+    let b = ecrire(&ctx, &[v]).await?;
+    Ok(bilan(&b, "promotion", id))
+}
+
 async fn proposer(
     ctx: &Contexte,
     nature: &str,
     lot: Option<&str>,
-    v: VersionScellee,
+    versions: &[VersionScellee],
     tout: &[VersionScellee],
 ) -> Result<Value, ErreurOutil> {
     let id = catalogue::proposer(
@@ -377,7 +442,7 @@ async fn proposer(
         &ctx.auteur(),
         nature,
         lot,
-        std::slice::from_ref(&v),
+        versions,
         tout,
     )
     .await?
@@ -386,7 +451,11 @@ async fn proposer(
     Ok(json!({
         "proposition": id,
         "nature": nature,
-        "resume": edition::libelle(tout, &v.version),
+        "resume": versions.first().map(|v| edition::libelle(tout, &v.version)),
+        "versions": versions.iter().map(|v| json!({
+            "version": v.version.version,
+            "effet": v.version.effet,
+        })).collect::<Vec<_>>(),
         "lot": lot,
         "statut": "EN_ATTENTE",
         "validation": match ctx.config.validation_fiscale {
@@ -411,7 +480,7 @@ pub async fn classe_proposer(ctx: Contexte, p: PropositionClasse) -> Result<Valu
         p.effet.as_deref(),
         maintenant()?.ms_unix(),
     )?;
-    proposer(&ctx, "CLASSE_FISCALE", p.lot.as_deref(), v, &versions).await
+    proposer(&ctx, "CLASSE_FISCALE", p.lot.as_deref(), &v, &versions).await
 }
 
 /// Propose un changement de taux de TVA (non rétroactif).
@@ -432,7 +501,7 @@ pub async fn taux_proposer(ctx: Contexte, p: PropositionTaux) -> Result<Value, E
         mention: p.mention.clone(),
     };
     let v = edition::version_taux(&versions, &donnees, maintenant()?.ms_unix())?;
-    proposer(&ctx, "TAUX_TVA", p.lot.as_deref(), v, &versions).await
+    proposer(&ctx, "TAUX_TVA", p.lot.as_deref(), &v, &versions).await
 }
 
 /// Propose une nouvelle version de la matrice de TVA d'un territoire (classe × régime → code de
@@ -462,7 +531,7 @@ pub async fn regle_tva_proposer(
             .collect(),
     };
     let v = edition::version_regle_tva(&versions, &donnees, maintenant()?.ms_unix())?;
-    proposer(&ctx, "REGLE_TVA", p.lot.as_deref(), v, &versions).await
+    proposer(&ctx, "REGLE_TVA", p.lot.as_deref(), &v, &versions).await
 }
 
 /// Propositions en attente de l'agent visées par `s` (au moins un critère) ; les propositions
@@ -500,7 +569,8 @@ async fn propositions_visees(
         }
         liste
     } else {
-        catalogue::en_attente(&ids)
+        let registre = registre().await?;
+        catalogue::en_attente(&registre, &ids)
             .await?
             .map_err(ErreurOutil::Saisie)?
     };
@@ -615,7 +685,17 @@ pub async fn propositions_refuser(
         ));
     }
     let (propositions, ecartees) = propositions_visees(&ctx, &p.selection).await?;
-    catalogue::refuser_lot(&propositions, ctx.identite.compte.id, &ctx.auteur(), motif).await?;
+    let registre = registre().await?;
+    catalogue::refuser_lot(
+        &registre,
+        &propositions,
+        &ctx.auteur_action()?,
+        ctx.identite.compte.id,
+        &ctx.auteur(),
+        motif,
+    )
+    .await?
+    .map_err(ErreurOutil::Saisie)?;
     Ok(json!({
         "refusees": propositions.iter().map(|p| p.id).collect::<Vec<_>>(),
         "ecartees": ecartees,
@@ -624,7 +704,8 @@ pub async fn propositions_refuser(
 }
 
 /// Publie le jeu courant (JET `REFERENTIEL_PUBLIE` doublement signé) : autorisation de
-/// l'exploitant et confirmation exigées.
+/// l'exploitant et confirmation exigées. Les établissements sont indépendants : un refus n'arrête
+/// pas les suivants, et la réponse dit ce qui est publié et ce qui ne l'est pas.
 pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
     ctx.exiger_autorisation(ctx.config.publication, "TILO_MCP_PUBLICATION")?;
@@ -650,8 +731,9 @@ pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, E
     let cibles = if explicite { demandes } else { connus };
     let mut publications = Vec::new();
     let mut ignores = Vec::new();
+    let mut refus: Vec<(String, ErreurOutil)> = Vec::new();
     for etab in &cibles {
-        // Sans répertoire de clés de démonstration, la chaîne SRV-<etab> d'un établissement créé
+        // Sans répertoire de clés, la chaîne SRV-<etab> d'un établissement créé
         // n'existe pas : publication par défaut limitée à l'établissement principal.
         if !explicite
             && ctx.config.postes_repertoire.is_none()
@@ -660,34 +742,30 @@ pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, E
             ignores.push(etab.clone());
             continue;
         }
-        let propre = crate::organisation::chaine_etablissement(&ctx, &registre, etab).await?;
-        let serveur = match &propre {
-            Some(c) => c,
-            None => registre.serveur()?,
-        };
-        let publication = catalogue::publier_pour(&registre, serveur, &auteur, etab)
-            .await?
-            .map_err(|m| ErreurOutil::Saisie(format!("{etab} : {m}")))?;
-        tracing::info!(
-            auteur = %ctx.auteur(),
-            etablissement = %etab,
-            jeu = %publication.jeu_hash.en_hex(),
-            nouvelle = publication.nouvelle,
-            "MCP : publication du catalogue"
-        );
-        publications.push(json!({
-            "etablissement": etab,
-            "nouvelle": publication.nouvelle,
-            "jeu": publication.jeu_hash.en_hex(),
-            "nb_versions": publication.nb_versions,
-            "jet": reference_jet(&publication.enregistrement),
-        }));
+        match publier_un(&ctx, &registre, &auteur, etab).await {
+            Ok(vue) => publications.push(vue),
+            Err(e) => refus.push((etab.clone(), e)),
+        }
+    }
+    if publications.is_empty() && !refus.is_empty() {
+        let motifs: Vec<String> = refus.iter().map(|(e, m)| format!("{e} : {m}")).collect();
+        return Err(ErreurOutil::Saisie(format!(
+            "rien n'est publié. {}",
+            motifs.join(" ; ")
+        )));
     }
     // Champs de la première publication (établissement de la chaîne serveur) repris au premier
     // niveau, puis le détail par établissement.
     let mut reponse = publications.first().cloned().unwrap_or_else(|| json!({}));
     if let Some(o) = reponse.as_object_mut() {
         o.insert("publications".to_owned(), Value::Array(publications));
+        o.insert(
+            "refus".to_owned(),
+            refus
+                .iter()
+                .map(|(e, m)| json!({ "etablissement": e, "motif": m.to_string() }))
+                .collect(),
+        );
         if !ignores.is_empty() {
             o.insert(
                 "ignores".to_owned(),
@@ -699,6 +777,37 @@ pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, E
         }
     }
     Ok(reponse)
+}
+
+/// Publie un établissement dans sa chaîne serveur.
+async fn publier_un(
+    ctx: &Contexte,
+    registre: &Registre,
+    auteur: &AuteurAction,
+    etab: &str,
+) -> Result<Value, ErreurOutil> {
+    let propre = crate::organisation::chaine_etablissement(ctx, registre, etab).await?;
+    let serveur = match &propre {
+        Some(c) => c,
+        None => registre.serveur()?,
+    };
+    let publication = catalogue::publier_pour(registre, serveur, auteur, etab)
+        .await?
+        .map_err(ErreurOutil::Saisie)?;
+    tracing::info!(
+        auteur = %ctx.auteur(),
+        etablissement = %etab,
+        jeu = %publication.jeu_hash.en_hex(),
+        nouvelle = publication.nouvelle,
+        "MCP : publication du catalogue"
+    );
+    Ok(json!({
+        "etablissement": etab,
+        "nouvelle": publication.nouvelle,
+        "jeu": publication.jeu_hash.en_hex(),
+        "nb_versions": publication.nb_versions,
+        "jet": reference_jet(&publication.enregistrement),
+    }))
 }
 
 /// Export de contrôle complet (format `tilo-verify`, JET compris), en lecture seule du registre.
@@ -936,11 +1045,7 @@ async fn changer_etat(ctx: Contexte, p: EtatCompte, actif: bool) -> Result<Value
             if actif { "actif" } else { "inactif" }
         )));
     }
-    let action = if actif {
-        "DEVERROUILLAGE"
-    } else {
-        "VERROUILLAGE"
-    };
+    let action = if actif { "DEVERROUILLE" } else { "VERROUILLE" };
     let jet = journaliser(
         &ctx,
         CodeJet::CompteVerrouille,

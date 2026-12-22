@@ -98,7 +98,10 @@ const panne = (): Response => {
 // L'action d'un bouton Astryx part dans une transition : son effet s'attend, il ne se lit pas aussitôt.
 const attendre = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
 
-beforeEach(() => window.sessionStorage.clear());
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
 
 describe('jeton de l’écran', () => {
   it('lit le fragment, l’efface et l’envoie en Bearer', async () => {
@@ -109,6 +112,43 @@ describe('jeton de l’écran', () => {
     const {client, transport} = serveur(planning());
     await client.lire();
     expect((transport.mock.calls[0]?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer tilo_kds_x');
+  });
+});
+
+describe('tablette redémarrée en plein service', () => {
+  it('retrouve son écran ; un autre onglet garde le sien', () => {
+    window.history.replaceState(null, '', '/cuisine/planning#jeton=tilo_kds_abc');
+    lireJeton();
+    window.sessionStorage.clear();
+    expect(lireJeton()).toBe('tilo_kds_abc');
+    window.sessionStorage.setItem(CLE_JETON, 'tilo_kds_bar');
+    expect(lireJeton()).toBe('tilo_kds_bar');
+  });
+
+  it('renvoie l’action restée sans réponse, sous le même écran seulement', async () => {
+    const {client, s} = serveur(planning());
+    const {unmount} = render(<App client={client} />);
+    const prendre = await screen.findByRole('button', {name: 'Prendre 3 × Pizza reine'});
+    s.lecture = panne;
+    s.action = panne;
+    await userEvent.click(prendre);
+    expect(await screen.findByText(/En attente d’envoi/)).toBeInTheDocument();
+    unmount();
+    window.sessionStorage.clear();
+    const perdue = s.envois[0];
+
+    const autre = serveur(planning());
+    const bar = render(<App client={{...autre.client, ecran: 'tilo_kds_bar'}} />);
+    await screen.findByRole('button', {name: 'Prendre 3 × Pizza reine'});
+    expect(autre.s.envois).toEqual([]);
+    bar.unmount();
+
+    const apres = serveur(planning());
+    apres.s.action = () => reponse(200, prise());
+    apres.s.lecture = apres.s.action;
+    render(<App client={apres.client} />);
+    await screen.findByRole('button', {name: 'Terminer 3 × Pizza reine'});
+    expect(apres.s.envois).toEqual([perdue]);
   });
 });
 

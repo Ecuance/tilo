@@ -46,6 +46,7 @@ vi.mock('@inertiajs/react', async (original) => {
 import Acces from '../pages/Acces';
 import Carte from '../pages/Carte';
 import Coordonnees from '../pages/Coordonnees';
+import Panier from '../pages/Panier';
 import PaiementSimule from '../pages/PaiementSimule';
 import Suivi, {type Commande} from '../pages/Suivi';
 import Ticket from '../pages/Ticket';
@@ -58,6 +59,7 @@ const panier: VuePanier = {
   total: '3,40 €',
   tva: '0,18 €',
   jeu_hash: 'ab',
+  total_affiche: 340,
   mention: 'NOTE NON VALANT TICKET',
 };
 const commande: Commande = {
@@ -120,9 +122,11 @@ describe('Carte', () => {
 });
 
 describe('Coordonnées', () => {
+  // LEG-WEB-01 : bouton « Commander avec obligation de paiement ».
   it('commande une seule fois au double clic, avec la clé et la carte affichée', () => {
     render(
       <Coordonnees
+        changement={null}
         panier={panier}
         creneau="demain"
         modes={[
@@ -142,14 +146,45 @@ describe('Coordonnées', () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.slice(0, 2)).toEqual([
       '/commandes',
-      {nom: 'Camille', telephone: '0601020304', mode: 'AU_RETRAIT', cle: 'cle-1', jeu_hash: 'ab'},
+      {nom: 'Camille', telephone: '0601020304', mode: 'AU_RETRAIT', cle: 'cle-1', jeu_hash: 'ab', total_affiche: 340},
     ]);
     expect(screen.getByText('Café : aucun.')).toBeInTheDocument();
     expect(screen.getByText('(promotion déduite)')).toBeInTheDocument();
   });
 });
 
+describe('Total changé', () => {
+  it("montre l'ancien et le nouveau total sur les deux pages, et rien sinon", () => {
+    const changement = {ancien: '12,00 €', nouveau: '15,00 €'};
+    const coordonnees = {panier, creneau: 'demain', modes: [], information_allergenes: '', cle: 'c'};
+    for (const page of [
+      <Panier changement={changement} panier={panier} avis={null} />,
+      <Coordonnees {...coordonnees} changement={changement} />,
+    ]) {
+      const {unmount} = render(page);
+      const bloc = screen.getByRole('region', {name: 'Le total a changé'});
+      expect(bloc).toHaveTextContent(/Ancien total\s*12,00 €\s*Nouveau total\s*15,00 €/);
+      unmount();
+    }
+    render(<Coordonnees {...coordonnees} changement={null} />);
+    expect(screen.queryByText('Le total a changé')).toBeNull();
+  });
+});
+
 describe('Suivi', () => {
+  it('demande de garder le lien, avant le détail de la commande, et dit si la copie échoue', async () => {
+    const writeText = vi.fn<(t: string) => Promise<void>>().mockResolvedValueOnce().mockRejectedValueOnce(new Error('refus'));
+    vi.stubGlobal('navigator', {...navigator, clipboard: {writeText}});
+    render(<Suivi commande={commande} lien="https://site/c#s" />);
+    const titre = screen.getByRole('heading', {name: 'Gardez le lien de cette commande'});
+    expect(titre.compareDocumentPosition(screen.getByText('Articles commandés'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(bouton('Copier le lien'));
+    expect(await screen.findByText('Lien copié.')).toBeInTheDocument();
+    fireEvent.click(bouton('Copier le lien'));
+    expect(await screen.findByText(/Copie impossible/)).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
   it('ne demande le ticket que sur clic, une seule fois', () => {
     render(<Suivi commande={commande} lien={null} />);
     expect(post).not.toHaveBeenCalled();

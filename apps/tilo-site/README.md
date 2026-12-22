@@ -46,6 +46,15 @@ et supprime la base.
   `Referrer-Policy: no-referrer` ; `Cache-Control: no-store` hors `/build/`. À cause de la CSP, le
   serveur Vite de développement ne fonctionne pas : relancer `bun run build` après une modification.
 - **Cookies** : session et jeton CSRF, strictement nécessaires, donc sans bandeau.
+- **Prix affiché** : le formulaire renvoie le total montré au client. S'il ne vaut plus le total
+  recalculé par le serveur (prix programmé, happy hour), rien n'est commandé : l'ancien et le
+  nouveau total s'affichent, et le client confirme de nouveau. Ce montant ne sert qu'à comparer.
+- **Session** : 8 jours sans visite par défaut (`SESSION_LIFETIME`, en minutes), pour couvrir les
+  7 jours de créneaux. Les requêtes d'une même session passent une à la fois, et un envoi va à son
+  terme même si le navigateur coupe la connexion. Le verrou est en mémoire : une instance par site.
+- **Débit** : par adresse (préfixe /56 en IPv6) et par minute, 600 pages, 120 choix de créneau,
+  120 visiteurs sans session, 30 essais de lien de suivi et 240 notifications ; au-delà, 429. La
+  carte est gardée 10 secondes, les créneaux 5 secondes ; le panier n'est jamais mis en cache.
 - **Limite de commandes** : le serveur reçoit une étiquette de l'adresse du client (HMAC-SHA-512,
   clé tirée à chaque démarrage), jamais l'adresse. Un en-tête de mandataire n'est cru que si
   `TILO_MANDATAIRES_CONFIANCE` le déclare.
@@ -55,7 +64,8 @@ et supprime la base.
 Variables décrites dans [`.env.example`](.env.example). `APP_KEY`, `TILO_SITE`, `TILO_SERVEUR_URL`
 et les trois chemins TLS sont obligatoires : le site refuse de démarrer sans eux, ou si la clé
 privée est lisible par d'autres comptes. En production, le placer derrière un mandataire TLS et
-déclarer ce dernier.
+déclarer ce dernier dans `TILO_MANDATAIRES_CONFIANCE`, ou y écrire `aucun` si le site est exposé
+directement : vide ou illisible, la variable empêche le démarrage.
 
 ## Vérifier
 

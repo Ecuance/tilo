@@ -306,6 +306,7 @@ fn seq_tete(p: &PosteNoyau) -> u64 {
     p.etat().unwrap().reel.tete.seq
 }
 
+// TECH-JET-02 : sans JET scellé, l'opération sensible n'est pas écrite.
 #[test]
 fn un_miroir_non_signe_annule_l_operation() {
     let b = Banc::nouveau();

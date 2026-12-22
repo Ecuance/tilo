@@ -93,6 +93,17 @@ impl PosteVirtuel {
         &self,
         maintenant: Horodatage,
     ) -> Result<Ecriture<'_>, ErreurPosteVirtuel> {
+        let mut e = self.preparer(maintenant).await?;
+        e.justifier_version().await?;
+        Ok(e)
+    }
+
+    /// Comme [`Self::ecrire`], sans rien sceller : l'appelant qui trouve quelque chose à écrire
+    /// appelle d'abord [`Ecriture::justifier_version`].
+    pub(crate) async fn preparer(
+        &self,
+        maintenant: Horodatage,
+    ) -> Result<Ecriture<'_>, ErreurPosteVirtuel> {
         let (base, m) = self.relire().await?;
         let mut ms = maintenant.ms_unix();
         if let Some(dernier) = m.dernier_horodatage.map(Horodatage::ms_unix) {
@@ -102,14 +113,12 @@ impl PosteVirtuel {
             }
         }
         let inst = self.instant(ms)?;
-        let mut e = Ecriture {
+        Ok(Ecriture {
             pv: self,
             base,
             m,
             inst,
-        };
-        e.justifier_version().await?;
-        Ok(e)
+        })
     }
 
     fn instant(&self, ms_unix: i64) -> Result<Instant, ErreurPosteVirtuel> {
@@ -165,7 +174,7 @@ impl Ecriture<'_> {
     }
 
     /// `VERSION_LOGICIEL` avant toute autre écriture si la version a changé (INV-INALT-14).
-    async fn justifier_version(&mut self) -> Result<(), ErreurPosteVirtuel> {
+    pub(crate) async fn justifier_version(&mut self) -> Result<(), ErreurPosteVirtuel> {
         let nouvelle = &self.pv.reglages.version;
         let Some(ancienne) = self.m.version.clone().filter(|v| v != nouvelle) else {
             return Ok(());
@@ -242,25 +251,56 @@ impl Ecriture<'_> {
         self.jet(&ev).await
     }
 
+    /// Journée passée encore ouverte.
+    fn journee_passee(&self) -> Result<Option<DateMetier>, ErreurPosteVirtuel> {
+        let aujourd_hui = self.inst.date_metier;
+        let j = self.m.moteur.journee_a_clore()?;
+        Ok(j.filter(|j| *j < aujourd_hui))
+    }
+
+    /// Paiements sans issue qui retiennent le Z de `journee`.
+    fn retenue_par(&self, journee: DateMetier) -> Vec<String> {
+        self.m
+            .sans_issue()
+            .iter()
+            .filter(|s| s.date_metier <= journee)
+            .map(|s| s.paiement.transaction_id.clone())
+            .collect()
+    }
+
+    /// Ce que [`Self::rattraper`] rendrait sans rien sceller ; `None` : il a quelque chose à écrire.
+    pub(crate) fn rien_a_ecrire(&self) -> Result<Option<Rattrapage>, ErreurPosteVirtuel> {
+        let Some(journee) = self.journee_passee()? else {
+            let due = self.m.moteur.cloture_due(self.inst.date_metier)?;
+            return Ok(due.is_none().then(|| Rattrapage::Fait(Vec::new())));
+        };
+        let transactions = self.retenue_par(journee);
+        let deja_differee = self.m.differee.as_deref() == Some(journee.en_texte().as_str());
+        Ok(
+            (deja_differee && !transactions.is_empty()).then_some(Rattrapage::Differe {
+                journee,
+                transactions,
+            }),
+        )
+    }
+
+    /// La journée courante est-elle couverte par un exercice réglé ? Clôtures dues déjà faites.
+    pub(crate) fn exiger_exercice(&self) -> Result<(), ErreurPosteVirtuel> {
+        self.m
+            .moteur
+            .controler_date(self.inst.date_metier)
+            .map_err(|e| ErreurPosteVirtuel::ExerciceNonRegle(e.to_string()))
+    }
+
     /// Émet les clôtures dues avant toute écriture datée d'aujourd'hui (LEG-CLOT-01) : Z de la
     /// journée passée, M et A des périodes écoulées, puis leur miroir unique. Un paiement sans
     /// issue diffère le Z (CL § 5.3, § 6.2) : un seul `CLOTURE_DIFFEREE` par journée.
     pub(crate) async fn rattraper(&mut self) -> Result<Rattrapage, ErreurPosteVirtuel> {
         let aujourd_hui = self.inst.date_metier;
-        let passee = self
-            .m
-            .moteur
-            .journee_a_clore()?
-            .filter(|j| *j < aujourd_hui);
+        let passee = self.journee_passee()?;
         let mut faites = Vec::new();
         if let Some(journee) = passee {
-            let transactions: Vec<String> = self
-                .m
-                .sans_issue()
-                .iter()
-                .filter(|s| s.date_metier <= journee)
-                .map(|s| s.paiement.transaction_id.clone())
-                .collect();
+            let transactions = self.retenue_par(journee);
             if !transactions.is_empty() {
                 self.differer(journee).await?;
                 return Ok(Rattrapage::Differe {
@@ -469,6 +509,7 @@ impl Ecriture<'_> {
             if matches!(r, Rattrapage::Differe { .. }) {
                 return Ok(r);
             }
+            self.exiger_exercice()?;
             self.inst.date_metier
         };
         let canon = PaiementTentativeCanonV1 {

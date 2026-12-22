@@ -439,7 +439,9 @@ fn valeur_regle(r: &ReglePrix, net: Montant, q: Quantite) -> Result<Montant, Err
 
 /// Promotions d'une ligne (catalogue § 7.4) : la non cumulable la plus favorable (égalité :
 /// priorité décroissante, code croissant), puis les cumulables par priorité décroissante puis
-/// code, chacune sur le net restant. Retourne les remises et le prix barré éventuel.
+/// code, chacune sur le net restant. Retourne les remises et le prix barré éventuel : le prix de
+/// référence de la première réduction annoncée, seulement s'il dépasse strictement le prix unitaire
+/// net (LEG-CAT-11 : une référence égale ou inférieure n'annonce aucune réduction).
 fn appliquer_promotions(
     cat: &InstantaneCatalogue,
     ctx: &ContexteVente,
@@ -478,20 +480,20 @@ fn appliquer_promotions(
 
     let mut net = brut;
     let mut remises = Vec::new();
-    let mut prix_barre = None;
+    let mut annonce = None;
     for r in retenues {
         let m = valeur_regle(r, net, dem.quantite)?;
         if m.est_nul() {
             continue;
         }
         net = net.checked_sub(m)?;
-        if r.annonce_reduction && prix_barre.is_none() {
+        if r.annonce_reduction && annonce.is_none() {
             let reference = r
                 .prix_reference
                 .iter()
                 .find(|p| p.article == a.id)
                 .ok_or(ErreurResolution::PrixReferenceAbsent(r.id))?;
-            prix_barre = Some(reference.montant);
+            annonce = Some(reference.montant);
         }
         remises.push(RemiseAppliquee {
             origine: OrigineRemise::Promotion {
@@ -502,7 +504,16 @@ fn appliquer_promotions(
             montant: m,
         });
     }
+    let prix_barre = annonce.filter(|r| reference_superieure(*r, net, dem.quantite));
     Ok((remises, prix_barre))
+}
+
+/// Vrai si le prix unitaire `reference` dépasse strictement le prix unitaire d'une ligne de
+/// `quantite` vendue `net` : comparaison exacte, sans division (LEG-CAT-11, I-CAT-23).
+#[must_use]
+pub fn reference_superieure(reference: Montant, net: Montant, quantite: Quantite) -> bool {
+    i128::from(reference.centimes()) * i128::from(quantite.milliemes())
+        > i128::from(net.centimes()) * 1000
 }
 
 fn article_vendable<'a>(

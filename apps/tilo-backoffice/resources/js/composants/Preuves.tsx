@@ -1,6 +1,7 @@
 import {Card, Heading, Text, VStack} from '@astryxdesign/core';
 
 import type {VueEnregistrement} from '../types';
+import {Grille} from './Grille';
 
 /** Preuves d'un enregistrement : empreinte vérifiée, chaînage, signatures, canon brut. */
 export function Preuves({enregistrement}: {enregistrement: VueEnregistrement}) {
@@ -16,8 +17,7 @@ export function Preuves({enregistrement}: {enregistrement: VueEnregistrement}) {
         <span className="empreinte">{enregistrement.empreinte}</span>
         <Text>Enregistrement précédent :</Text>
         <span className="empreinte">{enregistrement.precedent}</span>
-        <table className="tableau">
-          <caption className="sr-only">Signatures</caption>
+        <Grille legende="Signatures">
           <thead>
             <tr>
               <th scope="col">Algorithme</th>
@@ -34,7 +34,7 @@ export function Preuves({enregistrement}: {enregistrement: VueEnregistrement}) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grille>
         <details>
           <summary>Contenu canonique (montants en centimes)</summary>
           <pre className="canon">{JSON.stringify(enregistrement.canon, null, 2)}</pre>

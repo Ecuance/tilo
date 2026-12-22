@@ -15,7 +15,7 @@ export default function Listes({listes, etablissements}: {listes: Choix[]; etabl
     );
   return (
     <Gabarit titre="Listes de prix">
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>Listes de prix</Heading>
         <Button label="Retour au catalogue" variant="secondary" href="/catalogue" as={Link} />
       </HStack>
@@ -34,7 +34,7 @@ export default function Listes({listes, etablissements}: {listes: Choix[]; etabl
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            form.post('/catalogue/listes');
+            form.post('/catalogue/listes', {onSuccess: () => form.reset()});
           }}>
           <VStack gap={3}>
             <Heading level={2}>Nouvelle liste pour la vente en ligne</Heading>

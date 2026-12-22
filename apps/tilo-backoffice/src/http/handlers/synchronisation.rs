@@ -6,7 +6,6 @@
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use tilo_store_pg::consultation::{LIMITE_BALAYAGE, Selection};
 
 use crate::http::handlers::exiger_droit;
 use crate::models::{Compte, Droit};
@@ -17,7 +16,7 @@ use crate::services::registre::{Registre, maintenant};
 pub const SEUIL_HEURES_DEFAUT: u32 = 24;
 
 /// Nombre maximal d'anomalies affichées.
-const MAX_ANOMALIES: usize = 100;
+const MAX_ANOMALIES: u32 = 100;
 
 /// Seuil de retard demandé.
 #[laravel::query]
@@ -43,16 +42,12 @@ pub async fn index(
         .iter()
         .map(|e| consultation::source(e, maintenant_ms, i64::from(seuil.seuil_heures)))
         .collect();
-    let filtre = FiltreJet {
-        codes: CODES_ANOMALIES.to_vec(),
-        gravite: None,
-    };
-    let anomalies: Vec<consultation::VueLigneJet> = depot
-        .lister_canons("JET", &Selection::default(), LIMITE_BALAYAGE, 0)
-        .await?
+    let filtre = FiltreJet::default();
+    let (lignes, total_anomalies) =
+        consultation::evenements(depot, &CODES_ANOMALIES, MAX_ANOMALIES).await?;
+    let anomalies: Vec<consultation::VueLigneJet> = lignes
         .iter()
         .filter_map(|l| consultation::ligne_jet(l, &filtre))
-        .take(MAX_ANOMALIES)
         .collect();
     let en_retard = sources
         .iter()
@@ -60,6 +55,8 @@ pub async fn index(
         .count();
     Ok(inertia::render(
         "Synchronisation/Index",
-        props! { sources, anomalies, en_retard, seuil_heures => seuil.seuil_heures },
+        props! {
+            sources, anomalies, total_anomalies, en_retard, seuil_heures => seuil.seuil_heures,
+        },
     ))
 }

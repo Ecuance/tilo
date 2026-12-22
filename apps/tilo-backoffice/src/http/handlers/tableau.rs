@@ -3,12 +3,13 @@
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use tilo_fiscal::temps::{DateMetier, Horodatage};
+use tilo_store_pg::ErreurDepot;
+use tilo_store_pg::consultation::JOURS_AGREGES_MAX;
 
 use crate::http::handlers::exiger_droit;
 use crate::models::{Compte, Droit};
 use crate::services::registre::{Registre, maintenant};
-use crate::services::tableau;
+use crate::services::{consultation, tableau};
 
 /// Période affichée (par défaut : les 30 derniers jours).
 #[laravel::query]
@@ -19,43 +20,31 @@ pub struct Periode {
     pub au: Option<String>,
 }
 
-/// Durée de la période par défaut, en millisecondes (30 jours).
-const TRENTE_JOURS_MS: i64 = 30 * 24 * 3600 * 1000;
-
-/// Tableau de bord.
+/// Tableau de bord. Une période trop longue est refusée : elle ferait relire tous les tickets.
 pub async fn show(
     registre: Inject<Registre>,
     Authenticated(compte): Authenticated<Compte>,
     Query(periode): Query<Periode>,
 ) -> laravel::Result<Page> {
     exiger_droit(&compte, Droit::LectureFiscale)?;
-    let (du, au) = bornes(&periode)?;
-    let canons = registre.depot().canons_tickets(du, au).await?;
-    let vue = tableau::calculer(&canons)?;
+    let (du, au) = tableau::bornes(
+        consultation::date(periode.du.as_deref()),
+        consultation::date(periode.au.as_deref()),
+        maintenant()?,
+    )?;
+    let (vue, refus) = match registre.depot().agreger_tickets(du, au).await {
+        Ok(a) => (Some(tableau::vue(&a)?), None),
+        Err(ErreurDepot::PeriodeRefusee(jours)) => (
+            None,
+            Some(format!(
+                "Période de {jours} jours : {JOURS_AGREGES_MAX} au plus. Pour une durée plus \
+                 longue, voir les clôtures mensuelles et d'exercice."
+            )),
+        ),
+        Err(e) => return Err(e.into()),
+    };
     Ok(inertia::render(
         "Tableau",
-        props! { du => du.en_texte(), au => au.en_texte(), tableau => vue },
+        props! { du => du.en_texte(), au => au.en_texte(), tableau => vue, refus },
     ))
-}
-
-fn bornes(periode: &Periode) -> laravel::Result<(DateMetier, DateMetier)> {
-    let maintenant = maintenant()?;
-    let au = match periode.au.as_deref().map(DateMetier::depuis_texte) {
-        Some(Ok(d)) => d,
-        _ => date_de(maintenant)?,
-    };
-    let du = match periode.du.as_deref().map(DateMetier::depuis_texte) {
-        Some(Ok(d)) => d,
-        _ => date_de(Horodatage::depuis_ms_unix(
-            maintenant.ms_unix().saturating_sub(TRENTE_JOURS_MS),
-        )?)?,
-    };
-    Ok(if du <= au { (du, au) } else { (au, du) })
-}
-
-fn date_de(h: Horodatage) -> laravel::Result<DateMetier> {
-    let texte = h.en_rfc3339();
-    Ok(DateMetier::depuis_texte(
-        texte.get(..10).unwrap_or_default(),
-    )?)
 }

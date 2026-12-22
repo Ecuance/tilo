@@ -6559,6 +6559,7 @@ dependencies = [
  "tilo-domain",
  "tilo-fiscal",
  "tilo-referentiel",
+ "tracing",
 ]
 
 [[package]]
@@ -6696,6 +6697,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -6741,6 +6743,7 @@ dependencies = [
 name = "tilo-poste-noyau"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "proptest",
  "rusqlite",
  "serde",
@@ -6792,6 +6795,7 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tilo-domain",
 ]

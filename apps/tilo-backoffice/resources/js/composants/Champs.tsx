@@ -14,6 +14,7 @@ export function ChampChoix({
   onChange,
   erreur,
   vide,
+  fige = false,
 }: {
   libelle: string;
   valeur: string;
@@ -21,11 +22,12 @@ export function ChampChoix({
   onChange: (v: string) => void;
   erreur?: string;
   vide?: string;
+  fige?: boolean;
 }) {
   return (
     <label className="champ">
       <Text>{libelle}</Text>
-      <select value={valeur} onChange={(e) => onChange(e.currentTarget.value)} aria-invalid={erreur ? true : undefined}>
+      <select value={valeur} disabled={fige} onChange={(e) => onChange(e.currentTarget.value)} aria-invalid={erreur ? true : undefined}>
         {vide !== undefined && <option value="">{vide}</option>}
         {choix.map((c) => (
           <option key={c.valeur} value={c.valeur}>
@@ -39,10 +41,10 @@ export function ChampChoix({
 }
 
 /** Case à cocher étiquetée. */
-export function ChampCase({libelle, valeur, onChange}: {libelle: string; valeur: boolean; onChange: (v: boolean) => void}) {
+export function ChampCase({libelle, valeur, onChange, fige = false}: {libelle: string; valeur: boolean; onChange: (v: boolean) => void; fige?: boolean}) {
   return (
     <label className="champ-case">
-      <input type="checkbox" checked={valeur} onChange={(e) => onChange(e.currentTarget.checked)} />
+      <input type="checkbox" checked={valeur} disabled={fige} onChange={(e) => onChange(e.currentTarget.checked)} />
       <Text>{libelle}</Text>
     </label>
   );
@@ -55,17 +57,19 @@ export function ChampDate({
   valeur,
   onChange,
   aide,
+  fige = false,
 }: {
   libelle: string;
   type: 'date' | 'datetime-local';
   valeur: string;
   onChange: (v: string) => void;
   aide?: ReactNode;
+  fige?: boolean;
 }) {
   return (
     <label className="champ">
       <Text>{libelle}</Text>
-      <input type={type} value={valeur} onChange={(e) => onChange(e.currentTarget.value)} />
+      <input type={type} value={valeur} disabled={fige} onChange={(e) => onChange(e.currentTarget.value)} />
       {aide && <Text color="secondary">{aide}</Text>}
     </label>
   );

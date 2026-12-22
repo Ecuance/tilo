@@ -39,10 +39,22 @@ pub enum ErreurNoyau {
     },
     /// Restauration dont rien ne permet d'exclure un recul de la numérotation (TECH-NUM-01).
     #[error(
-        "aucun état antérieur connu (ni base lisible, ni accusé du serveur) : des numéros déjà \
-         émis pourraient être réutilisés ; l'accord explicite d'un responsable est exigé"
+        "aucun état antérieur connu (ni base lisible, ni accusé du serveur) : des tickets déjà \
+         émis peuvent manquer à la sauvegarde ; l'accord explicite d'un responsable est exigé"
     )]
     PlancherInconnu,
+    /// Source figée après une restauration ou la perte de sa base : consultable, jamais remise en
+    /// service, pour ne réutiliser aucun numéro (ADR 0002, D-INA-10).
+    #[error(
+        "source {source_id} figée : {detail}. Ses tickets restent consultables ; la vente ne reprend \
+         que sur une source successeur"
+    )]
+    SourceFigee {
+        /// Source figée.
+        source_id: String,
+        /// Raison, ou source qui la remplace.
+        detail: String,
+    },
     /// Habilitation insuffisante.
     #[error("habilitation insuffisante : {0}")]
     Habilitation(String),
@@ -91,6 +103,9 @@ pub enum ErreurNoyau {
     /// concerne une remise (INA § 8.3).
     #[error("périphérique : {0}")]
     Peripherique(String),
+    /// Envoi au serveur d'une source figée en échec ; rien n'est perdu, il peut être relancé.
+    #[error("envoi au serveur : {0}")]
+    Synchronisation(String),
 }
 
 impl From<tilo_scellement::Erreur> for ErreurNoyau {
@@ -130,6 +145,7 @@ impl ErreurNoyau {
             ErreurNoyau::AuthentificationRefusee => "AUTHENTIFICATION_REFUSEE",
             ErreurNoyau::CompteVerrouille { .. } => "COMPTE_VERROUILLE",
             ErreurNoyau::PlancherInconnu => "PLANCHER_INCONNU",
+            ErreurNoyau::SourceFigee { .. } => "SOURCE_FIGEE",
             ErreurNoyau::Habilitation(_) => "HABILITATION",
             ErreurNoyau::SessionRequise => "SESSION_REQUISE",
             ErreurNoyau::PanierVide => "PANIER_VIDE",
@@ -143,6 +159,7 @@ impl ErreurNoyau {
             ErreurNoyau::Bloque(_) => "BLOQUE",
             ErreurNoyau::Verrou => "VERROU",
             ErreurNoyau::Peripherique(_) => "PERIPHERIQUE",
+            ErreurNoyau::Synchronisation(_) => "SYNCHRONISATION",
         }
     }
 }

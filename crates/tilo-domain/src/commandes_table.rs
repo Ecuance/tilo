@@ -152,6 +152,10 @@ pub struct CommandeTableDto {
     /// Ticket d'encaissement, une fois encaissée.
     #[serde(default)]
     pub ticket: Option<RefTicketDto>,
+    /// Poste (`P-<etab>-<poste>`) qui a pris la commande en charge et ne l'a pas rendue : lui seul
+    /// l'encaisse (F-RES-12). Absent si elle est libre, ou d'un serveur antérieur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prise_par: Option<String>,
 }
 
 /// Nature d'une demande faite depuis la table.
@@ -216,6 +220,10 @@ pub struct FileCommandesTableDto {
 }
 
 /// Changement d'état demandé par un poste.
+///
+/// Deux demandes portent sur la **prise** de la commande par le poste, sans jamais faire reculer
+/// l'état de préparation : `PRISE_EN_CHARGE` la prend (refusée si un autre poste la tient) ;
+/// `RECUE` la rend (admise du seul poste qui la tient).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChangementEtatDto {
