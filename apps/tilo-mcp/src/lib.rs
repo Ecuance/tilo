@@ -25,6 +25,7 @@ pub mod consultation;
 pub mod contexte;
 pub mod diagnostic;
 pub mod erreurs;
+pub mod facturation;
 pub mod gestion;
 #[cfg(feature = "http")]
 pub mod http;

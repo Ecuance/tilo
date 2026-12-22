@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `f36b9efed681242f21e232dbaa7fae9e4586160fb20a6dd3d93e25e0240e60f8e911739317beeaace0f4dd503edb162eb243fcb44e6b10e071ff9e43d8604763`
+Empreinte du périmètre (SHA-512) : `1c219342b0bb68191502ca8a68872251dfac8e8ef741011259e855543698c7bcc1f602242e8f93b1ca42e1185a8041876efe177d3ceee838ae7e675f85587611`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -26,7 +26,7 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
 
 - Périmètre fiscal isolé et listé (TECH-VERS-01, LNE 20) : crates `tilo-fiscal`, `tilo-domain`,
   `tilo-scellement`, `tilo-referentiel`, `tilo-store-pg` (migrations incluses), `tilo-store-local`,
-  `tilo-sync`, `tilo-api-types`, `tilo-tls`, `tilo-enrolement`, `tilo-archivage`, `tilo-poste-noyau`, `tilo-peripheriques`,
+  `tilo-sync`, `tilo-api-types`, `tilo-tls`, `tilo-enrolement`, `tilo-archivage`, `tilo-facturation`, `tilo-poste-noyau`, `tilo-peripheriques`,
   `tilo-version`, `tools/tilo-verify`, `rust-toolchain.toml` et entrées de `Cargo.lock`.
 - Frontières des crates assainies : transport TLS extrait dans `tilo-tls`, enrôlement des postes dans
   `tilo-enrolement` (PKI de démonstration `pki-dev` hors des binaires livrés), `aws-lc-rs` optionnel dans
@@ -54,6 +54,18 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   réservés ailleurs, migration `0006_portee_articles.sql` (table dérivée en ajout seul). Critère
   touché : **sécurisation** (contenu du référentiel signé par `REFERENTIEL_PUBLIE`) ; aucun changement
   de chaînage, de signature, de canon des tickets ni de format d'archive.
+
+- Factures sur demande et e-reporting B2C (F-DOC-01 à F-DOC-03, F-INT-03 ; LEG-EINV-05 à 10,
+  TECH-EINV-02 à 04) : nouvelle crate `tilo-facturation` (canon `FACTURE` v1 : facture liée à des
+  tickets par leur empreinte, montants recopiés sans recalcul, cadre « TVA déjà collectée » B7 / S7 ;
+  avoir total qui référence l'originale ; XML CII EN 16931 et PDF ; lot pivot d'e-reporting rapproché
+  exactement des Z journaliers), scellée dans la chaîne serveur `SRV-<etab>` (série `FACTURE`
+  continue, miroir JET `CONTRE_PASSATION` de l'avoir), migration `0007_facturation.sql`
+  (projections en ajout seul, un ticket sur une seule facture non annulée, fiche client versionnée),
+  date d'émission projetée en date métier. Critères touchés : **inaltérabilité** et **sécurisation**
+  (nouvel enregistrement fiscal chaîné et doublement signé) et **archivage** (les factures figurent
+  dans les exports et archives, vérifiés par `tilo-verify`) ; canon des tickets, chaînage,
+  signatures et format d'archive inchangés ; `tilo-fiscal` inchangé.
 
 Critères touchés : **sécurisation** (contenu de l'événement JET `VERSION_LOGICIEL`, version inscrite
 dans chaque enregistrement des chaînes serveur) et **archivage** (ces enregistrements figurent dans les

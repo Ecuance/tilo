@@ -40,6 +40,9 @@ tilo-version.workspace = true
 tilo-enrolement.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
+# Factures (XML CII EN 16931, PDF) et e-reporting B2C (lot N) : métier sans I/O.
+tilo-facturation.workspace = true
+base64.workspace = true
 # Contrôle d'intégrité : vérification complète d'un export ou d'une archive (même code que le
 # contrôleur ; propriétaire → open source : permis).
 tilo-verify.workspace = true
@@ -57,6 +60,7 @@ tilo-archivage = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
+base64.workspace = true
 # Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
 tilo-essais-pg.workspace = true
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "client", "transport-io"] }

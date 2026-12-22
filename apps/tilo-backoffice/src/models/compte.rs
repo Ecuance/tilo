@@ -58,6 +58,11 @@ pub enum Droit {
     UtilisateurGerer,
     /// `DROITS_GERER` (F) : attribution des rôles (REF § 9.1).
     DroitsGerer,
+    /// `FACTURE_EMETTRE` (F) : émettre une facture sur demande depuis des tickets (F-DOC-01,
+    /// REF § 9.2 : GER, CPT).
+    FactureEmettre,
+    /// `FACTURE_AVOIR` (F) : émettre l'avoir d'une facture (F-DOC-02, REF § 9.2 : GER, CPT).
+    FactureAvoir,
 }
 
 impl Droit {
@@ -75,11 +80,13 @@ impl Droit {
             Droit::ArchiveGerer => "ARCHIVE_GERER",
             Droit::UtilisateurGerer => "UTILISATEUR_GERER",
             Droit::DroitsGerer => "DROITS_GERER",
+            Droit::FactureEmettre => "FACTURE_EMETTRE",
+            Droit::FactureAvoir => "FACTURE_AVOIR",
         }
     }
 
     /// Tous les droits du back-office.
-    pub const TOUS: [Droit; 10] = [
+    pub const TOUS: [Droit; 12] = [
         Droit::BackofficeAcces,
         Droit::LectureFiscale,
         Droit::ExportControle,
@@ -90,6 +97,8 @@ impl Droit {
         Droit::ArchiveGerer,
         Droit::UtilisateurGerer,
         Droit::DroitsGerer,
+        Droit::FactureEmettre,
+        Droit::FactureAvoir,
     ];
 }
 
@@ -143,7 +152,8 @@ impl Role {
     pub const fn droits(self) -> &'static [Droit] {
         use Droit::{
             ArchiveGerer, BackofficeAcces, CatalogueGerer, DroitsGerer, ExportControle,
-            LectureFiscale, ParamFiscalProposer, ParamFiscalValider, PrixGerer, UtilisateurGerer,
+            FactureAvoir, FactureEmettre, LectureFiscale, ParamFiscalProposer, ParamFiscalValider,
+            PrixGerer, UtilisateurGerer,
         };
         match self {
             Role::Admin => &[
@@ -157,6 +167,8 @@ impl Role {
                 ArchiveGerer,
                 UtilisateurGerer,
                 DroitsGerer,
+                FactureEmettre,
+                FactureAvoir,
             ],
             Role::Gestionnaire => &[
                 BackofficeAcces,
@@ -166,10 +178,17 @@ impl Role {
                 PrixGerer,
                 ParamFiscalProposer,
                 ParamFiscalValider,
+                FactureEmettre,
+                FactureAvoir,
             ],
-            Role::Comptable | Role::Controleur => {
-                &[BackofficeAcces, LectureFiscale, ExportControle]
-            }
+            Role::Comptable => &[
+                BackofficeAcces,
+                LectureFiscale,
+                ExportControle,
+                FactureEmettre,
+                FactureAvoir,
+            ],
+            Role::Controleur => &[BackofficeAcces, LectureFiscale, ExportControle],
             Role::Lecteur => &[BackofficeAcces, LectureFiscale],
         }
     }

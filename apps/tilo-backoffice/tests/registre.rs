@@ -14,6 +14,7 @@ async fn les_listes_du_registre_s_affichent(app: Application) -> laravel::Result
         ("/tickets", "Tickets/Index"),
         ("/clotures", "Clotures/Index"),
         ("/journal", "Journal/Index"),
+        ("/factures", "Factures/Index"),
     ] {
         app.get(url)
             .acting_as(&compte)
@@ -69,5 +70,27 @@ async fn le_tableau_de_bord_agrege_la_periode_demandee(app: Application) -> lara
         .equals("au", "2026-12-18")
         .has("tableau.jours")
         .has("tableau.taux");
+    Ok(())
+}
+
+/// F-DOC-01, LEG-INALT-01 : factures en lecture seule ; facture inconnue : 404 ; aucune route de
+/// modification ni de suppression.
+#[laravel::test(app = commun::app)]
+async fn les_factures_sont_en_lecture_seule(app: Application) -> laravel::Result<()> {
+    let compte = Compte::factory().gestionnaire().create().await?;
+    for url in [
+        "/factures/SRV-E99-00000001",
+        "/factures/SRV-E99-00000001/xml",
+    ] {
+        app.get(url).acting_as(&compte).await.assert_not_found();
+    }
+    app.delete("/factures/SRV-E01-00000001")
+        .acting_as(&compte)
+        .await
+        .assert_status(405);
+    app.put("/factures/SRV-E01-00000001")
+        .acting_as(&compte)
+        .await
+        .assert_status(405);
     Ok(())
 }

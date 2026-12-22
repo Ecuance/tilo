@@ -982,7 +982,8 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 #### F-CLI-02 — Client professionnel pour facturation
 
 - **Description** : SIREN, raison sociale, adresse, n° de TVA intracommunautaire, nécessaires à la facture.
-- **Persona** : P-COM, P-BOU ; R-GER · **Priorité** : **V1** · **Exigences** : LEG-EINV-03
+- **Persona** : P-COM, P-BOU ; R-GER · **Priorité** : **V1** · **Exigences** : LEG-EINV-03, LEG-EINV-05
+- **Réalisation (2026-12-21, lot N)** : `tilo_facturation::client` (SIREN et SIRET à clé de Luhn, n° de TVA FR à clé calculée depuis le SIREN, adresse et pays) ; client recopié dans le canon `FACTURE` ; versions en ajout seul `referentiel.client_pro_version` (migration 0007).
 - **Référence** : Dolibarr oui · Pastèque partiel · TiBillet partiel · Odoo oui · Autres partiel (OSPOS)
 - **Différenciation** : Contrôle de format du SIREN et de la clé de TVA.
 - **Dépendances** : F-DOC-01
@@ -1257,7 +1258,8 @@ Périmètre : données de gestion hors périmètre fiscal (le stock n'est pas un
 #### F-DOC-01 — Facture depuis un ou plusieurs tickets
 
 - **Description** : Enregistrement `FACTURE` distinct, numérotation continue propre, référençant les tickets **sans les modifier** ; mentions légales de facture ; PDF.
-- **Persona** : P-COM, P-BOU ; R-CAI, R-GER · **Priorité** : **V1** · **Exigences** : LEG-EINV-03, LEG-INALT-01
+- **Persona** : P-COM, P-BOU ; R-CAI, R-GER · **Priorité** : **V1** · **Exigences** : LEG-EINV-03, LEG-EINV-05, LEG-EINV-10, LEG-INALT-01, TECH-EINV-02
+- **Réalisation (2026-12-21, lot N)** : crate `tilo-facturation` (canon `FactureCanonV1`, construction depuis les canons scellés des tickets, sans recalcul) ; `DepotPg::emettre_facture` (chaîne serveur `SRV-<etab>`, tête verrouillée, projections `fiscal.facture` et `fiscal.facture_ticket`, garde « un ticket, une facture active » en base) ; outil MCP `facture_creer` (droit `FACTURE_EMETTRE`, sans validation ligne à ligne) ; écran back-office « Factures » (consultation, XML CII et PDF).
 - **Référence** : Dolibarr oui (ticket = facture) · Pastèque non · TiBillet non · Odoo oui · Autres partiel (OSPOS)
 - **Différenciation** : Ticket et facture distincts (leçon Dolibarr) ; la facture ne double pas le CA.
 - **Dépendances** : F-CLI-02
@@ -1268,7 +1270,8 @@ Périmètre : données de gestion hors périmètre fiscal (le stock n'est pas un
 #### F-DOC-02 — Facture d'avoir
 
 - **Description** : `FACTURE` négative référençant la facture d'origine et le ticket de correction ; miroir JET `CONTRE_PASSATION`.
-- **Persona** : R-GER · **Priorité** : **V1** · **Exigences** : LEG-INALT-02
+- **Persona** : R-GER · **Priorité** : **V1** · **Exigences** : LEG-INALT-02, LEG-EINV-06
+- **Réalisation (2026-12-21, lot N)** : avoir **total** de nature `AVOIR` (montants opposés, numéro, date et empreinte de l'originale, motif), miroir JET `CONTRE_PASSATION` dans la même transaction ; outil MCP `facture_avoir` (droit `FACTURE_AVOIR`). Avoir partiel : D-FAC-06.
 - **Référence** : Dolibarr oui · Pastèque non · TiBillet non · Odoo oui · Autres non
 - **Différenciation** : —
 - **Dépendances** : F-DOC-01, F-COR-02
@@ -1277,8 +1280,9 @@ Périmètre : données de gestion hors périmètre fiscal (le stock n'est pas un
 
 #### F-DOC-03 — Facturation électronique
 
-- **Description** : Émission des factures B2B au format du socle (UBL, CII, Factur-X **[à vérifier]**) via une plateforme agréée, états tracés en `EINV_TRANSMISSION` ; obligation d'émission des PME au 01/09/2027 **[à vérifier]**.
-- **Persona** : P-COM, P-BOU ; R-GER · **Priorité** : **V1** · **Exigences** : LEG-EINV-01/03, TECH-EINV-01
+- **Description** : Émission des factures B2B au format du socle (CII, UBL, Factur-X : LEG-EINV-04) via une plateforme agréée, états tracés en `EINV_TRANSMISSION` ; obligation d'émission des PME au 01/09/2027 (BOI-TVA-DECLA-20-30-50 § 10).
+- **Persona** : P-COM, P-BOU ; R-GER · **Priorité** : **V1** · **Exigences** : LEG-EINV-01/03/04/05/10, TECH-EINV-01, TECH-EINV-03
+- **Réalisation partielle (2026-12-21, lot N)** : XML CII EN 16931 (profil Factur-X EN 16931, cadre BT-23 `B7` / `S7`) et PDF lisible avec le XML en pièce jointe, générés depuis le canon scellé (`tilo_facturation::cii`, `::pdf`) ; contrôles de règles EN 16931 en Rust. Restent : PDF/A-3 (D-FAC-03), validation XSD / Schematron officielle (D-FAC-04), connecteur PA et `EINV_TRANSMISSION` (D-FAC-05).
 - **Référence** : Dolibarr partiel [étude] · Pastèque non · TiBillet non · Odoo partiel [étude] · Autres non
 - **Différenciation** : Connecteur interne sur API publique, aucun SDK propriétaire.
 - **Dépendances** : F-DOC-01, F-INT-03, V-19
@@ -2044,8 +2048,9 @@ Périmètre : noyau `tilo-fiscal` partagé poste / serveur ; les 4 conditions IS
 
 #### F-INT-03 — E-reporting B2C
 
-- **Description** : Agrégats journaliers par taux de TVA et données d'encaissement, construits depuis les clôtures, transmis à une plateforme agréée par connecteur interne ; `EREPORTING_LOT` ; échéance PME 01/09/2027 **[à vérifier]**.
-- **Persona** : tous · **Priorité** : **V1** · **Exigences** : LEG-EINV-02, TECH-EINV-01
+- **Description** : Agrégats journaliers par taux de TVA et données d'encaissement, construits depuis les clôtures, transmis à une plateforme agréée par connecteur interne ; `EREPORTING_LOT` ; échéance PME 01/09/2027 (BOI-TVA-DECLA-20-30-50 § 10).
+- **Persona** : tous · **Priorité** : **V1** · **Exigences** : LEG-EINV-02, LEG-EINV-07/08/09, TECH-EINV-01, TECH-EINV-04
+- **Réalisation partielle (2026-12-21, lot N)** : préparation seulement (`tilo_facturation::ereporting`) : agrégats par jour, catégorie (`TLB1`, `TPS1`, `TNT1`) et taux depuis les Z J chaînés et les tickets scellés, rapprochés exactement avec les Z ; données de paiement des services par jour et par taux ; lot en JSON canonique avec SHA-512 ; outil MCP `ereporting_preparer` (période, sans validation ligne à ligne). Restent : format flux 10 exact (XSD de l'annexe 6), transmission à une PA et enregistrements `EREPORTING_LOT` (D-FAC-05).
 - **Référence** : Dolibarr non · Pastèque non · TiBillet non · Odoo non · Autres non
 - **Différenciation** : Construit depuis les clôtures signées (moteur unique).
 - **Dépendances** : F-SES-07, V-19

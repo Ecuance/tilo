@@ -10,6 +10,7 @@ const LIENS: {href: string; libelle: string; droit?: string}[] = [
   {href: '/', libelle: 'Tableau de bord', droit: 'LECTURE_FISCALE'},
   {href: '/catalogue', libelle: 'Catalogue'},
   {href: '/tickets', libelle: 'Tickets', droit: 'LECTURE_FISCALE'},
+  {href: '/factures', libelle: 'Factures', droit: 'LECTURE_FISCALE'},
   {href: '/clotures', libelle: 'Clôtures', droit: 'LECTURE_FISCALE'},
   {href: '/journal', libelle: 'Journal (JET)', droit: 'LECTURE_FISCALE'},
   {href: '/synchronisation', libelle: 'Synchronisation', droit: 'LECTURE_FISCALE'},

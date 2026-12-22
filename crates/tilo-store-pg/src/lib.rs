@@ -25,6 +25,7 @@ pub mod borne;
 pub mod catalogue;
 pub mod consultation;
 pub mod export;
+pub mod facturation;
 pub mod organisation;
 
 use std::collections::BTreeMap;
@@ -96,6 +97,10 @@ pub enum ErreurDepot {
     /// Borne de table ou commande à table refusée (saisie, transition, borne révoquée).
     #[error("borne de table : {0}")]
     Borne(String),
+    /// Facture, avoir ou e-reporting refusé (ticket indisponible, client invalide, écart de
+    /// rapprochement, F-DOC-01, TECH-EINV-04).
+    #[error("facturation : {0}")]
+    Facturation(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {
@@ -1351,7 +1356,10 @@ fn champs_temps(canon: &[u8]) -> (Option<String>, Option<String>) {
             .and_then(ValeurCanonique::en_chaine)
             .map(str::to_owned)
     };
-    let date = texte("date_metier").filter(|d| DateMetier::depuis_texte(d).is_ok());
+    // FACTURE : la date d'émission tient lieu de date métier (projection, F-DOC-01).
+    let date = texte("date_metier")
+        .or_else(|| texte("date_emission"))
+        .filter(|d| DateMetier::depuis_texte(d).is_ok());
     let horodatage = texte("horodatage").filter(|h| Horodatage::depuis_rfc3339(h).is_ok());
     (date, horodatage)
 }

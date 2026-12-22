@@ -1,0 +1,22 @@
+[package]
+name = "tilo-facturation"
+description = "Factures sur demande liées aux tickets, facture électronique EN 16931 (XML CII Factur-X, PDF) et préparation de l'e-reporting B2C : métier sans I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+# Canons scellés (ticket, clôture), sérialisation canonique, SHA-512 : crate sans I/O.
+tilo-fiscal.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# Relecture du XML CII produit (bien-formé, contenu) dans les tests (MIT).
+quick-xml.workspace = true
+
+[lints]
+workspace = true

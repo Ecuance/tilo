@@ -1450,3 +1450,280 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     );
     client.cancel().await.unwrap();
 }
+
+/// F-DOC-01, F-DOC-02, F-INT-03 (lot N) : facture depuis un ticket ingéré, sans ressaisie du
+/// client la seconde fois, droits FACTURE_EMETTRE / FACTURE_AVOIR (refus au lecteur), avoir
+/// soumis à confirmation, détail avec XML CII et PDF, e-reporting préparé en lecture seule.
+#[laravel::test(app = app_signee)]
+async fn un_comptable_facture_des_tickets_et_prepare_l_e_reporting(app: Application) {
+    use base64::Engine as _;
+    use tilo_fiscal::chaine::EtatChaine;
+    use tilo_fiscal::jet::RefOperateur;
+    use tilo_fiscal::numerotation::TypeEnr;
+    use tilo_fiscal::politique::PolitiqueVerification;
+    use tilo_fiscal::signature::Signataire;
+    use tilo_fiscal::temps::DateMetier;
+    use tilo_fiscal::ticket::*;
+    use tilo_store_pg::Enrolement;
+
+    let _verrou = ORGANISATION.lock().await;
+    // Un poste réel avec deux ventes du jour, ingérées dans le registre.
+    let depot = DepotPg::connecter(&banc().url).await.unwrap();
+    let source = SourceId::nouveau("P-EFAC-P01").unwrap();
+    let pq = SignataireMlDsa87::generer().unwrap();
+    let cl = SignataireEcdsaP384::generer().unwrap();
+    let genese = depot
+        .enroler(&Enrolement {
+            siren: Siren::nouveau("123456789").unwrap(),
+            source_id: source.clone(),
+            libelle: "Caisse facturation".to_owned(),
+            spki_pq: pq.spki_der().to_vec(),
+            spki_cl: cl.spki_der().to_vec(),
+            source_precedente: None,
+        })
+        .await
+        .unwrap();
+    let mut etat = EtatChaine::depuis_genese(source.clone(), genese);
+    let politique = PolitiqueVerification::pol_fr_2027_1();
+    let h = maintenant();
+    let jour = DateMetier::depuis_texte(&h.en_rfc3339()[..10]).unwrap();
+    let mut lot = Vec::new();
+    for (i, pu) in [(1u32, 1200i64), (2, 3600)] {
+        let net = Montants {
+            ht: pu * 10_000 / 12_000,
+            tva: pu - pu * 10_000 / 12_000,
+            ttc: pu,
+        };
+        let ligne = LigneTicket {
+            num: 1,
+            parent_num: None,
+            ref_num: None,
+            role: RoleLigne::Article,
+            article_ref: ArticleRef {
+                id: format!("00000000-0000-0000-0000-00000000000{i}"),
+                version: 1,
+            },
+            code_article: format!("ART{i}"),
+            libelle: format!("Article {i}"),
+            categorie: "DIVERS".to_owned(),
+            unite: "PIECE".to_owned(),
+            nature_operation: "BIEN".to_owned(),
+            quantite_milli: 1000,
+            pu,
+            origine_prix: OriginePrix {
+                type_origine: "LISTE".to_owned(),
+                liste: Some("BASE".to_owned()),
+                version_prix: Some(1),
+                palier_milli: Some(0),
+                menu: None,
+                methode: None,
+            },
+            pu_affiche: None,
+            prix_reference: None,
+            motif_prix: None,
+            prix_barre: None,
+            taux_tva_bp: Some(2000),
+            taux: Some(ExplicationTaux {
+                code_taux: "NORMAL".to_owned(),
+                categorie_tva: "S".to_owned(),
+                vatex: None,
+                mention: None,
+                classe_fiscale: "STANDARD".to_owned(),
+                regime_conso: "A_EMPORTER".to_owned(),
+                version_regle: 1,
+                version_taux: 1,
+            }),
+            brut: pu,
+            remises: vec![],
+            remise: 0,
+            total: net,
+            parts_remise_ticket: vec![],
+            part_remise_ticket: 0,
+            net,
+            regime: RegimeLigne::Ca,
+        };
+        let ticket = TicketCanonV1 {
+            mode: source.mode(),
+            nature: NatureTicket::Vente,
+            correction: None,
+            forme: FormeTicket::Ticket,
+            lien: None,
+            etablissement: Etablissement {
+                siren: Siren::nouveau("732829320").unwrap(),
+                siret: "73282932000074".to_owned(),
+                nom: "Boutique Tilo".to_owned(),
+                adresse: "1 place de la Gare, 69000 Lyon".to_owned(),
+            },
+            poste: source.clone(),
+            libelle_poste: "Caisse facturation".to_owned(),
+            operateur: Some(RefOperateur {
+                id: "OP-1".to_owned(),
+                nom_affiche: "Alice".to_owned(),
+            }),
+            session: None,
+            horodatage: Horodatage::depuis_ms_unix(h.ms_unix() - 60_000 + i64::from(i)).unwrap(),
+            tz_min: 0,
+            date_metier: jour,
+            base_calcul: BaseCalcul::Ttc,
+            moteur_v: 1,
+            lignes: vec![ligne],
+            remises_globales: vec![],
+            tva: vec![LigneTva {
+                taux_tva_bp: 2000,
+                montants: net,
+            }],
+            totaux: net,
+            reglements: vec![Reglement {
+                num: 1,
+                moyen: "CB".to_owned(),
+                montant: pu,
+                rendu: 0,
+                ref_externe: None,
+            }],
+            client_ref: None,
+            version_logicielle: tilo_version::version_livraison().unwrap(),
+            hors_ligne: false,
+        };
+        let signataires: [&dyn Signataire; 2] = [&pq, &cl];
+        let enr = etat
+            .sceller(
+                TypeEnr::TICKET,
+                ticket.canoniser().unwrap(),
+                &politique,
+                &signataires,
+            )
+            .unwrap();
+        etat.avancer(&enr, &politique).unwrap();
+        lot.push(enr);
+    }
+    depot.ingerer_lot(&source, &lot, b"lot").await.unwrap();
+
+    // Lecteur : outils visibles, écriture refusée.
+    let (_, jeton) = compte_et_jeton(Role::Lecteur, Role::Lecteur).await;
+    let lecteur = connecter(&app, &jeton).await;
+    let noms: Vec<String> = lecteur
+        .list_all_tools()
+        .await
+        .unwrap()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for attendu in [
+        "facture_creer",
+        "facture_avoir",
+        "factures_lister",
+        "facture_detail",
+        "ereporting_preparer",
+    ] {
+        assert!(noms.iter().any(|n| n == attendu), "{attendu} absent");
+    }
+    let (err, v) = appeler(
+        &lecteur,
+        "facture_creer",
+        json!({ "client_siren": "552100554", "tickets": ["EFAC-P01-00000001"] }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "REFUS", "{v}");
+    lecteur.cancel().await.unwrap();
+
+    // Comptable : facture, puis seconde facture sans ressaisie du client.
+    let (_, jeton) = compte_et_jeton(Role::Comptable, Role::Comptable).await;
+    let client = connecter(&app, &jeton).await;
+    let (err, v) = appeler(
+        &client,
+        "facture_creer",
+        json!({ "client_siren": "552100554", "tickets": ["EFAC-P01-00000001"] }),
+    )
+    .await;
+    assert!(err, "client inconnu sans identité : {v}");
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{v}");
+    let (err, v) = appeler(
+        &client,
+        "facture_creer",
+        json!({
+            "client_siren": "552100554",
+            "client": { "nom": "Société Cliente", "adresse": "10 rue des Lilas, 75011 Paris" },
+            "tickets": ["EFAC-P01-00000001"],
+        }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let numero = v["facture"]["numero"].as_str().unwrap().to_owned();
+    assert_eq!(v["facture"]["total_ttc"], 1200);
+    assert!(v["facture"]["auteur"].as_str().unwrap().starts_with("MCP:"));
+    let (err, v) = appeler(
+        &client,
+        "facture_creer",
+        json!({ "client_siren": "552100554", "tickets": ["EFAC-P01-00000002"] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["facture"]["client"]["nom"], "Société Cliente");
+    // Ticket déjà facturé : refus.
+    let (err, v) = appeler(
+        &client,
+        "facture_creer",
+        json!({ "client_siren": "552100554", "tickets": ["EFAC-P01-00000001"] }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{v}");
+
+    // Détail : XML CII et PDF.
+    let (err, v) = appeler(
+        &client,
+        "facture_detail",
+        json!({ "numero": numero, "pdf": true }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert!(
+        v["xml_cii"]
+            .as_str()
+            .unwrap()
+            .contains("urn:cen.eu:en16931:2017")
+    );
+    let pdf = base64::engine::general_purpose::STANDARD
+        .decode(v["pdf_base64"].as_str().unwrap())
+        .unwrap();
+    assert!(pdf.starts_with(b"%PDF-1.7"));
+
+    // Avoir : confirmation exigée, puis émis.
+    let (err, v) = appeler(
+        &client,
+        "facture_avoir",
+        json!({ "numero": numero, "motif": "Erreur" }),
+    )
+    .await;
+    assert!(err);
+    assert_eq!(erreur(&v), "CONFIRMATION_REQUISE", "{v}");
+    let (err, v) = appeler(
+        &client,
+        "facture_avoir",
+        json!({ "numero": numero, "motif": "Erreur de destinataire", "confirmer": true }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["avoir"]["total_ttc"], -1200);
+    let (err, v) = appeler(
+        &client,
+        "factures_lister",
+        json!({ "client_siren": "552100554" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["total"], 3);
+
+    // E-reporting du jour : tickets sans Z, exclus et signalés.
+    let (err, v) = appeler(
+        &client,
+        "ereporting_preparer",
+        json!({ "du": jour.en_texte(), "au": jour.en_texte() }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["lot"]["format"], "TILO-EREPORTING-B2C/1");
+    assert_eq!(v["sha512"].as_str().unwrap().len(), 128);
+    client.cancel().await.unwrap();
+}
