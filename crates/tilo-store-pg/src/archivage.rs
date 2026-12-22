@@ -66,6 +66,15 @@ pub struct ArchiveConnue {
     pub hash_sortie: BTreeMap<SourceId, Empreinte512>,
 }
 
+/// Source dont l'exercice n'est pas établi comme complet (AR § 4.2, contrôle de complétude).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceIncomplete {
+    /// Source.
+    pub source_id: SourceId,
+    /// Motif, en français.
+    pub motif: String,
+}
+
 /// Plan de couverture d'une archive d'exercice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanArchive {
@@ -260,6 +269,114 @@ impl DepotPg {
         })
     }
 
+    /// Contrôle de complétude avant l'archive de l'exercice `[debut, fin]` (AR § 4.2, § 11.2
+    /// étape 2) : postes et sites web enrôlés au plus tard à la fin de l'exercice, ou qui y ont
+    /// écrit, dont le registre ne prouve pas que l'exercice est entièrement reçu et clos.
+    ///
+    /// Une chaîne est sans trou : tout enregistrement postérieur à `fin`, ou une clôture du
+    /// dernier jour, prouve que ce qui précède a été reçu. Sinon le poste peut détenir des ventes
+    /// non synchronisées. Une vente ou un mouvement d'espèces postérieur à la dernière clôture de
+    /// l'intervalle n'est couvert par aucun Z. Une source remplacée (successeur enrôlé, JET
+    /// `SOURCE_REMPLACEE`) ou dont la perte est constatée (`PERTE_DONNEES`) n'est plus attendue ;
+    /// ses ventes non closes restent signalées.
+    pub async fn sources_incompletes(
+        &self,
+        srv_a: &SourceId,
+        (_, fin): (DateMetier, DateMetier),
+    ) -> Result<Vec<SourceIncomplete>, ErreurDepot> {
+        let precedente = self.archive_precedente(srv_a).await?;
+        let sources: Vec<String> = sqlx::query_scalar(
+            "SELECT source_id FROM fiscal.source WHERE nature IN ('POSTE', 'WEB') ORDER BY source_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut incompletes = Vec::new();
+        for id in sources {
+            let source = SourceId::nouveau(&id).map_err(donnee)?;
+            if source.mode() != srv_a.mode() {
+                continue;
+            }
+            let premier = match precedente.as_ref().and_then(|p| p.seq_fin.get(&source)) {
+                Some(s) => s.succ().map_err(donnee)?,
+                None => Seq::PREMIER,
+            };
+            let l = sqlx::query(
+                "WITH e AS (SELECT seq, type_enr, \
+                   coalesce(date_metier, (horodatage AT TIME ZONE 'UTC')::date) AS jour \
+                   FROM fiscal.enregistrement WHERE source_id = $1 AND seq >= $2) \
+                 SELECT (SELECT (enrole_le AT TIME ZONE 'UTC')::date <= $3::date \
+                           FROM fiscal.source WHERE source_id = $1) AS enrolee, \
+                   EXISTS (SELECT 1 FROM e WHERE jour <= $3::date) AS active, \
+                   EXISTS (SELECT 1 FROM e WHERE jour > $3::date \
+                      OR (jour = $3::date AND type_enr = 'CLOTURE')) AS terminee, \
+                   coalesce((SELECT max(seq) FROM e WHERE jour <= $3::date \
+                      AND type_enr IN ('TICKET', 'MOUVEMENT_ESPECES')), 0) \
+                   > coalesce((SELECT max(seq) FROM e WHERE jour <= $3::date \
+                      AND type_enr = 'CLOTURE'), 0) AS ouverte",
+            )
+            .bind(&id)
+            .bind(vers_i64(premier.get())?)
+            .bind(fin.en_texte())
+            .fetch_one(&self.pool)
+            .await?;
+            let drapeau = |n: &str| l.try_get::<bool, _>(n);
+            let motif = if drapeau("ouverte")? {
+                "ventes ou mouvements d'espèces sans clôture journalière (Z)"
+            } else if (drapeau("enrolee")? || drapeau("active")?)
+                && !drapeau("terminee")?
+                && !self.source_retiree(&id).await?
+            {
+                "aucune donnée reçue au-delà de la fin de l'exercice : poste peut-être non synchronisé"
+            } else {
+                continue;
+            };
+            incompletes.push(SourceIncomplete {
+                source_id: source,
+                motif: motif.to_owned(),
+            });
+        }
+        Ok(incompletes)
+    }
+
+    /// Source remplacée par un successeur, ou dont la perte est constatée au JET d'un serveur.
+    async fn source_retiree(&self, id: &str) -> Result<bool, ErreurDepot> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM fiscal.source WHERE source_precedente = $1) \
+             OR EXISTS (SELECT 1 FROM (SELECT convert_from(canon, 'UTF8')::jsonb AS c \
+                  FROM fiscal.enregistrement WHERE type_enr = 'JET' AND source_id IN \
+                  (SELECT source_id FROM fiscal.source \
+                    WHERE nature IN ('SRV_ETAB', 'SRV_ASSUJETTI'))) j \
+                WHERE (c ->> 'code' = 'PERTE_DONNEES' AND c #>> '{details,source}' = $1) \
+                   OR (c ->> 'code' = 'SOURCE_REMPLACEE' AND c #>> '{details,ancienne}' = $1))",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Enregistrement `ARCHIVE` de `SRV-A` qui scelle le ZIP d'empreinte `zip_sha512`, s'il
+    /// existe : seule une archive inscrite est publiée ou déposée (AR § 11.2 étape 6).
+    pub async fn archive_inscrite(
+        &self,
+        srv_a: &SourceId,
+        zip_sha512: Empreinte512,
+    ) -> Result<Option<ArchiveCanonV1>, ErreurDepot> {
+        let canons: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT canon FROM fiscal.enregistrement WHERE source_id = $1 AND type_enr = 'ARCHIVE' \
+             ORDER BY seq",
+        )
+        .bind(srv_a.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        for c in canons {
+            let a = ArchiveCanonV1::depuis_canon(&c).map_err(donnee)?;
+            if a.zip_sha512 == zip_sha512 {
+                return Ok(Some(a));
+            }
+        }
+        Ok(None)
+    }
+
     /// Lit les enregistrements des intervalles (instantané cohérent, lecture seule).
     pub async fn lire_donnees_archive(
         &self,
@@ -385,9 +502,16 @@ impl DepotPg {
                 .bind(i32::try_from(m.version).map_err(donnee)?)
                 .fetch_optional(&mut *tx)
                 .await?;
-                if let Some(c) = canon {
-                    versions.insert((m.domaine, m.objet_id, m.version), c);
-                }
+                let Some(c) = canon else {
+                    return Err(archive(format!(
+                        "référentiel incomplet : {}/{} v{} cité par le jeu {} mais absent du registre",
+                        m.domaine,
+                        m.objet_id,
+                        m.version,
+                        empreinte(&h)?.en_hex()
+                    )));
+                };
+                versions.insert((m.domaine, m.objet_id, m.version), c);
             }
             donnees.jeux.push(JeuExporte {
                 jeu_hash: empreinte(&h)?,

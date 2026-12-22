@@ -399,3 +399,185 @@ async fn facture_avoir_et_refus_pg() {
     assert!(lot.transactions.is_empty());
     assert_eq!(lot.sans_cloture.len(), 1);
 }
+
+/// Chaîne serveur `SRV-E01` enrôlée et un poste avec deux ventes ingérées le 15/03/2027.
+async fn boutique(
+    depot: &tilo_store_pg::DepotPg,
+) -> (ChaineServeur, Poste, tilo_fiscal::chaine::EtatChaine) {
+    let srv = ChaineServeur::nouvelle(
+        SourceId::nouveau("SRV-E01").unwrap(),
+        "Serveur",
+        Siren::nouveau(SIREN_VENDEUR).unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        version(),
+    )
+    .unwrap();
+    depot.enroler_serveur(&srv).await.unwrap();
+    let poste = Poste::nouveau("P-E01-P01");
+    let mut etat = poste.enroler(depot).await;
+    let mut lot = Vec::new();
+    for _ in 0..2 {
+        let t = ticket(
+            "P-E01-P01",
+            15,
+            NatureTicket::Vente,
+            vec![ligne(1, "Livre", 550, 1990, 1, "BIEN")],
+        );
+        lot.push(sceller_ticket(&poste, &mut etat, &t));
+    }
+    let r = depot
+        .ingerer_lot(&poste.source, &lot, b"lot")
+        .await
+        .unwrap();
+    assert!(format!("{r:?}").contains("Accepte"), "{r:?}");
+    (srv, poste, etat)
+}
+
+fn demande_ticket(num: u32) -> DemandeFacturePg {
+    DemandeFacturePg {
+        client_siren: "552100554".to_owned(),
+        client: Some(client()),
+        tickets: vec![RefTicket::Numero(format!("E01-P01-{num:08}"))],
+        option_debits: false,
+        auteur: auteur(),
+    }
+}
+
+/// LEG-EINV-05 : la date d'émission est la date civile de l'établissement, pas la date UTC.
+#[tokio::test]
+async fn date_emission_dans_le_fuseau_de_l_etablissement_pg() {
+    let Some((depot, _)) = base_neuve().await else {
+        return;
+    };
+    let (srv, _, _) = boutique(&depot).await;
+    // 15/03 à 00:30 à Paris (14/03 23:30 UTC), vente de la journée du 15/03.
+    let nuit = Horodatage::depuis_rfc3339("2027-03-14T23:30:00.000Z").unwrap();
+    let f = depot
+        .emettre_facture(&srv, &demande_ticket(1), nuit)
+        .await
+        .unwrap();
+    assert_eq!(f.facture.date_emission.en_texte(), "2027-03-15");
+    // 01/01/2028 à 00:30 à Paris : exercice 2028, pas 2027.
+    let nouvel_an = Horodatage::depuis_rfc3339("2027-12-31T23:30:00.000Z").unwrap();
+    let a = depot
+        .emettre_avoir(&srv, &f.facture.numero, "Erreur", &auteur(), nouvel_an)
+        .await
+        .unwrap();
+    assert_eq!(a.facture.date_emission.en_texte(), "2028-01-01");
+
+    // Établissement en Martinique (UTC-4) : fuseau de sa fiche.
+    let t = Horodatage::depuis_rfc3339("2028-01-10T12:00:00.000Z").unwrap();
+    depot
+        .creer_etablissement(
+            &srv,
+            &tilo_store_pg::organisation::FicheEtablissement {
+                code: "E01".to_owned(),
+                enseigne: "Café de la Gare".to_owned(),
+                adresse: "1 place de la Gare".to_owned(),
+                siret: None,
+                territoire_tva: "DOM_GMR".to_owned(),
+                regime_conso_defaut: "SUR_PLACE".to_owned(),
+                fuseau: "America/Martinique".to_owned(),
+            },
+            &auteur(),
+            tilo_store_pg::organisation::ValidationOrganisation::Validateurs(&[
+                "RESP-1".to_owned(),
+                "RESP-2".to_owned(),
+            ]),
+            t,
+        )
+        .await
+        .unwrap();
+    let t = Horodatage::depuis_rfc3339("2028-02-01T02:00:00.000Z").unwrap();
+    let f = depot
+        .emettre_facture(&srv, &demande_ticket(1), t)
+        .await
+        .unwrap();
+    assert_eq!(f.facture.date_emission.en_texte(), "2028-01-31");
+}
+
+/// F-DOC-01 : ticket corrigé non facturable, par la projection indexée des corrections (un
+/// ticket ordinaire n'y figure pas ; ajout seul, LEG-INALT-01).
+#[tokio::test]
+async fn ticket_corrige_non_facturable_pg() {
+    let Some((depot, _)) = base_neuve().await else {
+        return;
+    };
+    let (srv, poste, mut etat) = boutique(&depot).await;
+    let original = depot
+        .lire_enregistrement("P-E01-P01", etat.tete().unwrap().0.get() - 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut l = ligne(1, "Livre", 550, 1990, -1, "BIEN");
+    l.ref_num = Some(1);
+    let mut retour = ticket("P-E01-P01", 16, NatureTicket::Retour, vec![l]);
+    retour.horodatage = Horodatage::depuis_rfc3339("2027-03-16T09:00:00.000Z").unwrap();
+    retour.correction = Some(Correction {
+        type_correction: TypeCorrection::RetourPartiel,
+        origine: RefDocument::depuis_enregistrement(&original),
+        motif_code: "RETOUR_CLIENT".to_owned(),
+        motif: None,
+        responsable: None,
+        origine_periode_close: false,
+    });
+    let enr = sceller_ticket(&poste, &mut etat, &retour);
+    depot
+        .ingerer_lot(&poste.source, &[enr], b"lot-2")
+        .await
+        .unwrap();
+
+    let t = Horodatage::depuis_rfc3339("2027-03-20T09:00:00.000Z").unwrap();
+    let e = depot
+        .emettre_facture(&srv, &demande_ticket(1), t)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("corrigé"), "{e}");
+    depot
+        .emettre_facture(&srv, &demande_ticket(2), t)
+        .await
+        .unwrap();
+
+    let liens: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT seq, origine_source_id, origine_seq FROM fiscal.ticket_correction")
+            .fetch_all(depot.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        liens,
+        [(
+            i64::try_from(etat.tete().unwrap().0.get()).unwrap(),
+            "P-E01-P01".to_owned(),
+            i64::try_from(original.en_tete.seq.get()).unwrap()
+        )]
+    );
+    for sql in [
+        "DELETE FROM fiscal.ticket_correction",
+        "UPDATE fiscal.ticket_correction SET origine_seq = 99",
+    ] {
+        assert!(
+            sqlx::query(sql).execute(depot.pool()).await.is_err(),
+            "{sql}"
+        );
+    }
+
+    // Base déjà en service : la migration reprend les corrections reçues avant elle.
+    sqlx::raw_sql(
+        "DROP TABLE fiscal.ticket_correction; \
+         DROP FUNCTION fiscal.projeter_ticket_correction() CASCADE;",
+    )
+    .execute(depot.pool())
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0011_ticket_correction.sql"))
+        .execute(depot.pool())
+        .await
+        .unwrap();
+    let repris: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT seq, origine_source_id, origine_seq FROM fiscal.ticket_correction")
+            .fetch_all(depot.pool())
+            .await
+            .unwrap();
+    assert_eq!(repris, liens);
+}

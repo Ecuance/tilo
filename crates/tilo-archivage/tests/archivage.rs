@@ -94,6 +94,8 @@ fn chaine(source: &str) -> (ChaineServeur, Vec<KeyId>) {
 #[derive(Default)]
 struct Seau {
     objets: HashMap<String, (Vec<u8>, String, String)>,
+    /// Dépôts (`PUT`) encore acceptés avant une panne simulée ; `None` : pas de panne.
+    depots_avant_panne: Option<usize>,
 }
 
 type Etat = Arc<Mutex<Seau>>;
@@ -131,6 +133,11 @@ async fn s3_factice(
             };
             if seau.objets.contains_key(&cle) && entete("if-none-match").as_deref() == Some("*") {
                 return StatusCode::PRECONDITION_FAILED.into_response();
+            }
+            match &mut seau.depots_avant_panne {
+                Some(0) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                Some(n) => *n -= 1,
+                None => {}
             }
             seau.objets.insert(cle, (corps.to_vec(), mode, jusqu));
             ([("x-amz-version-id", "v1")], "").into_response()
@@ -252,6 +259,8 @@ async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
         justification: None,
         destinations: vec!["S3_COMPLIANCE".to_owned()],
         tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
+        derogation_tsa: None,
+        derogation_sources: None,
         sortie: sortie.clone(),
         binaires: Vec::new(),
     };
@@ -361,7 +370,7 @@ async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
         assert_eq!(mode, "COMPLIANCE");
         assert_eq!(jusqu, "2039-01-01T00:00:00Z");
     }
-    // Suppression refusée par le stockage ; nouveau dépôt du même nom refusé (jamais d'écrasement).
+    // Suppression refusée par le stockage ; un second dépôt identique est une reprise, sans écriture.
     let suppression = reqwest::Client::new()
         .delete(format!("{point}/archives-tilo/123456789/{}", a.nom))
         .header("authorization", "AWS4-HMAC-SHA256 Credential=TESTCLE/x")
@@ -369,11 +378,11 @@ async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
         .await
         .unwrap();
     assert_eq!(suppression.status(), StatusCode::FORBIDDEN);
-    assert!(
-        deposer_archive(&depot, &srv_a, &s3, &a.chemin, &options, t2)
-            .await
-            .is_err()
-    );
+    let avant = etat.lock().unwrap().objets.clone();
+    deposer_archive(&depot, &srv_a, &s3, &a.chemin, &options, t2)
+        .await
+        .unwrap();
+    assert_eq!(etat.lock().unwrap().objets, avant);
 
     // Rien de neuf à archiver pour cet exercice : refusé.
     let p2 = ParametresArchive {
@@ -432,7 +441,7 @@ fn copier(de: &std::path::Path, vers: &std::path::Path, prefixe: &str) {
 #[allow(clippy::too_many_lines)]
 async fn deux_exercices_rehorodatage_et_alterations_pg() {
     use banc::{Banc, d, reglement, vente_demo};
-    use tilo_archivage::rehorodatage::deposer_preuve;
+    use tilo_archivage::rehorodatage::deposer_preuves;
     use tilo_archivage::rehorodatage::{ParametresRehorodatage, rehorodater};
     use tilo_fiscal::canon::ValeurCanonique;
     use tilo_fiscal::cloture::{ClotureScellee, Exercice, Niveau};
@@ -545,6 +554,8 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         justification: None,
         destinations: vec!["S3_COMPLIANCE".to_owned()],
         tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
+        derogation_tsa: None,
+        derogation_sources: None,
         sortie: sortie.clone(),
         binaires: vec![(
             "tilo-verify-x86_64-unknown-linux-gnu".to_owned(),
@@ -554,6 +565,19 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
 
     // Exercice 2027.
     let t1 = Horodatage::depuis_rfc3339("2028-01-05T10:00:00.000Z").unwrap();
+    // Rien reçu du poste après le 5 janvier 2027 : ses ventes peuvent manquer, archive refusée.
+    let refus = produire_archive(&depot, &srv_a, &tsa, &parametres(2027), t1)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refus.contains("P-E01-P01"), "{refus}");
+    assert!(!sortie.exists());
+    // Le poste se synchronise : sa première journée de 2028 prouve que 2027 est complet.
+    let lot2 = journee(&mut poste, d(2028, 1, 3), 1);
+    depot
+        .ingerer_lot(&poste.source, &lot2, b"{}")
+        .await
+        .unwrap();
     let a1 = produire_archive(&depot, &srv_a, &tsa, &parametres(2027), t1)
         .await
         .unwrap();
@@ -581,16 +605,25 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         assert!(contenu1.contains_key(membre), "{membre}");
     }
 
-    // Exercice 2028 : le poste poursuit sa chaîne ; la seconde archive cite la première.
-    let lot2 = journee(&mut poste, d(2028, 1, 3), 1);
-    depot
-        .ingerer_lot(&poste.source, &lot2, b"{}")
-        .await
-        .unwrap();
+    // Exercice 2028 : la seconde archive cite la première. Le poste n'a rien émis depuis le
+    // 3 janvier 2028 : dérogation motivée, tracée avec la source concernée.
     let t2 = Horodatage::depuis_rfc3339("2029-01-05T10:00:00.000Z").unwrap();
-    let a2 = produire_archive(&depot, &srv_a, &tsa, &parametres(2028), t2)
+    let p2028 = ParametresArchive {
+        derogation_sources: Some("poste arrêté le 3 janvier 2028".to_owned()),
+        ..parametres(2028)
+    };
+    let a2 = produire_archive(&depot, &srv_a, &tsa, &p2028, t2)
         .await
         .unwrap();
+    let demandes = jets(
+        &depot,
+        &racine.path().join("export-jet"),
+        "ARCHIVE_DEMANDEE",
+    )
+    .await;
+    let derniere = demandes.last().unwrap();
+    assert!(derniere.contains("poste arrêté le 3 janvier 2028"));
+    assert!(derniere.contains("P-E01-P01"), "{derniere}");
     assert_ne!(a2.nom, a1.nom);
     let (c, texte) = code(&a2.chemin, &options);
     assert_eq!(c, 0, "{texte}");
@@ -625,6 +658,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         &zips,
         &ParametresRehorodatage {
             forcer: true,
+            tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
             ..ParametresRehorodatage::default()
         },
         t3,
@@ -651,7 +685,10 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         &srv_a,
         &tsa,
         &zips,
-        &ParametresRehorodatage::default(),
+        &ParametresRehorodatage {
+            tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
+            ..ParametresRehorodatage::default()
+        },
         maintenant,
     )
     .await
@@ -677,29 +714,36 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         reqwest::Client::new(),
     )
     .unwrap();
-    deposer_preuve(&s3, &bilan.renouvelees[0], t3)
+    // Panne après la première preuve : l'archive suivante reste en échec, tracée.
+    etat.lock().unwrap().depots_avant_panne = Some(1);
+    let d = deposer_preuves(&depot, &srv_a, &s3, &zips, t3)
         .await
         .unwrap();
+    assert_eq!((d.deposees.len(), d.echecs.len()), (1, 2));
+    // Passage suivant : plus rien à renouveler, mais les preuves manquantes sont déposées.
+    etat.lock().unwrap().depots_avant_panne = None;
+    let d = deposer_preuves(&depot, &srv_a, &s3, &zips, t3)
+        .await
+        .unwrap();
+    assert_eq!((d.deposees.len(), d.echecs.len()), (3, 0));
+    let d = deposer_preuves(&depot, &srv_a, &s3, &zips, t3)
+        .await
+        .unwrap();
+    assert_eq!((d.deposees.len(), d.echecs.len()), (0, 0));
+    let cle = format!("/archives-tilo/123456789/{}.ers.2", a1.nom);
     {
-        let seau = etat.lock().unwrap();
-        let nom = bilan.renouvelees[0]
-            .chemin
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
-        let (_, mode, _) = seau
-            .objets
-            .get(&format!("/archives-tilo/123456789/{nom}"))
-            .unwrap();
-        assert_eq!(mode, "COMPLIANCE");
+        let mut seau = etat.lock().unwrap();
+        assert_eq!(seau.objets.len(), 4);
+        assert!(seau.objets.values().all(|(_, m, _)| m == "COMPLIANCE"));
+        // Autre contenu sous le même nom : jamais écrasé ni accepté.
+        seau.objets.get_mut(&cle).unwrap().0[0] ^= 1;
     }
-    // Jamais d'écrasement d'une preuve déposée.
-    assert!(
-        deposer_preuve(&s3, &bilan.renouvelees[0], t3)
-            .await
-            .is_err()
-    );
+    let altere = etat.lock().unwrap().objets[&cle].clone();
+    let d = deposer_preuves(&depot, &srv_a, &s3, &zips, t3)
+        .await
+        .unwrap();
+    assert_eq!((d.deposees.len(), d.echecs.len()), (0, 1));
+    assert_eq!(etat.lock().unwrap().objets[&cle], altere);
 
     // Altération (1) : un octet de la signature du dernier jeton de .ers.2 → code 1.
     let alt1 = racine.path().join("alt-ers");
@@ -783,4 +827,464 @@ fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
         false,
     )
     .unwrap()
+}
+
+/// Client du S3 factice.
+fn client_s3(point_acces: &str) -> ClientS3 {
+    ClientS3::nouveau(
+        ConfigS3 {
+            point_acces: point_acces.to_owned(),
+            seau: "archives-tilo".to_owned(),
+            prefixe: "123456789/".to_owned(),
+            identifiants: IdentifiantsS3 {
+                cle_acces: "TESTCLE".to_owned(),
+                secret: "secret-de-test".to_owned(),
+                region: "fr-par".to_owned(),
+            },
+        },
+        reqwest::Client::new(),
+    )
+    .unwrap()
+}
+
+fn instant(t: &str) -> Horodatage {
+    Horodatage::depuis_rfc3339(t).unwrap()
+}
+
+/// Registre avec un catalogue publié en `annees` par `SRV-E01`, et la chaîne `SRV-A` enrôlée.
+async fn registre_serveur(annees: &[u16]) -> Option<(DepotPg, ChaineServeur)> {
+    let depot = base_neuve().await?;
+    let (srv, _) = chaine("SRV-E01");
+    depot.enroler_serveur(&srv).await.unwrap();
+    let versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    let validateurs = vec!["RESP-1".to_owned(), "RESP-2".to_owned()];
+    for (i, annee) in annees.iter().enumerate() {
+        let t = instant(&format!("{annee}-01-10T09:00:00.000Z"));
+        if i == 0 {
+            depot
+                .importer_catalogue(&srv, &versions, &auteur_test(), &validateurs, t)
+                .await
+                .unwrap();
+        }
+        depot
+            .publier_catalogue(&srv, "POSTE", t, None, &auteur_test())
+            .await
+            .unwrap();
+    }
+    let (srv_a, _) = chaine("SRV-A");
+    depot.enroler_serveur(&srv_a).await.unwrap();
+    Some((depot, srv_a))
+}
+
+fn parametres(annee: u16, sortie: &std::path::Path, tsa: &TsaSimulee) -> ParametresArchive {
+    ParametresArchive {
+        exercice: (
+            DateMetier::depuis_texte(&format!("{annee}-01-01")).unwrap(),
+            DateMetier::depuis_texte(&format!("{annee}-12-31")).unwrap(),
+        ),
+        raison_sociale: "Boulangerie d'essai".to_owned(),
+        etablissements: Vec::new(),
+        operateur: Some("ADMIN-1".to_owned()),
+        declencheur: "MANUEL".to_owned(),
+        marge_retention_annees: 1,
+        justification: None,
+        destinations: vec!["S3_COMPLIANCE".to_owned()],
+        tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
+        derogation_tsa: None,
+        derogation_sources: None,
+        sortie: sortie.to_path_buf(),
+        binaires: Vec::new(),
+    }
+}
+
+fn options_verification(tsa: &TsaSimulee) -> OptionsArchive {
+    OptionsArchive {
+        ancre: None,
+        tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
+        sans_compagnons: false,
+    }
+}
+
+/// Événements JET de `SRV-A` portant `code`, détails en JSON.
+async fn jets(depot: &DepotPg, dossier: &std::path::Path, code: &str) -> Vec<String> {
+    let _ = std::fs::remove_dir_all(dossier);
+    depot.exporter_controle(dossier).await.unwrap();
+    let lu = Fichiers::depuis_repertoire(dossier)
+        .unwrap()
+        .lire()
+        .unwrap();
+    lu.chaines
+        .get(&SourceId::nouveau("SRV-A").unwrap())
+        .iter()
+        .flat_map(|c| &c.enregistrements)
+        .map(|e| String::from_utf8(e.canon.clone()).unwrap())
+        .filter(|c| c.contains(&format!("\"code\":\"{code}\"")))
+        .collect()
+}
+
+/// Archivage.md § 11.2 : un dépôt interrompu se reprend (objets identiques et verrouillés
+/// constatés, manquants déposés) ; un objet différent n'est jamais écrasé ni accepté.
+#[tokio::test]
+async fn depot_worm_interrompu_puis_repris_pg() {
+    let Some((depot, srv_a)) = registre_serveur(&[2027]).await else {
+        return;
+    };
+    let tsa = TsaSimulee::nouvelle().unwrap();
+    let racine = tempfile::tempdir().unwrap();
+    let t = instant("2028-01-05T10:00:00.000Z");
+    let a = produire_archive(
+        &depot,
+        &srv_a,
+        &tsa,
+        &parametres(2027, &racine.path().join("archives"), &tsa),
+        t,
+    )
+    .await
+    .unwrap();
+    let options = options_verification(&tsa);
+    let (point, etat) = demarrer_s3().await;
+    let s3 = client_s3(&point);
+
+    // Panne au 2e objet : échec tracé, un seul objet au seau.
+    etat.lock().unwrap().depots_avant_panne = Some(1);
+    assert!(
+        deposer_archive(&depot, &srv_a, &s3, &a.chemin, &options, t)
+            .await
+            .is_err()
+    );
+    assert_eq!(etat.lock().unwrap().objets.len(), 1);
+    etat.lock().unwrap().depots_avant_panne = None;
+    let d = deposer_archive(&depot, &srv_a, &s3, &a.chemin, &options, t)
+        .await
+        .unwrap();
+    assert_eq!(d.destinations.len(), 5);
+    assert_eq!(etat.lock().unwrap().objets.len(), 5);
+    let export = racine.path().join("export");
+    assert_eq!(jets(&depot, &export, "ARCHIVE_DEPOSEE").await.len(), 1);
+
+    // Contenu différent, verrou autre que COMPLIANCE ou rétention trop courte : refus.
+    let cle = format!("/archives-tilo/123456789/{}.sig", a.nom);
+    let sain = etat.lock().unwrap().objets[&cle].clone();
+    let mut autre = sain.clone();
+    autre.0[0] ^= 1;
+    let mut gouvernance = sain.clone();
+    gouvernance.1 = "GOVERNANCE".to_owned();
+    let mut court = sain.clone();
+    court.2 = "2030-01-01T00:00:00Z".to_owned();
+    for objet in [autre, gouvernance, court] {
+        etat.lock()
+            .unwrap()
+            .objets
+            .insert(cle.clone(), objet.clone());
+        assert!(
+            deposer_archive(&depot, &srv_a, &s3, &a.chemin, &options, t)
+                .await
+                .is_err()
+        );
+        assert_eq!(etat.lock().unwrap().objets[&cle], objet, "jamais écrasé");
+    }
+}
+
+/// Une inscription qui échoue ne laisse aucune archive sous son nom définitif et ne bloque pas
+/// la relance (archivage.md § 11.2 étape 6).
+#[tokio::test]
+async fn inscription_echouee_puis_relancee_pg() {
+    let Some((depot, srv_a)) = registre_serveur(&[2027]).await else {
+        return;
+    };
+    let tsa = TsaSimulee::nouvelle().unwrap();
+    let racine = tempfile::tempdir().unwrap();
+    let sortie = racine.path().join("archives");
+    let p = parametres(2027, &sortie, &tsa);
+    let t = instant("2028-01-05T10:00:00.000Z");
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.panne() RETURNS trigger LANGUAGE plpgsql AS \
+         $f$ BEGIN RAISE EXCEPTION 'panne simulée'; END $f$; \
+         CREATE TRIGGER a_panne BEFORE INSERT ON fiscal.enregistrement FOR EACH ROW \
+         WHEN (NEW.type_enr = 'ARCHIVE') EXECUTE FUNCTION public.panne();",
+    )
+    .execute(depot.pool())
+    .await
+    .unwrap();
+    assert!(produire_archive(&depot, &srv_a, &tsa, &p, t).await.is_err());
+    // Rien sous le nom définitif ; l'archive non inscrite ne peut pas être déposée.
+    let nom = "archive-123456789-2027-A-000001.zip";
+    assert!(!sortie.join(nom).exists());
+    let en_cours = std::fs::read_dir(&sortie)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let (point, etat) = demarrer_s3().await;
+    let refus = deposer_archive(
+        &depot,
+        &srv_a,
+        &client_s3(&point),
+        &en_cours.join(nom),
+        &options_verification(&tsa),
+        t,
+    )
+    .await
+    .unwrap_err();
+    assert!(refus.to_string().contains("SRV-A"), "{refus}");
+    assert!(etat.lock().unwrap().objets.is_empty());
+    sqlx::raw_sql("DROP TRIGGER a_panne ON fiscal.enregistrement;")
+        .execute(depot.pool())
+        .await
+        .unwrap();
+    let a = produire_archive(&depot, &srv_a, &tsa, &p, t).await.unwrap();
+    assert_eq!(a.nom, "archive-123456789-2027-A-000001.zip");
+    let (c, texte) = code(&a.chemin, &options_verification(&tsa));
+    assert!(matches!(c, 0 | 3), "{texte}");
+
+    // Arrêt entre l'inscription et le nom définitif : la relance achève la publication.
+    let travail = sortie.join(".en-cours-interrompue");
+    std::fs::create_dir(&travail).unwrap();
+    for s in ["", ".sha512", ".sig", ".ers.1"] {
+        let n = format!("{nom}{s}");
+        std::fs::rename(sortie.join(&n), travail.join(&n)).unwrap();
+    }
+    let e = produire_archive(&depot, &srv_a, &tsa, &p, t)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("achevée"), "{e}");
+    assert!(!travail.exists());
+    let (c, texte) = code(&a.chemin, &options_verification(&tsa));
+    assert!(matches!(c, 0 | 3), "{texte}");
+}
+
+/// Archivage.md § 9.4 : sans certificat de TSA reconnu, ni archive ni ré-horodatage, sauf
+/// dérogation motivée inscrite au JET.
+#[tokio::test]
+async fn origine_de_la_tsa_exigee_pg() {
+    use tilo_archivage::rehorodatage::{ParametresRehorodatage, rehorodater};
+    let Some((depot, srv_a)) = registre_serveur(&[2027]).await else {
+        return;
+    };
+    let tsa = TsaSimulee::nouvelle().unwrap();
+    let racine = tempfile::tempdir().unwrap();
+    let t = instant("2028-01-05T10:00:00.000Z");
+    let sans = ParametresArchive {
+        tsa_certificats: BTreeSet::new(),
+        ..parametres(2027, &racine.path().join("archives"), &tsa)
+    };
+    let export = racine.path().join("export");
+    assert!(
+        produire_archive(&depot, &srv_a, &tsa, &sans, t)
+            .await
+            .is_err()
+    );
+    assert!(jets(&depot, &export, "ARCHIVE_DEMANDEE").await.is_empty());
+    let deroge = ParametresArchive {
+        derogation_tsa: Some("TSA de recette".to_owned()),
+        ..sans
+    };
+    let a = produire_archive(&depot, &srv_a, &tsa, &deroge, t)
+        .await
+        .unwrap();
+    let demandes = jets(&depot, &export, "ARCHIVE_DEMANDEE").await;
+    assert!(demandes[0].contains("TSA de recette"), "{}", demandes[0]);
+
+    let autre = TsaSimulee::nouvelle().unwrap();
+    for reconnus in [BTreeSet::new(), BTreeSet::from([autre.certificat_sha512()])] {
+        let p = ParametresRehorodatage {
+            forcer: true,
+            tsa_certificats: reconnus,
+            ..ParametresRehorodatage::default()
+        };
+        let zips = std::slice::from_ref(&a.chemin);
+        assert!(
+            rehorodater(&depot, &srv_a, &tsa, zips, &p, t)
+                .await
+                .is_err()
+        );
+        assert!(!a.chemin.with_extension("zip.ers.2").exists());
+    }
+}
+
+/// Une archive altérée n'empêche pas le ré-horodatage des archives saines ; l'anomalie est
+/// inscrite au JET (`ARCHIVE_ECHEC`) et signalée.
+#[tokio::test]
+async fn rehorodatage_continue_malgre_une_archive_alteree_pg() {
+    use tilo_archivage::rehorodatage::{ParametresRehorodatage, rehorodater};
+    let Some((depot, srv_a)) = registre_serveur(&[2027, 2028]).await else {
+        return;
+    };
+    let tsa = TsaSimulee::nouvelle().unwrap();
+    let racine = tempfile::tempdir().unwrap();
+    let sortie = racine.path().join("archives");
+    let mut zips = Vec::new();
+    for annee in [2027, 2028] {
+        let t = instant(&format!("{}-01-05T10:00:00.000Z", annee + 1));
+        zips.push(
+            produire_archive(&depot, &srv_a, &tsa, &parametres(annee, &sortie, &tsa), t)
+                .await
+                .unwrap()
+                .chemin,
+        );
+    }
+    let mut octets = std::fs::read(&zips[0]).unwrap();
+    let i = octets.len() / 2;
+    octets[i] ^= 1;
+    std::fs::write(&zips[0], octets).unwrap();
+    let bilan = rehorodater(
+        &depot,
+        &srv_a,
+        &tsa,
+        &zips,
+        &ParametresRehorodatage {
+            forcer: true,
+            tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
+            ..ParametresRehorodatage::default()
+        },
+        instant("2029-01-06T10:00:00.000Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bilan.renouvelees.len(), 1);
+    assert_eq!(bilan.renouvelees[0].zip, zips[1]);
+    assert_eq!(bilan.echecs.len(), 1);
+    let echecs = jets(&depot, &racine.path().join("export"), "ARCHIVE_ECHEC").await;
+    assert_eq!(echecs.len(), 1);
+    assert!(echecs[0].contains("archive-123456789-2027-A-000001.zip"));
+}
+
+/// Contrôle de complétude (archivage.md § 4.2) : ventes sans Z, poste sans donnée après
+/// l'exercice, source remplacée, perte constatée au JET.
+#[tokio::test]
+async fn sources_incompletes_listees_pg() {
+    use banc::{Banc, d, reglement, vente_demo};
+    use tilo_fiscal::cloture::Exercice;
+    use tilo_scellement::moteur::Reel;
+    let Some((depot, _)) = registre_serveur(&[2027]).await else {
+        return;
+    };
+    let srv_a = SourceId::nouveau("SRV-A").unwrap();
+    let enrolement = |source: &str, b: &Banc<Reel>, precedente| tilo_store_pg::Enrolement {
+        siren: Siren::nouveau("123456789").unwrap(),
+        source_id: SourceId::nouveau(source).unwrap(),
+        libelle: "Caisse".to_owned(),
+        spki_pq: b.pq.spki_der().to_vec(),
+        spki_cl: b.cl.spki_der().to_vec(),
+        source_precedente: precedente,
+    };
+    let banc = |source: &str| {
+        Banc::<Reel>::avec_exercice(
+            source,
+            d(2027, 1, 4),
+            Exercice {
+                id: "2027".to_owned(),
+                debut: d(2027, 1, 1),
+                fin: d(2027, 12, 31),
+            },
+        )
+    };
+    let mut p1 = banc("P-E01-P01");
+    depot
+        .enroler(&enrolement("P-E01-P01", &p1, None))
+        .await
+        .unwrap();
+    // Fin lointaine : la date d'enrôlement (horloge du serveur) est toujours antérieure.
+    let exercice = (d(2027, 1, 1), d(2099, 12, 31));
+    let liste = async || {
+        depot
+            .sources_incompletes(&srv_a, exercice)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.source_id.to_string(), s.motif))
+            .collect::<Vec<_>>()
+    };
+
+    let jour = d(2027, 1, 4);
+    let v = vente_demo(&[reglement("CB", 1524)]);
+    p1.vendre(&v, &p1.contexte(jour, None));
+    let n = p1.enregistrements.len();
+    depot
+        .ingerer_lot(&p1.source, &p1.enregistrements, b"{}")
+        .await
+        .unwrap();
+    let l = liste().await;
+    assert_eq!(l.len(), 1);
+    assert!(l[0].1.contains("sans clôture"), "{l:?}");
+
+    p1.z(jour);
+    depot
+        .ingerer_lot(&p1.source, &p1.enregistrements[n..], b"{}")
+        .await
+        .unwrap();
+    let l = liste().await;
+    assert!(l[0].1.contains("non synchronisé"), "{l:?}");
+    // Le Z du dernier jour de l'exercice suffit.
+    assert!(
+        depot
+            .sources_incompletes(&srv_a, (d(2027, 1, 1), jour))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Remplacé par P02 : P01 n'est plus attendu ; P02, enrôlé et muet, l'est.
+    let tete = p1.enregistrements.last().unwrap().hash;
+    let p2 = banc("P-E01-P02");
+    depot
+        .enroler(&enrolement(
+            "P-E01-P02",
+            &p2,
+            Some((p1.source.clone(), tete)),
+        ))
+        .await
+        .unwrap();
+    let l = liste().await;
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].0, "P-E01-P02");
+
+    // Perte constatée au JET serveur (aucune API ne l'émet encore : ligne posée à la main).
+    let mut tx = depot.pool().begin().await.unwrap();
+    sqlx::raw_sql(
+        "SET LOCAL session_replication_role = replica; \
+         WITH t AS (SELECT dernier_seq + 1 AS seq, dernier_hash AS h FROM fiscal.tete_chaine \
+                     WHERE source_id = 'SRV-E01'), \
+         i AS (INSERT INTO fiscal.chaine_index (source_id, seq, type_enr, num_doc, prev_hash, hash) \
+               SELECT 'SRV-E01', seq, 'JET', 999, h, sha512('perte') FROM t) \
+         INSERT INTO fiscal.enregistrement (source_id, seq, classe, mois, type_enr, num_doc, \
+           hash_alg, canon_v, politique_id, prev_hash, hash, canon) \
+         SELECT 'SRV-E01', seq, 'TRACE', '2027-01-01', 'JET', 999, 1, 1, 'X', h, sha512('perte'), \
+           convert_to('{\"code\":\"PERTE_DONNEES\",\"details\":{\"source\":\"P-E01-P02\"}}', 'UTF8') \
+         FROM t",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(liste().await.is_empty());
+}
+
+/// Une version de référentiel citée par un jeu mais absente du registre arrête l'archive.
+#[tokio::test]
+async fn version_de_referentiel_absente_refusee_pg() {
+    let Some((depot, srv_a)) = registre_serveur(&[2027]).await else {
+        return;
+    };
+    let mut tx = depot.pool().begin().await.unwrap();
+    sqlx::raw_sql(
+        "SET LOCAL session_replication_role = replica; DELETE FROM referentiel.taux_tva_version;",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let tsa = TsaSimulee::nouvelle().unwrap();
+    let racine = tempfile::tempdir().unwrap();
+    let e = produire_archive(
+        &depot,
+        &srv_a,
+        &tsa,
+        &parametres(2027, &racine.path().join("archives"), &tsa),
+        instant("2028-01-05T10:00:00.000Z"),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.to_string().contains("référentiel incomplet"), "{e}");
 }

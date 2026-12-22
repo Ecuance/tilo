@@ -199,6 +199,71 @@ fn reservation_programmee_appliquee_a_sa_date() {
     );
 }
 
+/// Catalogue de test où l'objet `code` (liste ou promotion) reçoit une version 2, publiée le
+/// 2027-01-01 avec effet au 2027-02-01, de portée `portee`.
+fn portee_v2(domaine: &str, code: &str, portee: &[&str]) -> JeuCatalogue {
+    let mut json: serde_json::Value = serde_json::from_str(CATALOGUE_TEST_JSON).unwrap();
+    let versions = json["versions"].as_array_mut().unwrap();
+    let mut v2 = versions
+        .iter()
+        .find(|v| v["contenu"][domaine]["code"] == code)
+        .unwrap()
+        .clone();
+    v2["version"] = 2.into();
+    v2["valide_depuis"] = "2027-01-01T00:00:00.000Z".into();
+    v2["effet"] = "2027-02-01".into();
+    v2["contenu"][domaine]["etablissements"] = serde_json::Value::from(portee.to_vec());
+    versions.push(v2);
+    let fichier = FichierCatalogue::depuis_json(json.to_string().as_bytes()).unwrap();
+    JeuCatalogue::construire(fichier.versions_scellees().unwrap()).unwrap()
+}
+
+/// Net d'une unité, promotions déduites, dans le jeu **publié** le 2027-01-10 pour `etab`.
+fn net_publie(jeu: &JeuCatalogue, etab: &str, article: &str, le: &str) -> i64 {
+    let publie = jeu
+        .pour_etablissement(etab, ms("2027-01-10T09:00:00.000Z"), jour("2027-01-10"))
+        .unwrap();
+    let (t, d) = (ms(&format!("{le}T09:00:00.000Z")), jour(le));
+    publie.verifier_coherence(etab, t, d).unwrap();
+    let calc = publie.instantane(&publie.selection(t, d), etab).unwrap();
+    let l = resoudre(
+        &calc,
+        &params(etab),
+        article,
+        Quantite::UNE,
+        instant_ligne(t, 60, d).unwrap(),
+    )
+    .unwrap();
+    l.prix.pu.centimes() - l.remises.iter().map(|r| r.montant.centimes()).sum::<i64>()
+}
+
+/// CAT § 6.3 : une liste ou une promotion dont une version **future** change la portée reste
+/// publiée et appliquée jusqu'à son effet, puis bascule hors ligne à sa date.
+#[test]
+fn portee_future_d_une_liste_ou_d_une_promotion() {
+    // Mug : 10,00 € par la liste ETAB-E01, 12,00 € par la liste BASE.
+    let retiree = portee_v2("liste_prix", "ETAB-E01", &["E03"]);
+    assert_eq!(net_publie(&retiree, "E01", "MUG", "2027-01-10"), 1000);
+    assert_eq!(net_publie(&retiree, "E01", "MUG", "2027-02-01"), 1200);
+    assert_eq!(net_publie(&retiree, "E03", "MUG", "2027-01-10"), 1200);
+    assert_eq!(net_publie(&retiree, "E03", "MUG", "2027-02-01"), 1000);
+    // Croissant : 1,20 €, promotion de 0,20 € à E01.
+    let promo = portee_v2("regle_prix", "PROMO-CROISSANT", &["E03"]);
+    assert_eq!(net_publie(&promo, "E01", "CROISSANT", "2027-01-10"), 100);
+    assert_eq!(net_publie(&promo, "E01", "CROISSANT", "2027-02-01"), 120);
+    assert_eq!(net_publie(&promo, "E03", "CROISSANT", "2027-01-10"), 120);
+    assert_eq!(net_publie(&promo, "E03", "CROISSANT", "2027-02-01"), 100);
+    // Aucune version retenue ne vise E02 : ni la liste, ni ses prix ne sont publiés.
+    let e02 = retiree
+        .pour_etablissement("E02", ms("2027-01-10T09:00:00.000Z"), jour("2027-01-10"))
+        .unwrap();
+    assert!(
+        !e02.versions()
+            .iter()
+            .any(|v| matches!(&v.version.contenu, Contenu::ListePrix(l) if l.code == "ETAB-E01"))
+    );
+}
+
 proptest! {
     /// La résolution (tilo-referentiel et tilo-domain), `article_vendable` et le jeu publié
     /// appliquent tous la règle `portee_vise`, pour toute portée et tout établissement.

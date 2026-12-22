@@ -66,7 +66,7 @@ pub fn code_unite(unite: &str) -> &'static str {
 }
 
 /// Motif d'exonération par défaut (BT-120) pour les catégories qui l'exigent.
-fn motif_exoneration(categorie: &str) -> Option<&'static str> {
+pub(crate) fn motif_exoneration(categorie: &str) -> Option<&'static str> {
     match categorie {
         "E" => Some("Exonération de TVA"),
         "AE" => Some("Autoliquidation"),
@@ -149,6 +149,7 @@ impl Xml {
         base: Option<i64>,
         categorie: &str,
         vatex: Option<&str>,
+        mention: Option<&str>,
         taux_bp: u32,
     ) {
         self.ouvrir("ram:ApplicableTradeTax");
@@ -156,7 +157,9 @@ impl Xml {
             self.texte("ram:CalculatedAmount", &euros(t));
         }
         self.texte("ram:TypeCode", "VAT");
-        let motif = motif_exoneration(categorie);
+        // BT-120 : mention légale du ticket, sinon motif par défaut de la catégorie. Interdit
+        // pour une catégorie taxée (BR-S-10, BR-Z-10).
+        let motif = motif_exoneration(categorie).map(|defaut| mention.unwrap_or(defaut));
         if base.is_some()
             && let Some(m) = motif
         {
@@ -266,7 +269,7 @@ pub fn generer_cii(f: &FactureCanonV1) -> String {
         x.attr("ram:BilledQuantity", "unitCode", unite, &quantite(qte));
         x.fermer("ram:SpecifiedLineTradeDelivery");
         x.ouvrir("ram:SpecifiedLineTradeSettlement");
-        x.taxe(None, None, &l.categorie_tva, None, l.taux_tva_bp);
+        x.taxe(None, None, &l.categorie_tva, None, None, l.taux_tva_bp);
         x.ouvrir("ram:SpecifiedTradeSettlementLineMonetarySummation");
         x.texte("ram:LineTotalAmount", &euros(ht));
         x.fermer("ram:SpecifiedTradeSettlementLineMonetarySummation");
@@ -309,6 +312,7 @@ pub fn generer_cii(f: &FactureCanonV1) -> String {
             Some(a(t.montants.ht)),
             &t.categorie_tva,
             t.vatex.as_deref(),
+            f.mentions_tva(t).as_deref(),
             t.taux_tva_bp,
         );
     }
@@ -408,6 +412,18 @@ pub fn controler_en16931(f: &FactureCanonV1) -> Vec<Avertissement> {
                 ),
             });
         }
+    }
+    // LEG-EINV-05 : le motif générique de la catégorie E ne cite aucun texte.
+    if f.lignes
+        .iter()
+        .any(|l| l.categorie_tva == "E" && l.vatex.is_none() && l.mention.is_none())
+    {
+        av.push(Avertissement {
+            regle: "BR-E-10",
+            detail: "ligne exonérée sans mention légale ni code VATEX sur le ticket : motif \
+                     d'exonération générique"
+                .to_owned(),
+        });
     }
     if f.vendeur.tva_intra.is_none()
         && f.tva

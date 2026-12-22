@@ -7,11 +7,16 @@
 //! tilo-archivage verifier <archive.zip> [--ancre <fichier>] [--tsa-certificat <sha512>]... [--json]
 //! tilo-archivage deposer <archive.zip> [--tsa-certificat <sha512>]...
 //! tilo-archivage rehorodater <répertoire|archive.zip>... [--age-max-jours 730] [--preavis-jours 90]
-//!                            [--forcer] [--deposer]
+//!                            [--forcer] [--deposer] [--tsa-certificat <sha512>]...
 //! ```
 //!
 //! `rehorodater` est la tâche **périodique** de ré-horodatage RFC 4998 (à planifier, par exemple
-//! chaque semaine) : seules les preuves échues sont renouvelées, en un seul jeton.
+//! chaque semaine) : seules les preuves échues sont renouvelées, en un seul jeton. Une archive en
+//! échec n'arrête pas les autres ; le code de sortie est alors 1.
+//!
+//! `produire` et `rehorodater` exigent au moins un `--tsa-certificat` (ou `--derogation-tsa
+//! <motif>`) ; `produire` refuse un exercice dont un poste n'est pas clos ou pas synchronisé, sauf
+//! `--derogation-sources <motif>`. Les motifs sont inscrits au JET.
 //!
 //! Variables d'environnement :
 //! - `TILO_DATABASE_URL` (produire, deposer) : registre PostgreSQL ;
@@ -35,7 +40,7 @@ use clap::{Parser, Subcommand};
 use tilo_archivage::production::{ParametresArchive, deposer_archive, produire_archive};
 use tilo_archivage::rehorodatage::{
     AGE_MAX_JOURS_DEFAUT, PREAVIS_JOURS_DEFAUT, ParametresRehorodatage, archives_du_repertoire,
-    deposer_preuve, rehorodater,
+    deposer_preuves, rehorodater,
 };
 use tilo_archivage::retention::MARGE_DEFAUT_ANNEES;
 use tilo_archivage::s3::{ClientS3, ConfigS3, IdentifiantsS3};
@@ -82,6 +87,13 @@ enum Commande {
         /// SHA-512 (hexadécimal) d'un certificat de TSA reconnu, répétable.
         #[arg(long)]
         tsa_certificat: Vec<String>,
+        /// Motif pour accepter une TSA dont l'origine n'est pas établie (inscrit au JET).
+        #[arg(long, value_name = "MOTIF")]
+        derogation_tsa: Option<String>,
+        /// Motif pour archiver malgré des postes non clos ou non synchronisés (inscrit au JET
+        /// avec leur liste).
+        #[arg(long, value_name = "MOTIF")]
+        derogation_sources: Option<String>,
         /// Répertoire des binaires de tilo-verify à embarquer (fichiers tilo-verify-*).
         #[arg(long)]
         outils: Option<PathBuf>,
@@ -100,9 +112,15 @@ enum Commande {
         /// Renouveler toutes les preuves, échues ou non.
         #[arg(long)]
         forcer: bool,
-        /// Déposer chaque nouvelle preuve sur le stockage WORM.
+        /// Déposer sur le stockage WORM toutes les preuves locales qui y manquent.
         #[arg(long)]
         deposer: bool,
+        /// SHA-512 (hexadécimal) d'un certificat de TSA reconnu, répétable.
+        #[arg(long)]
+        tsa_certificat: Vec<String>,
+        /// Motif pour accepter une TSA dont l'origine n'est pas établie (inscrit au JET).
+        #[arg(long, value_name = "MOTIF")]
+        derogation_tsa: Option<String>,
     },
     /// Vérifie une archive (délégué à tilo-verify).
     Verifier {
@@ -223,6 +241,8 @@ async fn executer(cli: Cli) -> Result<u8, String> {
             operateur,
             destination,
             tsa_certificat,
+            derogation_tsa,
+            derogation_sources,
             outils,
         } => {
             let exercice = (
@@ -247,6 +267,8 @@ async fn executer(cli: Cli) -> Result<u8, String> {
                 justification: None,
                 destinations: destination,
                 tsa_certificats: certificats(&tsa_certificat)?,
+                derogation_tsa,
+                derogation_sources,
                 sortie,
                 binaires: match outils {
                     Some(r) => binaires(&r)?,
@@ -272,6 +294,8 @@ async fn executer(cli: Cli) -> Result<u8, String> {
             preavis_jours,
             forcer,
             deposer,
+            tsa_certificat,
+            derogation_tsa,
         } => {
             let mut zips = Vec::new();
             for c in chemins {
@@ -287,6 +311,8 @@ async fn executer(cli: Cli) -> Result<u8, String> {
                 age_max_jours,
                 preavis_jours,
                 forcer,
+                tsa_certificats: certificats(&tsa_certificat)?,
+                derogation_tsa,
             };
             let bilan = rehorodater(&depot, &serveur, &tsa, &zips, &p, maintenant()?)
                 .await
@@ -300,16 +326,21 @@ async fn executer(cli: Cli) -> Result<u8, String> {
             for r in &bilan.renouvelees {
                 println!("preuve renouvelée : {}", r.chemin.display());
             }
-            if deposer && !bilan.renouvelees.is_empty() {
+            let mut echecs = bilan.echecs;
+            if deposer {
                 let s3 = ClientS3::nouveau(config_s3()?, http()?).map_err(|e| e.to_string())?;
-                for r in &bilan.renouvelees {
-                    let d = deposer_preuve(&s3, r, maintenant()?)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                let d = deposer_preuves(&depot, &serveur, &s3, &zips, maintenant()?)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                for d in &d.deposees {
                     println!("déposée en COMPLIANCE : {d}");
                 }
+                echecs.extend(d.echecs);
             }
-            Ok(0)
+            for (nom, motif) in &echecs {
+                eprintln!("ÉCHEC {nom} : {motif}");
+            }
+            Ok(u8::from(!echecs.is_empty()))
         }
         Commande::Verifier {
             zip,

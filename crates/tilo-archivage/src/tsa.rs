@@ -8,6 +8,7 @@
 //! prestataire) ; son URL se configure (`TILO_ARCHIVE_TSA_URL`). L'empreinte SHA-512 de son
 //! certificat est remise au contrôleur hors archive (`tilo-verify archive --tsa-certificat`).
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,9 +25,9 @@ use der::oid::ObjectIdentifier;
 use der::{Any, Decode, Encode};
 use tilo_fiscal::hachage::{Empreinte512, sha512};
 use tilo_verify::horodatage::{
-    EssCertIdV2, OID_ATTR_CONTENT_TYPE, OID_ATTR_MESSAGE_DIGEST, OID_ATTR_SIGNING_CERT_V2,
-    OID_CT_TSTINFO, OID_ECDSA_SHA384, OID_SHA384, OID_SHA512, OID_SIGNED_DATA, SignatureTsa,
-    SigningCertificateV2, jeton_depuis_reponse, verifier_jeton,
+    EssCertIdV2, JetonVerifie, OID_ATTR_CONTENT_TYPE, OID_ATTR_MESSAGE_DIGEST,
+    OID_ATTR_SIGNING_CERT_V2, OID_CT_TSTINFO, OID_ECDSA_SHA384, OID_SHA384, OID_SHA512,
+    OID_SIGNED_DATA, SignatureTsa, SigningCertificateV2, jeton_depuis_reponse, verifier_jeton,
 };
 use x509_cert::Certificate;
 use x509_cert::attr::Attribute;
@@ -118,6 +119,53 @@ fn controler(
     let v = verifier_jeton(jeton, empreinte, nonce).map_err(horo)?;
     if let SignatureTsa::NonVerifiee(motif) = v.signature {
         tracing::warn!(%motif, "signature de la TSA non vérifiable par cette version");
+    }
+    Ok(())
+}
+
+/// Exige que l'origine d'un jeton soit établie (AR § 9.4) : signature de la TSA vérifiée et
+/// certificat parmi les certificats `reconnus`.
+pub fn exiger_origine(
+    jeton: &JetonVerifie,
+    reconnus: &BTreeSet<Empreinte512>,
+) -> Result<(), ErreurArchivage> {
+    if let SignatureTsa::NonVerifiee(motif) = &jeton.signature {
+        return Err(horo(format!("signature de la TSA non vérifiée : {motif}")));
+    }
+    if jeton
+        .certificat_tsa_sha512
+        .is_some_and(|c| reconnus.contains(&c))
+    {
+        Ok(())
+    } else {
+        Err(horo("certificat de la TSA absent des certificats reconnus"))
+    }
+}
+
+/// Une dérogation porte un motif lisible, inscrit au JET.
+pub(crate) fn controler_motif(motif: &str) -> Result<(), ErreurArchivage> {
+    if motif.trim().is_empty() || motif.chars().count() > 500 {
+        return Err(ErreurArchivage::Configuration(
+            "motif de dérogation : 1 à 500 caractères".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Sans dérogation, refuse d'emblée une opération sans certificat de TSA reconnu.
+pub(crate) fn exiger_certificats(
+    reconnus: &BTreeSet<Empreinte512>,
+    derogation: Option<&str>,
+) -> Result<(), ErreurArchivage> {
+    if let Some(m) = derogation {
+        controler_motif(m)?;
+    }
+    if reconnus.is_empty() && derogation.is_none() {
+        return Err(ErreurArchivage::Configuration(
+            "aucun certificat de TSA reconnu (--tsa-certificat) : l'origine des jetons ne serait \
+             pas établie"
+                .to_owned(),
+        ));
     }
     Ok(())
 }

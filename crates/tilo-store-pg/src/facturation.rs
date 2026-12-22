@@ -112,11 +112,43 @@ pub struct ResumeFacture {
     pub lien: Option<String>,
 }
 
-fn jour(h: Horodatage) -> Result<DateMetier, ErreurDepot> {
-    h.en_rfc3339()
-        .get(..10)
-        .and_then(|d| DateMetier::depuis_texte(d).ok())
-        .ok_or_else(|| donnee("horodatage illisible"))
+/// Fuseau d'une chaîne serveur sans fiche d'établissement (établissement métropolitain).
+const FUSEAU_DEFAUT: &str = "Europe/Paris";
+
+/// Date civile de `maintenant` dans le fuseau de l'établissement émetteur (LEG-EINV-05) : une
+/// facture émise à 00:30 porte la date du jour local, pas celle de la veille en UTC. Conversion
+/// par la base de fuseaux de PostgreSQL (heure d'été comprise).
+async fn date_civile(
+    tx: &mut Transaction<'_, Postgres>,
+    serveur: &ChaineServeur,
+    maintenant: Horodatage,
+) -> Result<DateMetier, ErreurDepot> {
+    let source = serveur.source_id().as_str();
+    let fuseau: Option<String> = sqlx::query_scalar(
+        "SELECT fuseau FROM referentiel.etablissement_version \
+         WHERE id = $1 AND valide_depuis <= $2::timestamptz \
+         AND effet_au <= ($2::timestamptz AT TIME ZONE 'UTC')::date \
+         ORDER BY version DESC LIMIT 1",
+    )
+    .bind(source.strip_prefix("SRV-").unwrap_or(source))
+    .bind(maintenant.en_rfc3339())
+    .fetch_optional(&mut **tx)
+    .await?;
+    let fuseau = fuseau.unwrap_or_else(|| FUSEAU_DEFAUT.to_owned());
+    let jour: String =
+        sqlx::query_scalar("SELECT ($1::timestamptz AT TIME ZONE $2::text)::date::text")
+            .bind(maintenant.en_rfc3339())
+            .bind(&fuseau)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|e| match &e {
+                // 22023 : fuseau inconnu de la base.
+                sqlx::Error::Database(d) if d.code().as_deref() == Some("22023") => refus(format!(
+                    "fuseau {fuseau} de l'établissement inconnu : corriger sa fiche"
+                )),
+                _ => e.into(),
+            })?;
+    DateMetier::depuis_texte(&jour).map_err(donnee)
 }
 
 /// Relit un enregistrement dans la transaction et revérifie son empreinte (INV-INALT-01).
@@ -169,30 +201,22 @@ async fn position_ticket(
     }
 }
 
-/// Vrai si un ticket de correction (annulation, retour) référence ce ticket.
+/// Vrai si un ticket de correction (annulation, retour) référence ce ticket. Projection indexée
+/// `fiscal.ticket_correction`, alimentée dans la transaction d'ingestion : toute correction
+/// validée avant cette lecture est vue, sans décoder les tickets sous le verrou de tête.
 async fn ticket_corrige(
     tx: &mut Transaction<'_, Postgres>,
     source: &str,
-    seq: u64,
-    date: DateMetier,
+    seq: i64,
 ) -> Result<bool, ErreurDepot> {
-    let canons: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT canon FROM fiscal.enregistrement WHERE type_enr = 'TICKET' \
-         AND date_metier >= $1::date",
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM fiscal.ticket_correction \
+         WHERE origine_source_id = $1 AND origine_seq = $2)",
     )
-    .bind(date.en_texte())
-    .fetch_all(&mut **tx)
-    .await?;
-    for c in canons {
-        let t = TicketCanonV1::depuis_canon(&c).map_err(donnee)?;
-        if let Some(corr) = t.correction
-            && corr.origine.source_id.as_str() == source
-            && corr.origine.seq.get() == seq
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    .bind(source)
+    .bind(seq)
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 /// INV-INALT-09, TECH-HORO-01 : pas d'écriture antérieure au dernier enregistrement de la chaîne.
@@ -356,7 +380,7 @@ impl DepotPg {
             if let Some(f) = deja {
                 return Err(refus(format!("ticket {numero} déjà facturé ({f})")));
             }
-            if ticket_corrige(&mut tx, &source, enr.en_tete.seq.get(), ticket.date_metier).await? {
+            if ticket_corrige(&mut tx, &source, seq).await? {
                 return Err(refus(format!(
                     "ticket {numero} corrigé (annulation ou retour) : non facturable"
                 )));
@@ -373,7 +397,7 @@ impl DepotPg {
         let facture = construire_facture(DemandeFacture {
             mode: serveur.source_id().mode(),
             numero: FactureCanonV1::numero_suivant(&etat).map_err(refus)?,
-            date_emission: jour(maintenant)?,
+            date_emission: date_civile(&mut tx, serveur, maintenant).await?,
             horodatage: maintenant,
             client: client.clone(),
             tickets,
@@ -469,7 +493,7 @@ impl DepotPg {
             origine_seq: origine_enr.en_tete.seq,
             origine_hash: origine_enr.hash,
             numero: FactureCanonV1::numero_suivant(&etat).map_err(refus)?,
-            date_emission: jour(maintenant)?,
+            date_emission: date_civile(&mut tx, serveur, maintenant).await?,
             horodatage: maintenant,
             motif: motif.clone(),
             auteur: auteur.clone(),

@@ -241,3 +241,28 @@ fn prix_de_reference_plus_bas_des_30_jours() {
         .is_err()
     );
 }
+
+/// LEG-CAT-11 : le prix de référence ne dépend ni du territoire de TVA ni du régime de
+/// consommation ; un catalogue sans règle `METROPOLE` (Corse, outre-mer) donne le même prix.
+#[test]
+fn prix_de_reference_hors_metropole() {
+    let json = tilo_referentiel::exemple::CATALOGUE_TEST_JSON.replace("METROPOLE", "CORSE");
+    let corse = JeuCatalogue::construire(
+        tilo_referentiel::import::FichierCatalogue::depuis_json(json.as_bytes())
+            .unwrap()
+            .versions_scellees()
+            .unwrap(),
+    )
+    .unwrap();
+    let e01 = ["E01".to_owned()];
+    for (article, debut) in [
+        (CAFE, "2027-03-15T00:00:00.000Z"),
+        (CROISSANT, "2027-01-20T00:00:00.000Z"),
+        (MUG, "2027-01-20T00:00:00.000Z"),
+    ] {
+        assert_eq!(
+            prix_reference_30j(&corse, article, &e01, ms(debut)).unwrap(),
+            prix_reference_30j(&jeu(), article, &e01, ms(debut)).unwrap(),
+        );
+    }
+}

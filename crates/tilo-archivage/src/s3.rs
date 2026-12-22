@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use aws_lc_rs::{digest, hmac};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use tilo_fiscal::hachage::en_hex;
+use tilo_fiscal::hachage::{en_hex, sha512};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 
 use crate::ErreurArchivage;
@@ -253,7 +253,7 @@ impl ClientS3 {
     }
 
     /// Dépose un objet **sans jamais écraser** (`If-None-Match: *`), verrouillé en
-    /// `COMPLIANCE` jusqu'au lendemain de `retain_until`.
+    /// `COMPLIANCE` jusqu'au lendemain de `retain_until`. Objet déjà présent : erreur.
     pub async fn deposer(
         &self,
         nom: &str,
@@ -261,6 +261,68 @@ impl ClientS3 {
         retain_until: DateMetier,
         maintenant: Horodatage,
     ) -> Result<RecuDepot, ErreurArchivage> {
+        self.poser(nom, contenu, retain_until, maintenant)
+            .await?
+            .ok_or_else(|| depot(format!("{nom} existe déjà dans le seau : jamais écrasé")))
+    }
+
+    /// Dépose un objet comme [`ClientS3::deposer`], ou **reprend** un dépôt interrompu : un objet
+    /// déjà présent n'est accepté que s'il est identique et conforme ([`ClientS3::controler`]),
+    /// et n'est jamais écrasé. Dans les deux cas l'objet est relu. Rend `true` pour une reprise.
+    pub async fn deposer_ou_reprendre(
+        &self,
+        nom: &str,
+        contenu: &[u8],
+        retain_until: DateMetier,
+        maintenant: Horodatage,
+    ) -> Result<bool, ErreurArchivage> {
+        let repris = self
+            .poser(nom, contenu, retain_until, maintenant)
+            .await?
+            .is_none();
+        self.controler(nom, contenu, retain_until, maintenant)
+            .await?;
+        Ok(repris)
+    }
+
+    /// Relit un objet et exige : verrou `COMPLIANCE`, rétention au moins égale à celle demandée,
+    /// contenu identique (SHA-512).
+    pub async fn controler(
+        &self,
+        nom: &str,
+        contenu: &[u8],
+        retain_until: DateMetier,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurArchivage> {
+        let etat = self.etat(nom, maintenant).await?;
+        if etat.mode_verrou.as_deref() != Some("COMPLIANCE") {
+            return Err(depot(format!("{nom} : verrou COMPLIANCE absent")));
+        }
+        let attendu = date_object_lock(retain_until)?;
+        let retenu = etat.retenu_jusqu_au.unwrap_or_default();
+        if retenu.get(..10).unwrap_or_default() < attendu.get(..10).unwrap_or_default() {
+            return Err(depot(format!(
+                "{nom} : rétention {retenu} inférieure à {attendu}"
+            )));
+        }
+        if u64::try_from(contenu.len()).ok() != Some(etat.taille)
+            || sha512(&self.lire(nom, maintenant).await?) != sha512(contenu)
+        {
+            return Err(depot(format!(
+                "{nom} : contenu du seau différent du fichier local (jamais écrasé)"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Dépôt conditionnel ; `None` si l'objet existe déjà (HTTP 412).
+    async fn poser(
+        &self,
+        nom: &str,
+        contenu: &[u8],
+        retain_until: DateMetier,
+        maintenant: Horodatage,
+    ) -> Result<Option<RecuDepot>, ErreurArchivage> {
         let mut entetes = BTreeMap::new();
         entetes.insert("if-none-match".to_owned(), "*".to_owned());
         entetes.insert("x-amz-object-lock-mode".to_owned(), "COMPLIANCE".to_owned());
@@ -282,9 +344,7 @@ impl ClientS3 {
             .map_err(|e| depot(format!("PUT {nom} : {e}")))?;
         let statut = reponse.status();
         if statut == reqwest::StatusCode::PRECONDITION_FAILED {
-            return Err(depot(format!(
-                "{nom} existe déjà dans le seau : jamais écrasé"
-            )));
+            return Ok(None);
         }
         if !statut.is_success() {
             return Err(depot(format!("PUT {nom} refusé : HTTP {statut}")));
@@ -294,10 +354,10 @@ impl ClientS3 {
             .get("x-amz-version-id")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        Ok(RecuDepot {
+        Ok(Some(RecuDepot {
             cle: self.cle(nom),
             version_id,
-        })
+        }))
     }
 
     /// État d'un objet (`HEAD`).

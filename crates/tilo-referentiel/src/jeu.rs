@@ -13,7 +13,7 @@ use tilo_fiscal::referentiel::{
 use tilo_fiscal::temps::DateMetier;
 
 use crate::erreurs::{ErreurCatalogue, format};
-use crate::modele::{Contenu, Domaine, VersionCatalogue, date, instant_ms};
+use crate::modele::{Contenu, Domaine, VersionCatalogue, date, instant_ms, portee_vise};
 
 /// Clé d'une version : (domaine, objet, version).
 pub type CleVersion = (Domaine, String, u32);
@@ -198,10 +198,10 @@ impl JeuCatalogue {
         Ok(jeu)
     }
 
-    /// Jeu publié pour un établissement (CAT § 6.3) : listes de prix et promotions dont la
-    /// portée vise l'établissement (ou sans portée), prix de ces listes, articles dont une version
-    /// retenue (en vigueur ou future) a une portée qui vise l'établissement (D-CAT-31, règle
-    /// [`crate::modele::portee_vise`]) et leurs prix, tous les autres objets ;
+    /// Jeu publié pour un établissement (CAT § 6.3) : listes de prix, promotions et articles dont
+    /// une version retenue (en vigueur ou future) a une portée qui vise l'établissement (règle
+    /// [`crate::modele::portee_vise`], D-CAT-31), prix de ces listes et de ces articles, tous les
+    /// autres objets ;
     /// pour chaque objet, la version en vigueur à `(t, d)` et **toutes les versions
     /// postérieures** (bascules programmées) ; un objet sans version en vigueur garde toutes ses
     /// versions (objet futur). Les objets retirés restent (pierres tombales).
@@ -211,35 +211,6 @@ impl JeuCatalogue {
         t_ms: i64,
         d: DateMetier,
     ) -> Result<Self, ErreurCatalogue> {
-        let vise = |etabs: &[String]| etabs.is_empty() || etabs.iter().any(|e| e == etablissement);
-        let mut listes_exclues: BTreeSet<&str> = BTreeSet::new();
-        let mut promotions_exclues: BTreeSet<&str> = BTreeSet::new();
-        // Portée : décidée sur la dernière version de l'objet.
-        for v in &self.versions {
-            match &v.version.contenu {
-                Contenu::ListePrix(l) => {
-                    if vise(&l.etablissements) {
-                        listes_exclues.remove(v.version.id.as_str());
-                    } else {
-                        listes_exclues.insert(&v.version.id);
-                    }
-                }
-                Contenu::ReglePrix(r) => {
-                    if vise(&r.etablissements) {
-                        promotions_exclues.remove(v.version.id.as_str());
-                    } else {
-                        promotions_exclues.insert(&v.version.id);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let pertinente = |v: &VersionScellee| match &v.version.contenu {
-            Contenu::ListePrix(_) => !listes_exclues.contains(v.version.id.as_str()),
-            Contenu::ReglePrix(_) => !promotions_exclues.contains(v.version.id.as_str()),
-            Contenu::Prix(p) => !listes_exclues.contains(p.liste.as_str()),
-            _ => true,
-        };
         let mut en_vigueur: BTreeMap<(Domaine, &str), u32> = BTreeMap::new();
         for v in self.versions.iter().filter(|v| v.applicable(t_ms, d)) {
             let e = en_vigueur
@@ -250,7 +221,6 @@ impl JeuCatalogue {
         let mut retenues: Vec<VersionScellee> = self
             .versions
             .iter()
-            .filter(|v| pertinente(v))
             .filter(|v| {
                 en_vigueur
                     .get(&(v.version.domaine(), v.version.id.as_str()))
@@ -258,25 +228,33 @@ impl JeuCatalogue {
             })
             .cloned()
             .collect();
-        // D-CAT-31 : un article dont aucune version retenue (en vigueur ou future) ne vise
-        // l'établissement n'est pas publié pour lui, ni ses séries de prix. Un article réservé
-        // à partir d'une date future reste publié jusque-là : la portée de la version
-        // applicable est appliquée à chaque instant par le poste et la borne.
-        let mut vises: BTreeMap<String, bool> = BTreeMap::new();
+        // CAT § 6.3, D-CAT-31 : une liste, une promotion ou un article dont aucune version retenue
+        // (en vigueur ou future) ne vise l'établissement n'est pas publié pour lui, ni ses séries
+        // de prix. Un objet dont la portée change à une date future reste publié jusque-là : la
+        // portée de la version applicable est appliquée à chaque instant par la résolution.
+        let mut vises: BTreeMap<(Domaine, String), bool> = BTreeMap::new();
         for v in &retenues {
-            if let Contenu::Article(a) = &v.version.contenu {
-                *vises.entry(v.version.id.clone()).or_insert(false) |= a.dans_portee(etablissement);
-            }
+            let vise = match &v.version.contenu {
+                Contenu::Article(a) => a.dans_portee(etablissement),
+                Contenu::ListePrix(l) => portee_vise(&l.etablissements, etablissement),
+                Contenu::ReglePrix(r) => portee_vise(&r.etablissements, etablissement),
+                _ => continue,
+            };
+            *vises
+                .entry((v.version.domaine(), v.version.id.clone()))
+                .or_insert(false) |= vise;
         }
-        let exclus: BTreeSet<String> = vises
+        let exclus: BTreeSet<(Domaine, String)> = vises
             .into_iter()
-            .filter_map(|(id, vise)| (!vise).then_some(id))
+            .filter_map(|(objet, vise)| (!vise).then_some(objet))
             .collect();
         if !exclus.is_empty() {
             retenues.retain(|v| match &v.version.contenu {
-                Contenu::Article(_) => !exclus.contains(&v.version.id),
-                Contenu::Prix(p) => !exclus.contains(&p.article),
-                _ => true,
+                Contenu::Prix(p) => {
+                    !exclus.contains(&(Domaine::ListePrix, p.liste.clone()))
+                        && !exclus.contains(&(Domaine::Article, p.article.clone()))
+                }
+                _ => !exclus.contains(&(v.version.domaine(), v.version.id.clone())),
             });
         }
         Self::construire(retenues)

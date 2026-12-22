@@ -433,6 +433,91 @@ proptest! {
     }
 }
 
+/// Retourne la ligne `num` par lots de `lots` unités ; rend le net de chaque retour (≤ 0).
+fn retours_successifs(t: &TicketValide, num: u32, lots: &[i64]) -> Vec<i64> {
+    let mut cumul = CumulRetours::nouveau();
+    lots.iter()
+        .map(|n| {
+            let d = [DemandeRetour {
+                num,
+                quantite: q(n * 1000),
+            }];
+            let a_rendre = t.montants_retour(&d, &cumul).unwrap().ttc.centimes();
+            let regle = if a_rendre == 0 {
+                vec![]
+            } else {
+                vec![reglement("ESPECES", a_rendre)]
+            };
+            let r = t
+                .retour(reference(), &d, &cumul, &regle, &moyens())
+                .unwrap();
+            cumul.enregistrer(&r).unwrap();
+            a_rendre
+        })
+        .collect()
+}
+
+/// Ticket d'une ligne de `quantite` cafés au prix `pu`, remises (points de base) de ligne puis de
+/// ticket.
+fn ticket_remise(pu: i64, quantite: i64, ligne_bp: u16, ticket_bp: &[u16]) -> TicketValide {
+    let mut l = ligne(CAFE, quantite * 1000);
+    l.prix.pu = m(pu);
+    let mut p = Panier::nouveau(BasePrix::Ttc);
+    let n = p.ajouter(l).unwrap();
+    p.remise_ligne(
+        n,
+        RemiseManuelle {
+            type_remise: TypeRemiseLigne::Pourcent(ligne_bp),
+            libelle: lib("R"),
+            motif: None,
+        },
+    )
+    .unwrap();
+    for bp in ticket_bp {
+        p.ajouter_remise_ticket(RemiseTicket {
+            type_remise: TypeRemiseTicket::Pourcent(*bp),
+            libelle: lib("T"),
+            motif: None,
+        })
+        .unwrap();
+    }
+    let total = p.totaux().unwrap().ttc.centimes();
+    let regle = if total == 0 {
+        vec![]
+    } else {
+        vec![reglement("ESPECES", total)]
+    };
+    p.valider(&regle, &moyens()).unwrap()
+}
+
+/// F-COR-02, INV-INALT-06 : 2 × 5,05 €, −10 % (101) puis −100 % sur le ticket (909), net nul.
+/// Retour d'une unité : brut 505, remises 51 + 455 = 506, plafonnées au brut.
+#[test]
+fn retour_partiel_d_une_ligne_nette_a_zero() {
+    let t = ticket_remise(505, 2, 1000, &[10_000]);
+    assert_eq!(t.totaux().ttc, Montant::ZERO);
+    assert_eq!(retours_successifs(&t, 1, &[1, 1]), [0, 0]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// F-COR-02, INV-INALT-06 : quelles que soient les remises, les retours successifs d'une
+    /// ligne aboutissent tous, ne remboursent jamais plus que le net, et le soldent exactement.
+    #[test]
+    fn retours_successifs_soldent_exactement(
+        pu in 1_i64..2000,
+        lots in prop::collection::vec(1_i64..5, 1..6),
+        ligne_bp in 0_u16..=10_000,
+        ticket_bp in prop::collection::vec(prop_oneof![0_u16..=10_000, Just(10_000_u16)], 0..4),
+    ) {
+        let t = ticket_remise(pu, lots.iter().sum(), ligne_bp, &ticket_bp);
+        let rendus = retours_successifs(&t, 1, &lots);
+        prop_assert!(rendus.iter().all(|r| *r <= 0));
+        prop_assert_eq!(rendus.iter().sum::<i64>(), -t.totaux().ttc.centimes());
+    }
+}
+
 /// `montants_retour` donne exactement le remboursement exigé par `retour` (prorata, cumul
 /// des retours antérieurs, INV-INALT-06), et un retour partiel puis le solde remboursent le net.
 #[test]
