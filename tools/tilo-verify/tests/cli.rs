@@ -34,7 +34,7 @@ fn chaine_integre_code_0_rapport_texte_et_json() {
     assert_eq!(code, 0);
     assert_eq!(r["verdict"], "INTEGRE");
     assert_eq!(r["code_sortie"], 0);
-    assert_eq!(r["controles_par_type"]["ESSAI"]["examines"], 3);
+    assert_eq!(r["controles_par_type"][commun::TYPE_ESSAI]["examines"], 3);
     assert_eq!(r["controles_par_type"]["JET"]["examines"], 2);
     assert_eq!(r["nb_anomalies"], 0);
     assert_eq!(r["sources"][0]["nb_enregistrements"], 5);
@@ -51,10 +51,9 @@ fn chaine_integre_code_0_rapport_texte_et_json() {
 #[test]
 fn octet_modifie_detecte() {
     let mut jeu = JeuEssai::simple(3);
-    // Ticket n° 2 (ligne 4) : montant 250 → 251 dans le canon.
-    assert!(jeu.enregistrements[3].contains("\"montant_ttc\":250"));
-    jeu.enregistrements[3] =
-        jeu.enregistrements[3].replace("\"montant_ttc\":250", "\"montant_ttc\":251");
+    // Tentative n° 2 (ligne 4) : montant 250 → 251 dans le canon.
+    assert!(jeu.enregistrements[3].contains("\"montant\":250"));
+    jeu.enregistrements[3] = jeu.enregistrements[3].replace("\"montant\":250", "\"montant\":251");
     let dir = jeu.ecrire();
     let s = tilo_verify(&["export", &chemin(dir.path())]);
     assert_eq!(s.code, 1, "{}", s.stdout);
@@ -435,7 +434,7 @@ fn horodatage_recule_detecte_sur_tous_les_types() {
     assert_eq!(anomalies.len(), 1, "{r:#}");
     assert_eq!(anomalies[0]["seq"], 7);
     assert_eq!(anomalies[0]["invariant"], "INV-INALT-09");
-    assert_eq!(anomalies[0]["type_enr"], "ESSAI");
+    assert_eq!(anomalies[0]["type_enr"], commun::TYPE_ESSAI);
 
     // Recul d'une minute seulement : toléré, chaîne intègre.
     let jeu = JeuEssai::depuis(
@@ -583,7 +582,12 @@ fn cle_attribuee_a_une_autre_source() {
     assert_eq!(code, 1, "{r:#}");
     assert_eq!(
         codes(&r),
-        ["CLE_SOURCE_DIVERGENTE", "CLE_SOURCE_DIVERGENTE"]
+        [
+            // L'ancre cite aussi P04, qui n'est pas dans cet export.
+            "SOURCE_CITEE_ABSENTE",
+            "CLE_SOURCE_DIVERGENTE",
+            "CLE_SOURCE_DIVERGENTE"
+        ]
     );
 
     std::fs::write(&ancre, v1).unwrap();
@@ -714,4 +718,136 @@ fn jeton_d_ancrage_forge_jamais_valide() {
         !r.to_string().contains("certificat de la TSA reconnu"),
         "{r:#}"
     );
+}
+
+/// MS § 3.4 : un type d'enregistrement hors du catalogue n'est jamais déclaré intègre.
+#[test]
+fn type_inconnu_signale() {
+    let mut s = SourceEssai::nouvelle("P-E01-P03", 1);
+    s.ajouter("ESSAI", br#"{"montant":9900,"t":"ESSAI","v":1}"#.to_vec());
+    let jeu = JeuEssai::depuis(vec![s], false);
+    let dir = jeu.ecrire();
+    let tete = jeu.sources[0].tete_cli();
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert_eq!(code, 2, "{r:#}");
+    assert_eq!(codes(&r), ["TYPE_INCONNU"]);
+    assert_eq!(r["controles_par_type"]["ESSAI"]["anomalies"], 1);
+}
+
+/// D-FAC-01 : le contenu des factures n'est pas contrôlé, et le rapport le dit.
+#[test]
+fn facture_contenu_non_controle_dit() {
+    let mut s = SourceEssai::nouvelle("SRV-E01", 0);
+    s.ajouter("FACTURE", br#"{"t":"FACTURE","v":1}"#.to_vec());
+    s.ajouter("FACTURE", br#"{"n":2,"t":"FACTURE","v":1}"#.to_vec());
+    let jeu = JeuEssai::depuis(vec![s], false);
+    let dir = jeu.ecrire();
+    commun::ecrire_manifeste(dir.path());
+    let tete = jeu.sources[0].tete_cli();
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert_eq!(code, 3, "{r:#}");
+    assert!(codes(&r).is_empty());
+    let av = r["avertissements"].as_array().unwrap();
+    assert_eq!(av.len(), 1, "{r:#}");
+    assert!(avertissements(&r).contains("2 enregistrement(s) FACTURE"));
+}
+
+/// Export de `reste` seul ; `ancre` cite aussi les sources retirées.
+fn sans_les_autres(reste: SourceEssai, ancre: &str) -> (tempfile::TempDir, String) {
+    let jeu = JeuEssai::depuis(vec![reste], false);
+    let dir = jeu.ecrire();
+    std::fs::write(dir.path().join(commun::ANCRE), ancre).unwrap();
+    let tete = jeu.sources[0].tete_cli();
+    (dir, tete)
+}
+
+/// INV-INALT-10 : une source entière retirée de l'export, mais citée par l'ancre de confiance
+/// externe, rend l'export incomplet ; un périmètre partiel **déclaré** la ramène à un avertissement.
+#[test]
+fn source_retiree_citee_par_l_ancre() {
+    let mut jeu = JeuEssai::depuis(
+        vec![
+            SourceEssai::nouvelle("P-E01-P03", 1),
+            SourceEssai::nouvelle("P-E01-P04", 3),
+        ],
+        false,
+    );
+    let ancre_2 = jeu.ancre_json();
+    jeu.sources.pop();
+    let (dir, tete) = sans_les_autres(jeu.sources.remove(0), &ancre_2);
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, "--exiger-tete", &a, &f]);
+    assert_eq!(code, 2, "{r:#}");
+    assert_eq!(codes(&r), ["SOURCE_CITEE_ABSENTE"]);
+    assert_eq!(r["sources_absentes"][0]["source_id"], "P-E01-P04");
+    assert_eq!(r["sources_absentes"][0]["constat"], "INCOMPLET");
+
+    let (code, r) = rapport_json(
+        dir.path(),
+        &["--tete", &tete, "--perimetre-partiel", &a, &f],
+    );
+    assert_eq!(code, 3, "{r:#}");
+    assert!(codes(&r).is_empty());
+    assert_eq!(r["sources_absentes"][0]["constat"], "AVERTISSEMENT");
+    assert!(avertissements(&r).contains("P-E01-P04"), "{r:#}");
+
+    let s = tilo_verify(&["export", &chemin(dir.path()), "--tete", &tete, &a, &f]);
+    assert!(
+        s.stdout.contains("Sources citées mais absentes"),
+        "{}",
+        s.stdout
+    );
+}
+
+/// La chaîne du serveur n'est jamais dans l'export d'un poste : information, sans constat.
+#[test]
+fn export_d_un_poste_sans_la_chaine_du_serveur() {
+    let mut jeu = JeuEssai::depuis(
+        vec![
+            SourceEssai::nouvelle("P-E01-P03", 1),
+            SourceEssai::nouvelle("SRV-E01", 0),
+        ],
+        false,
+    );
+    let ancre_2 = jeu.ancre_json();
+    jeu.sources.pop();
+    let (dir, tete) = sans_les_autres(jeu.sources.remove(0), &ancre_2);
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert_eq!(code, 0, "{r:#}");
+    assert_eq!(r["sources_absentes"][0]["constat"], "INFORMATION");
+}
+
+/// INV-INALT-10 : même constat pour une source acquittée par le serveur et retirée de l'export.
+#[test]
+fn source_retiree_citee_par_un_accuse() {
+    let poste = SourceEssai::nouvelle("P-E01-P04", 3);
+    let tete_poste = poste.chaine.last().unwrap();
+    let mut srv = SourceEssai::nouvelle("SRV-E01", 0);
+    let accuse = tilo_fiscal::accuse::AccuseReception {
+        source_id: poste.source.clone(),
+        de_seq: poste.chaine[0].en_tete.seq,
+        a_seq: tete_poste.en_tete.seq,
+        tete_hash: tete_poste.hash,
+        horodatage: tilo_fiscal::temps::Horodatage::depuis_ms_unix(commun::T0 + 9000).unwrap(),
+        serveur_id: srv.source.clone(),
+        idempotent: false,
+        version_logicielle: commun::version("0.1.0"),
+    };
+    srv.ajouter(
+        tilo_fiscal::accuse::TYPE_ACCUSE,
+        accuse.canoniser().unwrap(),
+    );
+    // L'ancre, elle, ne cite que le serveur.
+    let jeu = JeuEssai::depuis(vec![srv], false);
+    let dir = jeu.ecrire();
+    commun::ecrire_manifeste(dir.path());
+    let tete = jeu.sources[0].tete_cli();
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert_eq!(code, 2, "{r:#}");
+    assert_eq!(codes(&r), ["SOURCE_CITEE_ABSENTE"]);
+    assert_eq!(r["sources_absentes"][0]["seq_max"], 5);
 }

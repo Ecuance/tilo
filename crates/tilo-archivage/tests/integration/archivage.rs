@@ -33,7 +33,7 @@ use tilo_referentiel::exemple::catalogue_test;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tilo_verify::archive::{OptionsArchive, verifier_fichier_archive};
 use tilo_verify::lecture::Fichiers;
-use tilo_verify::verification::{Options, verifier_export};
+use tilo_verify::verification::{Options, verifier_export, verifier_export_partiel};
 use tilo_verify::zip::lire_zip;
 
 /// Banc de scellement du poste (tickets métier et clôtures Z réelles), partagé avec les tests de
@@ -99,6 +99,8 @@ fn chaine(source: &str) -> (ChaineServeur, Vec<CleVerification>) {
 #[derive(Default)]
 struct Seau {
     objets: HashMap<String, (Vec<u8>, String, String)>,
+    /// Stockage sans Object Lock : le verrou demandé est accepté mais jamais appliqué.
+    sans_verrou: bool,
     /// Dépôts (`PUT`) encore acceptés avant une panne simulée ; `None` : pas de panne.
     depots_avant_panne: Option<usize>,
 }
@@ -144,6 +146,11 @@ async fn s3_factice(
                 Some(n) => *n -= 1,
                 None => {}
             }
+            let (mode, jusqu) = if seau.sans_verrou {
+                Default::default()
+            } else {
+                (mode, jusqu)
+            };
             seau.objets.insert(cle, (corps.to_vec(), mode, jusqu));
             ([("x-amz-version-id", "v1")], "").into_response()
         }
@@ -182,6 +189,42 @@ fn code(chemin: &std::path::Path, options: &OptionsArchive) -> (u8, String) {
         Ok(r) => (r.code_sortie, r.en_texte()),
         Err(e) => (e.code_sortie(), e.to_string()),
     }
+}
+
+/// F-FIS-15, CLAUDE.md règle 6 : un ancrage n'est annoncé déposé que si le verrou WORM est
+/// effectif à la relecture, comme pour les archives.
+#[tokio::test]
+async fn ancrage_depose_seulement_sous_verrou() {
+    use tilo_archivage::ancrage::{deposer_ancrage, produire_ancrage};
+    use tilo_fiscal::ancrage::TeteAncree;
+    use tilo_fiscal::numerotation::Seq;
+
+    let tsa = TsaSimulee::nouvelle().unwrap();
+    let dossier = tempfile::tempdir().unwrap();
+    let t = Horodatage::depuis_rfc3339("2028-01-05T10:00:00.000Z").unwrap();
+    let tete = TeteAncree {
+        source_id: SourceId::nouveau("P-E01-P01").unwrap(),
+        seq: Seq::PREMIER,
+        hash: tilo_fiscal::hachage::sha512(b"tete"),
+    };
+    let produit = produire_ancrage(vec![tete], &tsa, dossier.path(), t)
+        .await
+        .unwrap();
+    let fin = DateMetier::nouvelle(2039, 1, 5).unwrap();
+
+    let (point, etat) = demarrer_s3().await;
+    let s3 = client_s3(&point);
+    let recus = deposer_ancrage(&s3, &produit, fin, t).await.unwrap();
+    assert_eq!(recus.len(), 2);
+    assert_eq!(etat.lock().unwrap().objets.len(), 2);
+
+    let (point, etat) = demarrer_s3().await;
+    etat.lock().unwrap().sans_verrou = true;
+    let refus = deposer_ancrage(&client_s3(&point), &produit, fin, t)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refus.contains("COMPLIANCE"), "{refus}");
 }
 
 /// Client RFC 3161 par HTTP (`application/timestamp-query`) contre la TSA simulée servie en local :
@@ -592,8 +635,18 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     let a1 = produire_archive(&depot, &srv_a, &tsa, &parametres(2027), t1)
         .await
         .unwrap();
-    let (c, texte) = code(&a1.chemin, &options);
-    assert_eq!(c, 0, "{texte}");
+    // Seul avertissement (AR § 4.2) : rien ne prouve, dans l'archive, que l'année est close.
+    let arrete = |chemin: &std::path::Path, derniere: &str| {
+        let r = verifier_fichier_archive(chemin, &options).unwrap();
+        let texte = r.en_texte();
+        assert_eq!(r.code_sortie, 3, "{texte}");
+        assert_eq!(r.nb_anomalies, 0, "{texte}");
+        assert_eq!(r.avertissements.len(), 1, "{texte}");
+        let attendu = format!("P-E01-P01 : dernière clôture au {derniere}");
+        assert!(r.avertissements[0].contains(&attendu), "{texte}");
+        texte
+    };
+    arrete(&a1.chemin, "2027-01-05");
     assert!(sortie.join(format!("{}.ers.1", a1.nom)).is_file());
     let contenu1: HashMap<String, Vec<u8>> = lire_zip(&std::fs::read(&a1.chemin).unwrap())
         .unwrap()
@@ -636,8 +689,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     assert!(derniere.contains("poste arrêté le 3 janvier 2028"));
     assert!(derniere.contains("P-E01-P01"), "{derniere}");
     assert_ne!(a2.nom, a1.nom);
-    let (c, texte) = code(&a2.chemin, &options);
-    assert_eq!(c, 0, "{texte}");
+    let texte = arrete(&a2.chemin, "2028-01-03");
     assert!(
         texte.contains("archive précédente") || texte.contains(&a1.nom),
         "{texte}"
@@ -655,9 +707,11 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     assert!(totaux2.contains("P-E01-P01;1524;"), "{totaux2}");
     assert!(totaux2.contains(";4572;6096;"), "{totaux2}");
 
-    // Série complète : code 0 (chaînage, continuité des couvertures et du perpétuel).
+    // Série complète (chaînage, continuité des couvertures et du perpétuel) : rien à signaler sur la
+    // série elle-même ; code 3 pour le seul poste arrêté de chaque archive.
     let serie = verifier_dossier_jusqu_a(&sortie, &options, Some(2)).unwrap();
-    assert_eq!(serie.code_sortie, 0, "{}", serie.en_texte());
+    assert_eq!(serie.code_sortie, 3, "{}", serie.en_texte());
+    assert!(serie.avertissements.is_empty(), "{}", serie.en_texte());
 
     // Ré-horodatage RFC 4998 forcé : une seule requête TSA pour les deux archives.
     let t3 = Horodatage::depuis_rfc3339("2029-01-06T10:00:00.000Z").unwrap();
@@ -678,10 +732,9 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     .unwrap();
     assert_eq!(bilan.renouvelees.len(), 2);
     assert!(bilan.evenement.is_some());
-    for a in [&a1, &a2] {
+    for (a, derniere) in [(&a1, "2027-01-05"), (&a2, "2028-01-03")] {
         assert!(sortie.join(format!("{}.ers.2", a.nom)).is_file());
-        let (c, texte) = code(&a.chemin, &options);
-        assert_eq!(c, 0, "{texte}");
+        let texte = arrete(&a.chemin, derniere);
         assert!(texte.contains("2 horodatage(s)"), "{texte}");
     }
     // Sans renouvellement dû (preuves fraîches : la TSA simulée date ses jetons de l'heure
@@ -707,7 +760,8 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     assert!(rien.renouvelees.is_empty());
     assert_eq!(rien.a_jour.len(), 2);
     let serie = verifier_dossier_jusqu_a(&sortie, &options, Some(2)).unwrap();
-    assert_eq!(serie.code_sortie, 0, "{}", serie.en_texte());
+    assert_eq!(serie.code_sortie, 3, "{}", serie.en_texte());
+    assert!(serie.avertissements.is_empty(), "{}", serie.en_texte());
 
     // Dépôt WORM de la preuve renouvelée.
     let (point, etat) = demarrer_s3().await;
@@ -755,6 +809,30 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         .unwrap();
     assert_eq!((d.deposees.len(), d.echecs.len()), (0, 1));
     assert_eq!(etat.lock().unwrap().objets[&cle], altere);
+
+    // Exercice 2030 après 2028 : exercice sauté et poste disparu, signalés une fois (AR § 4.1, § 4.2).
+    let sortie3 = racine.path().join("archives-2030");
+    let p2030 = ParametresArchive {
+        derogation_sources: Some("poste arrêté le 3 janvier 2028".to_owned()),
+        sortie: sortie3.clone(),
+        ..parametres(2030)
+    };
+    let t4 = Horodatage::depuis_rfc3339("2031-01-05T10:00:00.000Z").unwrap();
+    let a3 = produire_archive(&depot, &srv_a, &tsa, &p2030, t4)
+        .await
+        .unwrap();
+    let (c, texte) = code(&a3.chemin, &options);
+    assert_eq!(c, 3, "{texte}");
+    let disparue = "P-E01-P01 : couverte jusqu'à seq";
+    assert!(texte.contains(disparue), "{texte}");
+    copier(&sortie, &sortie3, "archive-");
+    let serie = verifier_dossier_jusqu_a(&sortie3, &options, Some(3)).unwrap();
+    assert_eq!(serie.code_sortie, 3, "{}", serie.en_texte());
+    assert!(serie.anomalies.is_empty(), "{}", serie.en_texte());
+    let texte = serie.avertissements.join("\n");
+    assert_eq!(serie.avertissements.len(), 2, "{texte}");
+    assert!(texte.contains(disparue), "{texte}");
+    assert!(texte.contains("période sans archive"), "{texte}");
 
     // Altération (1) : un octet de la signature du dernier jeton de .ers.2 → code 1.
     let alt1 = racine.path().join("alt-ers");
@@ -827,6 +905,25 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     )
     .unwrap();
     assert_eq!(rapport.code_sortie, 0, "{}", rapport.en_texte());
+
+    // INV-INALT-10 : le poste retiré de l'export reste cité par l'ancre et par les archives. Export
+    // incomplet, ou avertissements si le périmètre est déclaré partiel ; jamais « intègre ».
+    let mut sans_poste = lu;
+    sans_poste.chaines.remove(&poste.source);
+    sans_poste.sources.remove(&poste.source);
+    let options = Options::default();
+    let r = verifier_export(&sans_poste, &options).unwrap();
+    assert_eq!(r.code_sortie, 2, "{}", r.en_texte());
+    let absente = &r.sources_absentes[0];
+    assert_eq!(absente.source_id, "P-E01-P01");
+    assert!(absente.seq_max.is_some(), "{absente:?}");
+    assert!(
+        absente.cite_par.iter().any(|c| c == "ARCHIVE de SRV-A"),
+        "{absente:?}"
+    );
+    let r = verifier_export_partiel(&sans_poste, &options).unwrap();
+    assert_eq!(r.code_sortie, 3, "{}", r.en_texte());
+    assert_eq!(r.sources_absentes[0].source_id, "P-E01-P01");
 }
 
 /// Auteur des écritures de test (LEG-INALT-02).

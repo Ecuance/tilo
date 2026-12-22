@@ -28,12 +28,20 @@
 //!   avec les chaînes exportées : la tête attestée de chaque source doit figurer, identique, dans
 //!   la chaîne actuelle (réécriture ou troncature postérieure à l'export détectée, INV-INALT-10).
 //!   L'enregistrement qui atteste un export n'est jamais dans cet export (instantané pris avant
-//!   l'inscription, [`crate::attestation_export`]) : il est contrôlé dans les exports suivants.
+//!   l'inscription, [`crate::attestation_export`]) : il est contrôlé dans les exports suivants ;
+//! - `PAIEMENT_TENTATIVE` : canon, puis recoupement de chaque issue avec son initiale et de chaque
+//!   débit accepté avec le règlement qui le cite (TECH-PAI-01, MS § 6.4) ;
+//! - `FACTURE`, `POLITIQUE` : contenu **non contrôlé** (D-FAC-01), dit par un avertissement ; tout
+//!   type hors du catalogue est rapporté `TYPE_INCONNU` (MS § 3.4) ;
+//! - sources citées (accusé, `EXPORT`, `ARCHIVE`) mais absentes de l'export : listées dans
+//!   [`BilanControle::sources_absentes`] (INV-INALT-10), l'appelant décide de la gravité.
 //!
 //! Chaque anomalie a une **gravité** : `Integrite` (falsification ou corruption, code 1 de
 //! `tilo-verify`) ou `Incomplet` (élément nécessaire absent de l'export, code 2).
 
 use std::collections::{BTreeMap, BTreeSet};
+
+mod paiements;
 
 use crate::accuse::{AccuseReception, TYPE_ACCUSE};
 use crate::archive::{ArchiveCanonV1, CouvertureArchive, racine_archive};
@@ -120,6 +128,9 @@ pub struct EntreeControle<'a> {
     /// antérieure aux segments exportés n'est alors pas une entrée manquante ; la continuité
     /// avec le segment qui la suit reste contrôlée.
     pub archives_verifiees_ailleurs: &'a [Empreinte512],
+    /// Périmètre volontairement partiel, déclaré par l'utilisateur : une couverture d'archive non
+    /// recalculable parce que des **sources entières** manquent est un avertissement.
+    pub perimetre_partiel: bool,
 }
 
 /// Compteurs par type d'enregistrement.
@@ -131,6 +142,15 @@ pub struct CompteType {
     pub anomalies: u64,
 }
 
+/// Source citée par un enregistrement de l'export, mais dont la chaîne n'y figure pas.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CitationAbsente {
+    /// Plus haute position citée.
+    pub seq_max: u64,
+    /// Types et sources des enregistrements qui la citent (ex. `ACCUSE_RECEPTION de SRV-E01`).
+    pub cite_par: BTreeSet<String>,
+}
+
 /// Résultat des contrôles métier.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BilanControle {
@@ -140,6 +160,12 @@ pub struct BilanControle {
     pub par_type: BTreeMap<String, CompteType>,
     /// Avertissements (n'affectent pas la conformité, sauf code 3 de `tilo-verify`).
     pub avertissements: Vec<String>,
+    /// Sources citées par un accusé, un `EXPORT` ou une `ARCHIVE` et absentes de l'export
+    /// (INV-INALT-10). Une source entièrement couverte par une archive vérifiée ailleurs
+    /// ([`EntreeControle::archives_verifiees_ailleurs`]) n'y figure pas.
+    pub sources_absentes: BTreeMap<SourceId, CitationAbsente>,
+    /// Dernière position couverte, par source, par les archives vérifiées ailleurs.
+    pub sources_archivees: BTreeMap<SourceId, u64>,
 }
 
 /// Type pseudo-enregistrement des jeux de référentiel dans les compteurs.
@@ -272,9 +298,15 @@ fn incoherence_ticket(err: &ErreurTicket) -> IncoherenceContenu {
     }
 }
 
+/// Types du catalogue (MS § 3.4) dont le contenu n'est pas encore contrôlé : chaînage, hash et
+/// signatures seulement (D-FAC-01 pour les factures).
+const TYPES_SANS_CONTROLE: [TypeEnr; 2] = [TypeEnr::FACTURE, TypeEnr::POLITIQUE];
+
 struct Contexte<'a> {
     entree: &'a EntreeControle<'a>,
     index: BTreeMap<(SourceId, Seq), &'a EnregistrementScelle>,
+    /// Enregistrements au contenu non contrôlé, par source et type.
+    non_controles: BTreeMap<(SourceId, TypeEnr), u64>,
     bilan: BilanControle,
 }
 
@@ -333,6 +365,35 @@ impl<'a> Contexte<'a> {
         }
     }
 
+    /// Contenu d'un type sans contrôle propre dans [`controler_source`] ou [`controler_piece`].
+    fn autre_type(&mut self, e: &EnregistrementScelle) {
+        let t = &e.en_tete.type_enr;
+        if TYPES_SANS_CONTROLE.contains(t) {
+            let n = self
+                .non_controles
+                .entry((e.en_tete.source_id.clone(), t.clone()))
+                .or_default();
+            *n = n.saturating_add(1);
+        } else if let Err(x) = controler_contenu(e) {
+            self.signaler(e, x.code, x.invariant, x.detail, x.gravite);
+        }
+    }
+
+    /// `e` cite la source `source` jusqu'à la position `seq` : elle doit être dans l'export.
+    fn citer_source(&mut self, e: &EnregistrementScelle, source: &SourceId, seq: u64) {
+        if seq == 0 || self.entree.chaines.contains_key(source) {
+            return;
+        }
+        let c = self
+            .bilan
+            .sources_absentes
+            .entry(source.clone())
+            .or_default();
+        c.seq_max = c.seq_max.max(seq);
+        c.cite_par
+            .insert(format!("{} de {}", e.en_tete.type_enr, e.en_tete.source_id));
+    }
+
     /// La position `(source, seq)` devrait-elle figurer dans l'export ? (source exportée depuis
     /// une position antérieure ou égale).
     fn attendu_dans_export(&self, source: &SourceId, seq: Seq) -> bool {
@@ -359,6 +420,7 @@ pub fn controler(entree: &EntreeControle<'_>) -> BilanControle {
     let mut cx = Contexte {
         entree,
         index,
+        non_controles: BTreeMap::new(),
         bilan: BilanControle::default(),
     };
     let jeux = controler_jeux(&mut cx);
@@ -375,6 +437,16 @@ pub fn controler(entree: &EntreeControle<'_>) -> BilanControle {
         controler_piece(&mut cx, e, &jeux);
     }
     controler_cumuls(&mut cx, &tickets);
+    controler_paiements(&mut cx, &tickets);
+    for ((source, t), n) in std::mem::take(&mut cx.non_controles) {
+        cx.bilan.avertissements.push(format!(
+            "{source} : {n} enregistrement(s) {t} : chaînage, hash et signatures vérifiés, contenu non contrôlé par cette version de l'outil (MS § 3.4)"
+        ));
+    }
+    let archivees = &cx.bilan.sources_archivees;
+    cx.bilan
+        .sources_absentes
+        .retain(|s, c| archivees.get(s).is_none_or(|fin| c.seq_max > *fin));
 
     // Compteurs par type.
     let mut par_type: BTreeMap<String, CompteType> = BTreeMap::new();
@@ -610,6 +682,7 @@ fn controler_export(
             );
             continue;
         }
+        cx.citer_source(e, &p.source_id, p.seq_fin);
         let Ok(seq) = Seq::depuis_lecture(p.seq_fin) else {
             continue; // chaîne vide dans l'instantané : rien à recouper
         };
@@ -635,7 +708,7 @@ fn controler_export(
                     p.source_id, p.seq_fin, x.nom
                 ),
             ),
-            Ok(None) => {} // source hors de cet export : non recoupée
+            Ok(None) => {} // source absente (citer_source) ou segment postérieur : non recoupée
         }
     }
 }
@@ -766,6 +839,29 @@ fn controler_miroir_cite(cx: &mut Contexte<'_>, e: &EnregistrementScelle, ev: &E
 /// Suivi des remises de justificatifs : (document, source émettrice) → (remis, dernier rang).
 type Remises = BTreeMap<(SourceId, Seq, SourceId), (bool, u32)>;
 
+/// Pièces de contexte d'un segment repris (archive d'exercice suivante, AR § 8.3) : pièces de la
+/// même source antérieures au segment, dans l'ordre des `seq`. Une clôture de contexte ne sert de
+/// précédente ou d'incluse que si une clôture du segment la cite par son hash (INV-CLO-08,
+/// INV-CLO-11) ; ses hash et signatures sont vérifiés comme ceux de toute pièce.
+fn pieces_de_contexte<'a>(
+    entree: &EntreeControle<'a>,
+    source: &SourceId,
+    chaine: &ChaineControlee<'_>,
+) -> Vec<&'a EnregistrementScelle> {
+    let premier = chaine.enregistrements.first().map(|e| e.en_tete.seq);
+    let Some(premier) = premier.filter(|_| !chaine.depuis_genese) else {
+        return Vec::new();
+    };
+    let mut contexte: Vec<&'a EnregistrementScelle> = entree
+        .pieces
+        .iter()
+        .filter(|p| &p.en_tete.source_id == source && p.en_tete.seq < premier)
+        .collect();
+    contexte.sort_by_key(|p| p.en_tete.seq);
+    contexte.dedup_by_key(|p| p.en_tete.seq);
+    contexte
+}
+
 #[allow(clippy::too_many_lines)]
 fn controler_source<'a>(
     cx: &mut Contexte<'a>,
@@ -781,23 +877,7 @@ fn controler_source<'a>(
     )>,
 ) {
     let enrs = chaine.enregistrements;
-    // Pièces de contexte d'un segment repris (archive d'exercice suivante, AR § 8.3) : pièces de
-    // la même source antérieures au segment. Une clôture de contexte ne sert de précédente ou
-    // d'incluse que si une clôture du segment la cite par son hash (INV-CLO-08, INV-CLO-11) ;
-    // ses hash et signatures sont vérifiés comme ceux de toute pièce.
-    let mut contexte: Vec<&'a EnregistrementScelle> = Vec::new();
-    if !chaine.depuis_genese
-        && let Some(premier) = enrs.first().map(|e| e.en_tete.seq)
-    {
-        contexte = cx
-            .entree
-            .pieces
-            .iter()
-            .filter(|p| &p.en_tete.source_id == source && p.en_tete.seq < premier)
-            .collect();
-        contexte.sort_by_key(|p| p.en_tete.seq);
-        contexte.dedup_by_key(|p| p.en_tete.seq);
-    }
+    let contexte = pieces_de_contexte(cx.entree, source, chaine);
     let mut clotures: Vec<ClotureScellee> = contexte
         .iter()
         .filter(|p| p.en_tete.type_enr == TypeEnr::CLOTURE)
@@ -848,17 +928,9 @@ fn controler_source<'a>(
             controler_archive(cx, e);
         } else if *t == TypeEnr::EXPORT {
             controler_export(cx, e, enrs);
-        } else if [
-            TypeEnr::SESSION_OUVERTURE,
-            TypeEnr::SESSION_FERMETURE,
-            TypeEnr::COMPTAGE,
-            TypeEnr::MOUVEMENT_ESPECES,
-            TypeEnr::PAIEMENT_TENTATIVE,
-        ]
-        .contains(t)
-            && let Err(x) = controler_contenu(e)
-        {
-            cx.signaler(e, x.code, x.invariant, x.detail, x.gravite);
+        } else {
+            // Sessions, espèces, tentatives de paiement ; tout autre type est inconnu.
+            cx.autre_type(e);
         }
     }
     signaler_clotures_manquantes(cx, source, enrs);
@@ -1196,6 +1268,7 @@ fn controler_accuse(cx: &mut Contexte<'_>, e: &EnregistrementScelle) {
         );
     }
     let Some(chaine) = cx.entree.chaines.get(&a.source_id) else {
+        cx.citer_source(e, &a.source_id, a.a_seq.get());
         return;
     };
     let premier = chaine.enregistrements.first().map(|p| p.en_tete.seq);
@@ -1245,11 +1318,27 @@ fn controler_archive(cx: &mut Contexte<'_>, e: &EnregistrementScelle) {
     let mut complete = true;
     // Vrai tant que toute la couverture précède les segments exportés (archive antérieure).
     let mut anterieure = true;
+    // Vrai si une source exportée ne contient pas sa part de la couverture (segment ou lacune).
+    let mut segment_manquant = false;
+    let ailleurs = cx
+        .entree
+        .archives_verifiees_ailleurs
+        .contains(&a.zip_sha512);
     for c in &a.couverture {
+        cx.citer_source(e, &c.source_id, c.seq_fin.get());
+        if ailleurs {
+            let fin = cx
+                .bilan
+                .sources_archivees
+                .entry(c.source_id.clone())
+                .or_default();
+            *fin = c.seq_fin.get().max(*fin);
+        }
         let chaine = cx.entree.chaines.get(&c.source_id);
         let premier = chaine.and_then(|ch| ch.enregistrements.first());
         if premier.is_none_or(|p| c.seq_fin < p.en_tete.seq) {
             complete = false;
+            segment_manquant |= chaine.is_some();
             // Continuité entre archives (AR § 4.2) : un segment qui reprend juste après la
             // couverture doit chaîner sur son hash de sortie.
             if let Some(p) = premier
@@ -1286,6 +1375,7 @@ fn controler_archive(cx: &mut Contexte<'_>, e: &EnregistrementScelle) {
             .and_then(|n| n.checked_add(1));
         if u64::try_from(couverts.len()).ok() != attendus {
             complete = false;
+            segment_manquant = true;
             continue;
         }
         match CouvertureArchive::depuis_enregistrements(&couverts) {
@@ -1304,12 +1394,14 @@ fn controler_archive(cx: &mut Contexte<'_>, e: &EnregistrementScelle) {
         }
     }
     if !complete {
-        if anterieure
-            && cx
-                .entree
-                .archives_verifiees_ailleurs
-                .contains(&a.zip_sha512)
-        {
+        if anterieure && ailleurs {
+            return;
+        }
+        if cx.entree.perimetre_partiel && !segment_manquant {
+            cx.bilan.avertissements.push(format!(
+                "{} seq {} : archive {} couvrant des sources hors du périmètre déclaré partiel : racine de Merkle non recalculée (AR § 8.2)",
+                e.en_tete.source_id, e.en_tete.seq, a.nom
+            ));
             return;
         }
         cx.incomplet(
@@ -1336,6 +1428,46 @@ fn controler_piece(cx: &mut Contexte<'_>, e: &EnregistrementScelle, jeux: &JeuxV
         controler_publication(cx, e, &ev, jeux);
     } else if e.en_tete.type_enr.as_str() == TYPE_ACCUSE {
         controler_accuse(cx, e);
+    } else if TYPES_SANS_CONTROLE.contains(&e.en_tete.type_enr) || type_inconnu(e) {
+        cx.autre_type(e);
+    }
+}
+
+/// Type hors du catalogue de cette version du logiciel (MS § 3.4).
+fn type_inconnu(e: &EnregistrementScelle) -> bool {
+    controler_contenu(e).is_err_and(|x| x.code == "TYPE_INCONNU")
+}
+
+// ------------------------------------------------------------------ paiements
+
+/// Recoupe les tentatives de paiement de chaque source, une fois tous les tickets lus.
+fn controler_paiements(
+    cx: &mut Contexte<'_>,
+    tickets: &[(
+        usize,
+        RefEnregistrement,
+        TicketCanonV1,
+        &EnregistrementScelle,
+    )],
+) {
+    let isoles: Vec<TicketCanonV1> = cx
+        .entree
+        .pieces
+        .iter()
+        .filter(|p| p.en_tete.type_enr == TypeEnr::TICKET)
+        .filter_map(|p| TicketCanonV1::depuis_enregistrement(p).ok())
+        .collect();
+    let citees =
+        paiements::tentatives_citees(tickets.iter().map(|(_, _, t, _)| t).chain(isoles.iter()));
+    let entree = cx.entree;
+    for (source, chaine) in &entree.chaines {
+        let contexte = pieces_de_contexte(entree, source, chaine);
+        paiements::controler(
+            cx,
+            source,
+            contexte.into_iter().chain(chaine.enregistrements),
+            &citees,
+        );
     }
 }
 

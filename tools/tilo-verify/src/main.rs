@@ -19,7 +19,7 @@ use tilo_verify::archive::{OptionsArchive, verifier_fichier_archive};
 use tilo_verify::lecture::{ErreurLecture, Fichiers, analyser_tete};
 use tilo_verify::rapport::Rapport;
 use tilo_verify::serie::verifier_dossier_jusqu_a;
-use tilo_verify::verification::{Options, verifier_export};
+use tilo_verify::verification::{Options, verifier_export, verifier_export_partiel};
 
 /// Outil autonome de vérification d'intégrité des chaînes fiscales Tilo (sans réseau ni base).
 #[derive(Parser)]
@@ -111,6 +111,11 @@ struct ArgsExport {
     /// Exiger une tête attendue pour chaque source (sinon erreur, code 2).
     #[arg(long)]
     exiger_tete: bool,
+    /// Export volontairement partiel (un seul poste, par exemple) : une source citée par l'ancre, un
+    /// accusé, un export ou une archive mais absente donne un avertissement (code 3) au lieu d'un
+    /// export incomplet (code 2). Les sources manquantes restent listées au rapport.
+    #[arg(long)]
+    perimetre_partiel: bool,
     /// Ancre de confiance externe (TILO-VERIFY-ANCRE/2, ou /1) : empreintes des clés publiques connues
     /// hors export ; toute clé du trousseau doit y figurer.
     #[arg(long, value_name = "FICHIER")]
@@ -243,7 +248,11 @@ fn executer_export(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
 
     let tsa = certificats_tsa(&args.tsa_certificats)?;
     let export = fichiers.lire()?;
-    let mut rapport = verifier_export(&export, &options)?;
+    let mut rapport = if args.perimetre_partiel {
+        verifier_export_partiel(&export, &options)?
+    } else {
+        verifier_export(&export, &options)?
+    };
     if let Some(chemin) = &args.ancrage {
         let io = |erreur| ErreurLecture::Io {
             chemin: chemin.display().to_string(),

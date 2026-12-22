@@ -15,16 +15,18 @@ use std::process::Command;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use tilo_fiscal::canon::{self, ValeurCanonique};
+use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine, ParametresGenese, genese};
 use tilo_fiscal::hachage::Empreinte512;
-use tilo_fiscal::jet::{CodeJet, EvenementJet, VersionLogicielle, sceller_evenement};
+use tilo_fiscal::jet::{CodeJet, EvenementJet, RefOperateur, VersionLogicielle, sceller_evenement};
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
+use tilo_fiscal::paiement::{PaiementTentativeCanonV1, PhaseTentative, SensPaiement, TerminalRef};
 use tilo_fiscal::politique::PolitiqueVerification;
 use tilo_fiscal::signature::{
     KeyId, RoleSignature, Signataire, SignataireEcdsaP384, SignataireMlDsa87,
 };
 use tilo_fiscal::temps::{DateMetier, Horodatage};
+use tilo_fiscal::ticket::Etablissement;
 
 /// Instant de référence : 2027-01-15T10:42:07.123Z.
 pub const T0: i64 = 1_800_009_727_123;
@@ -33,29 +35,52 @@ pub fn hex_key(k: &KeyId) -> String {
     Empreinte512::depuis_octets(*k.octets()).en_hex()
 }
 
-fn version(semver: &str) -> VersionLogicielle {
+pub fn version(semver: &str) -> VersionLogicielle {
     VersionLogicielle::nouvelle(&format!("{semver}+{}", "ab".repeat(64))).unwrap()
 }
 
-/// Type d'essai sans règle métier (les contrôles par type sont testés sur un scénario réel de
+/// Type des enregistrements d'essai : tentatives de paiement `INITIEE`, sans issue ni clôture, donc
+/// sans aucun constat métier (les autres contrôles par type sont testés sur un scénario réel de
 /// poste, dans `tilo-poste-noyau`).
-pub const TYPE_ESSAI: &str = "ESSAI";
+pub const TYPE_ESSAI: &str = "PAIEMENT_TENTATIVE";
 
-fn essai(n: i64, horodatage: Option<i64>) -> Vec<u8> {
-    let mut champs = vec![
-        ("t", ValeurCanonique::chaine(TYPE_ESSAI)),
-        ("v", ValeurCanonique::Entier(1)),
-        ("numero", ValeurCanonique::Entier(n)),
-        ("montant_ttc", ValeurCanonique::Entier(n * 125)),
-        ("libelle", ValeurCanonique::chaine("Café crème")),
-    ];
-    if let Some(ms) = horodatage {
-        champs.push((
-            "horodatage",
-            ValeurCanonique::chaine(&Horodatage::depuis_ms_unix(ms).unwrap().en_rfc3339()),
-        ));
+/// Canon de tentative de paiement de `source`, montant `n × 125` centimes, transaction `TX<n>`.
+pub fn tentative(source: &SourceId, n: i64, horodatage_ms: i64) -> PaiementTentativeCanonV1 {
+    PaiementTentativeCanonV1 {
+        mode: source.mode(),
+        etablissement: Etablissement {
+            siren: Siren::nouveau("123456789").unwrap(),
+            siret: "12345678900012".to_owned(),
+            nom: "Café crème".to_owned(),
+            adresse: "1 rue du Port, 13002 Marseille".to_owned(),
+        },
+        poste: source.clone(),
+        libelle_poste: "Caisse 3".to_owned(),
+        operateur: RefOperateur {
+            id: "OP-1".to_owned(),
+            nom_affiche: "Alice".to_owned(),
+        },
+        horodatage: Horodatage::depuis_ms_unix(horodatage_ms).unwrap(),
+        tz_min: 60,
+        date_metier: DateMetier::nouvelle(2027, 1, 15).unwrap(),
+        phase: PhaseTentative::Initiee,
+        sens: SensPaiement::Debit,
+        moyen: "CB".to_owned(),
+        montant: n * 125,
+        terminal: TerminalRef {
+            code: "TPE1".to_owned(),
+            protocole: "SIMULE".to_owned(),
+            mode_test: false,
+        },
+        transaction_id: format!("TX{n}"),
+        commande: None,
+        initiale: None,
+        autorisation: None,
+        code_reponse: None,
+        carte: None,
+        motif: None,
+        version_logicielle: version("0.1.0"),
     }
-    canon::encoder(&ValeurCanonique::objet(champs)).unwrap()
 }
 
 /// Une source et sa chaîne scellée.
@@ -155,13 +180,9 @@ impl SourceEssai {
             chaine.push(enr);
         }
         for (n, horodatage) in (1..).zip(horodatages) {
-            let enr = etat
-                .sceller(
-                    TypeEnr::nouveau(TYPE_ESSAI).unwrap(),
-                    essai(n, *horodatage),
-                    &politique,
-                    &signataires,
-                )
+            let instant = horodatage.unwrap_or(T0 + 1000 + n);
+            let enr = tentative(&source, n, instant)
+                .sceller(&etat, &politique, &signataires)
                 .unwrap();
             etat.avancer(&enr, &politique).unwrap();
             chaine.push(enr);
@@ -173,6 +194,26 @@ impl SourceEssai {
             genese,
             chaine,
         }
+    }
+
+    /// Scelle à la suite de la chaîne un enregistrement de type et de canon quelconques.
+    pub fn ajouter(&mut self, type_enr: &str, canon: Vec<u8>) -> EnregistrementScelle {
+        let politique = PolitiqueVerification::pol_fr_2027_1();
+        let mut etat = EtatChaine::depuis_genese(self.source.clone(), self.genese);
+        for e in &self.chaine {
+            etat.avancer(e, &politique).unwrap();
+        }
+        let signataires: [&dyn Signataire; 2] = [&self.pq, &self.cl];
+        let enr = etat
+            .sceller(
+                TypeEnr::nouveau(type_enr).unwrap(),
+                canon,
+                &politique,
+                &signataires,
+            )
+            .unwrap();
+        self.chaine.push(enr.clone());
+        enr
     }
 
     /// `SOURCE=SEQ:HASH` de la tête de la chaîne complète.

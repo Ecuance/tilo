@@ -5,7 +5,7 @@
 //! 20 et 21) :
 //!
 //! - [`EMPREINTE_PERIMETRE_FISCAL`] : SHA-512 des sources du périmètre fiscal
-//!   ([`CRATES_PERIMETRE`], `rust-toolchain.toml`, entrées de `Cargo.lock` des crates du
+//!   ([`CRATES_PERIMETRE`], `Cargo.toml` racine, `rust-toolchain.toml`, entrées de `Cargo.lock` des crates du
 //!   périmètre et de leurs dépendances), calculé à la compilation par `build.rs`, reproductible
 //!   (tri par chemin, fins de ligne normalisées : Windows et Linux donnent la même valeur) ;
 //! - [`NOYAU_FISCAL_VERSION`] : version semver du noyau fiscal, lue dans la première entrée de
@@ -205,6 +205,13 @@ mod tests {
         assert!(FICHIERS_PERIMETRE.contains("crates/tilo-fiscal/src/lib.rs"));
         assert!(FICHIERS_PERIMETRE.contains("crates/tilo-store-pg/migrations/"));
         assert!(FICHIERS_PERIMETRE.contains("rust-toolchain.toml"));
+        // Profils, lints et fonctionnalités des dépendances : le `Cargo.toml` de la racine, et pas
+        // seulement ceux des crates.
+        assert!(
+            FICHIERS_PERIMETRE
+                .lines()
+                .any(|l| l.ends_with("  Cargo.toml"))
+        );
         assert!(!FICHIERS_PERIMETRE.contains("/tests/"));
     }
 

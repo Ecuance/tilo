@@ -35,5 +35,9 @@ pub const SOUS_REPERTOIRES: &[&str] = &["src", "migrations", "sql"];
 /// Fichiers hachés à la racine de chaque crate du périmètre (s'ils existent).
 pub const FICHIERS_CRATE: &[&str] = &["Cargo.toml", "build.rs"];
 
-/// Fichiers de la racine du dépôt inclus dans le périmètre (chaîne de compilation figée).
-pub const FICHIERS_RACINE: &[&str] = &["rust-toolchain.toml"];
+/// Fichiers de la racine du dépôt inclus dans le périmètre : manifeste du workspace (profils de
+/// compilation dont `overflow-checks`, lints, versions et fonctionnalités des dépendances) et
+/// chaîne de compilation figée. Le `Cargo.toml` est haché **en entier** : trier ses sections
+/// ferait dépendre l'empreinte d'une analyse qui pourrait en oublier une. Conséquence voulue :
+/// toute modification de ce fichier, même l'ajout d'une crate hors périmètre, change l'empreinte.
+pub const FICHIERS_RACINE: &[&str] = &["Cargo.toml", "rust-toolchain.toml"];
