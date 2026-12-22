@@ -28,6 +28,7 @@ mod controle;
 pub mod export;
 pub mod facturation;
 pub mod organisation;
+pub mod planning;
 pub mod preparation;
 pub mod restauration;
 pub mod source_serveur;

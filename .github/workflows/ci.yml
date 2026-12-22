@@ -64,6 +64,7 @@ jobs:
               - '!docs/**'
               - '!**/*.md'
               - '!apps/tilo-borne/ui/**'
+              - '!apps/tilo-borne/ui-cuisine/**'
               - '!apps/tilo-backoffice/resources/js/**'
               - '!packages/**'
               - '!package.json'
@@ -80,7 +81,7 @@ jobs:
               - '!.github/CODEOWNERS'
               - '!.github/pull_request_template.md'
             front:
-              - '{apps/tilo-poste/ui,apps/tilo-borne/ui,packages}/**'
+              - '{apps/tilo-poste/ui,apps/tilo-borne/ui,apps/tilo-borne/ui-cuisine,packages}/**'
               - '!**/*.md'
             front_bo:
               - 'apps/tilo-backoffice/{package.json,bunfig.toml,.npmrc,tsconfig.json,vite.config.ts,licences-exceptions.json,resources/js/**}'
@@ -161,6 +162,8 @@ jobs:
             dossier: apps/tilo-backoffice
           - nom: borne
             dossier: apps/tilo-borne/ui
+          - nom: planning de cuisine
+            dossier: apps/tilo-borne/ui-cuisine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

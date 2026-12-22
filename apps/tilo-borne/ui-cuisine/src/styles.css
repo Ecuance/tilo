@@ -1,0 +1,313 @@
+/* Écran du planning, lu à un mètre. Ordre des couches Astryx : reset -> composants -> thème. */
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/theme-neutral/theme.css';
+/* fonts.css du thème non importé (police sous OFL-1.1, hors liste blanche) : police système. */
+
+:root {
+  --encre: #111;
+  --attenue: #444;
+  --filet: #8a8a8a;
+  --rouge: #a30000;
+  --brun: #7a4100;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: #f0f0f0;
+  color: var(--encre);
+  touch-action: manipulation;
+}
+
+.planning {
+  padding: 1rem 1.25rem 4rem;
+  font-size: 1.35rem;
+}
+
+.planning h1 {
+  font-size: 2.25rem;
+  line-height: 1.2;
+}
+
+.planning h2 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.5rem;
+}
+
+.planning ul {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.onglets,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.espace {
+  flex: 1;
+}
+
+.heure {
+  font-size: 2.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.compteur {
+  padding: 0.35rem 0.9rem;
+  border-radius: 0.5rem;
+  color: #fff;
+  font-size: 1.5rem;
+}
+
+.compteur.retard {
+  background: var(--rouge);
+}
+
+.compteur.prevu {
+  background: var(--brun);
+}
+
+.planning .tactile {
+  min-height: 3.5rem;
+  padding-inline: 1.25rem;
+  font-size: 1.25rem;
+}
+
+.planning .grand {
+  min-width: 9rem;
+  min-height: 4.5rem;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+.planning :focus-visible {
+  outline: 4px solid #0050c8;
+  outline-offset: 3px;
+}
+
+.message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 3px solid var(--filet);
+  border-radius: 0.5rem;
+  background: #fff;
+  font-weight: 600;
+}
+
+.message.coupure,
+.message.alerte {
+  border-color: var(--brun);
+  background: #fff3dc;
+}
+
+.message.refus {
+  border-color: var(--rouge);
+  background: #ffe9e9;
+}
+
+.message.fait {
+  border-color: #1b5e20;
+}
+
+.prenoms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.prenoms legend {
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+
+.prenoms label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 3.5rem;
+  padding: 0 1.1rem;
+  border: 2px solid var(--filet);
+  border-radius: 0.5rem;
+  background: #fff;
+  cursor: pointer;
+}
+
+.prenoms label:has(:checked) {
+  border-color: var(--encre);
+  background: var(--encre);
+  color: #fff;
+  font-weight: 700;
+}
+
+.prenoms input {
+  width: 1.4rem;
+  height: 1.4rem;
+  margin: 0;
+  accent-color: #fff;
+}
+
+.tache {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 0.9rem 1.1rem;
+  border: 2px solid var(--filet);
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+.tache.EN_COURS {
+  border-width: 4px;
+  border-color: var(--encre);
+}
+
+.tache.ANNULEE {
+  border-color: var(--rouge);
+  background: #ffe9e9;
+}
+
+.tache.ANNULEE .libelle {
+  text-decoration: line-through;
+}
+
+.quoi {
+  display: flex;
+  flex: 1 1 18rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 1.25rem;
+}
+
+.libelle {
+  flex-basis: 100%;
+  font-size: 1.9rem;
+  line-height: 1.2;
+}
+
+.details {
+  color: var(--attenue);
+}
+
+.qui {
+  font-weight: 600;
+}
+
+.tache .retard,
+.tache .signal {
+  color: var(--rouge);
+  font-size: 1.4rem;
+}
+
+.vide {
+  margin: 1.5rem 0;
+  font-size: 1.5rem;
+}
+
+.defile {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+}
+
+th,
+td {
+  padding: 0.6rem 0.75rem;
+  border: 2px solid var(--filet);
+  text-align: center;
+  white-space: nowrap;
+}
+
+th small,
+td small {
+  display: block;
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+tbody th {
+  text-align: left;
+}
+
+td.occupe {
+  background: #dce8f8;
+}
+
+td.plein {
+  background: var(--rouge);
+  color: #fff;
+  font-weight: 700;
+}
+
+form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  align-items: end;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 2px solid var(--filet);
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+form > label {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+form > button {
+  justify-self: start;
+  grid-column: 1 / -1;
+}
+
+form > .prenoms {
+  grid-column: 1 / -1;
+}
+
+form > label > input,
+select {
+  box-sizing: border-box;
+  min-height: 3.5rem;
+  padding: 0 0.75rem;
+  border: 2px solid var(--filet);
+  border-radius: 0.5rem;
+  background: #fff;
+  color: var(--encre);
+  font: inherit;
+}
+
+form > label > input,
+form > label > select {
+  width: 100%;
+}

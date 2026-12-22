@@ -19,6 +19,9 @@ ticket.
 | `src/api.rs` | API JSON (`/api/borne`, `/api/carte`, `/api/panier`, `/api/commandes`, `/api/demandes`), jeton en `Authorization: Bearer`, en-têtes de sécurité, `no-store` |
 | `apps/tilo-mcp/src/qr.rs` | URL `<base>/#jeton=…` et QR code SVG, produits par l'outil MCP `borne_enregistrer` (module du MCP depuis l'assainissement des frontières) |
 | `src/tls.rs` | HTTPS TLS 1.3, ML-KEM-1024 et AES-256-GCM seulement (ADR 0001) |
+| `src/cuisine.rs` | Écran des bons `/cuisine` (F-RES-07) |
+| `src/planning.rs` | Planning de préparation (F-RES-07, F-WEB-03) : `GET /api/cuisine/planning`, `POST /api/cuisine/taches/{tache}`, `POST /api/cuisine/taches-avance`, `POST /api/cuisine/taches-avance/{id}/retrait` |
+| `ui-cuisine/` | Écran du planning, servi sous `/cuisine/planning` : mêmes outils que `ui/`, **aucun calcul** |
 | `ui/` | PWA React 19 + Astryx (bun, Vite, Vitest) : **aucun calcul**, affichage des valeurs de Rust |
 
 Persistance : schéma `borne` de `tilo-store-pg` (migrations `0005_borne_table.sql` et
@@ -38,8 +41,11 @@ annuler, demandes traitées).
 ## Lancement
 
 ```sh
-cd apps/tilo-borne/ui && bun install --frozen-lockfile && bun run build
+bun install --frozen-lockfile
+(cd apps/tilo-borne/ui && bun run build)
+(cd apps/tilo-borne/ui-cuisine && bun run build)
 TILO_DATABASE_URL=… TILO_BORNE_UI=apps/tilo-borne/ui/dist \
+TILO_BORNE_UI_CUISINE=apps/tilo-borne/ui-cuisine/dist \
 TILO_BORNE_TLS_CERT=cert.pem TILO_BORNE_TLS_CLE=cle.pem cargo run -p tilo-borne
 ```
 
@@ -48,10 +54,33 @@ TILO_BORNE_TLS_CERT=cert.pem TILO_BORNE_TLS_CLE=cle.pem cargo run -p tilo-borne
 | `TILO_DATABASE_URL` | — | Registre du serveur (rôle applicatif) |
 | `TILO_BORNE_ECOUTE` | `127.0.0.1:8444` | Adresse d'écoute |
 | `TILO_BORNE_UI` | — | PWA construite (`ui/dist`) |
+| `TILO_BORNE_UI_CUISINE` | — | Écran du planning construit (`ui-cuisine/dist`) ; absente : `/cuisine/planning` répond 404 |
 | `TILO_BORNE_TERRITOIRE` | `METROPOLE` | Territoire de TVA (`METROPOLE`, `CORSE`) |
 | `TILO_BORNE_DECALAGE_MIN` | — | Décalage local fixe en minutes. Absente : heure de Paris, passage à l'heure d'été compris (journée commerciale, D-BOR-05) |
 | `TILO_BORNE_TLS_CERT` / `TILO_BORNE_TLS_CLE` | — | Certificat (ECDSA P-384) et clé PKCS#8 |
 | `TILO_BORNE_SANS_TLS` | — | `1` : HTTP clair, boucle locale seulement (développement, `bun run dev` relaie `/api`) |
+
+## Planning de préparation
+
+Écran enregistré par l'outil MCP `ecran_cuisine_enregistrer` ; `role` vaut `PREPARATEUR` (défaut)
+ou `RESPONSABLE` (réaffectation et tâches d'avance). Adresse : `/cuisine/planning#jeton=…`.
+
+Essai en local sur une base neuve remplie de données fictives (affiche les adresses à ouvrir) :
+
+```sh
+(cd apps/tilo-borne/ui-cuisine && bun run build)
+TILO_TEST_DATABASE_URL=postgres://… cargo run -p tilo-borne --example planning_demo
+```
+
+- Une action porte le rang de l'état affiché : renvoyée, elle n'a pas d'effet double ; dépassée par
+  un autre écran, elle est refusée (**409** `TACHE`) avec la raison. L'écran garde une action sans
+  réponse et la renvoie jusqu'à confirmation.
+- L'avancement est reporté sur le bon ou la commande du site après chaque action et à chaque
+  lecture : une panne entre les deux se rattrape seule.
+- L'état d'une commande de borne reste suivi par la caisse, même si toutes ses tâches sont
+  terminées.
+- Une annulation faite en caisse sur une commande de borne reprise est rapprochée par table et par
+  article ; ce qui ne correspond à aucune tâche est signalé 30 minutes en haut de l'écran.
 
 ## Envoi d'une commande et limites
 
@@ -86,4 +115,5 @@ TILO_BORNE_TLS_CERT=cert.pem TILO_BORNE_TLS_CLE=cle.pem cargo run -p tilo-borne
   limites, ajout seul, révocation, écran de cuisine ; `tests/integration/tls.rs` : connexions muettes ou lentes.
 - `crates/tilo-poste-noyau/tests/borne_table_pg.rs` : commande → reprise au poste au même total →
   ticket fiscal cité par la commande → révocation.
-- `cd ui && bun run test` (Vitest).
+- `tests/integration/planning_pg.rs` : planning, rôles, annulations, écrans simultanés, renvois.
+- `cd ui && bun run test`, `cd ui-cuisine && bun run test` (Vitest).

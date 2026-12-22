@@ -22,7 +22,7 @@ use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_preparation::{CapacitePoste, EtatTache, ParametresPreparation, TempsPreparation};
-use tilo_store_pg::preparation::{NouvelleTacheAvance, RefTache};
+use tilo_store_pg::preparation::{ActionTache, DemandeTache, NouvelleTacheAvance, RefTache};
 use tilo_store_pg::{ChaineServeur, DepotPg, ErreurDepot};
 
 const E: &str = "E01";
@@ -843,4 +843,102 @@ async fn ajout_seul() {
             assert_eq!(a, attendu, "caisse_app {droit} {t}");
         }
     }
+}
+
+/// Demande d'un écran : valable pour l'état affiché, reconnue si elle est renvoyée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn demande_d_ecran_renvoyee_ou_perimee() {
+    let Some((depot, _, serveur)) = banc().await else {
+        return;
+    };
+    let sam = preparateur(&depot, &serveur, "Sam").await;
+    let lea = preparateur(&depot, &serveur, "Léa").await;
+    let id = depot
+        .ajouter_tache_avance(E, &avance("Pâtons", &[]), ACTEUR, t0())
+        .await
+        .unwrap();
+    let tache = occurrence(&id, jour(4));
+    let demande = |action, rang_vu, preparateur, acteur| DemandeTache {
+        action,
+        rang_vu,
+        preparateur,
+        acteur,
+    };
+    let faire = async |d: DemandeTache<'_>| depot.demander_tache(E, &tache, &d, t0()).await;
+    let etat = |e| ActionTache::Etat(e);
+    let prise = demande(etat(EtatTache::EnCours), 0, Some(&sam), "KDS:a");
+    // Deux envois simultanés de la même demande : un seul événement, deux réussites.
+    let (a, b) = tokio::join!(faire(prise), faire(prise));
+    assert_eq!(a.unwrap().unwrap().rang, 1);
+    assert_eq!(b.unwrap().unwrap().rang, 1);
+    // Autre préparateur, ou autre écran : refus.
+    for autre in [
+        demande(etat(EtatTache::EnCours), 0, Some(&lea), "KDS:a"),
+        demande(etat(EtatTache::EnCours), 0, Some(&sam), "KDS:b"),
+    ] {
+        assert!(matches!(
+            faire(autre).await,
+            Err(ErreurDepot::TacheIndisponible { .. })
+        ));
+    }
+    // Réaffectation atomique, renvoyée sans effet.
+    let vers_lea = demande(ActionTache::Reaffecter, 1, Some(&lea), "KDS:r");
+    for _ in 0..2 {
+        let lu = faire(vers_lea).await.unwrap().unwrap();
+        assert_eq!((lu.rang, lu.etat), (3, EtatTache::EnCours));
+        assert_eq!(lu.preparateur.as_deref(), Some("Léa"));
+    }
+    // L'écran de Sam affiche encore le rang 1 : il ne rend pas la tâche de Léa.
+    let perimee = demande(etat(EtatTache::AFaire), 1, None, "KDS:a");
+    assert!(matches!(
+        faire(perimee).await,
+        Err(ErreurDepot::TacheIndisponible { .. })
+    ));
+    // Terminée par deux écrans : le second constate le même résultat.
+    for acteur in ["KDS:a", "KDS:b"] {
+        let lu = faire(demande(etat(EtatTache::Terminee), 3, None, acteur))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((lu.rang, lu.etat), (4, EtatTache::Terminee));
+    }
+}
+
+#[tokio::test]
+async fn tache_d_avance_renvoyee_sans_doublon() {
+    let Some((depot, _, _)) = banc().await else {
+        return;
+    };
+    let id = "0b6a8f5e-3a53-4c1e-9f0e-1f2a3b4c5d6e";
+    let t = avance("Pâtons", &[3, 1, 3]);
+    let ajouter = async |e, t: &NouvelleTacheAvance| {
+        depot.enregistrer_tache_avance(e, id, t, ACTEUR, t0()).await
+    };
+    ajouter(E, &t).await.unwrap();
+    ajouter(E, &t).await.unwrap();
+    let definies = depot.taches_avance_definies(E, jour(10)).await.unwrap();
+    assert_eq!(definies.len(), 1);
+    assert_eq!(definies[0].tache_avance_id, id);
+    assert_eq!(definies[0].definition, avance("Pâtons", &[1, 3]));
+    assert!(ajouter(E, &avance("Sauce", &[1, 3])).await.is_err());
+    // Retirée, ou passée et sans répétition : plus proposée.
+    depot
+        .retirer_tache_avance(E, id, jour(10), ACTEUR, t0())
+        .await
+        .unwrap();
+    depot
+        .ajouter_tache_avance(E, &avance("Sauce", &[]), ACTEUR, t0())
+        .await
+        .unwrap();
+    let noms = async |j| {
+        depot
+            .taches_avance_definies(E, jour(j))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|d| d.definition.libelle)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(noms(4).await, ["Pâtons", "Sauce"]);
+    assert!(noms(10).await.is_empty());
 }

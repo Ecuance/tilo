@@ -17,7 +17,7 @@ Règles :
 
 ## [3.0.0] — 2026-12-22
 
-Empreinte du périmètre (SHA-512) : `dbfafe1d0878df7a6f66c9394cf30c636880ff4fedfd32d8a0ecafe19130b458f0e7acd1d46e855a8762e7589306fe1013a365869d6bf64cdb765caaf9bf7d17`
+Empreinte du périmètre (SHA-512) : `fca8cc3a44d10990d3120bbd9ca7337a1cda1f56bb153695a27037384a74009b6b68138f493731c40a97d6fb8af8fce759c773ae1079e8d707997e9fbae01d59`
 
 Justification : `A_ETABLIR` (aucune version n'est encore certifiée). Les critères **inaltérabilité** et
 **sécurisation** sont touchés (nouvelle source scellée par le serveur) : à couvrir par la justification
@@ -37,7 +37,7 @@ scellés restent vérifiables.
   migration 0012 (sites, créneaux, commandes en ajout seul ; coordonnées des clients seules effaçables).
 - Nouvelle crate `tilo-carte`, extraite de la borne : même calcul de la carte, du panier et du ticket
   pour la borne et le site. Alcool refusé en ligne.
-- Planning de préparation (non fiscal, F-RES-07) : crate `tilo-preparation` et migration 0013, dans le
+- Planning de préparation (non fiscal, F-RES-07) : crate `tilo-preparation`, migrations 0013 et 0015, dans le
   périmètre parce que `tilo-store-pg` en dépend ; paramètres inscrits au JET serveur (`PARAM_MODIFIE`),
   sans donnée nominative.
 - `tilo-referentiel` : une liste de prix `CANAL` de code `WEB` ou `WEB-…` vise la vente en ligne.

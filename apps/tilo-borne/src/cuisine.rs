@@ -32,7 +32,7 @@ const PAGE: &str = include_str!("cuisine.html");
 const SCRIPT: &str = include_str!("cuisine.js");
 
 /// Écran authentifié par l'en-tête `Authorization: Bearer <jeton>`.
-async fn ecran(etat: &EtatBorne, entetes: &HeaderMap) -> Result<EcranCuisine, Response> {
+pub(crate) async fn ecran(etat: &EtatBorne, entetes: &HeaderMap) -> Result<EcranCuisine, Response> {
     let jeton = entetes
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -52,6 +52,37 @@ async fn ecran(etat: &EtatBorne, entetes: &HeaderMap) -> Result<EcranCuisine, Re
         Ok(Some(e)) => Ok(e),
         Ok(None) => Err(refus()),
         Err(e) => Err(indisponible(&e)),
+    }
+}
+
+/// Acteur inscrit dans les états : l'écran, jamais une personne.
+pub(crate) fn acteur(e: &EcranCuisine) -> String {
+    format!("KDS:{}", e.jeton_prefixe)
+}
+
+/// Catégories des articles du référentiel publié (routage des commandes des bornes et du site) ;
+/// `None` : carte indisponible.
+pub(crate) async fn categories(
+    etat: &EtatBorne,
+    etablissement: &str,
+) -> Option<BTreeMap<String, String>> {
+    let carte = match etat.catalogues.courant(&etat.depot, etablissement).await {
+        Ok(c) => c.carte(etat.instant()).map_err(|x| x.to_string()),
+        Err(x) => Err(x.to_string()),
+    };
+    match carte {
+        Ok(carte) => Some(
+            carte
+                .articles
+                .into_iter()
+                .map(|a| (a.code, a.categorie))
+                .collect(),
+        ),
+        Err(x) => {
+            tracing::error!(etablissement, erreur = %x,
+                "écran de cuisine : carte indisponible, commandes non routées");
+            None
+        }
     }
 }
 
@@ -140,26 +171,9 @@ async fn bons(State(etat): State<EtatBorne>, entetes: HeaderMap) -> Response {
         Ok(f) => f,
         Err(x) => return indisponible(&x),
     };
-    // Catégories des articles (routage des commandes de borne) : référentiel publié.
-    let carte = match etat.catalogues.courant(&etat.depot, &e.etablissement).await {
-        Ok(c) => c.carte(etat.instant()).map_err(|x| x.to_string()),
-        Err(x) => Err(x.to_string()),
-    };
-    let (categories, routage): (BTreeMap<String, String>, bool) = match carte {
-        Ok(carte) => (
-            carte
-                .articles
-                .into_iter()
-                .map(|a| (a.code, a.categorie))
-                .collect(),
-            true,
-        ),
-        Err(x) => {
-            tracing::error!(etablissement = %e.etablissement, erreur = %x,
-                "écran de cuisine : carte indisponible, commandes de borne non routées");
-            (BTreeMap::new(), false)
-        }
-    };
+    let connues = categories(&etat, &e.etablissement).await;
+    let routage = connues.is_some();
+    let categories = connues.unwrap_or_default();
     let plan = file.plan_salle.as_ref().map(|p| &p.plan);
     bons.extend(
         bons_de_borne(&file.commandes, plan, &categories)
@@ -223,14 +237,24 @@ async fn marquer(
         Ok(h) => h,
         Err(x) => return indisponible(&x),
     };
-    let acteur = format!("KDS:{}", e.jeton_prefixe);
+    // Planning (F-RES-07) : les tâches restantes du bon sont terminées d'abord.
+    let avant = match crate::planning::terminer_bon(&etat, &e, &bon_id).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
     match etat
         .depot
-        .marquer_bon(&e.etablissement, &bon_id, nouvel, &acteur, instant)
+        .marquer_bon(&e.etablissement, &bon_id, nouvel, &acteur(&e), instant)
         .await
     {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => erreur(StatusCode::NOT_FOUND, "SAISIE", "bon inconnu"),
+        // Bon reçu il y a un instant : un autre écran vient de le marquer « prêt » (planning).
+        Err(tilo_store_pg::ErreurDepot::Restauration(_))
+            if nouvel == EtatBon::Pret && avant == Some(EtatBon::Recu) =>
+        {
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(tilo_store_pg::ErreurDepot::Restauration(m)) => {
             erreur(StatusCode::CONFLICT, "SAISIE", m)
         }

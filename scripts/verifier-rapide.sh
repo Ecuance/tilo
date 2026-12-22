@@ -88,6 +88,7 @@ for f in "${fichiers[@]}"; do
   case "$f" in
     apps/tilo-poste/ui/*) fronts_touches+=("apps/tilo-poste/ui") ;;
     apps/tilo-borne/ui/*) fronts_touches+=("apps/tilo-borne/ui") ;;
+    apps/tilo-borne/ui-cuisine/*) fronts_touches+=("apps/tilo-borne/ui-cuisine") ;;
     apps/tilo-backoffice/resources/*|apps/tilo-backoffice/package.json|apps/tilo-backoffice/bun.lock|apps/tilo-backoffice/vite.config.*)
       fronts_touches+=("apps/tilo-backoffice") ;;
   esac

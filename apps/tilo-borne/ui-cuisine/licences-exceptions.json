@@ -1,0 +1,4 @@
+{
+  "$commentaire": "Dérogations nominatives à la liste blanche de deny.toml, validées par le responsable du projet. Format : \"paquet\" ou \"paquet@version\" -> motif.",
+  "exceptions": {}
+}

@@ -4,4 +4,5 @@
 
 mod api_pg;
 mod cuisine_pg;
+mod planning_pg;
 mod tls;

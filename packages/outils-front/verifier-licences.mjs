@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // Contrôle des licences des dépendances JavaScript des fronts Tilo (ADR 0004, décision 9 ;
 // CLAUDE.md, « Indépendance et licences »). Script unique du paquet interne @tilo/outils-front,
-// utilisé par apps/tilo-poste/ui, apps/tilo-backoffice et apps/tilo-borne/ui (workspace bun de la
-// racine du dépôt). Usage, depuis un front : bun run licences (ou licences:production).
+// utilisé par apps/tilo-poste/ui, apps/tilo-backoffice, apps/tilo-borne/ui et
+// apps/tilo-borne/ui-cuisine (workspace bun de la racine du dépôt). Usage, depuis un front : bun run licences (ou licences:production).
 //
 // - Front contrôlé : le répertoire courant (bun run exécute le script dans le dossier du paquet),
 //   ou le dossier passé par --front <chemin>.

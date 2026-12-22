@@ -38,8 +38,8 @@ updates:
   # Fronts JavaScript gérés par bun (bun.lock texte) : écosystème « bun » de Dependabot
   # (bun ≥ 1.1.39 pris en charge, documentation GitHub « Supported ecosystems », 2026-12).
   # Workspace bun à la racine (package.json, bun.lock unique) : apps/tilo-poste/ui,
-  # apps/tilo-backoffice, apps/tilo-borne/ui et packages/outils-front ; les versions communes
-  # sont dans le catalogue (« catalog: ») du package.json racine.
+  # apps/tilo-backoffice, apps/tilo-borne/ui, apps/tilo-borne/ui-cuisine et packages/outils-front ;
+  # les versions communes sont dans le catalogue (« catalog: ») du package.json racine.
   - package-ecosystem: bun
     directory: "/"
     schedule:

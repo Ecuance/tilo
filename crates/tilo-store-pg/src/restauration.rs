@@ -78,6 +78,48 @@ pub struct PlanSalleLu {
     pub jet_seq: u64,
 }
 
+/// Rôle porté par le jeton d'un écran de cuisine (migration 0015).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RoleEcran {
+    /// Prend, termine et rend les tâches de son écran.
+    #[default]
+    Preparateur,
+    /// En plus : réaffecte, saisit et retire des tâches d'avance.
+    Responsable,
+}
+
+impl RoleEcran {
+    /// Code stable.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            RoleEcran::Preparateur => "PREPARATEUR",
+            RoleEcran::Responsable => "RESPONSABLE",
+        }
+    }
+
+    /// Rôle lu depuis son code.
+    #[must_use]
+    pub fn depuis_code(code: &str) -> Option<Self> {
+        [RoleEcran::Preparateur, RoleEcran::Responsable]
+            .into_iter()
+            .find(|r| r.code() == code)
+    }
+}
+
+/// Écran de cuisine à enregistrer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DemandeEcran {
+    /// Établissement (`[A-Z0-9]`, 16 caractères au plus).
+    pub etablissement: String,
+    /// Poste de préparation affiché (`None` : tous).
+    pub poste_preparation: Option<String>,
+    /// Libellé (80 caractères au plus).
+    pub libelle: String,
+    /// Rôle.
+    pub role: RoleEcran,
+}
+
 /// Écran de cuisine enregistré (sans secret).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EcranCuisine {
@@ -89,6 +131,8 @@ pub struct EcranCuisine {
     pub poste_preparation: Option<String>,
     /// Libellé.
     pub libelle: String,
+    /// Rôle.
+    pub role: RoleEcran,
     /// Préfixe public du jeton.
     pub jeton_prefixe: String,
     /// Enregistrement (RFC 3339).
@@ -132,7 +176,7 @@ fn decouper_jeton_ecran(jeton: &str) -> Option<(&str, &str)> {
 fn colonnes_ecran() -> String {
     format!(
         "e.ecran_id::text AS ecran_id, e.etablissement, e.poste_preparation, e.libelle, \
-         e.jeton_prefixe, to_char(e.enregistre_le AT TIME ZONE 'UTC', {HORODATAGE_SQL}) AS enregistre_le, \
+         e.role, e.jeton_prefixe, to_char(e.enregistre_le AT TIME ZONE 'UTC', {HORODATAGE_SQL}) AS enregistre_le, \
          e.auteur, to_char(r.revoque_le AT TIME ZONE 'UTC', {HORODATAGE_SQL}) AS revoque_le, r.motif"
     )
 }
@@ -140,11 +184,14 @@ fn colonnes_ecran() -> String {
 fn ecran_depuis(l: &sqlx::postgres::PgRow) -> Result<EcranCuisine, ErreurDepot> {
     let revoque: Option<String> = l.try_get("revoque_le")?;
     let motif: Option<String> = l.try_get("motif")?;
+    let role: String = l.try_get("role")?;
     Ok(EcranCuisine {
         ecran_id: l.try_get("ecran_id")?,
         etablissement: l.try_get("etablissement")?,
         poste_preparation: l.try_get("poste_preparation")?,
         libelle: l.try_get("libelle")?,
+        role: RoleEcran::depuis_code(&role)
+            .ok_or_else(|| donnee(format!("rôle d'écran {role}")))?,
         jeton_prefixe: l.try_get("jeton_prefixe")?,
         enregistre_le: l.try_get("enregistre_le")?,
         auteur: l.try_get("auteur")?,
@@ -512,12 +559,13 @@ impl DepotPg {
     pub async fn enregistrer_ecran_cuisine(
         &self,
         serveur: &ChaineServeur,
-        etablissement: &str,
-        poste_preparation: Option<&str>,
-        libelle: &str,
+        demande: &DemandeEcran,
         auteur: &AuteurAction,
         maintenant: Horodatage,
     ) -> Result<EcranEnregistre, ErreurDepot> {
+        let etablissement = demande.etablissement.as_str();
+        let poste_preparation = demande.poste_preparation.as_deref();
+        let role = demande.role.code();
         if !etablissement_valide(etablissement) {
             return Err(refus(
                 "établissement invalide ([A-Z0-9], 16 caractères au plus)",
@@ -530,7 +578,7 @@ impl DepotPg {
                 "poste de préparation invalide ([A-Z0-9_-], 16 au plus)",
             ));
         }
-        let libelle = libelle.trim();
+        let libelle = demande.libelle.trim();
         if libelle.is_empty() || libelle.chars().count() > 80 {
             return Err(refus("libellé obligatoire, 80 caractères au plus"));
         }
@@ -546,6 +594,7 @@ impl DepotPg {
             "etablissement": etablissement,
             "poste_preparation": poste_preparation,
             "libelle": libelle,
+            "role": role,
             "jeton_prefixe": prefixe,
             "jeton_sha512": empreinte_jeton.en_hex(),
         });
@@ -569,6 +618,7 @@ impl DepotPg {
                             ValeurCanonique::chaine(poste_preparation.unwrap_or("TOUS")),
                         ),
                         ("libelle", ValeurCanonique::chaine(libelle)),
+                        ("role", ValeurCanonique::chaine(role)),
                         ("jeton_prefixe", ValeurCanonique::chaine(&prefixe)),
                     ])]),
                 ),
@@ -584,8 +634,8 @@ impl DepotPg {
         let jet_seq = enr.en_tete.seq.get();
         sqlx::query(
             "INSERT INTO restauration.ecran (ecran_id, etablissement, poste_preparation, libelle, \
-             jeton_prefixe, jeton_empreinte, enregistre_le, auteur, jet_seq) \
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9)",
+             jeton_prefixe, jeton_empreinte, enregistre_le, auteur, jet_seq, role) \
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::timestamptz, $8, $9, $10)",
         )
         .bind(&ecran_id)
         .bind(etablissement)
@@ -596,6 +646,7 @@ impl DepotPg {
         .bind(maintenant.en_rfc3339())
         .bind(auteur.libelle())
         .bind(crate::vers_i64(jet_seq)?)
+        .bind(role)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

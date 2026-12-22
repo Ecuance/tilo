@@ -5,7 +5,7 @@
 #   tilo-serveur        serveur de stockage fiscal (mTLS) + outil tilo-catalogue
 #   tilo-backoffice     back-office web (Laravel Rust) + front construit par bun
 #   tilo-mcp            serveur MCP d'administration (stdio ; HTTP streamable en option)
-#   tilo-borne          borne de commande à table (F-RES-12) : backend axum + PWA construite par bun
+#   tilo-borne          borne de commande à table (F-RES-12) : backend axum + PWA et écran du planning construits par bun
 #   tilo-verify         vérificateur d'intégrité remis aux contrôleurs (Apache-2.0 OR MIT)
 #   tilo-demo-amorcage  DÉMONSTRATION UNIQUEMENT : clés et certificats jetables dans un volume
 #
@@ -65,7 +65,7 @@ RUN cargo build --release --locked $PAQUETS --features "$FONCTIONNALITES" --bins
 
 # --- Fronts du back-office et de la borne (workspace bun, versions figées par bun.lock) -------
 # Workspace de la racine (package.json, bun.lock unique) : manifestes d'abord (couche des
-# dépendances réutilisée tant qu'ils ne changent pas), installation filtrée sur les deux fronts
+# dépendances réutilisée tant qu'ils ne changent pas), installation filtrée sur les fronts
 # livrés en image, puis sources et build.
 FROM oven/bun:1.4.3-debian@sha256:923bedb355f7746666659f71e724998159a5c8c54bd1cb1030e1975a0698415b AS front
 WORKDIR /front
@@ -74,12 +74,16 @@ COPY packages/outils-front/ packages/outils-front/
 COPY apps/tilo-poste/ui/package.json apps/tilo-poste/ui/
 COPY apps/tilo-backoffice/package.json apps/tilo-backoffice/bunfig.toml apps/tilo-backoffice/.npmrc apps/tilo-backoffice/
 COPY apps/tilo-borne/ui/package.json apps/tilo-borne/ui/bunfig.toml apps/tilo-borne/ui/
-RUN bun install --frozen-lockfile --filter tilo-backoffice --filter tilo-borne-ui
+COPY apps/tilo-borne/ui-cuisine/package.json apps/tilo-borne/ui-cuisine/bunfig.toml apps/tilo-borne/ui-cuisine/
+RUN bun install --frozen-lockfile --filter tilo-backoffice --filter tilo-borne-ui --filter tilo-borne-ui-cuisine
 COPY apps/tilo-backoffice/ apps/tilo-backoffice/
 COPY apps/tilo-borne/ui/ apps/tilo-borne/ui/
+COPY apps/tilo-borne/ui-cuisine/ apps/tilo-borne/ui-cuisine/
 WORKDIR /front/apps/tilo-backoffice
 RUN bun run build
 WORKDIR /front/apps/tilo-borne/ui
+RUN bun run build
+WORKDIR /front/apps/tilo-borne/ui-cuisine
 RUN bun run build
 
 # --- Base d'exécution : distroless (glibc, libgcc, certificats), utilisateur non root ----------
@@ -148,10 +152,12 @@ LABEL org.opencontainers.image.title="tilo-borne" \
 COPY --from=builder /out/tilo-borne /usr/local/bin/
 COPY --from=builder /out/tilo-borne.version /usr/share/tilo/VERSION
 COPY --from=front /front/apps/tilo-borne/ui/dist /usr/share/tilo/borne-ui
+COPY --from=front /front/apps/tilo-borne/ui-cuisine/dist /usr/share/tilo/borne-ui-cuisine
 # HTTPS (TLS 1.3, ML-KEM-1024, ADR 0001) : certificat et clé montés (TILO_BORNE_TLS_CERT,
 # TILO_BORNE_TLS_CLE). Écoute sur toutes les interfaces du conteneur.
 ENV TILO_BORNE_ECOUTE=0.0.0.0:8444 \
-    TILO_BORNE_UI=/usr/share/tilo/borne-ui
+    TILO_BORNE_UI=/usr/share/tilo/borne-ui \
+    TILO_BORNE_UI_CUISINE=/usr/share/tilo/borne-ui-cuisine
 EXPOSE 8444
 ENTRYPOINT ["/usr/local/bin/tilo-borne"]
 

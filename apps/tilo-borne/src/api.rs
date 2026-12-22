@@ -43,6 +43,9 @@ pub const TAILLE_MAX_CORPS: usize = 64 * 1024;
 /// Durée maximale d'une requête, lecture du corps comprise.
 pub const DELAI_REQUETE: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Chemin de l'écran du planning de préparation.
+const PLANNING: &str = "/cuisine/planning";
+
 /// Horloge de la borne (injectable pour les tests).
 pub trait Horloge: Send + Sync + core::fmt::Debug {
     /// Millisecondes Unix.
@@ -490,6 +493,16 @@ async fn entetes_securite(requete: axum::extract::Request, suivant: middleware::
 
 /// Routeur de la borne ; `statique` : répertoire de la PWA construite (`ui/dist`), facultatif.
 pub fn routeur(etat: EtatBorne, statique: Option<Statique>) -> Router {
+    routeur_avec_planning(etat, statique, None)
+}
+
+/// Routeur de la borne avec l'écran du planning de préparation (`planning` : `ui-cuisine/dist`)
+/// servi sous `/cuisine/planning`.
+pub fn routeur_avec_planning(
+    etat: EtatBorne,
+    statique: Option<Statique>,
+    planning: Option<Statique>,
+) -> Router {
     let r = Router::new()
         .route("/sante", get(sante))
         .route("/api/borne", get(vue_borne))
@@ -498,7 +511,21 @@ pub fn routeur(etat: EtatBorne, statique: Option<Statique>) -> Router {
         .route("/api/commandes", get(commandes).post(envoyer_commande))
         .route("/api/demandes", post(demander));
     // Écran de cuisine (F-RES-07) : bons des postes et commandes des bornes.
-    let mut r = crate::cuisine::routes(r).with_state(etat);
+    let r = crate::planning::routes(crate::cuisine::routes(r)).with_state(etat);
+    // Sans front construit, un 404 clair plutôt que la PWA de commande du repli.
+    let ecran_planning = move |uri: axum::http::Uri| {
+        let planning = planning.clone();
+        async move {
+            match planning {
+                Some(s) => s.servir(uri.path().trim_start_matches(PLANNING)).await,
+                None => (StatusCode::NOT_FOUND, "écran du planning non installé").into_response(),
+            }
+        }
+    };
+    let mut r = r
+        .route(PLANNING, get(ecran_planning.clone()))
+        .route("/cuisine/planning/{*fichier}", get(ecran_planning.clone()))
+        .route("/cuisine/planning/", get(ecran_planning));
     if let Some(s) = statique {
         r = r.fallback(move |uri: axum::http::Uri| {
             let s = s.clone();

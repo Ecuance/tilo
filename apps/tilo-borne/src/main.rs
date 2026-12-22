@@ -5,6 +5,8 @@
 //! - `TILO_DATABASE_URL` (obligatoire) : registre du serveur (rôle applicatif) ;
 //! - `TILO_BORNE_ECOUTE` (défaut `127.0.0.1:8444`) ;
 //! - `TILO_BORNE_UI` : répertoire de la PWA construite (`apps/tilo-borne/ui/dist`) ;
+//! - `TILO_BORNE_UI_CUISINE` : répertoire de l'écran du planning de préparation construit
+//!   (`apps/tilo-borne/ui-cuisine/dist`), servi sous `/cuisine/planning` ;
 //! - `TILO_BORNE_TERRITOIRE` (défaut `METROPOLE`), `TILO_BORNE_DECALAGE_MIN` (décalage
 //!   fixe en minutes ; absente : heure de Paris, été compris) ;
 //! - HTTPS (ADR 0001) : `TILO_BORNE_TLS_CERT` (chaîne PEM, ECDSA P-384), `TILO_BORNE_TLS_CLE`
@@ -94,13 +96,12 @@ async fn demarrer() -> Result<(), String> {
             .transpose()?
             .unwrap_or_default(),
     };
-    let statique = std::env::var("TILO_BORNE_UI")
-        .ok()
-        .map(Statique::nouveau)
-        .transpose()?;
+    let front = |nom| std::env::var(nom).ok().map(Statique::nouveau).transpose();
+    let statique = front("TILO_BORNE_UI")?;
+    let planning = front("TILO_BORNE_UI_CUISINE")?;
     let depot = DepotPg::connecter(&url).await.map_err(|e| e.to_string())?;
     let etat = EtatBorne::nouveau(Arc::new(depot), config, Arc::new(HorlogeSysteme));
-    let routeur = tilo_borne::routeur(etat, statique);
+    let routeur = tilo_borne::routeur_avec_planning(etat, statique, planning);
     let ecouteur = tokio::net::TcpListener::bind(&ecoute)
         .await
         .map_err(|e| format!("écoute sur {ecoute} : {e}"))?;

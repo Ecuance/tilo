@@ -61,6 +61,13 @@ pub enum RefTache {
         /// Rang de la ligne dans la commande, à partir de 1.
         num: u32,
     },
+    /// Ligne d'une commande du site de vente en ligne.
+    LigneSite {
+        /// Commande (UUID).
+        commande_id: String,
+        /// Rang de la ligne dans la commande, à partir de 1.
+        num: u32,
+    },
     /// Occurrence d'une tâche d'avance : une par jour concerné.
     Avance {
         /// Tâche d'avance (UUID).
@@ -77,6 +84,7 @@ impl RefTache {
         match self {
             RefTache::LigneBon { bon_id, num } => format!("BON:{bon_id}:{num}"),
             RefTache::LigneBorne { commande_id, num } => format!("BORNE:{commande_id}:{num}"),
+            RefTache::LigneSite { commande_id, num } => format!("WEB:{commande_id}:{num}"),
             RefTache::Avance {
                 tache_avance_id,
                 date,
@@ -95,6 +103,10 @@ impl RefTache {
                 num: fin.parse().ok()?,
             },
             "BORNE" if uuid_valide(id) => RefTache::LigneBorne {
+                commande_id: id.to_owned(),
+                num: fin.parse().ok()?,
+            },
+            "WEB" if uuid_valide(id) => RefTache::LigneSite {
                 commande_id: id.to_owned(),
                 num: fin.parse().ok()?,
             },
@@ -222,6 +234,56 @@ pub struct EtatTacheLu {
     pub depuis_ms: Option<i64>,
     /// Rang de l'état (0 : aucun événement).
     pub rang: u32,
+    /// Écran ou compte qui a inscrit l'état.
+    pub acteur: Option<String>,
+}
+
+/// Action demandée sur une tâche depuis un écran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionTache {
+    /// Passer à cet état.
+    Etat(EtatTache),
+    /// Confier une tâche en cours à un autre préparateur.
+    Reaffecter,
+}
+
+/// Demande d'un écran : elle ne vaut que pour l'état qu'il affichait (`rang_vu`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DemandeTache<'a> {
+    /// Action.
+    pub action: ActionTache,
+    /// Rang de l'état affiché ([`EtatTacheLu::rang`]).
+    pub rang_vu: u32,
+    /// Préparateur affecté à la prise ou à la réaffectation (UUID).
+    pub preparateur: Option<&'a str>,
+    /// Écran (`KDS:<préfixe du jeton>`), jamais un préparateur.
+    pub acteur: &'a str,
+}
+
+impl DemandeTache<'_> {
+    /// L'état courant est-il déjà celui que cette demande a produit (réponse perdue, renvoi) ?
+    /// Terminer, rendre ou annuler deux fois revient au même, quel que soit l'écran ; une prise
+    /// n'est reconnue que du même écran, pour le même préparateur.
+    fn deja_faite(&self, courant: &EtatTacheLu) -> bool {
+        let (etat, pas) = match self.action {
+            ActionTache::Etat(e) => (e, 1),
+            ActionTache::Reaffecter => (EtatTache::EnCours, 2),
+        };
+        courant.etat == etat
+            && courant.rang == self.rang_vu.saturating_add(pas)
+            && (etat != EtatTache::EnCours
+                || (courant.preparateur_id.as_deref() == self.preparateur
+                    && courant.acteur.as_deref() == Some(self.acteur)))
+    }
+}
+
+/// Tâche d'avance définie, avec son identifiant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TacheAvanceDefinie {
+    /// Identifiant (UUID).
+    pub tache_avance_id: String,
+    /// Définition.
+    pub definition: NouvelleTacheAvance,
 }
 
 fn etablissement_valide(e: &str) -> Result<(), ErreurDepot> {
@@ -291,6 +353,35 @@ fn preparateur_depuis(l: &sqlx::postgres::PgRow) -> Result<Preparateur, ErreurDe
         nom: l.try_get("nom")?,
         actif: l.try_get("actif")?,
         version: vers_u32(l.try_get("version")?)?,
+    })
+}
+
+/// Le rang suivant n'est obtenu qu'une fois : une demande simultanée n'insère rien.
+const INSERTION_ETAT: &str = "INSERT INTO preparation.tache_etat (etablissement, tache, rang, \
+    etat, preparateur_id, horodatage, acteur) \
+    VALUES ($1, $2, $3, $4, $5::uuid, $6::timestamptz, $7) \
+    ON CONFLICT (etablissement, tache, rang) DO NOTHING";
+
+const COLONNES_TACHE_AVANCE: &str = "a.tache_avance_id::text AS id, a.libelle, \
+    a.quantite_milli, a.poste, a.duree_s, a.echeance_min, a.jours, \
+    to_char(a.a_partir_du, 'YYYY-MM-DD') AS a_partir_du";
+
+fn tache_avance_depuis(l: &sqlx::postgres::PgRow) -> Result<TacheAvanceDefinie, ErreurDepot> {
+    let duree: Option<i32> = l.try_get("duree_s")?;
+    let echeance: i16 = l.try_get("echeance_min")?;
+    let jours: i16 = l.try_get("jours")?;
+    let date: String = l.try_get("a_partir_du")?;
+    Ok(TacheAvanceDefinie {
+        tache_avance_id: l.try_get("id")?,
+        definition: NouvelleTacheAvance {
+            libelle: l.try_get("libelle")?,
+            quantite_milli: l.try_get("quantite_milli")?,
+            poste: l.try_get("poste")?,
+            duree_s: duree.map(vers_u32).transpose()?,
+            echeance_min: u16::try_from(echeance).map_err(donnee)?,
+            a_partir_du: DateMetier::depuis_texte(&date).map_err(donnee)?,
+            jours: (1..=7_u8).filter(|j| jours & (1 << (j - 1)) != 0).collect(),
+        },
     })
 }
 
@@ -652,6 +743,25 @@ impl DepotPg {
         acteur: &str,
         maintenant: Horodatage,
     ) -> Result<String, ErreurDepot> {
+        let id = uuid_v4()?;
+        self.enregistrer_tache_avance(etablissement, &id, tache, acteur, maintenant)
+            .await?;
+        Ok(id)
+    }
+
+    /// Ajoute une tâche d'avance sous un identifiant (UUID) choisi par l'appelant : un renvoi à
+    /// l'identique ne crée rien ; le même identifiant pour une autre tâche est refusé.
+    pub async fn enregistrer_tache_avance(
+        &self,
+        etablissement: &str,
+        id: &str,
+        tache: &NouvelleTacheAvance,
+        acteur: &str,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurDepot> {
+        if !uuid_valide(id) {
+            return Err(refus("identifiant de tâche invalide (UUID attendu)"));
+        }
         etablissement_valide(etablissement)?;
         let libelle = tache.libelle.trim();
         if libelle.is_empty() || libelle.chars().count() > 80 {
@@ -678,13 +788,13 @@ impl DepotPg {
             .fold(0_i16, |masque, j| masque | (1 << (j - 1)));
         self.verifier_postes_preparation(etablissement, [tache.poste.as_str()])
             .await?;
-        let id = uuid_v4()?;
-        sqlx::query(
+        let ajoutee = sqlx::query(
             "INSERT INTO preparation.tache_avance (tache_avance_id, etablissement, libelle, \
              quantite_milli, poste, duree_s, echeance_min, a_partir_du, jours, creee_le, acteur) \
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::date, $9, $10::timestamptz, $11)",
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::date, $9, $10::timestamptz, $11) \
+             ON CONFLICT (tache_avance_id) DO NOTHING",
         )
-        .bind(&id)
+        .bind(id)
         .bind(etablissement)
         .bind(libelle)
         .bind(tache.quantite_milli)
@@ -697,7 +807,65 @@ impl DepotPg {
         .bind(acteur)
         .execute(&self.pool)
         .await?;
-        Ok(id)
+        if ajoutee.rows_affected() == 1 {
+            return Ok(());
+        }
+        let connue = self.tache_avance(etablissement, id).await?;
+        let mut demandee = NouvelleTacheAvance {
+            libelle: libelle.to_owned(),
+            ..tache.clone()
+        };
+        demandee.jours.sort_unstable();
+        demandee.jours.dedup();
+        if connue.is_some_and(|c| c.definition == demandee) {
+            Ok(())
+        } else {
+            Err(refus("identifiant déjà utilisé pour une autre tâche"))
+        }
+    }
+
+    /// Tâche d'avance d'un établissement, retirée ou non.
+    pub async fn tache_avance(
+        &self,
+        etablissement: &str,
+        id: &str,
+    ) -> Result<Option<TacheAvanceDefinie>, ErreurDepot> {
+        let sql = format!(
+            "SELECT {COLONNES_TACHE_AVANCE} FROM preparation.tache_avance a \
+             WHERE a.etablissement = $1 AND a.tache_avance_id = $2::uuid"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(etablissement)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(tache_avance_depuis)
+            .transpose()
+    }
+
+    /// Tâches d'avance qui ont encore au moins un jour prévu à partir de `date`, par échéance.
+    pub async fn taches_avance_definies(
+        &self,
+        etablissement: &str,
+        date: DateMetier,
+    ) -> Result<Vec<TacheAvanceDefinie>, ErreurDepot> {
+        let sql = format!(
+            "SELECT {COLONNES_TACHE_AVANCE} FROM preparation.tache_avance a \
+             LEFT JOIN preparation.tache_avance_retrait r USING (tache_avance_id) \
+             WHERE a.etablissement = $1 AND (a.jours <> 0 OR a.a_partir_du >= $2::date) \
+             AND (r.a_partir_du IS NULL \
+                  OR r.a_partir_du > greatest($2::date, a.a_partir_du)) \
+             ORDER BY a.echeance_min, a.creee_le, a.tache_avance_id"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(etablissement)
+            .bind(date.en_texte())
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(tache_avance_depuis)
+            .collect()
     }
 
     /// Retire une tâche d'avance à partir d'un jour (définitif) ; les occurrences antérieures
@@ -786,7 +954,7 @@ impl DepotPg {
     ) -> Result<BTreeMap<String, EtatTacheLu>, ErreurDepot> {
         let codes: Vec<String> = taches.iter().map(RefTache::code).collect();
         sqlx::query(
-            "SELECT e.tache, e.rang, e.etat, e.preparateur_id::text AS preparateur_id, n.nom, \
+            "SELECT e.tache, e.rang, e.etat, e.preparateur_id::text AS preparateur_id, n.nom, e.acteur, \
              (extract(epoch FROM e.horodatage) * 1000)::bigint AS depuis_ms \
              FROM (SELECT DISTINCT ON (tache) * FROM preparation.tache_etat \
                    WHERE etablissement = $1 AND tache = ANY($2) ORDER BY tache, rang DESC) e \
@@ -808,6 +976,7 @@ impl DepotPg {
                     preparateur: l.try_get("nom")?,
                     depuis_ms: Some(l.try_get("depuis_ms")?),
                     rang: vers_u32(l.try_get("rang")?)?,
+                    acteur: Some(l.try_get("acteur")?),
                 },
             ))
         })
@@ -849,6 +1018,19 @@ impl DepotPg {
                 uuid_valide(commande_id)
                     && sqlx::query_scalar(
                         "SELECT EXISTS (SELECT 1 FROM borne.commande WHERE etablissement = $1 \
+                         AND commande_id = $2::uuid \
+                         AND $3 BETWEEN 1 AND jsonb_array_length(lignes))",
+                    )
+                    .bind(etablissement)
+                    .bind(commande_id)
+                    .bind(i64::from(*num))
+                    .fetch_one(&self.pool)
+                    .await?
+            }
+            RefTache::LigneSite { commande_id, num } => {
+                uuid_valide(commande_id)
+                    && sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM web.commande WHERE etablissement = $1 \
                          AND commande_id = $2::uuid \
                          AND $3 BETWEEN 1 AND jsonb_array_length(lignes))",
                     )
@@ -902,10 +1084,7 @@ impl DepotPg {
             return Ok(false);
         }
         if let Some(id) = preparateur {
-            let connus = self.preparateurs(etablissement).await?;
-            if !connus.iter().any(|p| p.preparateur_id == id && p.actif) {
-                return Err(refus(format!("préparateur {id} inconnu ou inactif")));
-            }
+            self.verifier_preparateur(etablissement, id).await?;
         }
         let indisponible = |courant: EtatTacheLu| ErreurDepot::TacheIndisponible {
             tache: tache.code(),
@@ -924,25 +1103,123 @@ impl DepotPg {
         };
         // Le rang suivant est la seule arbitre : une demande simultanée attend ici la première,
         // puis n'insère rien.
-        let r = sqlx::query(
-            "INSERT INTO preparation.tache_etat (etablissement, tache, rang, etat, \
-             preparateur_id, horodatage, acteur) \
-             VALUES ($1, $2, $3, $4, $5::uuid, $6::timestamptz, $7) \
-             ON CONFLICT (etablissement, tache, rang) DO NOTHING",
-        )
-        .bind(etablissement)
-        .bind(tache.code())
-        .bind(vers_i32(courant.rang.saturating_add(1))?)
-        .bind(etat.code())
-        .bind(affecte)
-        .bind(maintenant.en_rfc3339())
-        .bind(acteur)
-        .execute(&self.pool)
-        .await?;
+        let r = sqlx::query(INSERTION_ETAT)
+            .bind(etablissement)
+            .bind(tache.code())
+            .bind(vers_i32(courant.rang.saturating_add(1))?)
+            .bind(etat.code())
+            .bind(affecte)
+            .bind(maintenant.en_rfc3339())
+            .bind(acteur)
+            .execute(&self.pool)
+            .await?;
         if r.rows_affected() == 0 {
             return Err(indisponible(self.etat_tache(etablissement, tache).await?));
         }
         Ok(true)
+    }
+
+    /// Exécute la demande d'un écran si la tâche est encore dans l'état qu'il affichait. Un renvoi
+    /// de la même demande rend le même résultat. `None` : tâche inconnue dans cet établissement ;
+    /// [`ErreurDepot::TacheIndisponible`] : un autre écran l'a changée entre-temps.
+    pub async fn demander_tache(
+        &self,
+        etablissement: &str,
+        tache: &RefTache,
+        demande: &DemandeTache<'_>,
+        maintenant: Horodatage,
+    ) -> Result<Option<EtatTacheLu>, ErreurDepot> {
+        if !self.tache_existe(etablissement, tache).await? {
+            return Ok(None);
+        }
+        let courant = self.etat_tache(etablissement, tache).await?;
+        if courant.rang == demande.rang_vu {
+            let issue = match demande.action {
+                ActionTache::Etat(etat) => self
+                    .changer_tache(
+                        etablissement,
+                        tache,
+                        etat,
+                        demande.preparateur,
+                        demande.acteur,
+                        maintenant,
+                    )
+                    .await
+                    .map(|_| ()),
+                ActionTache::Reaffecter => {
+                    self.reaffecter_tache(etablissement, tache, &courant, demande, maintenant)
+                        .await
+                }
+            };
+            // Tâche changée entre la lecture et l'écriture : peut-être par cette même demande,
+            // reçue deux fois en même temps ; l'état relu tranche.
+            if !matches!(issue, Ok(()) | Err(ErreurDepot::TacheIndisponible { .. })) {
+                issue?;
+            }
+        }
+        let courant = self.etat_tache(etablissement, tache).await?;
+        if demande.deja_faite(&courant) {
+            return Ok(Some(courant));
+        }
+        Err(ErreurDepot::TacheIndisponible {
+            tache: tache.code(),
+            courant: courant.etat,
+            demande: match demande.action {
+                ActionTache::Etat(e) => e,
+                ActionTache::Reaffecter => EtatTache::EnCours,
+            },
+            preparateur: courant.preparateur,
+        })
+    }
+
+    /// Rend la tâche puis la confie à un autre préparateur, dans une seule transaction.
+    async fn reaffecter_tache(
+        &self,
+        etablissement: &str,
+        tache: &RefTache,
+        courant: &EtatTacheLu,
+        demande: &DemandeTache<'_>,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurDepot> {
+        let Some(id) = demande.preparateur else {
+            return Err(refus("préparateur obligatoire pour une réaffectation"));
+        };
+        if courant.etat != EtatTache::EnCours {
+            return Err(refus("seule une tâche en cours se réaffecte"));
+        }
+        self.verifier_preparateur(etablissement, id).await?;
+        let mut tx = self.pool.begin().await?;
+        for (pas, etat, qui) in [
+            (1, EtatTache::AFaire, None),
+            (2, EtatTache::EnCours, Some(id)),
+        ] {
+            let r = sqlx::query(INSERTION_ETAT)
+                .bind(etablissement)
+                .bind(tache.code())
+                .bind(vers_i32(courant.rang.saturating_add(pas))?)
+                .bind(etat.code())
+                .bind(qui)
+                .bind(maintenant.en_rfc3339())
+                .bind(demande.acteur)
+                .execute(&mut *tx)
+                .await?;
+            if r.rows_affected() == 0 {
+                // Rang pris par un autre écran : rien n'est inscrit, l'appelant relit l'état.
+                return Ok(());
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Refuse un préparateur inconnu de l'établissement, inactif ou effacé.
+    async fn verifier_preparateur(&self, etablissement: &str, id: &str) -> Result<(), ErreurDepot> {
+        let connus = self.preparateurs(etablissement).await?;
+        if connus.iter().any(|p| p.preparateur_id == id && p.actif) {
+            Ok(())
+        } else {
+            Err(refus(format!("préparateur {id} inconnu ou inactif")))
+        }
     }
 }
 
@@ -957,6 +1234,7 @@ mod tests {
             "BON:E01-P01:c1:2:FOUR:3".to_owned(),
             format!("BORNE:{id}:1"),
             format!("AVANCE:{id}:2027-01-04"),
+            format!("WEB:{id}:2"),
         ] {
             assert_eq!(
                 RefTache::depuis_code(&code).map(|t| t.code()),

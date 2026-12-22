@@ -24,9 +24,12 @@ pub mod api;
 pub mod calcul;
 pub mod catalogue;
 pub mod cuisine;
+pub mod planning;
 pub mod statique;
 pub mod tls;
 
-pub use api::{ConfigBorne, EtatBorne, Horloge, HorlogeFixe, HorlogeSysteme, routeur};
+pub use api::{
+    ConfigBorne, EtatBorne, Horloge, HorlogeFixe, HorlogeSysteme, routeur, routeur_avec_planning,
+};
 pub use calcul::{CatalogueBorne, ErreurCalcul, InstantBorne, PanierCalculeDto};
 pub use tilo_carte::fuseau::{self, Fuseau};

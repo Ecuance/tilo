@@ -20,7 +20,7 @@ Il comprend un serveur de stockage en ajout seul (source de vérité fiscale), d
 | Dossier | Contenu |
 |---|---|
 | `crates/` | 11 bibliothèques : `tilo-domain` (montants, TVA), `tilo-fiscal` (chaînage, signatures, JET), `tilo-scellement` (pont métier → fiscal, clôtures), `tilo-referentiel` (catalogue versionné), `tilo-api-types` (types d'échange), `tilo-store-pg` (registre PostgreSQL), `tilo-store-local` (SQLite du poste), `tilo-sync` (synchronisation), `tilo-archivage` (archive annuelle scellée), `tilo-poste-noyau` (service du poste), `tilo-peripheriques` (ESC/POS, tiroir) |
-| `apps/` | applications : `tilo-serveur` (serveur fiscal), `tilo-backoffice` (back-office web), `tilo-mcp` (administration par l'IA), `tilo-borne` (borne de commande à table, PWA `ui/`), `tilo-poste` (poste de caisse Tauri 2, `src-tauri/` + `ui/`) |
+| `apps/` | applications : `tilo-serveur` (serveur fiscal), `tilo-backoffice` (back-office web), `tilo-mcp` (administration par l'IA), `tilo-borne` (borne de commande à table, PWA `ui/` ; planning de préparation, `ui-cuisine/`), `tilo-poste` (poste de caisse Tauri 2, `src-tauri/` + `ui/`) |
 | `docker/` | images de conteneur (`Dockerfile` multi-cibles) ; lancement rapide : `docker-compose.yml` |
 | `tools/` | outils : `tilo-verify` (vérification d'intégrité remise à l'administration), `tilo-simulateur` (service de restaurant simulé de bout en bout) |
 | `docs/` | exigences légales, études, conception, décisions d'architecture ([index des ADR](docs/adr/README.md)), registre des décisions, [matrice de traçabilité](docs/certification/tracabilite.md) ; site mdBook (`book.toml`, `mdbook build`) |

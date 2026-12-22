@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
-//! Fichiers de la PWA construite (`ui/dist`), servis sans dépendance supplémentaire : chemins
+//! Fichiers des fronts construits (`ui/dist`, `ui-cuisine/dist`), servis sans dépendance supplémentaire : chemins
 //! normalisés (aucun segment `..`, caché ou absolu), types MIME fixés, repli sur `index.html`
 //! pour les routes de l'application.
 
@@ -51,7 +51,7 @@ impl Statique {
         let racine = racine.into();
         if !racine.join("index.html").is_file() {
             return Err(format!(
-                "{} ne contient pas index.html (bun run build dans apps/tilo-borne/ui)",
+                "{} ne contient pas index.html (lancer « bun run build » dans le front)",
                 racine.display()
             ));
         }

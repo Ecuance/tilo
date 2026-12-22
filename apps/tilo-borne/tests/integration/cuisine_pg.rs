@@ -26,10 +26,20 @@ use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
+use tilo_store_pg::restauration::{DemandeEcran, RoleEcran};
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tower::ServiceExt as _;
 
-async fn base_neuve(rang: u8) -> Option<(DepotPg, String)> {
+pub fn demande_ecran(poste: Option<&str>, role: RoleEcran) -> DemandeEcran {
+    DemandeEcran {
+        etablissement: "E01".into(),
+        poste_preparation: poste.map(str::to_owned),
+        libelle: "Écran".into(),
+        role,
+    }
+}
+
+pub async fn base_neuve(rang: u8) -> Option<(DepotPg, String)> {
     let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
         eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
         return None;
@@ -45,11 +55,11 @@ async fn base_neuve(rang: u8) -> Option<(DepotPg, String)> {
     Some((depot, url))
 }
 
-fn auteur() -> AuteurAction {
+pub fn auteur() -> AuteurAction {
     AuteurAction::nouveau("ADMIN-1", "ADMIN", OrigineAction::Cli, false).unwrap()
 }
 
-async fn appel(
+pub async fn appel(
     app: &axum::Router,
     methode: &str,
     chemin: &str,
@@ -76,7 +86,7 @@ async fn appel(
     )
 }
 
-fn plan(tables: u16) -> PlanSalle {
+pub fn plan(tables: u16) -> PlanSalle {
     PlanSalle {
         zones: vec![Zone {
             code: "SALLE".into(),
@@ -224,9 +234,7 @@ async fn restauration_plan_bons_et_ecran_de_cuisine_pg() {
     let e = depot
         .enregistrer_ecran_cuisine(
             &serveur,
-            "E01",
-            Some("CUISINE"),
-            "Écran cuisine",
+            &demande_ecran(Some("CUISINE"), RoleEcran::Preparateur),
             &auteur(),
             t0,
         )
@@ -339,7 +347,12 @@ async fn ecran_limite_a_son_poste_et_routage_indisponible_signale_pg() {
         Horodatage::depuis_ms_unix(tilo_borne::HorlogeSysteme.ms_unix()).unwrap()
     };
     let ecran = depot
-        .enregistrer_ecran_cuisine(&serveur, "E01", Some("BAR"), "Bar", &auteur(), maintenant)
+        .enregistrer_ecran_cuisine(
+            &serveur,
+            &demande_ecran(Some("BAR"), RoleEcran::Preparateur),
+            &auteur(),
+            maintenant,
+        )
         .await
         .unwrap();
     let mut b = bon(1, "CUISINE");

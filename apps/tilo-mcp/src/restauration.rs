@@ -20,7 +20,7 @@ use tilo_domain::restauration::{
     FormeTable, PlanSalle, PostePreparation, SortiePreparation, TableSalle, Zone,
 };
 use tilo_store_pg::ErreurDepot;
-use tilo_store_pg::restauration::EcranCuisine;
+use tilo_store_pg::restauration::{DemandeEcran, EcranCuisine, RoleEcran};
 
 use crate::ServeurMcp;
 use crate::contexte::{Contexte, exiger_confirmation, registre};
@@ -116,6 +116,9 @@ pub struct EnregistrementEcran {
     pub poste_preparation: Option<String>,
     /// Libellé (« Écran cuisine chaude »).
     pub libelle: String,
+    /// Rôle au planning de préparation : PREPARATEUR (défaut) prend, termine et rend les tâches ;
+    /// RESPONSABLE réaffecte aussi et gère les tâches d'avance.
+    pub role: Option<String>,
 }
 
 /// Révocation d'un écran de cuisine.
@@ -255,6 +258,7 @@ fn vue_ecran(e: &EcranCuisine) -> Value {
         "etablissement": e.etablissement,
         "poste_preparation": e.poste_preparation,
         "libelle": e.libelle,
+        "role": e.role.code(),
         "jeton_prefixe": e.jeton_prefixe,
         "enregistre_le": e.enregistre_le,
         "auteur": e.auteur,
@@ -366,6 +370,15 @@ pub async fn bons(ctx: Contexte, p: Etablissement) -> Result<Value, ErreurOutil>
     Ok(json!({ "etablissement": etab, "bons": bons, "nombre": bons.len() }))
 }
 
+/// Rôle d'un écran ; absent ou vide : le plus restreint.
+fn role_ecran(texte: Option<&str>) -> Result<RoleEcran, ErreurOutil> {
+    match texte.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(RoleEcran::default()),
+        Some(r) => RoleEcran::depuis_code(&r.to_ascii_uppercase())
+            .ok_or_else(|| ErreurOutil::Saisie("rôle PREPARATEUR ou RESPONSABLE attendu".into())),
+    }
+}
+
 /// Enregistre un écran de cuisine (jeton remis une fois).
 pub async fn enregistrer_ecran(
     ctx: Contexte,
@@ -378,26 +391,26 @@ pub async fn enregistrer_ecran(
         .as_deref()
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty());
+    let role = role_ecran(p.role.as_deref())?;
     let auteur = ctx.auteur_action()?;
     let registre = registre().await?;
     let serveur = registre.serveur()?;
+    let demande = DemandeEcran {
+        etablissement: etab,
+        poste_preparation: poste,
+        libelle: p.libelle,
+        role,
+    };
     let e = registre
         .depot()
-        .enregistrer_ecran_cuisine(
-            serveur,
-            &etab,
-            poste.as_deref(),
-            &p.libelle,
-            &auteur,
-            maintenant()?,
-        )
+        .enregistrer_ecran_cuisine(serveur, &demande, &auteur, maintenant()?)
         .await
         .map_err(erreur_depot)?;
     Ok(json!({
         "ecran": vue_ecran(&e.ecran),
         "jeton": e.jeton,
         "jet_seq": e.jet_seq,
-        "adresse": "écran servi par tilo-borne sur /cuisine#jeton=<jeton> (le jeton reste dans le fragment d'URL)",
+        "adresse": "servi par tilo-borne : bons sur /cuisine#jeton=<jeton>, planning sur /cuisine/planning#jeton=<jeton> (le jeton reste dans le fragment d'URL)",
         "avertissement": "jeton affiché une seule fois (seule son empreinte SHA-512 est conservée)",
     }))
 }
@@ -565,6 +578,16 @@ impl ServeurMcp {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
     use super::*;
+
+    #[test]
+    fn role_d_ecran_le_plus_restreint_par_defaut() {
+        for absent in [None, Some(" ")] {
+            assert_eq!(role_ecran(absent).unwrap(), RoleEcran::Preparateur);
+        }
+        let r = role_ecran(Some("responsable")).unwrap();
+        assert_eq!(r, RoleEcran::Responsable);
+        assert!(role_ecran(Some("ADMIN")).is_err());
+    }
 
     #[test]
     fn plan_construit_avec_grille_automatique_et_controle() {
