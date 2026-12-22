@@ -8,7 +8,9 @@
 references/
 graft/
 target/
-docs/
+# docs/certification est inclus à la compilation par tilo-mcp (dossier de justification).
+docs/*
+!docs/certification/
 **/node_modules/
 apps/tilo-poste/ui/dist/
 apps/tilo-borne/ui/dist/
