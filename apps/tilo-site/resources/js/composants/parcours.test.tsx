@@ -120,6 +120,7 @@ describe('Carte', () => {
 });
 
 describe('Coordonnées', () => {
+  // LEG-WEB-01 : bouton « Commander avec obligation de paiement ».
   it('commande une seule fois au double clic, avec la clé et la carte affichée', () => {
     render(
       <Coordonnees

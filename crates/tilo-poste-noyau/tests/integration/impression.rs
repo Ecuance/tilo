@@ -88,6 +88,7 @@ fn miroir(enrs: &[EnregistrementScelle], i: usize) -> EvenementJet {
     ev
 }
 
+// LEG-TICKET-01 : pas d'impression systématique, original remis à la demande.
 #[test]
 fn original_puis_duplicatas_chaines_avec_leur_miroir() {
     let b = Banc::nouveau();

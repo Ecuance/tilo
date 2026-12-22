@@ -153,6 +153,7 @@ fn echec_en_cours_de_transaction_ne_consomme_aucun_numero() {
     assert_eq!(seqs(&store, &banc), vec![1, 2]);
 }
 
+// TECH-STO-06 : une transaction interrompue ne laisse ni enregistrement ni trou.
 #[test]
 fn crash_simule_transaction_interrompue_sans_trou() {
     let banc = Banc::nouveau(SOURCE);
@@ -217,6 +218,7 @@ fn premiere_colonne(conn: &rusqlite::Connection, table: &str) -> String {
     .unwrap()
 }
 
+// TECH-STO-01 : ajout seul imposé par la base du poste.
 #[test]
 fn triggers_refusent_update_et_delete_en_sql_direct() {
     use tilo_store_local::{AccuseReception, FileEnvoi};

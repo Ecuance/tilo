@@ -248,6 +248,8 @@ fn scenario_complet_hors_ligne_jusqu_au_z() {
     );
 }
 
+// TECH-CLOT-01 : cascade J, M, A. LEG-CLOT-03, TECH-CLOT-02 : perpétuel conservé d'un exercice à
+// l'autre.
 #[test]
 fn cascade_mensuelle_puis_exercice_et_exercice_suivant() {
     let b = Banc::nouveau();
@@ -342,6 +344,7 @@ fn redemarrage_reconstruit_un_etat_identique() {
     assert_eq!(verifier_journal(&enrs, 120_000), vec![]);
 }
 
+// LEG-VERS-03 : version visible dans l'état du poste et changement inscrit au JET.
 #[test]
 fn changement_de_version_justifie_au_jet() {
     let mut b = Banc::nouveau();
@@ -413,6 +416,8 @@ fn base_alteree_refus_de_demarrer() {
     );
 }
 
+// TECH-ECOLE-01, LEG-SECU-04 : chaîne séparée, marquage, opérateur, aucun effet sur les totaux
+// réels.
 #[test]
 fn formation_strictement_isolee() {
     let b = Banc::nouveau();

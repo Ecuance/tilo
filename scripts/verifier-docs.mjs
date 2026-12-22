@@ -5,7 +5,9 @@
 //      docs/legal/obligations-caisse.md ;
 //   3. liens relatifs des fichiers Markdown suivis par git tous valides (fichier ou dossier) ;
 //   4. compteurs du registre des décisions à jour (scripts/compter-decisions.mjs) ;
-//   5. matrice de traçabilité à jour (scripts/tracabilite.mjs).
+//   5. matrice de traçabilité à jour (scripts/tracabilite.mjs) ;
+//   6. exigences prioritaires toutes citées par un test ou dotées d'un état justifié
+//      (docs/certification/etats-exigences.json).
 //
 //   bun scripts/verifier-docs.mjs     code de sortie 1 s'il y a un écart (liste complète affichée)
 
@@ -13,7 +15,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { MOTIF_EXIGENCE, EXTENSIONS_TEXTE, RACINE, exigencesDefinies, fichiersSuivis, lire } from "./commun.mjs";
 import { bloc, lireDecisions } from "./compter-decisions.mjs";
-import { MATRICE, matrice } from "./tracabilite.mjs";
+import { ETATS, MATRICE, ecartsEtats, matrice } from "./tracabilite.mjs";
 
 const erreurs = [];
 const fichiers = fichiersSuivis();
@@ -101,6 +103,12 @@ const fichiers = fichiersSuivis();
 {
   if (!existsSync(join(RACINE, MATRICE)) || lire(MATRICE) !== matrice(fichiers))
     erreurs.push(`${MATRICE} : matrice périmée (bun scripts/tracabilite.mjs)`);
+}
+
+// 6. États des exigences
+{
+  if (!existsSync(join(RACINE, ETATS))) erreurs.push(`${ETATS} : absent`);
+  else erreurs.push(...ecartsEtats(fichiers));
 }
 
 if (erreurs.length) {

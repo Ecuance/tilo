@@ -95,6 +95,7 @@ fn jeu_filtre_pour_l_etablissement() {
         .unwrap();
 }
 
+// LEG-CAT-05, TECH-CAT-01 : taux selon la classe et le mode de consommation.
 #[test]
 fn prix_et_taux_resolus_bascule_programmee_hors_ligne() {
     let jeu = jeu_e01();
@@ -197,6 +198,7 @@ fn origine_du_prix_recopiee() {
     }
 }
 
+// LEG-SECU-02 : prix et taux servant aux justificatifs protégés contre l'altération.
 #[test]
 fn reception_verifiee_et_jeu_altere_refuse() {
     let jeu = jeu_e01();

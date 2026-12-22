@@ -228,6 +228,7 @@ fn de_la_vente_a_la_cloture_d_exercice() {
     ));
 }
 
+// TECH-CLOT-01, LEG-CLOT-01 : ordre J, M, A imposé.
 #[test]
 fn regles_de_cloture() {
     let mut b = Banc::<Reel>::nouveau("P-E01-P01", d(2027, 1, 4));

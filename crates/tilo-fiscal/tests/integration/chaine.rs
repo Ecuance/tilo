@@ -76,6 +76,7 @@ fn alteration_d_un_octet_du_canon() {
     );
 }
 
+// LEG-INALT-04, LEG-SECU-03 : chaînage et signatures, une empreinte recalculée ne suffit pas.
 #[test]
 fn alteration_coherente_du_hash_detectee_par_les_signatures() {
     // L'attaquant recalcule le hash après modification : seules les signatures le trahissent.

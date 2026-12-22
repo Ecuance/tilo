@@ -1,0 +1,54 @@
+# Contrôles bloquants avant toute livraison (images de docker.yml, MSI de poste-release.yml),
+# LEG-VERS-01 à 03 et TECH-VERS-01 :
+#   1. la CI complète (ci.yml, déclenchée par la poussée) a réussi sur le même commit ;
+#   2. l'empreinte SHA-512 du périmètre fiscal compilé est publiée dans CHANGELOG-FISCAL.md : sans
+#      cela, le binaire se présenterait en « +non-publie ».
+#
+# L'appelant accorde « contents: read » et « actions: read ». Lecture seule, rien n'est publié ici.
+name: Contrôles de livraison
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  ci-reussie:
+    name: CI réussie sur le même commit
+    runs-on: ubuntu-latest
+    # Au-delà de ATTENTE_MAX_S de scripts/ci-reussie.sh, qui rend un message explicite.
+    timeout-minutes: 110
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Attente et contrôle de la CI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/ci-reussie.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+
+  empreinte:
+    name: Empreinte du périmètre fiscal publiée
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: cargo test -p tilo-version -- --ignored
+        shell: bash # pipefail
+        run: |
+          cargo test --locked -p tilo-version -- --ignored | tee "$RUNNER_TEMP/empreinte.txt"
+          # Un test renommé ou retiré donnerait « 0 test », donc un faux succès.
+          grep -q 'perimetre_publie_dans_le_journal \.\.\. .*ok' "$RUNNER_TEMP/empreinte.txt" \
+            || { echo "::error::le contrôle perimetre_publie_dans_le_journal n'a pas été exécuté"; exit 1; }

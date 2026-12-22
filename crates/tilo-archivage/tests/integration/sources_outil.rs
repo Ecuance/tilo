@@ -49,6 +49,8 @@ fn sources_outil_lock_propre_au_sous_workspace() {
     assert!(!manifeste.contains("default-members"));
 }
 
+// LEG-ARCH-04, TECH-CONS-02 : le vérificateur se reconstruit depuis les seules sources de
+// l'archive.
 /// Reconstruction hors ligne (`--offline` : dépendances déjà dans le cache local de cargo) depuis
 /// les sources embarquées ; l'outil reconstruit ne dépend pas d'aws-lc-rs.
 #[test]

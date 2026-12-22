@@ -23,8 +23,9 @@
 //! Les fichiers de clés privées doivent être en `0600` (ou `0640` à root) : sinon le démarrage est
 //! refusé.
 //!
-//! La version logicielle inscrite dans les accusés et le JET (CLAUDE.md règle 10) est
-//! `<semver>+<SHA-512 du binaire>`.
+//! La version logicielle inscrite dans les accusés et le JET (CLAUDE.md règle 10) est la version de
+//! livraison `<semver>+<empreinte SHA-512 du périmètre fiscal>`, commune aux binaires serveur
+//! (D-STO-18).
 
 use std::process::ExitCode;
 use std::sync::Arc;

@@ -66,6 +66,7 @@ async fn versions_logiciel(depot: &DepotPg) -> Vec<EvenementJet> {
     sortie
 }
 
+// LEG-VERS-01, TECH-VERS-01 : périmètre fiscal différent, version majeure ; identique, mineure.
 #[tokio::test]
 async fn version_logiciel_serveur_compare_le_perimetre() {
     let Some((depot, _)) = base_neuve().await else {

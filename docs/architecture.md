@@ -4,7 +4,7 @@ Ce document donne une vue d'ensemble de l'architecture de **Tilo**, logiciel de 
 
 Il **résume** sans les remplacer : [CLAUDE.md](../CLAUDE.md) (règles non négociables), les ADR ([0001](adr/0001-cryptographie-post-quantique.md), [0002](adr/0002-allocation-sequences-et-verrous.md), [0003](adr/0003-diffusion-justification-licences.md), [0004](adr/0004-stack-ihm-et-acces-donnees.md), [0005](adr/0005-borne-commande-table.md)), la [formalisation légale](legal/obligations-caisse.md) (exigences `LEG-*` / `TECH-*`) et la conception détaillée ([modele-stockage.md](conception/modele-stockage.md), [inalterabilite-jet.md](conception/inalterabilite-jet.md), [clotures-grands-totaux.md](conception/clotures-grands-totaux.md), [archivage.md](conception/archivage.md)). En cas de conflit, ces documents font foi.
 
-État au 2026-12-21, établi à partir du code (`Cargo.toml`, `apps/`, `crates/`, `tools/`).
+État au 2026-12-22, établi à partir du code (`Cargo.toml`, `apps/`, `crates/`, `tools/`).
 
 ## Sommaire
 
@@ -81,7 +81,7 @@ flowchart LR
         site["tilo-site<br/>vente en ligne, sans base<br/>ni clé fiscale"]
         mcp["tilo-mcp<br/>rmcp, stdio par défaut<br/>HTTP en option"]
         archivage["tilo-archivage<br/>archive annuelle scellée"]
-        pg[("PostgreSQL 18<br/>ajout seul : REVOKE UPDATE DELETE TRUNCATE<br/>triggers, partitions par exercice")]
+        pg[("PostgreSQL 18<br/>ajout seul : REVOKE UPDATE DELETE TRUNCATE<br/>triggers, tables partitionnées")]
         valkey[("Valkey, cible ADR 0004<br/>cache, sessions, files<br/>aucune donnée fiscale")]
     end
 
@@ -126,6 +126,7 @@ flowchart LR
 - **Poste** : chaque poste tient sa propre chaîne (`<etablissement>-<poste>-<sequence>`), persiste durablement avant d'émettre le ticket et fonctionne hors ligne ; SQLite sert d'outbox (TECH-STO-06, TECH-NUM-01, [ADR 0002](adr/0002-allocation-sequences-et-verrous.md)).
 - **Synchronisation** en ajout seul par `tilo-sync` (`/v1/sources/{source_id}/lots`) : le serveur rejette tout trou ou toute divergence et l'inscrit au JET (TECH-STO-01, TECH-STO-03, [modele-stockage.md](conception/modele-stockage.md)).
 - **Transport** : mTLS entre postes et serveur, TLS 1.3 restreint à ML-KEM-1024 et AES-256-GCM ([ADR 0001](adr/0001-cryptographie-post-quantique.md)).
+- **Partitions** : `fiscal.enregistrement` est partitionnée par classe (traces, transactions), puis prévue par mois ; seules les partitions `DEFAULT` existent à ce jour (`migrations/0001_socle.sql`). Il n'y a pas de partition par exercice.
 - **PostgreSQL** n'est qu'une protection supplémentaire : la preuve repose sur le chaînage et la double signature applicative (LEG-SECU-01, LEG-INALT-04). Valkey ne porte jamais de donnée fiscale ([ADR 0004](adr/0004-stack-ihm-et-acces-donnees.md)) ; il n'est pas encore intégré au code.
 - **Borne** : file `commandes-table` en ajout seul (schéma `borne`), encaissée par un poste réel de l'établissement (TECH-RES-02, TECH-RES-03, [ADR 0005](adr/0005-borne-commande-table.md)).
 - **Archives** et exports de contrôle : voir § 5 et [archivage.md](conception/archivage.md) (LEG-ARCH-01 à 06, TECH-ARCH-01).
@@ -134,7 +135,7 @@ flowchart LR
 
 ## 3. Graphe des crates du workspace
 
-Dépendances normales (hors `[dev-dependencies]`), relevées par `cargo metadata --no-deps`. Une flèche `A --> B` signifie « A dépend de B ».
+Dépendances normales (hors `[dev-dependencies]`), relevées par `cargo metadata --no-deps`. Une flèche `A --> B` signifie « A dépend de B » ; `A --> B & C` regroupe plusieurs dépendances. `tilo-essais-pg` et `tilo-e2e`, réservés aux tests, n'y figurent pas.
 
 ```mermaid
 flowchart TB
@@ -149,19 +150,27 @@ flowchart TB
     end
 
     subgraph io_g ["Adaptateurs I/O et orchestration"]
-        noyau_poste["tilo-poste-noyau<br/>noyau du poste, sans IHM"]
+        poste_noyau["tilo-poste-noyau<br/>noyau du poste, sans IHM"]
+        poste_virtuel["tilo-poste-virtuel<br/>ventes en ligne WEB-site"]
         sync["tilo-sync<br/>reqwest, rustls"]
         store_local["tilo-store-local<br/>rusqlite"]
         store_pg["tilo-store-pg<br/>sqlx"]
         archivage["tilo-archivage<br/>RFC 3161, S3 WORM"]
+        enrolement["tilo-enrolement<br/>clés et certificats"]
+        tls["tilo-tls<br/>rustls, ML-KEM-1024"]
+        tpe["tilo-tpe<br/>terminal de paiement"]
+        peripheriques["tilo-peripheriques<br/>ESC/POS, tiroir"]
     end
 
     subgraph noyau_g ["Noyau sans I/O"]
         domain["tilo-domain<br/>montants, TVA"]
-        referentiel["tilo-referentiel"]
-        scellement["tilo-scellement"]
-        peripheriques["tilo-peripheriques<br/>encodage des protocoles"]
-        api_types["tilo-api-types<br/>types d'échange, config TLS"]
+        referentiel["tilo-referentiel<br/>catalogue versionné"]
+        carte["tilo-carte<br/>carte et panier"]
+        preparation["tilo-preparation<br/>planning de cuisine"]
+        scellement["tilo-scellement<br/>métier vers fiscal"]
+        facturation["tilo-facturation<br/>factures, e-reporting"]
+        api_types["tilo-api-types<br/>types d'échange"]
+        version["tilo-version<br/>empreinte du périmètre"]
     end
 
     subgraph oss_g ["Open source : Apache-2.0 OR MIT"]
@@ -169,76 +178,29 @@ flowchart TB
         verify["tilo-verify<br/>tools/"]
     end
 
-    poste --> noyau_poste
-    poste --> sync
-    poste --> referentiel
-    poste --> domain
-    poste --> api_types
-    poste --> fiscal
-
-    serveur --> store_pg
-    serveur --> referentiel
-    serveur --> api_types
-    serveur --> fiscal
-
-    backoffice --> store_pg
-    backoffice --> referentiel
-    backoffice --> fiscal
-
-    borne --> store_pg
-    borne --> referentiel
-    borne --> domain
-    borne --> api_types
-    borne --> fiscal
-
-    site --> api_types
-
-    mcp --> backoffice
-    mcp --> borne
-    mcp --> archivage
-    mcp --> store_pg
-    mcp --> verify
-    mcp --> referentiel
-    mcp --> api_types
-    mcp --> fiscal
-
-    simulateur --> serveur
-    simulateur --> noyau_poste
-    simulateur --> sync
-    simulateur --> store_local
-    simulateur --> store_pg
-    simulateur --> verify
-    simulateur --> referentiel
-    simulateur --> domain
-    simulateur --> api_types
-    simulateur --> fiscal
-
-    noyau_poste --> sync
-    noyau_poste --> store_local
-    noyau_poste --> scellement
-    noyau_poste --> peripheriques
-    noyau_poste --> referentiel
-    noyau_poste --> domain
-    noyau_poste --> api_types
-    noyau_poste --> fiscal
-
-    sync --> api_types
-    sync --> fiscal
+    poste --> api_types & domain & fiscal & poste_noyau & referentiel & sync & tls & version
+    serveur --> api_types & carte & domain & fiscal & poste_virtuel & preparation & referentiel & scellement & store_pg & tls & version
+    backoffice --> carte & domain & facturation & fiscal & preparation & referentiel & store_pg & tls & version
+    borne --> api_types & carte & domain & fiscal & preparation & referentiel & store_pg & tls
+    site --> api_types & tls
+    mcp --> archivage & backoffice & domain & enrolement & facturation & fiscal & preparation & referentiel & store_pg & tls & verify & version
+    simulateur --> api_types & borne & domain & enrolement & fiscal & poste_noyau & referentiel & serveur & store_local & store_pg & sync & tls & tpe & verify & version
+    poste_noyau --> api_types & domain & fiscal & peripheriques & referentiel & scellement & store_local & sync & tpe & version
+    poste_virtuel --> carte & domain & fiscal & peripheriques & scellement & store_pg & version
+    sync --> api_types & fiscal
     store_local --> fiscal
-    store_pg --> referentiel
-    store_pg --> api_types
-    store_pg --> fiscal
-    archivage --> store_pg
-    archivage --> verify
-    archivage --> fiscal
-
-    referentiel --> domain
-    referentiel --> fiscal
-    scellement --> domain
-    scellement --> fiscal
+    store_pg --> domain & facturation & fiscal & preparation & referentiel & version
+    archivage --> fiscal & store_pg & verify & version
+    enrolement --> fiscal & tls
+    tpe --> fiscal
     peripheriques --> fiscal
-    api_types --> fiscal
-
+    referentiel --> domain & fiscal
+    carte --> api_types & domain & fiscal & referentiel
+    preparation --> domain
+    scellement --> domain & fiscal
+    facturation --> fiscal
+    api_types --> domain & fiscal
+    version --> fiscal
     verify --> fiscal
 
     classDef app fill:#1168bd,stroke:#0b4884,color:#ffffff
@@ -246,16 +208,15 @@ flowchart TB
     classDef noyau fill:#2f6f4f,stroke:#1e4a34,color:#ffffff
     classDef oss fill:#e8a33d,stroke:#a86f1c,color:#000000
     class poste,serveur,backoffice,borne,site,mcp,simulateur app
-    class noyau_poste,sync,store_local,store_pg,archivage io
-    class domain,referentiel,scellement,peripheriques,api_types noyau
+    class poste_noyau,poste_virtuel,sync,store_local,store_pg,archivage,enrolement,tls,tpe,peripheriques io
+    class domain,referentiel,carte,preparation,scellement,facturation,api_types,version noyau
     class fiscal,verify oss
 ```
 
 - **Orange** : crates open source `tilo-fiscal` et `tilo-verify` (Apache-2.0 OR MIT, [ADR 0003](adr/0003-diffusion-justification-licences.md), [LICENSING.md](../LICENSING.md)). Elles ne dépendent d'aucune crate propriétaire : `tilo-fiscal` n'a aucune dépendance interne, `tilo-verify` ne dépend que de `tilo-fiscal`.
 - **Vert** : noyau sans I/O (ni IHM, ni réseau, ni base de données), partagé par le poste, le serveur et la borne ; le périmètre fiscal y est isolé et versionné (TECH-VERS-01, LEG-VERS-01). Tous les calculs fiscaux restent en Rust (TECH-RES-03, TECH-CAT-01).
-- **Violet** : adaptateurs (SQLite, PostgreSQL, HTTP, horodatage, S3) ; **bleu** : binaires.
+- **Violet** : adaptateurs (SQLite, PostgreSQL, TLS, horodatage, S3, périphériques) ; **bleu** : binaires.
 - Les dépendances de test (par exemple `tilo-poste-noyau` vers `tilo-serveur` pour les tests de bout en bout) ne figurent pas ici.
-- **Note** : la restructuration en cours (« garder le monorepo, assainir les frontières ») mettra ce graphe à jour : extraction d'une crate `tilo-tls` (configuration TLS sortie de `tilo-api-types`), tests de bout en bout regroupés dans `tests/tilo-e2e`, empreinte du noyau fiscal. Régénérer alors le graphe depuis `cargo metadata --no-deps --format-version 1`.
 
 ---
 
@@ -370,7 +331,7 @@ flowchart TB
     archive -->|"dépôt"| worm[("S3 WORM, Object Lock compliance<br/>rétention 10 ans + marge")]
     worm -->|"ré-horodatage périodique RFC 4998"| worm
     worm --> verify["tilo-verify<br/>vérification indépendante"]
-    verify -->|"archive vérifiée"| purge["Purge partielle autorisée<br/>cumuls et clôtures conservés"]
+    verify -->|"archive vérifiée"| purge["Purge partielle autorisée<br/>cumuls et clôtures conservés<br/>(prévue, non livrée)"]
 
     classDef fiscal fill:#2f6f4f,stroke:#1e4a34,color:#ffffff
     classDef archivage fill:#7a4fa3,stroke:#553672,color:#ffffff

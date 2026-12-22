@@ -619,6 +619,8 @@ fn z(poste: &str, jour: u8, tva: &[(u32, i64, i64)]) -> ClotureCanonV1 {
     }
 }
 
+// LEG-EINV-02, TECH-EINV-01 : agrégats journaliers par taux. TECH-CAT-21 : depuis les seuls tickets
+// scellés.
 #[test]
 fn ereporting_rapproche_les_z() {
     let t1 = ticket(

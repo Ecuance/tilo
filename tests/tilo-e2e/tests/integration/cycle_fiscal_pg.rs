@@ -59,6 +59,8 @@ async fn relire_serveur(depot: &DepotPg, source: &SourceId) -> Vec<Enregistremen
     enrs
 }
 
+// LEG-CONS-03, LEG-CONS-04, LEG-INALT-05 : lignes, corrections et cumuls conservés au serveur à
+// l'identique.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn annulation_avoir_clotures_et_formation_vus_du_serveur() {
     let Some(depot) = base_neuve().await else {

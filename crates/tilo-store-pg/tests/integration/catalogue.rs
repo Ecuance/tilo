@@ -49,6 +49,7 @@ fn validateurs() -> Vec<String> {
     vec!["RESP-1".to_owned(), "RESP-2".to_owned()]
 }
 
+// TECH-CAT-04 : double validation exigée et un JET par version insérée.
 #[tokio::test]
 async fn import_publication_et_lecture_pg() {
     let Some((depot, _)) = base_neuve().await else {

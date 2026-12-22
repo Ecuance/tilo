@@ -447,6 +447,7 @@ fn horodatage_recule_detecte_sur_tous_les_types() {
     assert_eq!(r["nb_anomalies"], 0, "{r:#}");
 }
 
+// TECH-STO-04 : retour arrière détecté par l'ancrage externe.
 /// F-FIS-15 : une troncature de la queue de chaîne est détectée par comparaison à l'ancrage
 /// externe, même sans tête attendue déclarée.
 #[test]

@@ -107,6 +107,7 @@ fn verifier_repertoire(
     .unwrap()
 }
 
+// LEG-DATA-04, TECH-ACCES-01 : export de contrôle du serveur, attesté et vérifiable.
 /// F-FIS-13, INA § 6.4.11 : chaque export est attesté par un enregistrement `EXPORT` et son miroir
 /// JET (même transaction), avec l'auteur ; l'export N ne contient pas sa propre trace et vérifie
 /// à 0 ; l'export N + 1 la contient et vérifie à 0 ; une altération de l'`EXPORT` est détectée.
