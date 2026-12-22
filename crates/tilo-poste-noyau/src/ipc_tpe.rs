@@ -19,7 +19,8 @@ pub enum ActionTpe {
         /// Moyen électronique (`CB` par défaut).
         #[serde(default)]
         moyen: Option<String>,
-        /// Remboursement (crédit du client) au lieu d'un débit.
+        /// Toujours refusé s'il est vrai : un crédit n'est émis que par l'annulation ou le
+        /// retour d'un ticket (INA § 4.3 règle 11).
         #[serde(default)]
         remboursement: bool,
     },
@@ -31,6 +32,10 @@ pub enum ActionTpe {
         transaction_id: String,
         /// Motif (obligatoire).
         motif: String,
+        /// Accord d'un responsable, exigé pour un caissier : le client a peut-être été débité
+        /// et le panier redevient encaissable par un autre moyen (F-SEC-04).
+        #[serde(default)]
+        responsable: Option<crate::ipc::AutorisationDto>,
     },
     /// Annule au TPE une transaction acceptée et non utilisée dans un ticket.
     Annuler {

@@ -54,12 +54,23 @@ struct PanierEnCours {
     commande: String,
 }
 
+/// Correction demandée : annulation totale, ou retour partiel (lignes et remboursements).
+struct DemandeCorrection {
+    retour: Option<(Vec<tilo_domain::vente::DemandeRetour>, Vec<ReglementSaisi>)>,
+    motif_code: String,
+    motif: Option<String>,
+}
+
 /// État de la synchronisation (tenu par la tâche de fond).
 #[derive(Debug, Default)]
 pub(crate) struct EtatSync {
     pub(crate) en_ligne: bool,
     pub(crate) hors_ligne_depuis: Option<Horodatage>,
     pub(crate) derniere_erreur: Option<String>,
+    /// Dernier refus du référentiel par le serveur ou par le poste (hors panne de réseau).
+    pub(crate) erreur_referentiel: Option<String>,
+    /// Envoi suspendu après un refus définitif du serveur : motif affiché à l'opérateur.
+    pub(crate) suspendue: Option<String>,
     /// Acquittements en attente de `SYNC_OK` agrégé (D-INA-09).
     pub(crate) sync_ok: journal_sync::AgregatSyncOk,
 }
@@ -73,7 +84,8 @@ pub(crate) struct Coeur {
     mode: Mode,
     operateur: Option<Operateur>,
     panier: Option<PanierEnCours>,
-    echecs_connexion: u32,
+    /// Échecs de PIN et comptes verrouillés (F-SEC-02).
+    acces: crate::acces::RegistreAcces,
     compteur_paniers: u64,
     tickets_formation: u64,
     demarre_le: Horodatage,
@@ -93,8 +105,6 @@ pub(crate) struct Coeur {
     /// fiscaux, fichiers séparés).
     attente_reel: crate::attente::RegistreAttente,
     attente_formation: crate::attente::RegistreAttente,
-    /// Dernières validations (`commande` → numéro du ticket) : idempotence (F-ENC-16).
-    validations: std::collections::VecDeque<(String, String)>,
     /// Commandes à table reçues des bornes (F-RES-12, non fiscales).
     tables: table::EtatTables,
     /// Commandes ouvertes par table (F-RES-01, non fiscales, fichiers séparés par mode).
@@ -102,6 +112,8 @@ pub(crate) struct Coeur {
     salle_formation: crate::salle::RegistreSalle,
     /// Table chargée dans le panier en cours.
     salle_active: Option<salle::TableActive>,
+    /// Dernière publication du référentiel refusée et motif (refus déjà inscrit au JET).
+    referentiel_refuse: Option<(tilo_fiscal::hachage::Empreinte512, String)>,
     /// Caisse verrouillée (F-SEC-03) : aucun opérateur, panier conservé.
     verrouille: bool,
 }
@@ -132,7 +144,14 @@ fn reglements(r: &[ReglementDto]) -> Result<Vec<ReglementSaisi>, ErreurNoyau> {
             Ok(ReglementSaisi {
                 moyen: Code::nouveau(&r.moyen).map_err(metier)?,
                 montant: Montant::depuis_centimes(r.montant).map_err(metier)?,
-                ref_externe: r.ref_externe.clone(),
+                // Forme unique scellée et comparée (bons d'avoir, F-PAI-08) : une référence
+                // saisie avec des espaces est la même référence.
+                ref_externe: r
+                    .ref_externe
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned),
             })
         })
         .collect()
@@ -168,6 +187,7 @@ mod tiroir;
 mod vente;
 
 pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
+pub(crate) use exploitation::retenir_dernier_accuse;
 pub use exploitation::{
     DemandeRestauration, REPERTOIRE_SAUVEGARDES, SAUVEGARDES_CONSERVEES, TacheVerification,
     base_intacte, derniere_sauvegarde, restaurer_poste,
@@ -176,6 +196,11 @@ pub use paiement_carte::{MOYEN_CB, reference_reglement};
 pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
 
 impl Coeur {
+    /// Répertoire de données du poste.
+    pub(crate) fn repertoire(&self) -> &std::path::Path {
+        &self.cfg.repertoire
+    }
+
     fn maintenant(&self) -> Result<InstantPoste, ErreurNoyau> {
         self.services.horloge.maintenant()
     }
@@ -243,57 +268,130 @@ impl Coeur {
         Ok(())
     }
 
+    /// Vérifie un PIN : **seul chemin** du noyau, échecs comptés, temporisés et inscrits au JET
+    /// (F-SEC-02, voir [`crate::acces`]).
+    fn authentifier(&mut self, id: &str, pin: &str) -> Result<Operateur, ErreurNoyau> {
+        let ms = self.maintenant()?.horodatage.ms_unix();
+        let authentificateur = Arc::clone(&self.services.authentificateur);
+        let r = self
+            .acces
+            .authentifier(authentificateur.as_ref(), id, pin, ms);
+        self.journaliser_acces();
+        r
+    }
+
+    /// Accord d'un responsable, désigné par son identifiant et son PIN (F-SEC-04).
+    fn accord_responsable(
+        &mut self,
+        operation: &str,
+        id: &str,
+        pin: &str,
+    ) -> Result<Operateur, ErreurNoyau> {
+        let r = self.authentifier(id, pin)?;
+        if r.role != RoleOperateur::Responsable {
+            return Err(ErreurNoyau::Habilitation(format!(
+                "{operation} : l'accord doit venir d'un responsable"
+            )));
+        }
+        Ok(r)
+    }
+
+    /// Accord d'un responsable pour une opération sensible d'un caissier (F-SEC-04) ; rend le
+    /// responsable à citer, `None` si l'opérateur connecté est lui-même responsable.
+    fn exiger_responsable(
+        &mut self,
+        operation: &str,
+        autorisation: Option<crate::ipc::AutorisationDto>,
+    ) -> Result<Option<Operateur>, ErreurNoyau> {
+        if self.exiger_operateur()?.role == RoleOperateur::Responsable {
+            return Ok(None);
+        }
+        let a = autorisation.ok_or_else(|| {
+            ErreurNoyau::Habilitation(format!("{operation} : l'accord d'un responsable est exigé"))
+        })?;
+        self.accord_responsable(operation, &a.responsable_id, &a.pin)
+            .map(Some)
+    }
+
+    /// Inscrit au JET les échecs d'authentification en attente. Si la chaîne ne peut pas être
+    /// écrite, ils restent dans le registre des accès jusqu'à l'occasion suivante.
+    fn journaliser_acces(&mut self) {
+        while let Some(e) = self.acces.a_journaliser() {
+            let ecrit = self.maintenant().and_then(|inst| {
+                let x = ctx!(self, inst);
+                dans_chaine!(self, c => {
+                    let operateur = x.operateur.map(Operateur::reference);
+                    let mut echec = c
+                        .evenement(
+                            CodeJet::EchecConnexion,
+                            &inst,
+                            &x.cfg.version,
+                            operateur.clone(),
+                        )
+                        .avec_detail("methode", texte("PIN"))
+                        .avec_detail("identifiant", texte(&e.identifiant))
+                        .avec_detail("echecs_consecutifs", entier(u64::from(e.echecs)));
+                    let verrou = e.verrouillage_s.map(|duree| {
+                        echec.gravite = Gravite::Alerte;
+                        c.evenement(CodeJet::CompteVerrouille, &inst, &x.cfg.version, operateur)
+                            .avec_detail("utilisateur", texte(&e.identifiant))
+                            .avec_detail("action", texte("VERROUILLE"))
+                            .avec_detail(
+                                "motif",
+                                texte(&format!("{} échecs consécutifs", e.echecs)),
+                            )
+                            .avec_detail("duree_s", entier(duree))
+                    });
+                    c.lot(|lot| {
+                        lot.ecrire_jet(&echec, &x.meta())?;
+                        if let Some(v) = &verrou {
+                            lot.ecrire_jet(v, &x.meta())?;
+                        }
+                        Ok(())
+                    })
+                })
+            });
+            if let Err(e) = ecrit {
+                tracing::warn!(erreur = %e, "ECHEC_CONNEXION en attente de journalisation");
+                return;
+            }
+            self.acces.journalise();
+        }
+    }
+
     fn connecter(&mut self, operateur_id: &str, pin: &str) -> Result<VueOperateur, ErreurNoyau> {
         if self.operateur.is_some() {
             return Err(ErreurNoyau::Interdit(
                 "un opérateur est déjà connecté".to_owned(),
             ));
         }
+        let o = self.authentifier(operateur_id, pin)?;
+        self.etablir_connexion(o)
+    }
+
+    /// `CONNEXION` d'un opérateur déjà authentifié.
+    fn etablir_connexion(&mut self, o: Operateur) -> Result<VueOperateur, ErreurNoyau> {
         let inst = self.maintenant()?;
-        match self.services.authentificateur.verifier(operateur_id, pin) {
-            None => {
-                self.echecs_connexion = self.echecs_connexion.saturating_add(1);
-                let x = Ctx {
-                    cfg: &self.cfg,
-                    inst,
-                    operateur: None,
-                    hors_ligne: !self.sync.en_ligne,
-                };
-                let details = vec![
-                    ("methode", texte("PIN")),
-                    ("identifiant", texte(operateur_id)),
-                    (
-                        "echecs_consecutifs",
-                        entier(u64::from(self.echecs_connexion)),
-                    ),
-                ];
-                dans_chaine!(self, c => op::jet(c, &x, CodeJet::EchecConnexion, details))?;
-                Err(ErreurNoyau::AuthentificationRefusee)
-            }
-            Some(o) => {
-                self.echecs_connexion = 0;
-                let vue = VueOperateur {
-                    id: o.id.clone(),
-                    nom_affiche: o.nom_affiche.clone(),
-                    role: o.role.code().to_owned(),
-                };
-                let details = vec![
-                    ("methode", texte("PIN")),
-                    ("role_effectif", texte(o.role.code())),
-                    ("terminal", texte(&self.cfg.libelle_poste)),
-                ];
-                let x = Ctx {
-                    cfg: &self.cfg,
-                    inst,
-                    operateur: Some(&o),
-                    hors_ligne: !self.sync.en_ligne,
-                };
-                dans_chaine!(self, c => op::jet(c, &x, CodeJet::Connexion, details))?;
-                self.operateur = Some(o);
-                self.verrouille = false;
-                Ok(vue)
-            }
-        }
+        let vue = VueOperateur {
+            id: o.id.clone(),
+            nom_affiche: o.nom_affiche.clone(),
+            role: o.role.code().to_owned(),
+        };
+        let details = vec![
+            ("methode", texte("PIN")),
+            ("role_effectif", texte(o.role.code())),
+            ("terminal", texte(&self.cfg.libelle_poste)),
+        ];
+        let x = Ctx {
+            cfg: &self.cfg,
+            inst,
+            operateur: Some(&o),
+            hors_ligne: !self.sync.en_ligne,
+        };
+        dans_chaine!(self, c => op::jet(c, &x, CodeJet::Connexion, details))?;
+        self.operateur = Some(o);
+        self.verrouille = false;
+        Ok(vue)
     }
 
     fn deconnecter(&mut self) -> Result<(), ErreurNoyau> {
@@ -342,7 +440,7 @@ impl Coeur {
             self.regimes_panier(),
         )?;
         vue.commande = self.panier.as_ref().map(|p| p.commande.clone());
-        vue.nb_en_attente = u32::try_from(self.attente().paniers.len()).unwrap_or(u32::MAX);
+        vue.nb_en_attente = u32::try_from(self.attente().visibles().count()).unwrap_or(u32::MAX);
         Ok(vue)
     }
 
@@ -364,6 +462,7 @@ impl Coeur {
     }
 
     fn retirer_ligne(&mut self, num: u32, motif: Option<String>) -> Result<VuePanier, ErreurNoyau> {
+        self.exiger_operateur()?;
         let inst = self.maintenant()?;
         let motif_code = op::code_motif(motif.as_deref())?;
         let pc = self.panier.as_mut().ok_or(ErreurNoyau::PanierVide)?;
@@ -397,6 +496,7 @@ impl Coeur {
     }
 
     fn remise_ligne(&mut self, num: u32, r: RemiseDto) -> Result<VuePanier, ErreurNoyau> {
+        self.exiger_operateur()?;
         let remise = RemiseManuelle {
             type_remise: match r.type_remise {
                 TypeRemiseDto::Pourcent { points_de_base } => {
@@ -416,6 +516,7 @@ impl Coeur {
     }
 
     fn remise_ticket(&mut self, r: RemiseDto) -> Result<VuePanier, ErreurNoyau> {
+        self.exiger_operateur()?;
         let remise = RemiseTicket {
             type_remise: match r.type_remise {
                 TypeRemiseDto::Pourcent { points_de_base } => {
@@ -439,9 +540,12 @@ impl Coeur {
     }
 
     fn abandonner_panier(&mut self, motif: &str) -> Result<(), ErreurNoyau> {
+        self.exiger_operateur()?;
         self.avant_abandon_salle()?;
         let inst = self.maintenant()?;
-        let pc = self.panier.take().ok_or(ErreurNoyau::PanierVide)?;
+        // Le panier n'est retiré qu'une fois son abandon inscrit au JET (LEG-INALT-03).
+        let pc = self.panier.as_ref().ok_or(ErreurNoyau::PanierVide)?;
+        let id_commande = pc.commande.clone();
         let ttc = if pc.panier.lignes().is_empty() {
             0
         } else {
@@ -458,8 +562,10 @@ impl Coeur {
             ("motif", texte(motif)),
         ];
         dans_chaine!(self, c => op::jet(c, &x, CodeJet::VenteAbandonnee, details))?;
+        self.panier = None;
         self.regime_ticket = None;
-        self.apres_abandon_table();
+        self.oublier_attente(&id_commande);
+        self.apres_abandon_table(&id_commande);
         self.apres_abandon_salle();
         Ok(())
     }
@@ -468,10 +574,11 @@ impl Coeur {
         &mut self,
         r: &[ReglementDto],
         commande: Option<&str>,
-    ) -> Result<VueTicket, ErreurNoyau> {
+    ) -> Result<(VueTicket, bool), ErreurNoyau> {
+        self.exiger_operateur()?;
         // Idempotence (F-ENC-16) : une relance du même panier rend le ticket déjà scellé.
         if let Some(vue) = self.validation_deja_faite(commande)? {
-            return Ok(vue);
+            return Ok((vue, true));
         }
         let inst = self.maintenant()?;
         let saisis = reglements(r)?;
@@ -480,6 +587,10 @@ impl Coeur {
         self.controler_reglements_tpe(&saisis)?;
         let pc = self.panier.as_ref().ok_or(ErreurNoyau::PanierVide)?;
         let id_commande = pc.commande.clone();
+        self.sans_tentative_en_suspens(&id_commande)?;
+        let pc = self.panier.as_ref().ok_or(ErreurNoyau::PanierVide)?;
+        let mut liens = vec![op::lien_panier(&id_commande)];
+        liens.extend(self.lien_commande_table(&id_commande));
         // Le panier n'est consommé qu'après le stockage durable du ticket.
         let ticket = pc
             .panier
@@ -487,16 +598,16 @@ impl Coeur {
             .valider(&saisis, &self.cfg.moyens)
             .map_err(metier)?;
         let x = ctx!(self, inst);
-        let vue = dans_chaine!(self, c => op::vendre(c, &x, &ticket, None))?;
+        let vue = dans_chaine!(self, c => op::vendre(c, &x, &ticket, None, &liens))?;
         self.panier = None;
         self.regime_ticket = None;
+        self.oublier_attente(&id_commande);
         self.apres_validation_table(&id_commande, &vue);
         self.apres_validation_salle(&id_commande);
-        self.retenir_validation(id_commande, &vue.numero);
         if self.mode == Mode::Formation {
             self.tickets_formation = self.tickets_formation.saturating_add(1);
         }
-        Ok(vue)
+        Ok((vue, false))
     }
 
     fn sans_panier(&self) -> Result<(), ErreurNoyau> {
@@ -504,6 +615,112 @@ impl Coeur {
             return Err(ErreurNoyau::Interdit("panier en cours".to_owned()));
         }
         Ok(())
+    }
+
+    /// Ticket correctif prêt à sceller (aucune écriture).
+    fn preparer_correction(
+        &self,
+        x: &Ctx<'_>,
+        numero: &str,
+        d: &DemandeCorrection,
+        credits: &[paiement_carte::CreditCarte],
+    ) -> Result<op::CorrectionPrete, ErreurNoyau> {
+        fn preparer<M: tilo_scellement::moteur::ModeCloture>(
+            c: &Chaine<M>,
+            x: &Ctx<'_>,
+            numero: &str,
+            d: &DemandeCorrection,
+            credits: &[paiement_carte::CreditCarte],
+        ) -> Result<op::CorrectionPrete, ErreurNoyau> {
+            let (code, motif) = (d.motif_code.clone(), d.motif.clone());
+            let Some((lignes, rembs)) = &d.retour else {
+                return op::preparer_annulation(c, x, numero, code, motif);
+            };
+            encaissement::controler_bons(c, false, rembs)?;
+            // Le règlement négatif cite le crédit obtenu au TPE.
+            let mut libres: Vec<_> = credits.iter().collect();
+            let rembs: Vec<ReglementSaisi> = rembs
+                .iter()
+                .cloned()
+                .map(|mut r| {
+                    if let Some(i) = libres
+                        .iter()
+                        .position(|c| c.correspond(r.moyen.as_str(), r.montant.centimes()))
+                    {
+                        r.ref_externe = Some(libres.remove(i).reference.clone());
+                    }
+                    r
+                })
+                .collect();
+            op::preparer_retour(c, x, numero, lignes, &rembs, code, motif)
+        }
+        match self.mode {
+            Mode::Reel => preparer(&self.reel, x, numero, d, credits),
+            Mode::Formation => preparer(&self.formation, x, numero, d, credits),
+        }
+    }
+
+    /// Remboursements électroniques d'une correction, éprouvée à blanc : une correction que la
+    /// chaîne refuserait n'atteint jamais le TPE.
+    fn remboursements_a_crediter(
+        &mut self,
+        numero: &str,
+        d: &DemandeCorrection,
+    ) -> Result<Vec<(String, i64)>, ErreurNoyau> {
+        self.exiger_operateur()?;
+        let inst = self.maintenant()?;
+        let operateur = self.operateur.clone();
+        let cfg = self.cfg.clone();
+        let x = Ctx {
+            cfg: &cfg,
+            inst,
+            operateur: operateur.as_ref(),
+            hors_ligne: !self.sync.en_ligne,
+        };
+        let prete = self.preparer_correction(&x, numero, d, &[])?;
+        dans_chaine!(self, c => op::eprouver(c, &x, &prete))?;
+        Ok(prete
+            .ticket
+            .reglements()
+            .iter()
+            .filter(|r| {
+                self.cfg
+                    .moyens
+                    .actif(&r.moyen)
+                    .is_ok_and(|m| m.famille == tilo_domain::reglement::FamilleMoyen::Electronique)
+            })
+            .map(|r| {
+                (
+                    r.moyen.as_str().to_owned(),
+                    r.montant.centimes().saturating_neg(),
+                )
+            })
+            .filter(|(_, m)| *m > 0)
+            .collect())
+    }
+
+    /// Scelle une correction et la relie aux crédits qu'elle solde (même transaction).
+    fn sceller_correction(
+        &mut self,
+        numero: &str,
+        d: &DemandeCorrection,
+        credits: &[paiement_carte::CreditCarte],
+    ) -> Result<VueTicket, ErreurNoyau> {
+        let inst = self.maintenant()?;
+        let operateur = self.operateur.clone();
+        let cfg = self.cfg.clone();
+        let x = Ctx {
+            cfg: &cfg,
+            inst,
+            operateur: operateur.as_ref(),
+            hors_ligne: !self.sync.en_ligne,
+        };
+        let prete = self.preparer_correction(&x, numero, d, credits)?;
+        let liens: Vec<String> = credits
+            .iter()
+            .map(|c| op::lien_remboursement(&c.tentative))
+            .collect();
+        dans_chaine!(self, c => op::vendre(c, &x, &prete.ticket, Some(prete.correction), &liens))
     }
 
     fn compter_formation(&mut self) {
@@ -520,16 +737,7 @@ impl Coeur {
         }
         self.sans_panier()?;
         let inst = self.maintenant()?;
-        let responsable = self
-            .services
-            .authentificateur
-            .verifier(responsable_id, pin)
-            .ok_or(ErreurNoyau::AuthentificationRefusee)?;
-        if responsable.role != RoleOperateur::Responsable {
-            return Err(ErreurNoyau::Habilitation(
-                "l'entrée en formation exige un responsable".to_owned(),
-            ));
-        }
+        let responsable = self.accord_responsable("entrée en formation", responsable_id, pin)?;
         let x = ctx!(self, inst);
         let mut ev = self
             .reel
@@ -607,6 +815,7 @@ impl Coeur {
             en_ligne: self.sync.en_ligne,
             en_attente_sync: self.reel.en_attente()?,
             derniere_erreur_sync: self.sync.derniere_erreur.clone(),
+            erreur_referentiel: self.sync.erreur_referentiel.clone(),
             bloque: self
                 .reel
                 .bloque
@@ -614,6 +823,7 @@ impl Coeur {
                 .or_else(|| self.formation.bloque.clone()),
             journee_non_cloturee: self.journee_non_cloturee(),
             verrouille: self.verrouille,
+            sync_suspendue: self.sync.suspendue.clone(),
         })
     }
 
@@ -674,8 +884,9 @@ impl Coeur {
             }
             Err(e) => {
                 let motif = e.to_string();
-                let nouveau = self.sync.derniere_erreur.as_deref() != Some(motif.as_str());
-                self.sync.derniere_erreur = Some(motif.clone());
+                let affiche = crate::sync::message_operateur(e);
+                let nouveau = self.sync.derniere_erreur.as_deref() != Some(affiche.as_str());
+                self.sync.derniere_erreur = Some(affiche);
                 let code = match e {
                     ErreurSync::LotRefuse { code, .. } => code.clone(),
                     ErreurSync::SourceBloquee => "SOURCE_BLOQUEE".to_owned(),
@@ -756,7 +967,10 @@ impl PosteNoyau {
             ));
         }
         let inst = services.horloge.maintenant()?;
+        exploitation::controler_avant_ouverture(&cfg.repertoire, &cfg.source)?;
+        exploitation::controler_avant_ouverture(&cfg.repertoire, &cfg.source_formation)?;
         let reel = Chaine::<Reel>::ouvrir(&cfg, &cfg.source, services.signataires.clone(), &inst)?;
+        exploitation::controler_dernier_accuse(&cfg.repertoire, &reel)?;
         let formation = Chaine::<Formation>::ouvrir(
             &cfg,
             &cfg.source_formation,
@@ -774,7 +988,7 @@ impl PosteNoyau {
             mode: Mode::Reel,
             operateur: None,
             panier: None,
-            echecs_connexion: 0,
+            acces: crate::acces::RegistreAcces::ouvrir(&cfg_rep, source.as_str()),
             compteur_paniers: 0,
             tickets_formation: 0,
             demarre_le: inst.horodatage,
@@ -789,20 +1003,23 @@ impl PosteNoyau {
                 &cfg_rep,
                 source_formation.as_str(),
             ),
-            validations: std::collections::VecDeque::new(),
-            tables: table::EtatTables::default(),
+            tables: table::EtatTables::ouvrir(&cfg_rep, source.as_str()),
             salle_reel: crate::salle::RegistreSalle::ouvrir(&cfg_rep, source.as_str()),
             salle_formation: crate::salle::RegistreSalle::ouvrir(
                 &cfg_rep,
                 source_formation.as_str(),
             ),
             salle_active: None,
+            referentiel_refuse: None,
             verrouille: false,
         };
         if let Some((responsable_id, pin)) = correction_heure {
             coeur.corriger_heure(responsable_id, pin)?;
         }
         coeur.journaliser_demarrage(inst)?;
+        coeur.reconcilier_etats_de_travail()?;
+        // Échecs de PIN survenus poste arrêté (restauration, correction de l'heure).
+        coeur.journaliser_acces();
         // Restauration de sauvegarde effectuée poste arrêté : JET RESTAURATION (F-ADM-04).
         let inst = coeur.maintenant()?;
         coeur.journaliser_restaurations(inst)?;
@@ -896,9 +1113,12 @@ impl PosteNoyau {
         reglements: &[ReglementDto],
         commande: Option<&str>,
     ) -> Result<VueTicket, ErreurNoyau> {
-        let vue = self.verrou()?.valider(reglements, commande)?;
+        let (vue, deja_faite) = self.verrou()?.valider(reglements, commande)?;
         // Après la validation, hors verrou : tiroir (espèces) puis impression (INA § 9.1).
-        self.apres_encaissement(&vue);
+        // Une relance n'encaisse rien : elle n'ouvre pas le tiroir (INA § 10.4).
+        if !deja_faite {
+            self.apres_encaissement(&vue);
+        }
         Ok(vue)
     }
 
@@ -909,14 +1129,44 @@ impl PosteNoyau {
         motif_code: &str,
         motif: Option<String>,
     ) -> Result<VueTicket, ErreurNoyau> {
+        self.corriger(
+            numero,
+            &DemandeCorrection {
+                retour: None,
+                motif_code: motif_code.to_owned(),
+                motif,
+            },
+        )
+    }
+
+    /// Corrige un ticket. TPE intégré : la correction est d'abord éprouvée **à blanc** (lot
+    /// abandonné), puis ses remboursements électroniques sont crédités au TPE, et seulement
+    /// ensuite elle est scellée (F-PAI-04) ; un crédit déjà obtenu pour ce ticket et resté sans
+    /// correction (coupure) est repris au lieu d'être refait.
+    fn corriger(&self, numero: &str, d: &DemandeCorrection) -> Result<VueTicket, ErreurNoyau> {
+        let (mode, a_crediter) = {
+            let mut g = self.verrou()?;
+            g.sans_panier()?;
+            let a = if g.tpe_integre() {
+                g.remboursements_a_crediter(numero, d)?
+            } else {
+                Vec::new() // TPE autonome (D-TPE-01) : crédit fait au TPE par l'opérateur.
+            };
+            (g.mode, a)
+        };
+        let mut credits = Vec::with_capacity(a_crediter.len());
+        for (moyen, montant) in a_crediter {
+            credits.push(self.crediter_carte(numero, &moyen, montant, &credits)?);
+        }
         let mut g = self.verrou()?;
-        g.sans_panier()?;
-        let inst = g.maintenant()?;
-        let coeur = &mut *g;
-        let x = ctx!(coeur, inst);
-        let vue =
-            dans_chaine!(coeur, c => op::annuler(c, &x, numero, motif_code.to_owned(), motif))?;
-        coeur.compter_formation();
+        if g.mode != mode {
+            return Err(ErreurNoyau::Interdit(
+                "mode du poste changé pendant le remboursement : reprendre la correction"
+                    .to_owned(),
+            ));
+        }
+        let vue = g.sceller_correction(numero, d, &credits)?;
+        g.compter_formation();
         drop(g);
         self.apres_encaissement(&vue);
         Ok(vue)
@@ -936,17 +1186,14 @@ impl PosteNoyau {
             .map(|l| op::demande_retour(l.num, l.quantite_milli))
             .collect::<Result<Vec<_>, _>>()?;
         let rembs = reglements(remboursements)?;
-        let mut g = self.verrou()?;
-        g.sans_panier()?;
-        let inst = g.maintenant()?;
-        let coeur = &mut *g;
-        dans_chaine!(coeur, c => encaissement::controler_bons(c, false, &rembs))?;
-        let x = ctx!(coeur, inst);
-        let vue = dans_chaine!(coeur, c => op::retourner(c, &x, numero, &demandes, &rembs, motif_code.to_owned(), motif))?;
-        coeur.compter_formation();
-        drop(g);
-        self.apres_encaissement(&vue);
-        Ok(vue)
+        self.corriger(
+            numero,
+            &DemandeCorrection {
+                retour: Some((demandes, rembs)),
+                motif_code: motif_code.to_owned(),
+                motif,
+            },
+        )
     }
 
     /// Mouvement d'espèces (apport, prélèvement, dépense) de la session ouverte.
@@ -1006,10 +1253,12 @@ impl PosteNoyau {
         let coeur = &mut *g;
         let x = ctx!(coeur, inst);
         let clotures = dans_chaine!(coeur, c => op::cloture_z(c, &x, cascade_mensuelle))?;
-        if coeur.mode == Mode::Reel {
+        let reel = coeur.mode == Mode::Reel;
+        drop(g);
+        if reel {
             // Sauvegarde vérifiée après chaque Z, sans intervention (F-ADM-04) ; un échec est
             // journalisé (tracing) sans remettre en cause la clôture scellée.
-            if let Err(e) = coeur.sauvegarder(None) {
+            if let Err(e) = self.sauvegarder(None) {
                 tracing::error!(erreur = %e, "sauvegarde après Z en échec");
             }
         }

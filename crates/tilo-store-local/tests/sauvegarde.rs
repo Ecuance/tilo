@@ -11,7 +11,7 @@
 mod commun;
 
 use commun::Banc;
-use tilo_store_local::{ErreurStoreLocal, TeteSource, restaurer, verifier_fichier};
+use tilo_store_local::{ErreurStoreLocal, TeteSource, restaurer, restaurer_avec, verifier_fichier};
 
 const SOURCE: &str = "P-E01-P03";
 
@@ -179,4 +179,42 @@ fn sauvegarde_alteree_refusee_a_la_restauration() {
     std::fs::remove_file(&banc.chemin).unwrap();
     assert!(restaurer(&dest, &banc.chemin, banc.mode(), &[], 1).is_err());
     assert!(!banc.chemin.exists());
+}
+
+#[test]
+fn restauration_tracee_avant_le_remplacement_et_plancher_connu_signale() {
+    let banc = Banc::nouveau(SOURCE);
+    let mut store = banc.ouvrir_enrole();
+    banc.ajouter(&mut store, 1);
+    let dest = banc.dossier.path().join("s.db");
+    let tetes = store.sauvegarder(&dest).unwrap().tetes;
+    drop(store);
+    std::fs::write(&banc.chemin, b"illisible").unwrap();
+    // Aucun plancher connu : l'appelant le sait avant tout remplacement et peut refuser.
+    let r = restaurer_avec(&dest, &banc.chemin, banc.mode(), &[], 7, |r| {
+        assert!(r.planchers.is_empty());
+        assert_eq!(std::fs::read(&banc.chemin).unwrap(), b"illisible");
+        Err(ErreurStoreLocal::Sauvegarde("refus".to_owned()))
+    });
+    assert!(r.is_err());
+    assert_eq!(std::fs::read(&banc.chemin).unwrap(), b"illisible");
+    let r = restaurer(&dest, &banc.chemin, banc.mode(), &tetes, 8).unwrap();
+    assert_eq!(r.planchers, tetes);
+    assert!(r.base_remplacee.unwrap().exists());
+}
+
+#[test]
+fn copie_abandonnee_sans_fichier_residuel() {
+    let banc = Banc::nouveau(SOURCE);
+    let mut store = banc.ouvrir_enrole();
+    banc.ajouter(&mut store, 1);
+    let dossier = banc.dossier.path().join("sauvegardes");
+    let copie = store.copier_pour_sauvegarde(&dossier.join("s.db")).unwrap();
+    // La caisse écrit pendant que la copie attend d'être vérifiée.
+    banc.ajouter(&mut store, 2);
+    drop(copie);
+    assert_eq!(std::fs::read_dir(&dossier).unwrap().count(), 0);
+    let copie = store.copier_pour_sauvegarde(&dossier.join("s.db")).unwrap();
+    banc.ajouter(&mut store, 3);
+    assert_eq!(copie.verifier().unwrap().tetes[0].seq, 2);
 }

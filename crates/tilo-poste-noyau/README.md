@@ -24,7 +24,7 @@ ou **hors poste** (serveur, back-office, outils).
 | F-ENC-11 | Validation atomique | fait | lot `BEGIN IMMEDIATE` |
 | F-ENC-12 | Justificatif à la demande | partiel | impression à la demande ; dématérialisation à faire |
 | F-ENC-14 | QR code de vérification | fait | gabarit ESC/POS |
-| F-ENC-16 | Idempotence de la validation | fait | `VALIDER.commande` ; mémoire bornée (64), non conservée au redémarrage |
+| F-ENC-16 | Idempotence de la validation | fait | `VALIDER.commande` ; lien écrit dans la transaction du ticket, conservé au redémarrage |
 | F-PAI-01 | Espèces et rendu | fait | `calculer_rendu` |
 | F-PAI-02 | Paiement fractionné | fait |  |
 | F-PAI-03 | CB par TPE autonome | fait | moyen `CB` + référence d'autorisation |
@@ -48,14 +48,14 @@ ou **hors poste** (serveur, back-office, outils).
 | F-BO-* | Back-office | hors poste |  |
 | F-PER-01, 02, 09 | Imprimante, tiroir, simulateurs | fait |  |
 | F-PER-03 | Lecteur de codes-barres | manquant | voir F-ENC-02 |
-| F-PER-06 | Terminal de paiement | partiel | autonome seulement |
+| F-PER-06 | Terminal de paiement | partiel | autonome, ou intégré (requête `TPE`) ; une tentative sans issue bloque tout nouvel envoi jusqu'à sa réconciliation ou l'accord d'un responsable |
 | F-PER-10 | Supervision des périphériques | partiel | JET `PERIPHERIQUE_ERREUR` |
 | F-SYN-01, 02, 05, 07 | Hors ligne, synchronisation, référentiel, enrôlement | fait |  |
 | F-SYN-03 | Contrôles serveur | hors poste |  |
 | F-SYN-04, 06 | État réseau, heure fiable | partiel | seuils hors ligne et NTP à faire |
 | F-SYN-08, 09 | Remplacement de poste, rétention locale | manquant |  |
 | F-SEC-02, 04, 08 | Authentification, accord responsable, mTLS | fait |  |
-| F-SEC-01, 03, 07 | Rôles, verrouillage, clés | partiel | deux rôles ; verrouillage après échecs et clés matérielles à faire |
+| F-SEC-01, 03, 07 | Rôles, verrouillage, clés | partiel | deux rôles ; 5 échecs de PIN verrouillent le compte (5 min, doublées à chaque échec, 1 h au plus), accords de responsable compris ; clés matérielles à faire |
 | F-SEC-05, 06 | Administration, double validation | hors poste |  |
 | F-SEC-09 | Durcissement du poste | manquant |  |
 | F-FIS-01 à 03, 05, 07, 14 | Chaînage, numérotation, JET, duplicata, formation, version | fait |  |
@@ -63,7 +63,8 @@ ou **hors poste** (serveur, back-office, outils).
 | F-FIS-08 à 10, 12, 15, 20 | Archives, horodatage, WORM, `tilo-verify`, ancrage, dossier | hors poste |  |
 | F-INT-04 | API caisse ↔ serveur | fait |  |
 | F-ADM-01, 03 | Mise en service, migrations | partiel |  |
-| F-ADM-02, 04, 06 | Mises à jour signées, sauvegardes, interventions | manquant | D-IHM-06 ouverte |
+| F-ADM-04 | Sauvegardes | fait | après chaque Z et à la demande ; restauration sur accord, plancher lu dans `dernier-accuse-<source>.json`, sinon second accord (`PLANCHER_INCONNU`) |
+| F-ADM-02, 06 | Mises à jour signées, interventions | manquant | D-IHM-06 ouverte |
 | F-ADM-07 | Parc de postes | hors poste |  |
 | F-ACC-05, 06 | Français, formats | fait |  |
 | F-ACC-01 | Ergonomie tactile et clavier | partiel |  |

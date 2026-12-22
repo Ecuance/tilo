@@ -31,6 +31,18 @@ pub enum ErreurNoyau {
     /// Authentification refusée (le PIN n'est jamais journalisé).
     #[error("authentification refusée")]
     AuthentificationRefusee,
+    /// Compte verrouillé après des échecs répétés (F-SEC-02, D-INA-06).
+    #[error("compte verrouillé après plusieurs échecs : réessayer dans {reste_s} s")]
+    CompteVerrouille {
+        /// Secondes restantes.
+        reste_s: u64,
+    },
+    /// Restauration dont rien ne permet d'exclure un recul de la numérotation (TECH-NUM-01).
+    #[error(
+        "aucun état antérieur connu (ni base lisible, ni accusé du serveur) : des numéros déjà \
+         émis pourraient être réutilisés ; l'accord explicite d'un responsable est exigé"
+    )]
+    PlancherInconnu,
     /// Habilitation insuffisante.
     #[error("habilitation insuffisante : {0}")]
     Habilitation(String),
@@ -107,6 +119,8 @@ impl ErreurNoyau {
             ErreurNoyau::Donnee(_) => "DONNEE",
             ErreurNoyau::NonConnecte => "NON_CONNECTE",
             ErreurNoyau::AuthentificationRefusee => "AUTHENTIFICATION_REFUSEE",
+            ErreurNoyau::CompteVerrouille { .. } => "COMPTE_VERROUILLE",
+            ErreurNoyau::PlancherInconnu => "PLANCHER_INCONNU",
             ErreurNoyau::Habilitation(_) => "HABILITATION",
             ErreurNoyau::SessionRequise => "SESSION_REQUISE",
             ErreurNoyau::PanierVide => "PANIER_VIDE",

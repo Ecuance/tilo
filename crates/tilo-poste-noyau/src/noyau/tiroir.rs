@@ -24,7 +24,6 @@ use super::{Coeur, PosteNoyau};
 use crate::erreurs::ErreurNoyau;
 use crate::ipc::{AutorisationDto, MotifTiroirDto, VueTiroir};
 use crate::operations::Ctx;
-use crate::services::RoleOperateur;
 
 /// Ouvertures sans vente par session au-delà desquelles un responsable est exigé (défaut
 /// D-INA-06 : 5).
@@ -106,24 +105,13 @@ impl Coeur {
             .ok_or(ErreurNoyau::SessionRequise)?;
         let rang = self.ouvertures_tiroir(session_seq)?.saturating_add(1);
         let au_dela = rang > SEUIL_TIROIR_SESSION;
-        let autorisant = if au_dela && operateur.role != RoleOperateur::Responsable {
-            let a = responsable.ok_or_else(|| {
-                ErreurNoyau::Habilitation(format!(
-                    "plus de {SEUIL_TIROIR_SESSION} ouvertures du tiroir sans vente dans la \
-                     session : l'autorisation d'un responsable est exigée"
-                ))
-            })?;
-            let r = self
-                .services
-                .authentificateur
-                .verifier(&a.responsable_id, &a.pin)
-                .ok_or(ErreurNoyau::AuthentificationRefusee)?;
-            if r.role != RoleOperateur::Responsable {
-                return Err(ErreurNoyau::Habilitation(
-                    "l'ouverture du tiroir au-delà du seuil exige un responsable".to_owned(),
-                ));
-            }
-            Some(r)
+        let autorisant = if au_dela {
+            self.exiger_responsable(
+                &format!(
+                    "plus de {SEUIL_TIROIR_SESSION} ouvertures du tiroir sans vente dans la session"
+                ),
+                responsable,
+            )?
         } else {
             None
         };

@@ -283,6 +283,10 @@ impl Operateur {
 pub trait Authentificateur: Send + Sync {
     /// Opérateur authentifié, ou `None` si l'identifiant ou le PIN est refusé.
     fn verifier(&self, operateur_id: &str, pin: &str) -> Option<Operateur>;
+
+    /// Vrai si le compte existe : un identifiant inconnu est journalisé `INCONNU`, jamais tel
+    /// qu'il a été saisi (il peut s'agir d'un PIN tapé dans le mauvais champ).
+    fn connait(&self, operateur_id: &str) -> bool;
 }
 
 /// Authentificateur en mémoire, **pour les tests et démonstrations seulement** (PIN en clair en
@@ -324,6 +328,10 @@ impl Authentificateur for AuthentificateurMemoire {
             .get(operateur_id)
             .filter(|(attendu, _)| egal_temps_constant(attendu.as_bytes(), pin.as_bytes()))
             .map(|(_, o)| o.clone())
+    }
+
+    fn connait(&self, operateur_id: &str) -> bool {
+        self.comptes.contains_key(operateur_id)
     }
 }
 

@@ -21,6 +21,7 @@
 //!   réels (CLAUDE.md règle 4) ;
 //! - aucun flottant : centimes `i64`, millièmes (CLAUDE.md règle 9).
 
+mod acces;
 mod attente;
 mod chaine;
 pub mod erreurs;
@@ -36,6 +37,7 @@ pub mod services;
 mod sync;
 mod vues;
 
+pub use acces::SEUIL_ECHECS_PIN;
 pub use erreurs::{ErreurIpc, ErreurNoyau};
 pub use noyau::PosteNoyau;
 pub use noyau::{

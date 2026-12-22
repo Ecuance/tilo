@@ -380,7 +380,15 @@ impl ServicePoste {
 
     /// Restaure la dernière sauvegarde vérifiée de chaque base altérée ou illisible (F-ADM-04),
     /// sur accord d'un responsable, puis redémarre (JET RESTAURATION au démarrage).
-    fn restaurer(&self, responsable_id: &str, pin: &str) -> Result<VueDemarrage, ErreurIpc> {
+    ///
+    /// Le plancher vient de la copie locale du dernier accusé ; sans elle, l'accord explicite
+    /// `accepte_plancher_inconnu` est exigé et tracé (TECH-NUM-01).
+    fn restaurer(
+        &self,
+        responsable_id: &str,
+        pin: &str,
+        accepte_plancher_inconnu: bool,
+    ) -> Result<VueDemarrage, ErreurIpc> {
         if self.lire()?.etat.is_ok() {
             return Err(erreur("INTERDIT", "le poste est déjà démarré"));
         }
@@ -406,6 +414,7 @@ impl ServicePoste {
                     source: &source,
                     sauvegarde: &sauvegarde,
                     plancher: &[],
+                    accepte_plancher_inconnu,
                     maintenant_ms: inst.horodatage.ms_unix(),
                 },
                 &auth,
@@ -462,8 +471,9 @@ impl ServicePoste {
             RequetePoste::RestaurerSauvegarde {
                 responsable_id,
                 pin,
+                accepte_plancher_inconnu,
             } => {
-                let v = self.restaurer(responsable_id, pin)?;
+                let v = self.restaurer(responsable_id, pin, *accepte_plancher_inconnu)?;
                 return Ok(ReponsePoste::Demarrage(Box::new(v)));
             }
             _ => {}
@@ -476,6 +486,15 @@ impl ServicePoste {
             | RequetePoste::RestaurerSauvegarde { .. } => {
                 return Err(erreur("INTERDIT", "requête de démarrage"));
             }
+            RequetePoste::RelancerSynchronisation => match verrou(&p.sync)?.as_ref() {
+                Some(s) => {
+                    s.relancer();
+                    ReponsePoste::Ok
+                }
+                None => {
+                    return Err(erreur("INTERDIT", "la synchronisation n'est pas démarrée"));
+                }
+            },
             RequetePoste::Operateurs => ReponsePoste::Operateurs(p.operateurs.clone()),
             RequetePoste::Articles {
                 categorie,

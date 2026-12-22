@@ -17,10 +17,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use commun::*;
+use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::numerotation::TypeEnr;
 use tilo_fiscal::paiement::{PaiementTentativeCanonV1, PhaseTentative, contient_numero_carte};
 use tilo_fiscal::ticket::TicketCanonV1;
-use tilo_poste_noyau::ipc::{ReglementDto, Reponse, Requete};
+use tilo_poste_noyau::ipc::{AutorisationDto, ReglementDto, Reponse, Requete};
 use tilo_poste_noyau::ipc_tpe::{ActionTpe, StatutPaiementCarte};
 use tilo_poste_noyau::tpe::{ReglagesReprise, Scenario, TpeSimule};
 use tilo_poste_noyau::{ErreurNoyau, PosteNoyau};
@@ -154,8 +155,11 @@ fn coupure_apres_debit_tpe_muet_puis_reprise_apres_redemarrage_sans_double_debit
     tpe.panne_interrogation(10);
     let v = p.payer_carte(500, None, false).unwrap();
     assert_eq!(v.statut, StatutPaiementCarte::Incertain);
-    // Tentative en suspens : listée, un second paiement du même panier reste possible mais
-    // l'opérateur est invité à reprendre d'abord.
+    // Tentative en suspens : listée, aucun second envoi avant la réconciliation.
+    assert!(matches!(
+        p.payer_carte(500, None, false),
+        Err(ErreurNoyau::Interdit(_))
+    ));
     let etat = p.action_tpe(ActionTpe::Etat).unwrap();
     assert_eq!(etat.tentatives.len(), 1);
     assert_eq!(etat.tentatives[0].phase, "INITIEE");
@@ -200,6 +204,13 @@ fn coupure_apres_debit_tpe_muet_puis_reprise_apres_redemarrage_sans_double_debit
     assert!(codes.iter().any(|c| c == "RECONCILIATION_PAIEMENT"));
 }
 
+fn accord() -> Option<AutorisationDto> {
+    Some(AutorisationDto {
+        responsable_id: "RESP-1".to_owned(),
+        pin: "9999".to_owned(),
+    })
+}
+
 #[test]
 fn tpe_definitivement_muet_issue_inconnue_avec_motif() {
     let b = Banc::nouveau();
@@ -213,22 +224,40 @@ fn tpe_definitivement_muet_issue_inconnue_avec_motif() {
         p.action_tpe(ActionTpe::ForcerInconnue {
             transaction_id: v.transaction_id.clone(),
             motif: " ".to_owned(),
+            responsable: accord(),
         })
         .is_err()
     );
+    // Un caissier seul ne libère pas le panier : le client a peut-être été débité (F-SEC-04).
+    assert!(matches!(
+        p.action_tpe(ActionTpe::ForcerInconnue {
+            transaction_id: v.transaction_id.clone(),
+            motif: "TPE en panne".to_owned(),
+            responsable: None,
+        }),
+        Err(ErreurNoyau::Habilitation(_))
+    ));
+    assert!(p.valider(&[esp(500)]).is_err());
     let r = p
         .action_tpe(ActionTpe::ForcerInconnue {
             transaction_id: v.transaction_id,
             motif: "TPE en panne, relevé à contrôler".to_owned(),
+            responsable: accord(),
         })
         .unwrap();
     assert!(r.tentatives.is_empty());
-    p.abandonner_panier("TPE").unwrap();
+    // La caisse n'est pas bloquée : autre moyen de paiement.
+    p.valider(&[esp(500)]).unwrap();
     p.arreter().unwrap();
     drop(p);
     let ts = tentatives(&b);
     assert_eq!(ts.last().unwrap().phase, PhaseTentative::Inconnue);
     assert!(ts.last().unwrap().motif.is_some());
+    let rec: Vec<_> = jets(&b.relire(POSTE))
+        .into_iter()
+        .filter(|e| e.code == CodeJet::ReconciliationPaiement)
+        .collect();
+    assert_eq!(rec[0].responsable.as_ref().unwrap().id, "RESP-1");
 }
 
 #[test]

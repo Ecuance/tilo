@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 
 use tilo_api_types::EnregistrementDto;
+use tilo_fiscal::chaine::chronologie::horodatage_canon;
 use tilo_fiscal::chaine::{ContexteVerification, EnregistrementScelle};
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::{CodeJet, EvenementJet};
@@ -94,6 +95,47 @@ impl Coeur {
             publication: publication.clone(),
             bascules_futures_nb,
         })
+    }
+
+    /// Refuse le retour à une publication **antérieure** à celle que la chaîne cite en dernier :
+    /// une ancienne publication reste bien signée, mais la réappliquer ferait vendre à des prix
+    /// et des taux périmés.
+    ///
+    /// Un serveur restauré repart d'un numéro inférieur : ses **nouvelles** publications, datées
+    /// après la dernière application de ce poste, sont acceptées. Il suffit donc de republier.
+    fn controler_anteriorite(&self, publication: &EnregistrementScelle) -> Result<(), ErreurNoyau> {
+        let Some((derniere, appliquee_le)) = &self.reel.dernier_referentiel else {
+            return Ok(());
+        };
+        let nouvelle = publication.reference();
+        let precedente = &derniere.publication_ref;
+        let posterieure = nouvelle.source_id == precedente.source_id
+            && (nouvelle.seq > precedente.seq || nouvelle == *precedente);
+        let republiee = horodatage_canon(publication).is_some_and(|h| h > *appliquee_le);
+        if posterieure || republiee {
+            return Ok(());
+        }
+        Err(refus(format!(
+            "publication n° {} antérieure à la publication n° {} déjà appliquée ; si le serveur \
+             a été restauré, publier de nouveau le référentiel",
+            nouvelle.seq, precedente.seq
+        )))
+    }
+
+    /// Inscrit le refus d'une publication, une seule fois tant que la même, pour le même motif, est présentée à chaque
+    /// cycle de synchronisation.
+    fn signaler_refus(
+        &mut self,
+        publication: Empreinte512,
+        inst: InstantPoste,
+        erreur: &ErreurNoyau,
+    ) -> Result<(), ErreurNoyau> {
+        let refuse = (publication, erreur.to_string());
+        if self.referentiel_refuse.as_ref() != Some(&refuse) {
+            self.anomalie_referentiel(inst, &refuse.1)?;
+            self.referentiel_refuse = Some(refuse);
+        }
+        Ok(())
     }
 
     /// `ANOMALIE_INTEGRITE` (gravité critique) dans la chaîne réelle.
@@ -212,25 +254,44 @@ impl PosteNoyau {
         let Some((application, hash)) = coeur.derniere_application(&cache)? else {
             return Ok(None);
         };
-        let verifie = cache
-            .charger(&hash)
-            .map_err(cache_err)
-            .and_then(|j| j.ok_or_else(|| cache_err("jeu appliqué absent du cache")))
-            .and_then(|j| {
-                let dto: EnregistrementDto =
-                    serde_json::from_slice(&j.publication).map_err(cache_err)?;
-                let publication = EnregistrementScelle::try_from(&dto).map_err(cache_err)?;
-                if publication.reference() != application.publication_ref {
-                    return Err(refus("publication différente de celle citée par le JET"));
-                }
-                coeur.verifier_jeu(
-                    trousseau_serveur,
-                    &publication,
-                    &j.manifeste,
-                    &j.canons,
-                    &inst,
-                )
+        // Le cache n'est pas scellé : s'il a perdu la dernière application que cite la chaîne, il
+        // rendrait un jeu plus ancien.
+        let perimee = coeur
+            .reel
+            .dernier_referentiel
+            .as_ref()
+            .is_some_and(|(d, _)| {
+                d.hash_jeu != application.hash_jeu
+                    || d.publication_ref != application.publication_ref
             });
+        let verifie = if perimee {
+            Err(cache_err(
+                "dernier jeu appliqué absent, un jeu antérieur n'est pas rechargé",
+            ))
+        } else {
+            Ok(())
+        }
+        .and_then(|()| cache.charger(&hash).map_err(cache_err))
+        .and_then(|j| j.ok_or_else(|| cache_err("jeu appliqué absent du cache")))
+        .and_then(|j| {
+            let dto: EnregistrementDto =
+                serde_json::from_slice(&j.publication).map_err(cache_err)?;
+            let publication = EnregistrementScelle::try_from(&dto).map_err(cache_err)?;
+            // Le cache garde la première publication d'un jeu ; le même jeu a pu être republié
+            // depuis (retour à un tarif, serveur restauré). L'identité exigée est donc celle du
+            // **contenu** : publication authentique, et racine égale à celle que cite le JET.
+            let v = coeur.verifier_jeu(
+                trousseau_serveur,
+                &publication,
+                &j.manifeste,
+                &j.canons,
+                &inst,
+            )?;
+            if v.hash != application.hash_jeu {
+                return Err(refus("jeu différent de celui cité par le JET"));
+            }
+            Ok(v)
+        });
         drop(cache);
         match verifie {
             Ok(v) => {
@@ -271,18 +332,21 @@ impl PosteNoyau {
                     canons.insert(cle, c);
                 }
             }
-            coeur.verifier_jeu(
+            let v = coeur.verifier_jeu(
                 trousseau_serveur,
                 &telecharge.publication,
                 &telecharge.manifeste,
                 &canons,
                 &inst,
-            )
+            )?;
+            // Après la vérification : une publication non authentique n'a pas de rang.
+            coeur.controler_anteriorite(&v.publication)?;
+            Ok(v)
         })();
         match verifie {
             Ok(v) => coeur.appliquer_verifie(catalogue, v, &telecharge.canons, inst),
             Err(e) => {
-                coeur.anomalie_referentiel(inst, &e.to_string())?;
+                coeur.signaler_refus(telecharge.publication.hash, inst, &e)?;
                 Err(e)
             }
         }
@@ -295,6 +359,26 @@ impl PosteNoyau {
         client: &ClientSync,
         catalogue: &CatalogueReferentiel,
     ) -> Result<Option<Empreinte512>, ErreurNoyau> {
+        let (resultat, hors_ligne) = match self.descendre_referentiel(client, catalogue).await {
+            Ok(r) => (r, false),
+            Err(e) => (Err(e), true),
+        };
+        // Un refus reste affiché jusqu'à la prochaine réponse du serveur ; une simple coupure ne
+        // l'efface pas et n'en crée pas (l'état du réseau est affiché à part).
+        if !hors_ligne {
+            self.verrou()?.sync.erreur_referentiel =
+                resultat.as_ref().err().map(ToString::to_string);
+        }
+        resultat
+    }
+
+    /// Échange et application ; l'erreur externe est une coupure du réseau, l'interne un refus.
+    #[allow(clippy::type_complexity)]
+    async fn descendre_referentiel(
+        &self,
+        client: &ClientSync,
+        catalogue: &CatalogueReferentiel,
+    ) -> Result<Result<Option<Empreinte512>, ErreurNoyau>, ErreurNoyau> {
         let (etab, chemin) = {
             let coeur = self.verrou()?;
             (
@@ -313,19 +397,27 @@ impl PosteNoyau {
             .telecharger_referentiel(&etab, courant.as_ref(), &connues)
             .await;
         match telecharge {
-            Ok(None) => Ok(None),
-            Ok(Some(t)) => self
+            Ok(None) => Ok(Ok(None)),
+            Ok(Some(t)) => Ok(self
                 .appliquer_referentiel(catalogue, client.trousseau_serveur(), &t)
-                .map(Some),
+                .map(Some)),
             Err(tilo_sync::ErreurSync::ReferentielInvalide(e)) => {
                 let mut coeur = self.verrou()?;
                 let inst = coeur.maintenant()?;
                 coeur.anomalie_referentiel(inst, &e.to_string())?;
-                Err(refus(e))
+                Ok(Err(refus(e)))
             }
-            Err(e) => Err(ErreurNoyau::Catalogue(format!(
-                "synchronisation du référentiel : {e}"
-            ))),
+            Err(e) => {
+                let erreur = ErreurNoyau::Catalogue(format!(
+                    "synchronisation du référentiel : {}",
+                    crate::sync::message_operateur(&e)
+                ));
+                if matches!(e, tilo_sync::ErreurSync::Reseau { .. }) {
+                    Err(erreur)
+                } else {
+                    Ok(Err(erreur))
+                }
+            }
         }
     }
 }

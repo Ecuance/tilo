@@ -3,9 +3,9 @@ import {Banner, Button, Card, Heading, Text, VStack} from '@astryxdesign/core';
 
 import {AccordResponsable} from '../composants/AccordResponsable';
 import {useClient} from '../ipc/ClientContext';
-import {titreErreur, type ErreurIpc, type VueDemarrage} from '../ipc/contrat';
+import {estErreurIpc, titreErreur, type ErreurIpc, type VueDemarrage} from '../ipc/contrat';
 
-type Levee = 'heure' | 'restauration' | null;
+type Levee = 'heure' | 'restauration' | 'sans_plancher' | null;
 
 /**
  * Refus de démarrer (base fiscale altérée, configuration ou clés illisibles, horloge reculée) :
@@ -14,7 +14,8 @@ type Levee = 'heure' | 'restauration' | null;
  * - horloge reculée : le responsable confirme l'heure actuelle (JET HEURE_CORRIGEE, aucune date
  *   réécrite, TECH-HORO-01) ;
  * - base altérée ou illisible : restauration de la dernière sauvegarde vérifiée, refusée si elle
- *   ferait reculer un compteur (JET RESTAURATION, F-ADM-04).
+ *   ferait reculer un compteur (JET RESTAURATION, F-ADM-04) ; si le dernier numéro transmis au
+ *   serveur est inconnu, Rust refuse et un second accord explicite est demandé (TECH-NUM-01).
  */
 export function RefusDemarrage({
   refus,
@@ -101,7 +102,24 @@ export function RefusDemarrage({
           description={`Sauvegarde : ${sauvegardeDisponible ?? ''}. Elle est revérifiée et refusée si elle ferait reculer un numéro déjà acquitté ; la restauration est inscrite au journal (RESTAURATION).`}
           libelleAction="Restaurer et redémarrer"
           onFermer={() => setLevee(null)}
-          onAccord={(a) => lever(() => client.restaurerSauvegarde(a.responsable_id, a.pin))}
+          onAccord={async (a) => {
+            try {
+              await lever(() => client.restaurerSauvegarde(a.responsable_id, a.pin));
+            } catch (e) {
+              if (!estErreurIpc(e) || e.code !== 'PLANCHER_INCONNU') throw e;
+              setLevee('sans_plancher');
+            }
+          }}
+        />
+      )}
+      {levee === 'sans_plancher' && (
+        <AccordResponsable
+          key="sans_plancher"
+          titre="Dernier numéro transmis au serveur inconnu"
+          description="Ce poste ne sait pas quels tickets le serveur a déjà reçus. Si des tickets ont été émis après la sauvegarde, leurs numéros seraient réutilisés et le serveur refuserait la suite. Vérifiez d'abord au back-office le dernier numéro reçu de ce poste. Votre accord est inscrit au journal (RESTAURATION, sans plancher)."
+          libelleAction="Restaurer malgré tout"
+          onFermer={() => setLevee(null)}
+          onAccord={(a) => lever(() => client.restaurerSauvegarde(a.responsable_id, a.pin, true))}
         />
       )}
     </VStack>

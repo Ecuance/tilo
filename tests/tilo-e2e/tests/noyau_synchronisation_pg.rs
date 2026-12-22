@@ -234,12 +234,14 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     })
     .await;
 
+    // Z : il est précédé du SYNC_OK des acquittements en attente (D-INA-09).
+    p.cloture_z(None).unwrap();
+    tache.declencher();
+    attendre(&p, "Z synchronisé", |e| e.en_attente_sync == 0).await;
     let etat = p.etat().unwrap();
     let tete = depot_test.tete(&source).await.unwrap().unwrap();
     assert_eq!(tete.dernier_seq, etat.reel.tete.seq);
     assert!(!tete.bloquee);
-    // Z : il est précédé du SYNC_OK des acquittements en attente (D-INA-09).
-    p.cloture_z(None).unwrap();
     tache.arreter().await;
     p.arreter().unwrap();
     drop(p);

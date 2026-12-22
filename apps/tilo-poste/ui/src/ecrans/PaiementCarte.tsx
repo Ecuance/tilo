@@ -1,16 +1,20 @@
 import {useCallback, useEffect, useState} from 'react';
 import {Button, Card, Heading, HStack, Text, TextInput, VStack} from '@astryxdesign/core';
 
+import {AccordResponsable} from '../composants/AccordResponsable';
 import {Erreur} from '../composants/Erreur';
 import {formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
-import {versErreur, type ErreurIpc, type ReglementDto, type VuePaiementCarte, type VueTpe} from '../ipc/contrat';
+import {versErreur, type AutorisationDto, type ErreurIpc, type ReglementDto, type VuePaiementCarte, type VueTpe} from '../ipc/contrat';
 
 interface Props {
   /** Montant à présenter au TPE (centimes), fourni par Rust (reste dû) ou saisi. */
   montant: number | null;
-  /** Règlement CB accepté, à ajouter tel quel (référence d'autorisation et de tentative). */
-  onAccepte: (reglement: ReglementDto) => void;
+  /**
+   * Règlement CB accepté, à ajouter tel quel (référence d'autorisation et de tentative). Absent :
+   * l'écran appelant présente lui-même les montants, seule la reprise est proposée ici.
+   */
+  onAccepte?: (reglement: ReglementDto) => void;
   /** Informe l'écran de paiement que le TPE est intégré (saisie manuelle CB masquée). */
   onIntegre?: (integre: boolean) => void;
 }
@@ -27,6 +31,7 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
   const [resultat, setResultat] = useState<VuePaiementCarte | null>(null);
   const [motif, setMotif] = useState('');
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+  const [aClore, setAClore] = useState<string | null>(null);
 
   const appliquer = useCallback(
     (v: VueTpe) => {
@@ -49,6 +54,25 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
 
   if (!vue?.terminal.integre) return null;
 
+  const forcer = async (transaction_id: string, responsable: AutorisationDto | null) => {
+    const v = await client.tpe({action: 'FORCER_INCONNUE', transaction_id, motif, responsable});
+    appliquer(v);
+    setResultat(v.paiement);
+    setMotif('');
+    setAClore(null);
+  };
+
+  const clore = async (transaction_id: string) => {
+    setErreur(null);
+    try {
+      await forcer(transaction_id, null);
+    } catch (e) {
+      const err = versErreur(e);
+      if (err.code === 'HABILITATION') setAClore(transaction_id);
+      else setErreur(err);
+    }
+  };
+
   const agir = async (action: Parameters<typeof client.tpe>[0]) => {
     setErreur(null);
     setAttente(action.action === 'PAYER' || action.action === 'RECONCILIER');
@@ -58,10 +82,12 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
       const r = v.paiement ?? v.reconciliations.find((x) => x.statut === 'ACCEPTE') ?? v.reconciliations[0] ?? null;
       setResultat(r);
       if (r?.statut === 'ACCEPTE' && r.reference_reglement && action.action === 'PAYER') {
-        onAccepte({moyen: r.moyen, montant: r.montant, ref_externe: r.reference_reglement});
+        onAccepte?.({moyen: r.moyen, montant: r.montant, ref_externe: r.reference_reglement});
       }
     } catch (e) {
       setErreur(versErreur(e));
+      // Une tentative a pu être scellée avant l'erreur : la reprise doit être proposée.
+      await client.tpe({action: 'ETAT'}).then(appliquer, () => undefined);
     } finally {
       setAttente(false);
     }
@@ -82,7 +108,7 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
             Attente du TPE : présentez ou insérez la carte sur le terminal…
           </Text>
         ) : (
-          <Button
+          onAccepte && <Button
             label={montant ? `Payer ${formaterCentimes(montant)} par carte` : 'Payer par carte'}
             className="tactile"
             variant="primary"
@@ -110,7 +136,7 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
                   label={`Clore ${t.tentative} en issue inconnue`}
                   variant="secondary"
                   isDisabled={motif.trim() === ''}
-                  clickAction={() => agir({action: 'FORCER_INCONNUE', transaction_id: t.transaction_id, motif})}
+                  clickAction={() => clore(t.transaction_id)}
                 />
               ))}
             </HStack>
@@ -124,7 +150,7 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
                   {t.tentative} : {formaterCentimes(t.montant)} accepté (autorisation {t.autorisation})
                 </Text>
                 <HStack gap={2}>
-                  {t.reference_reglement && (
+                  {onAccepte && t.sens === 'DEBIT' && t.reference_reglement && (
                     <Button
                       label="Utiliser"
                       size="sm"
@@ -144,6 +170,15 @@ export function PaiementCarte({montant, onAccepte, onIntegre}: Props) {
           </VStack>
         )}
         <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
+        {aClore && (
+          <AccordResponsable
+            titre="Clore un paiement d'issue inconnue"
+            description="Le client a peut-être été débité : contrôlez le relevé du TPE. Après accord, la vente pourra être encaissée par un autre moyen ; l'accord est inscrit au journal (RECONCILIATION_PAIEMENT)."
+            libelleAction="Clore la tentative"
+            onFermer={() => setAClore(null)}
+            onAccord={(a) => forcer(aClore, a)}
+          />
+        )}
       </VStack>
     </Card>
   );

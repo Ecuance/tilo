@@ -524,19 +524,15 @@ pub(crate) fn vendre<M: ModeCloture>(
     x: &Ctx<'_>,
     ticket: &TicketValide,
     correction: Option<Correction>,
+    liens: &[String],
 ) -> Result<VueTicket, ErreurNoyau> {
     x.operateur()?;
-    session_ouverte(c)?;
-    let session = c.moteur.session_ouverte().map(|s| s.reference.clone());
+    let session = session_ouverte(c)?;
     let ctx = x.ticket(c, correction);
     let enr = c.lot(|lot| {
-        let enr = lot.ajouter(&x.meta(), |m, e, p, s| {
-            Ok(m.sceller_vente(e, ticket, &ctx, p, s)?.1)
-        })?;
-        if let Some(corr) = &ctx.correction {
-            miroir_contre_passation(lot, x, &enr, corr, session)?;
-        } else {
-            prix_modifies(lot, x, &enr, ticket, session)?;
+        let enr = ecrire_ticket(lot, x, ticket, &ctx, session)?;
+        for l in liens {
+            lot.noter_encaissement(l, enr.en_tete.seq)?;
         }
         Ok(enr)
     })?;
@@ -546,6 +542,66 @@ pub(crate) fn vendre<M: ModeCloture>(
         .get(&numero)
         .ok_or_else(|| donnee(format!("ticket {numero} non indexé")))?;
     Ok(vue_ticket(&entree.enr, &entree.canon, &[]))
+}
+
+/// Ticket et ses miroirs JET dans le lot.
+fn ecrire_ticket<M: ModeCloture>(
+    lot: &mut Lot<'_, M>,
+    x: &Ctx<'_>,
+    ticket: &TicketValide,
+    ctx: &ContexteTicket,
+    session: RefSession,
+) -> Result<EnregistrementScelle, ErreurNoyau> {
+    let enr = lot.ajouter(&x.meta(), |m, e, p, s| {
+        Ok(m.sceller_vente(e, ticket, ctx, p, s)?.1)
+    })?;
+    if let Some(corr) = &ctx.correction {
+        miroir_contre_passation(lot, x, &enr, corr, Some(session))?;
+    } else {
+        prix_modifies(lot, x, &enr, ticket, Some(session))?;
+    }
+    Ok(enr)
+}
+
+/// Lien d'encaissement d'un panier (idempotence, F-ENC-16).
+pub(crate) fn lien_panier(commande: &str) -> String {
+    format!("PANIER:{commande}")
+}
+
+/// Lien d'encaissement d'une commande de borne (TECH-RES-02).
+pub(crate) fn lien_commande_table(commande_id: &str) -> String {
+    format!("COMMANDE_TABLE:{commande_id}")
+}
+
+/// Lien d'un crédit au TPE avec la correction qui l'utilise (F-PAI-04).
+pub(crate) fn lien_remboursement(tentative: &str) -> String {
+    format!("REMBOURSEMENT:{tentative}")
+}
+
+/// Ticket correctif prêt à sceller.
+pub(crate) struct CorrectionPrete {
+    pub(crate) ticket: TicketValide,
+    pub(crate) correction: Correction,
+}
+
+/// Éprouve une correction **à blanc** : scellée dans un lot toujours abandonné, donc soumise à
+/// tous les contrôles de la chaîne sans rien écrire ni consommer de numéro.
+pub(crate) fn eprouver<M: ModeCloture>(
+    c: &mut Chaine<M>,
+    x: &Ctx<'_>,
+    prete: &CorrectionPrete,
+) -> Result<(), ErreurNoyau> {
+    x.operateur()?;
+    let session = session_ouverte(c)?;
+    let ctx = x.ticket(c, Some(prete.correction.clone()));
+    let mut admise = false;
+    let r = c.lot(|lot| {
+        ecrire_ticket(lot, x, &prete.ticket, &ctx, session)?;
+        admise = true;
+        // Une erreur abandonne la transaction : c'est l'issue voulue d'un essai.
+        Err::<(), _>(ErreurNoyau::Interdit("essai à blanc".to_owned()))
+    });
+    if admise { Ok(()) } else { r }
 }
 
 /// Seuil de baisse de prix (en points de base du prix du référentiel) au-delà duquel le JET
@@ -688,13 +744,13 @@ fn correction<M: ModeCloture>(
 /// Annulation totale : contre-passation exacte, nouvelle écriture qui référence l'original
 /// (LEG-INALT-02, INV-INALT-05/06). Jamais de suppression.
 // F-COR-02 : Retour partiel ligne à ligne.
-pub(crate) fn annuler<M: ModeCloture>(
-    c: &mut Chaine<M>,
+pub(crate) fn preparer_annulation<M: ModeCloture>(
+    c: &Chaine<M>,
     x: &Ctx<'_>,
     numero: &str,
     motif_code: String,
     motif: Option<String>,
-) -> Result<VueTicket, ErreurNoyau> {
+) -> Result<CorrectionPrete, ErreurNoyau> {
     let (original, corr) = correction(
         c,
         x,
@@ -706,19 +762,22 @@ pub(crate) fn annuler<M: ModeCloture>(
     let annulation = original
         .annulation(ReferenceDocument(corr.origine.numero.clone()))
         .map_err(metier)?;
-    vendre(c, x, &annulation, Some(corr))
+    Ok(CorrectionPrete {
+        ticket: annulation,
+        correction: corr,
+    })
 }
 
 /// Retour partiel au prorata, cumul des retours antérieurs rejoué et vérifié (INV-INALT-06).
-pub(crate) fn retourner<M: ModeCloture>(
-    c: &mut Chaine<M>,
+pub(crate) fn preparer_retour<M: ModeCloture>(
+    c: &Chaine<M>,
     x: &Ctx<'_>,
     numero: &str,
     demandes: &[DemandeRetour],
     remboursements: &[ReglementSaisi],
     motif_code: String,
     motif: Option<String>,
-) -> Result<VueTicket, ErreurNoyau> {
+) -> Result<CorrectionPrete, ErreurNoyau> {
     let (original, corr) = correction(
         c,
         x,
@@ -746,7 +805,10 @@ pub(crate) fn retourner<M: ModeCloture>(
             &x.cfg.moyens,
         )
         .map_err(metier)?;
-    vendre(c, x, &retour, Some(corr))
+    Ok(CorrectionPrete {
+        ticket: retour,
+        correction: corr,
+    })
 }
 
 /// Demande de retour depuis l'IPC.

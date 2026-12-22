@@ -18,6 +18,7 @@ use tilo_fiscal::jet::{
 };
 use tilo_fiscal::numerotation::{Seq, SourceId, TypeEnr};
 use tilo_fiscal::politique::PolitiqueVerification;
+use tilo_fiscal::referentiel::ApplicationJeu;
 use tilo_fiscal::session::SessionFermetureCanonV1;
 use tilo_fiscal::signature::Signataire;
 use tilo_fiscal::temps::Horodatage;
@@ -88,6 +89,8 @@ pub(crate) struct Chaine<M: ModeCloture> {
     /// Recul d'horloge en cours, déjà inscrit au JET (`HORLOGE_ANOMALIE {BLOCAGE}`) : la caisse
     /// reste bloquée tant que l'horloge n'est pas revenue au-delà de `dernier_horodatage`.
     pub(crate) recul_horloge: Option<ReculHorloge>,
+    /// Dernière application du référentiel (JET `REFERENTIEL_APPLIQUE`) et son horodatage.
+    pub(crate) dernier_referentiel: Option<(ApplicationJeu, Horodatage)>,
     /// Version logicielle du poste (événements émis par la chaîne elle-même).
     version: VersionLogicielle,
 }
@@ -259,6 +262,18 @@ impl<M: ModeCloture> Lot<'_, M> {
         ev
     }
 
+    /// Relie une référence d'exploitation à l'enregistrement `seq` du lot (même transaction) ;
+    /// une référence déjà soldée fait échouer le lot (F-ENC-16).
+    pub(crate) fn noter_encaissement(
+        &mut self,
+        reference: &str,
+        seq: Seq,
+    ) -> Result<(), ErreurNoyau> {
+        self.ecriture
+            .noter_encaissement(self.source, reference, seq)
+            .map_err(ErreurNoyau::depuis_store)
+    }
+
     /// Enrôle la source dans le lot (genèse et clés) ; `true` si elle vient d'être créée.
     pub(crate) fn enroler(&mut self, demande: &Enrolement) -> Result<bool, ErreurNoyau> {
         self.ecriture
@@ -341,6 +356,7 @@ impl<M: ModeCloture> Chaine<M> {
             dernier_compte_especes: None,
             dernier_horodatage: None,
             recul_horloge: None,
+            dernier_referentiel: None,
             version: cfg.version.clone(),
         };
         let premier = Seq::depuis_lecture(1).map_err(donnee)?;
@@ -440,6 +456,11 @@ impl<M: ModeCloture> Chaine<M> {
             if ev.code == CodeJet::VersionLogiciel {
                 self.derniere_version_logiciel =
                     Some(tilo_version::VersionPrecedente::depuis_details(&ev.details));
+            }
+            if ev.code == CodeJet::ReferentielApplique
+                && let Ok(a) = ApplicationJeu::depuis_evenement(&ev)
+            {
+                self.dernier_referentiel = Some((a, ev.horodatage));
             }
             self.derniere_version_jet = Some(ev.version_logicielle);
             self.dernier_code_jet = Some(ev.code);
@@ -653,6 +674,26 @@ impl<M: ModeCloture> Chaine<M> {
         self.store
             .nb_en_attente(&self.source)
             .map_err(ErreurNoyau::depuis_store)
+    }
+
+    /// Vrai si `reference` est déjà soldée par un ticket de la chaîne (F-ENC-16).
+    pub(crate) fn encaisse(&self, reference: &str) -> Result<bool, ErreurNoyau> {
+        self.store
+            .encaissement(&self.source, reference)
+            .map(|s| s.is_some())
+            .map_err(ErreurNoyau::depuis_store)
+    }
+
+    /// Ticket qui a soldé `reference`.
+    pub(crate) fn ticket_encaisse(
+        &self,
+        reference: &str,
+    ) -> Result<Option<&EntreeTicket>, ErreurNoyau> {
+        let seq = self
+            .store
+            .encaissement(&self.source, reference)
+            .map_err(ErreurNoyau::depuis_store)?;
+        Ok(seq.and_then(|s| self.tickets.values().find(|t| t.enr.en_tete.seq == s)))
     }
 
     /// Session ouverte (vue).

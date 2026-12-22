@@ -39,6 +39,18 @@ const accepte: VuePaiementCarte = {
   ticket_cb: ['CARTE BANCAIRE', '**** **** **** 4242'],
 };
 
+const suspens = {
+  transaction_id: 'P-E01-P01-TX000002',
+  tentative: 'P-E01-P01-T00000003',
+  phase: 'INITIEE',
+  montant: 500,
+  moyen: 'CB',
+  sens: 'DEBIT',
+  commande: 'C1',
+  autorisation: null,
+  reference_reglement: null,
+};
+
 describe('PaiementCarte (F-PAI-04)', () => {
   it("transmet le montant au TPE et ajoute le règlement accepté avec sa référence renvoyée par Rust", async () => {
     const {client, tilo} = transportFactice({
@@ -59,17 +71,6 @@ describe('PaiementCarte (F-PAI-04)', () => {
   });
 
   it('après une coupure, bloque un nouvel essai et propose la reprise (interrogation du TPE)', async () => {
-    const suspens = {
-      transaction_id: 'P-E01-P01-TX000002',
-      tentative: 'P-E01-P01-T00000003',
-      phase: 'INITIEE',
-      montant: 500,
-      moyen: 'CB',
-      sens: 'DEBIT',
-      commande: 'C1',
-      autorisation: null,
-      reference_reglement: null,
-    };
     const {client, tilo} = transportFactice({
       tilo: (r) => (r.type === 'TPE' ? {type: 'TPE', donnees: vue({tentatives: [suspens]})} : undefined),
     });
@@ -78,6 +79,49 @@ describe('PaiementCarte (F-PAI-04)', () => {
     expect(payer.hasAttribute('disabled') || payer.getAttribute('aria-disabled') === 'true').toBe(true);
     await userEvent.click(screen.getByRole('button', {name: 'Reprendre (interroger le TPE)'}));
     expect(tilo).toHaveBeenCalledWith({type: 'TPE', action: {action: 'RECONCILIER'}});
+  });
+
+  it('après une erreur, relit les tentatives et propose la reprise', async () => {
+    let paye = false;
+    const {client} = transportFactice({
+      tilo: (r) => {
+        if (r.type !== 'TPE') return undefined;
+        if (r.action.action === 'PAYER') {
+          paye = true;
+          throw {code: 'STOCKAGE', message: 'erreur après scellement'};
+        }
+        return {type: 'TPE', donnees: vue({tentatives: paye ? [suspens] : []})};
+      },
+    });
+    avec(client, <PaiementCarte montant={500} onAccepte={() => {}} />);
+    await userEvent.click(await screen.findByRole('button', {name: /par carte/}));
+    expect(await screen.findByRole('button', {name: 'Reprendre (interroger le TPE)'})).toBeInTheDocument();
+  });
+
+  it("clore une issue inconnue demande l'accord d'un responsable à un caissier (F-SEC-04)", async () => {
+    const {client, tilo} = transportFactice({
+      tilo: (r) => {
+        if (r.type !== 'TPE') return undefined;
+        if (r.action.action !== 'FORCER_INCONNUE') return {type: 'TPE', donnees: vue({tentatives: [suspens]})};
+        if (!r.action.responsable) throw {code: 'HABILITATION', message: 'responsable exigé'};
+        return {type: 'TPE', donnees: vue()};
+      },
+    });
+    avec(client, <PaiementCarte montant={500} onAccepte={() => {}} />);
+    await userEvent.type(await screen.findByLabelText('Motif si le TPE reste muet'), 'TPE en panne');
+    await userEvent.click(screen.getByRole('button', {name: /Clore P-E01/}));
+    await userEvent.type(await screen.findByLabelText('Identifiant du responsable'), 'RESP-1');
+    await userEvent.type(screen.getByLabelText('PIN du responsable'), '9876');
+    await userEvent.click(screen.getByRole('button', {name: 'Clore la tentative'}));
+    expect(tilo).toHaveBeenCalledWith({
+      type: 'TPE',
+      action: {
+        action: 'FORCER_INCONNUE',
+        transaction_id: suspens.transaction_id,
+        motif: 'TPE en panne',
+        responsable: {responsable_id: 'RESP-1', pin: '9876'},
+      },
+    });
   });
 
   it("ne s'affiche pas sans TPE intégré (TPE autonome, D-TPE-01)", async () => {

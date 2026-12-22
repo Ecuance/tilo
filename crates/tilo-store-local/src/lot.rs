@@ -27,7 +27,7 @@ use crate::erreurs::ErreurStoreLocal;
 /// Après une erreur, le lot est **empoisonné** : toute nouvelle écriture et la validation sont
 /// refusées ([`ErreurStoreLocal::LotAbandonne`]) ; il ne reste qu'à l'abandonner.
 pub struct LotEcriture<'s> {
-    tx: Transaction<'s>,
+    pub(crate) tx: Transaction<'s>,
     mode: Mode,
     politiques: &'s RegistrePolitiques,
     /// Têtes des chaînes touchées, avancées en mémoire au fil du lot.
@@ -70,7 +70,7 @@ impl<'s> LotEcriture<'s> {
     }
 
     /// Exécute une étape ; toute erreur empoisonne le lot.
-    fn etape<T>(
+    pub(crate) fn etape<T>(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, ErreurStoreLocal>,
     ) -> Result<T, ErreurStoreLocal> {

@@ -91,7 +91,8 @@ Règle centrale (ADR 0004, décision 1) : **tout calcul est fait en Rust**. Le r
   (`INTERDIT`) : l'arrêt propre (JET `ARRET`) est fait à la fermeture de l'application.
 - `invoke('poste', {requete})` : `DEMARRAGE`, `OPERATEURS`, `ARTICLES` (même `VueGrille` que la
   requête du noyau), `EVALUER_REGLEMENTS`, `EVALUER_COMPTAGE`, `EVALUER_RETOUR`, `TICKETS`,
-  `TICKET` (aucune écriture fiscale).
+  `TICKET`, `RESTAURER_SAUVEGARDE` (`accepte_plancher_inconnu`), `RELANCER_SYNCHRONISATION` (aucune
+  écriture fiscale). Les deux commandes s'exécutent hors du fil de la fenêtre.
 - Section `vente` de `tilo-poste.json` (CAT § 7.1) : `territoire` (`METROPOLE`, `CORSE`,
   `DOM_GMR`, `DOM_GM`), `regime_defaut`, `regimes_proposes` (choix par ticket à l'écran ; vide :
   aucun choix). Le catalogue de développement (`catalogue_developpement`) ne propose pas de
@@ -103,7 +104,8 @@ Règle centrale (ADR 0004, décision 1) : **tout calcul est fait en Rust**. Le r
   `VERSION`, `REPERTOIRE`) ; titre français par code dans `ui/src/ipc/contrat.ts`.
 - Synchronisation : section `synchronisation` de `tilo-poste.json` (`active`, `url_serveur`,
   `serveur_id`, certificats PEM, clés publiques SPKI DER du serveur) ; une erreur de configuration
-  est affichée et n'empêche pas la vente hors ligne.
+  est affichée et n'empêche pas la vente hors ligne. Un refus définitif du serveur suspend l'envoi
+  (6 h, ou « Relancer l'envoi ») ; la vente continue.
 
 ## Sécurité Tauri
 

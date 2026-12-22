@@ -17,12 +17,13 @@
 //! (`TILO_REGENERER_TYPES=1 cargo test -p tilo-poste` pour les régénérer).
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime};
 use tilo_poste_noyau::ErreurIpc;
 use tilo_poste_noyau::ipc::{
     ComptageDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueGrille, VueTicket,
 };
 
+use crate::erreurs::erreur;
 use crate::service::ServicePoste;
 
 /// Version du contrat IPC (2 : alignement sur les types du noyau).
@@ -93,7 +94,13 @@ pub enum RequetePoste {
         responsable_id: String,
         /// PIN du responsable (jamais journalisé).
         pin: String,
+        /// Accord explicite pour restaurer sans connaître le dernier numéro acquitté par le
+        /// serveur (refus `PLANCHER_INCONNU` sinon) ; tracé au JET `RESTAURATION`.
+        #[serde(default)]
+        accepte_plancher_inconnu: bool,
     },
+    /// Reprend l'envoi au serveur, suspendu après un refus définitif (F-SYN-02).
+    RelancerSynchronisation,
 }
 
 /// Moyen de paiement affiché.
@@ -230,6 +237,8 @@ pub struct VueTicketResume {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", content = "donnees", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReponsePoste {
+    /// Fait, sans donnée.
+    Ok,
     /// État de démarrage.
     Demarrage(Box<VueDemarrage>),
     /// Opérateurs.
@@ -248,19 +257,30 @@ pub enum ReponsePoste {
     Ticket(Box<VueTicket>),
 }
 
+/// Exécute `f` hors du fil de l'interface : un paiement au TPE, une vérification d'intégrité ou
+/// une impression peut durer, la fenêtre ne doit pas se figer.
+async fn hors_interface<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    f: impl FnOnce(&ServicePoste) -> Result<T, ErreurIpc> + Send + 'static,
+) -> Result<T, ErreurIpc> {
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<ServicePoste>()))
+        .await
+        .map_err(|e| erreur("INATTENDUE", format!("commande interrompue : {e}")))?
+}
+
 /// Point d'entrée fiscal : requête du noyau (JS : `invoke('tilo', {requete})`).
 #[tauri::command]
-pub fn tilo(service: State<'_, ServicePoste>, requete: Requete) -> Result<Reponse, ErreurIpc> {
-    service.traiter(requete)
+pub async fn tilo<R: Runtime>(app: AppHandle<R>, requete: Requete) -> Result<Reponse, ErreurIpc> {
+    hors_interface(app, move |s| s.traiter(requete)).await
 }
 
 /// Compléments de l'application (JS : `invoke('poste', {requete})`).
 #[tauri::command]
-pub fn poste(
-    service: State<'_, ServicePoste>,
+pub async fn poste<R: Runtime>(
+    app: AppHandle<R>,
     requete: RequetePoste,
 ) -> Result<ReponsePoste, ErreurIpc> {
-    service.traiter_poste(requete)
+    hors_interface(app, move |s| s.traiter_poste(requete)).await
 }
 
 #[cfg(test)]

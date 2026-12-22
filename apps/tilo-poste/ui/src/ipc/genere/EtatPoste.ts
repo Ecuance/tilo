@@ -59,4 +59,14 @@ journee_non_cloturee: string | null,
 /**
  * Caisse verrouillée (F-SEC-03) : panier conservé, déverrouillage par `CONNEXION`.
  */
-verrouille: boolean, };
+verrouille: boolean, 
+/**
+ * Envoi au serveur suspendu après un refus définitif (motif) : la vente continue hors
+ * ligne ; l'envoi reprend sur demande de l'opérateur ou au redémarrage.
+ */
+sync_suspendue: string | null, 
+/**
+ * Mise à jour du catalogue refusée (poste bloqué, non enrôlé, publication refusée) : le
+ * poste vend avec le dernier catalogue appliqué.
+ */
+erreur_referentiel: string | null, };

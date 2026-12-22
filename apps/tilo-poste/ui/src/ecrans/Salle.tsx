@@ -4,11 +4,13 @@ import {Badge, Banner, Button, Card, Heading, HStack, Text, TextInput, VStack} f
 import {Erreur} from '../composants/Erreur';
 import {formaterCentimes, formaterHorodatage, formaterQuantite} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
+import {PaiementCarte} from './PaiementCarte';
 import {
   libelleMoyen,
   moyensPaiement,
   versErreur,
   type ErreurIpc,
+  type ReglementDto,
   type VueEnvoi,
   type VueMoyen,
   type VuePanier,
@@ -16,6 +18,7 @@ import {
   type VuePlanSalle,
   type VueTable,
   type VueTableSalle,
+  type VueTentativeCarte,
   type VueTicket,
 } from '../ipc/contrat';
 
@@ -45,6 +48,10 @@ export function Salle({moyens, onPanier, onAjouter, onEncaisser, onTicket}: Prop
   const [envoi, setEnvoi] = useState<VueEnvoi | null>(null);
   const [partage, setPartage] = useState<VuePartage | null>(null);
   const [moyensParts, setMoyensParts] = useState<string[]>([]);
+  /** Référence du paiement accepté par le TPE, par part (null : à présenter). */
+  const [refsParts, setRefsParts] = useState<(string | null)[]>([]);
+  const [attenteTpe, setAttenteTpe] = useState<number | null>(null);
+  const [versionTpe, setVersionTpe] = useState(0);
   const [nbParts, setNbParts] = useState('2');
   const [choix, setChoix] = useState<number[]>([]);
   const [ouverture, setOuverture] = useState<{code: string; couverts: string} | null>(null);
@@ -112,13 +119,67 @@ export function Salle({moyens, onPanier, onAjouter, onEncaisser, onTicket}: Prop
       );
       setPartage(p);
       setMoyensParts(p.parts.map(() => payables[0]?.code ?? 'CB'));
+      setRefsParts(p.parts.map(() => null));
     });
+
+  /**
+   * TPE intégré (F-PAI-04) : chaque part par carte est présentée au terminal, l'une après l'autre.
+   * Un paiement déjà accepté pour cette addition est repris, jamais représenté ; un refus arrête
+   * la suite sans rien encaisser et les parts déjà payées sont conservées.
+   */
+  const payerParts = async (
+    cartes: {i: number; montant: number}[],
+    refs: (string | null)[],
+    tentatives: VueTentativeCarte[],
+    commande: string | null,
+  ) => {
+    const disponibles = tentatives.filter(
+      (t) =>
+        t.phase === 'ACCEPTEE' &&
+        t.sens === 'DEBIT' &&
+        t.commande === commande &&
+        !refs.includes(t.reference_reglement),
+    );
+    for (const {i, montant} of cartes) {
+      const acquis = disponibles.findIndex((t) => t.montant === montant && t.reference_reglement);
+      if (acquis >= 0) {
+        refs[i] = disponibles.splice(acquis, 1)[0]?.reference_reglement ?? null;
+        continue;
+      }
+      setAttenteTpe(i);
+      const r = (await client.tpe({action: 'PAYER', montant, moyen: null, remboursement: false})).paiement;
+      if (r?.statut !== 'ACCEPTE' || !r.reference_reglement) {
+        const refus: ErreurIpc = {
+          code: 'REFUS_METIER',
+          message: `Part ${i + 1} : ${r?.message ?? 'paiement par carte non obtenu'}`,
+        };
+        throw refus;
+      }
+      refs[i] = r.reference_reglement;
+    }
+  };
 
   const encaisserParts = () =>
     executer(async () => {
       if (!partage || !table) return;
-      const reglements = partage.parts
-        .map((montant, i) => ({moyen: moyensParts[i] ?? 'CB', montant, ref_externe: null}))
+      const refs = [...refsParts];
+      const cartes = partage.parts.flatMap((montant, i) =>
+        montant > 0 && (moyensParts[i] ?? 'CB') === 'CB' && !refs[i] ? [{i, montant}] : [],
+      );
+      if (cartes.length > 0) {
+        const tpe = await client.tpe({action: 'ETAT'});
+        if (tpe.terminal.integre) {
+          try {
+            await payerParts(cartes, refs, tpe.tentatives, table.panier.commande);
+          } finally {
+            setRefsParts(refs);
+            setAttenteTpe(null);
+            setVersionTpe((v) => v + 1);
+          }
+        }
+      }
+      const reglements: ReglementDto[] = partage.parts
+        .map((montant, i) => ({moyen: moyensParts[i] ?? 'CB', montant, ref_externe: refs[i] ?? null}))
         .filter((r) => r.montant > 0);
       const ticket = await client.valider(reglements, table.panier.commande);
       setTable(null);
@@ -277,6 +338,7 @@ export function Salle({moyens, onPanier, onAjouter, onEncaisser, onTicket}: Prop
                       <Text>
                         Part {i + 1} : {formaterCentimes(m)}
                       </Text>
+                      {refsParts[i] && <Badge variant="success" label="Payée par carte" />}
                       <span className="espace" />
                       {payables.map((mp) => (
                         <Button
@@ -285,11 +347,18 @@ export function Salle({moyens, onPanier, onAjouter, onEncaisser, onTicket}: Prop
                           size="sm"
                           aria-pressed={moyensParts[i] === mp.code}
                           variant={moyensParts[i] === mp.code ? 'primary' : 'ghost'}
+                          isDisabled={Boolean(refsParts[i])}
                           onClick={() => setMoyensParts(moyensParts.map((x, j) => (j === i ? mp.code : x)))}
                         />
                       ))}
                     </HStack>
                   ))}
+                  {attenteTpe !== null && (
+                    <Text role="status" weight="bold">
+                      Part {attenteTpe + 1} : présentez ou insérez la carte sur le terminal…
+                    </Text>
+                  )}
+                  <PaiementCarte key={versionTpe} montant={null} />
                   <Button
                     label={'Encaisser en ' + partage.parts.length + ' règlements'}
                     className="tactile"

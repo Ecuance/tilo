@@ -10,4 +10,4 @@ import type { VueTicketResume } from "./VueTicketResume";
 /**
  * Réponse de l'application. Sérialisée `{"type": "...", "donnees": ...}`.
  */
-export type ReponsePoste = { "type": "DEMARRAGE", "donnees": VueDemarrage } | { "type": "OPERATEURS", "donnees": Array<VueOperateurConnu> } | { "type": "ARTICLES", "donnees": VueGrille } | { "type": "EVALUATION_REGLEMENTS", "donnees": VueEvaluationReglements } | { "type": "COMPTAGE", "donnees": VueComptage } | { "type": "MONTANT", "donnees": number } | { "type": "TICKETS", "donnees": Array<VueTicketResume> } | { "type": "TICKET", "donnees": VueTicket };
+export type ReponsePoste = { "type": "OK" } | { "type": "DEMARRAGE", "donnees": VueDemarrage } | { "type": "OPERATEURS", "donnees": Array<VueOperateurConnu> } | { "type": "ARTICLES", "donnees": VueGrille } | { "type": "EVALUATION_REGLEMENTS", "donnees": VueEvaluationReglements } | { "type": "COMPTAGE", "donnees": VueComptage } | { "type": "MONTANT", "donnees": number } | { "type": "TICKETS", "donnees": Array<VueTicketResume> } | { "type": "TICKET", "donnees": VueTicket };
