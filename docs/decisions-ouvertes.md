@@ -44,9 +44,9 @@ Compteurs **générés** à partir des tables ci-dessous par `bun scripts/compte
 
 | Compteur | Total | Lot 1 | Lot 2 | Lot 3 |
 |---|---|---|---|---|
-| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **179** | 42 | 97 | 40 |
+| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **180** | 42 | 97 | 41 |
 | dont tranchées | **49** | 28 | 20 | 1 |
-| dont **ouvertes** | **130** | 14 | 77 | 39 |
+| dont **ouvertes** | **131** | 14 | 77 | 40 |
 | Décisions de MS déjà tranchées (§ 2.2, hors lot) | 2 | — | — | — |
 
 | Décideur des décisions tranchées | Nombre | Décisions |
@@ -272,6 +272,7 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | D-FAC-07 | Facturation | Cadre de facturation (BT-23) d'une facture issue de tickets | a) toujours « TVA déjà collectée » (`B7` biens, `S7` services) : la vente est toujours dans l'e-reporting B2C préparé depuis les Z ; b) `B2` / `S2` (facture déjà payée) quand la vente n'a pas encore été transmise, en la retirant de l'e-reporting | **Tranché le 2026-12-21 (délégation) : a)** (LEG-EINV-10 ; pas de retrait a posteriori d'une donnée de Z chaîné) ; opération mixte : `B7` en attendant la lecture de XP Z12-014 | C | non | 2 | utilisateur | D-FAC-05 | [OC LEG-EINV-10](legal/obligations-caisse.md) |
 | D-FAC-08 | Gouvernance | Droits d'émission des factures et des avoirs au back-office et par MCP | a) `FACTURE_EMETTRE` et `FACTURE_AVOIR` aux rôles gérant et comptable (REF § 9.2), sans validation ligne à ligne ; b) validation humaine de chaque facture créée par l'agent | **Tranché le 2026-12-21 (délégation) : a)** ; l'agent agit par la trace (auteur `MCP:<compte>` dans le canon de la facture et dans le miroir JET de l'avoir) | S, C | non | 2 | utilisateur | D-MCP-01, D-MCP-02 | [REF § 9.2](conception/schema-referentiel.md) |
 | D-FAC-09 | Facturation | Arrondi de la TVA d'une facture couvrant plusieurs tickets face à la règle EN 16931 BR-CO-17 (TVA d'un taux = base × taux, arrondie) | a) la facture reprend la TVA collectée sur les tickets (somme des valeurs scellées) et signale un avertissement `BR-CO-17` dès qu'un écart existe pour un taux ; b) recalcul de la TVA sur la base totale (diverge des tickets déjà déclarés) | **a)** — **reste ouverte** (à valider avec l'expert-comptable et la PA) | C | non | 3 | utilisateur | D-FAC-04 | [tilo-facturation](../crates/tilo-facturation/src/cii.rs) |
+| D-FAC-10 | Facturation | Ticket facturé puis corrigé en caisse : facture à régulariser (MET § 2.14, F-DOC-02) | a) signaler au back-office les factures dont un ticket a été corrigé, avoir émis à la main ; b) avoir proposé automatiquement, citant le ticket de correction, puis refacturation du reliquat | **a)** d'abord — **reste ouverte** (la refacturation du reliquat est refusée aujourd'hui, le ticket étant corrigé) | C | non | 3 | utilisateur | D-FAC-06 | [FON F-DOC-02](specifications/fonctionnalites.md) |
 
 ---
 
@@ -867,3 +868,4 @@ Une fiche par décision du lot 1, dans l'ordre du § 4.1. « Si défaut retenu �
 | 2026-12-21 | facturation (lot N) | ajout de D-FAC-01 à 09 (facture sur demande, Factur-X, e-reporting B2C) ; D-FAC-02, 07 et 08 tranchées par délégation ; compteurs régénérés |
 | 2026-12-21 | D-CAT-31 tranchée | ajout de D-CAT-31 (portée d'établissements des articles, publiée dans le jeu signé), tranchée par délégation (option a) ; compteurs régénérés |
 | 2026-12-21 | D-INT-01 tranchée | ajout de D-INT-01 (paiement par carte au TPE intégré : abstraction `tilo-tpe`, simulateur, protocole de démonstration, canon `PAIEMENT_TENTATIVE` avec phases `ACCEPTEE` et `ABANDONNEE`), tranchée par délégation (option b) ; D-TPE-02 et V-16 mis à jour (Caisse-AP 950 €, nexo gratuit sous EULA) ; étude [etude-protocoles-tpe.md](etudes/etude-protocoles-tpe.md) ; compteurs régénérés |
+| 2026-12-22 | corrections de l'audit | ajout de D-FAC-10 (facture à régulariser après une correction en caisse), ouverte ; compteurs régénérés |

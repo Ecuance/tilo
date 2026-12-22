@@ -265,7 +265,7 @@ pub async fn generer_cles(
     };
     for (nom, der) in [("mldsa87.pk8", &pq_der), ("ecdsa-p384.pk8", &cl_der)] {
         let chemin = dossier.join(nom);
-        if let Err(e) = ecrire_secret(&chemin, der.octets()) {
+        if let Err(e) = tilo_tls::fichiers::creer_secret(&chemin, der.octets()) {
             console.error(format!("Écriture de {} refusée : {e}", chemin.display()));
             return Ok(1);
         }
@@ -275,19 +275,4 @@ pub async fn generer_cles(
         "key_id ML-DSA-87 : {pq_id}\nkey_id ECDSA P-384 : {cl_id}\nConfigurer TILO_CLE_MLDSA87 et TILO_CLE_ECDSA_P384."
     ));
     Ok(0)
-}
-
-/// Crée un fichier secret sans jamais écraser (et en 0600 sous Unix).
-fn ecrire_secret(chemin: &std::path::Path, octets: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut f = options.open(chemin)?;
-    f.write_all(octets)?;
-    f.sync_all()
 }

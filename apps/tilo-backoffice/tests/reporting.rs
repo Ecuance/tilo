@@ -51,7 +51,7 @@ fn banc() -> &'static Banc {
         let dossier = tempfile::tempdir().unwrap().keep();
         let cle_pq = dossier.join("mldsa87.pk8");
         let cle_cl = dossier.join("ecdsa-p384.pk8");
-        std::fs::write(
+        tilo_tls::fichiers::creer_secret(
             &cle_pq,
             SignataireMlDsa87::generer()
                 .unwrap()
@@ -60,7 +60,7 @@ fn banc() -> &'static Banc {
                 .octets(),
         )
         .unwrap();
-        std::fs::write(
+        tilo_tls::fichiers::creer_secret(
             &cle_cl,
             SignataireEcdsaP384::generer()
                 .unwrap()

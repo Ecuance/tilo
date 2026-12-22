@@ -7,12 +7,12 @@
 //! valeur probante** et l'IHM affiche en permanence « clés de développement ». Une source réelle
 //! et une source de formation ont chacune leur jeu (CLAUDE.md règle 4).
 
-use std::io::Write;
 use std::path::Path;
 
 use aws_lc_rs::signature::{ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_poste_noyau::SignatairesLogiciels;
+use tilo_tls::fichiers::{creer_secret, lire_secret};
 
 use crate::erreurs::ErreurDemarrage;
 
@@ -32,14 +32,7 @@ fn cles(e: impl core::fmt::Display) -> ErreurDemarrage {
 }
 
 fn ecrire_nouveau(chemin: &Path, octets: &[u8]) -> Result<(), ErreurDemarrage> {
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(chemin)
-        .map_err(|e| cles(format!("{} : {e}", chemin.display())))?;
-    f.write_all(octets)
-        .and_then(|()| f.sync_all())
-        .map_err(|e| cles(format!("{} : {e}", chemin.display())))
+    creer_secret(chemin, octets).map_err(|e| cles(format!("{} : {e}", chemin.display())))
 }
 
 /// Charge le jeu de signataires `nom` (`reel`, `formation`), ou le génère s'il n'existe pas.
@@ -76,14 +69,14 @@ pub fn charger_ou_generer(
             )));
         }
     }
-    let octets = std::fs::read(&graine).map_err(cles)?;
+    let octets = lire_secret(&graine).map_err(cles)?;
     let g: [u8; 32] = octets
         .as_slice()
         .try_into()
         .map_err(|_| cles(format!("{} : 32 octets attendus", graine.display())))?;
     let pq = SignataireMlDsa87::depuis_graine(&g).map_err(cles)?;
     let cl =
-        SignataireEcdsaP384::depuis_pkcs8(&std::fs::read(&pkcs8).map_err(cles)?).map_err(cles)?;
+        SignataireEcdsaP384::depuis_pkcs8(&lire_secret(&pkcs8).map_err(cles)?).map_err(cles)?;
     Ok(SignatairesLogiciels::depuis(pq, cl))
 }
 

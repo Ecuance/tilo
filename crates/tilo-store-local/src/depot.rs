@@ -869,6 +869,8 @@ mod tests {
             "REPLACE INTO base_mode VALUES (1, 'REEL', 1)",
             "UPDATE base_mode SET cree_le_ms = 1",
             "DELETE FROM migration",
+            "UPDATE encaissement SET seq = 1",
+            "DELETE FROM encaissement",
             "DROP TRIGGER base_mode_no_del",
             "DROP TABLE accuse",
             "ALTER TABLE signature RENAME TO s2",

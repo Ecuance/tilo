@@ -35,6 +35,7 @@ laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
 rmcp = { version = "3.16.0", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-version.workspace = true
+tilo-tls.workspace = true
 # Enrôlement des postes (clés, certificat mTLS, configuration) : poste_enroler. Code de
 # production : la PKI de démonstration (pki-dev) n'est activée que par la fonctionnalité du même nom.
 tilo-enrolement.workspace = true

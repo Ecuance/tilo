@@ -29,6 +29,7 @@ uuid = { version = "1.29.3", default-features = false, features = ["std", "v4"] 
 hex.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-version.workspace = true
+tilo-tls.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
 # Factures : XML CII EN 16931 et PDF générés depuis le canon scellé (lot N).

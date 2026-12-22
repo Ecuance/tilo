@@ -15,6 +15,44 @@ Règles :
   (CLAUDE.md règle 10) ;
 - contrôle avant livraison : `cargo test -p tilo-version -- --ignored`.
 
+## [2.0.0] — 2026-12-22
+
+Empreinte du périmètre (SHA-512) : `c8a376acee157c16f036ba86a43faaf38bacf89b0590ae58ac595a8b3ab50b0ac104c34cc1f1c034ae330cfee94024e0dfdfdbdc662a949bc2b08ea246f365cb`
+
+Justification : `A_ETABLIR` (aucune version n'est encore certifiée). Les critères **inaltérabilité**,
+**sécurisation** et **archivage** sont touchés : à couvrir par la justification initiale.
+
+Corrections de l'audit du 2026-12-22. Canon inchangé : les enregistrements déjà scellés restent
+vérifiables, sauf anomalie réelle que les contrôles précédents ne voyaient pas.
+
+- Contrôles (`tilo-fiscal`, `tilo-verify`) : couverture contiguë d'un Z à l'autre, M et A complètes
+  (INV-CLO-02, INV-CLO-08) ; tickets recalculés depuis leur canon, formules figées par `moteur_v`
+  (INV-04) ; annulation inverse exacte et retours au prorata de l'original (INV-INALT-05) ; têtes,
+  reprises et manifestes déclarés par l'export lui-même sans autorité (INV-INALT-10) ; ancre
+  `TILO-VERIFY-ANCRE/2` liant chaque clé à sa source ; origine de l'horodatage d'un ancrage contrôlée ;
+  rétention minimale contrôlée au jour près (LEG-CONS-01).
+- Ingestion : contenu de chaque enregistrement décodé strictement et clôtures J/M/A recalculées avant
+  acceptation (CL § 9) ; accusé jamais signé sur un hash seulement déclaré (INV-INALT-01) ; refus répétés
+  inscrits une seule fois au JET (TECH-JET-01).
+- Bases : `TRUNCATE` interdit sur chaque partition, aucun ajout tardif à un enregistrement scellé
+  (LEG-INALT-01, migration 0009) ; poste : `recursive_triggers` et authorizer SQLite.
+- Clés privées en 0600, contrôlées à la lecture ; certificats de poste de 13 mois, renouvelables et
+  révocables (LEG-SECU-01).
+- Poste : table `encaissement` (migration locale 2, hors canon) ; plancher de restauration conservé hors
+  de la base (TECH-NUM-01) ; tentatives carte sans issue bloquantes et crédit relié à la correction
+  (F-PAI-04) ; publication de référentiel antérieure refusée ; PIN comptés et temporisés (F-SEC-02).
+- Factures : mention légale d'exonération reprise du ticket (champ optionnel `mention` ; canon inchangé
+  sans mention ; LEG-EINV-05) ; date d'émission au fuseau de l'établissement ; projection
+  `fiscal.ticket_correction` (migration 0011).
+- Retours partiels : réductions plafonnées quand leurs arrondis dépassent le brut ou le net restant
+  (F-COR-02, INV-INALT-06) ; autres résultats inchangés.
+- Référentiel : portée future d'une liste ou d'une promotion appliquée à sa date ; prix de référence sur
+  30 jours indépendant du territoire (LEG-CAT-11).
+- Archivage : complétude des sources et origine de la TSA exigées, dérogations motivées au JET ;
+  publication après inscription ; dépôts WORM reprenables ; échec de ré-horodatage isolé par archive.
+- Accès au back-office inscrits au JET de la chaîne serveur (TECH-JET-01) ; commandes de borne
+  idempotentes (migration 0010, non fiscale).
+
 ## [1.0.0] — 2026-12-21
 
 Empreinte du périmètre (SHA-512) : `58a005acd481549e3ad5976c1bf808eb14c492b7492ad3e511d662308586ddd470dc0947e08f8d0de50d3a13caed13b88f2c3448ad40c4e0fbb268a2fba9cb0f`

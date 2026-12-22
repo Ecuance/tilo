@@ -4,11 +4,14 @@
 //! `publier_catalogue`, qui inscrivent eux-mêmes le JET signé dans la même transaction
 //! (LEG-INALT-01, TECH-JET-01). Aucun SQL fiscal n'est écrit dans le back-office.
 
+use std::path::Path;
+
 use laravel::errors::Status;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
 use tilo_store_pg::{ChaineServeur, DepotPg, ErreurDepot};
+use tilo_tls::fichiers::lire_secret;
 
 use crate::config::tilo::TiloConfig;
 
@@ -102,8 +105,9 @@ fn chaine_serveur(config: &TiloConfig) -> Result<ChaineServeur, String> {
     let source = SourceId::nouveau(&requis(&config.serveur_source, "TILO_SERVEUR_SOURCE")?)
         .map_err(|e| e.to_string())?;
     let siren = Siren::nouveau(&requis(&config.siren, "TILO_SIREN")?).map_err(|e| e.to_string())?;
-    let lire =
-        |chemin: &str| std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"));
+    let lire = |chemin: &str| {
+        lire_secret(Path::new(chemin)).map_err(|e| format!("lecture de {chemin} : {e}"))
+    };
     let pq =
         SignataireMlDsa87::depuis_pkcs8(&lire(&requis(&config.cle_mldsa87, "TILO_CLE_MLDSA87")?)?)
             .map_err(|e| e.to_string())?;

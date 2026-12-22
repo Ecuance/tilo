@@ -74,8 +74,8 @@ fn banc() -> &'static Banc {
             .unwrap()
             .vers_pkcs8()
             .unwrap();
-        std::fs::write(&cle_pq, pq.octets()).unwrap();
-        std::fs::write(&cle_cl, cl.octets()).unwrap();
+        tilo_tls::fichiers::creer_secret(&cle_pq, pq.octets()).unwrap();
+        tilo_tls::fichiers::creer_secret(&cle_cl, cl.octets()).unwrap();
         let cible = url.clone();
         let (fpq, fcl) = (cle_pq.clone(), cle_cl.clone());
         std::thread::spawn(move || {

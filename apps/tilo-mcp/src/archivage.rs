@@ -146,7 +146,8 @@ mod reel {
     }
 
     fn lire(chemin: &str) -> Result<Vec<u8>, String> {
-        std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))
+        tilo_tls::fichiers::lire_secret(std::path::Path::new(chemin))
+            .map_err(|e| format!("lecture de {chemin} : {e}"))
     }
 
     fn chaine_srv_a() -> Result<ChaineServeur, String> {

@@ -64,8 +64,8 @@ fn banc() -> &'static Banc {
             .unwrap()
             .vers_pkcs8()
             .unwrap();
-        std::fs::write(&cle_pq, pq.octets()).unwrap();
-        std::fs::write(&cle_cl, cl.octets()).unwrap();
+        tilo_tls::fichiers::creer_secret(&cle_pq, pq.octets()).unwrap();
+        tilo_tls::fichiers::creer_secret(&cle_cl, cl.octets()).unwrap();
         Banc {
             url,
             cle_pq,

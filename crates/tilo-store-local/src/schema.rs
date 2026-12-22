@@ -49,10 +49,17 @@ pub const TABLES_AJOUT_SEUL: [&str; 7] = [
 /// modification du schéma, `ATTACH`, et tout `PRAGMA` qui affaiblirait les triggers. Les tables
 /// non fiscales du fichier restent libres.
 pub(crate) fn garde(ctx: AuthContext<'_>) -> Authorization {
-    let fiscale = |t: &str| TABLES_AJOUT_SEUL.iter().any(|f| f.eq_ignore_ascii_case(t));
+    // `encaissement` (migration 2) n'est pas fiscale, mais elle est aussi en ajout seul. Elle n'est
+    // pas dans `TABLES_AJOUT_SEUL`, dont dépend le texte figé de la migration 1.
+    let ajout_seul = |t: &str| {
+        TABLES_AJOUT_SEUL
+            .iter()
+            .chain(&["encaissement"])
+            .any(|f| f.eq_ignore_ascii_case(t))
+    };
     let refuse = match ctx.action {
         AuthAction::Update { table_name, .. } | AuthAction::Delete { table_name } => {
-            fiscale(table_name)
+            ajout_seul(table_name)
         }
         AuthAction::CreateTable { .. }
         | AuthAction::CreateIndex { .. }
