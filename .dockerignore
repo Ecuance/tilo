@@ -18,6 +18,9 @@ apps/tilo-borne/ui-cuisine/dist/
 apps/tilo-backoffice/public/build/
 apps/tilo-backoffice/public/hot
 apps/tilo-backoffice/storage/
+apps/tilo-site/public/build/
+apps/tilo-site/public/hot
+apps/tilo-site/storage/
 **/.env
 **/.env.*
 !**/.env.example

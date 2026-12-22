@@ -13,5 +13,6 @@ mod noyau_referentiel_pg;
 mod noyau_refus_sync;
 mod noyau_retrait_web_pg;
 mod noyau_synchronisation_pg;
+mod site_vente_pg;
 mod sync_bout_en_bout_pg;
 mod sync_synchronisation;

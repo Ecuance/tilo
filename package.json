@@ -9,6 +9,7 @@
       "apps/tilo-backoffice",
       "apps/tilo-borne/ui",
       "apps/tilo-borne/ui-cuisine",
+      "apps/tilo-site",
       "packages/outils-front"
     ],
     "catalog": {

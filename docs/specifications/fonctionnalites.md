@@ -1430,6 +1430,8 @@ Périmètre : application web (Leptos SSR + axum `[défaut D-IHM-03]`) en lectur
 
 Périmètre : sites en axum + askama + htmx `[défaut D-IHM-04]` ; chaque site encaissant est un **poste virtuel** signé par le serveur (MS § 7.6).
 
+F-WEB-01 à F-WEB-04 sont servies par [`apps/tilo-site`](../../apps/tilo-site/README.md) (Laravel Rust, Inertia et React, troisième possibilité ouverte par D-IHM-04). Le paiement en ligne n'a pour l'instant qu'un prestataire simulé ; F-WEB-02 se limite à la carte, sans photo.
+
 #### F-WEB-01 — Poste virtuel web
 
 - **Description** : Source fiscale serveur (`W-…`) avec sa chaîne, son compteur, ses clés et son JET, recevant les ventes en ligne.

@@ -30,6 +30,7 @@ default-members = [
     "apps/tilo-borne",
     "apps/tilo-mcp",
     "apps/tilo-serveur",
+    "apps/tilo-site",
     "tools/tilo-simulateur",
     "tools/tilo-verify",
     "tests/tilo-e2e",
@@ -67,6 +68,8 @@ tilo-archivage = { path = "crates/tilo-archivage" }
 tilo-serveur = { path = "apps/tilo-serveur" }
 tilo-borne = { path = "apps/tilo-borne" }
 tilo-backoffice = { path = "apps/tilo-backoffice" }
+tilo-site = { path = "apps/tilo-site" }
+tilo-simulateur = { path = "tools/tilo-simulateur" }
 # Vérificateur remis à l'administration (Apache-2.0 OR MIT) : ne dépend que de tilo-fiscal.
 tilo-verify = { path = "tools/tilo-verify" }
 # Outils de test PostgreSQL (dev-dependency seulement)

@@ -20,7 +20,7 @@ Il comprend un serveur de stockage en ajout seul (source de vérité fiscale), d
 | Dossier | Contenu |
 |---|---|
 | `crates/` | 11 bibliothèques : `tilo-domain` (montants, TVA), `tilo-fiscal` (chaînage, signatures, JET), `tilo-scellement` (pont métier → fiscal, clôtures), `tilo-referentiel` (catalogue versionné), `tilo-api-types` (types d'échange), `tilo-store-pg` (registre PostgreSQL), `tilo-store-local` (SQLite du poste), `tilo-sync` (synchronisation), `tilo-archivage` (archive annuelle scellée), `tilo-poste-noyau` (service du poste), `tilo-peripheriques` (ESC/POS, tiroir) |
-| `apps/` | applications : `tilo-serveur` (serveur fiscal), `tilo-backoffice` (back-office web), `tilo-mcp` (administration par l'IA), `tilo-borne` (borne de commande à table, PWA `ui/` ; planning de préparation, `ui-cuisine/`), `tilo-poste` (poste de caisse Tauri 2, `src-tauri/` + `ui/`) |
+| `apps/` | applications : `tilo-serveur` (serveur fiscal), `tilo-backoffice` (back-office web), `tilo-mcp` (administration par l'IA), `tilo-borne` (borne de commande à table, PWA `ui/` ; planning de préparation, `ui-cuisine/`), `tilo-site` (vente en ligne), `tilo-poste` (poste de caisse Tauri 2, `src-tauri/` + `ui/`) |
 | `docker/` | images de conteneur (`Dockerfile` multi-cibles) ; lancement rapide : `docker-compose.yml` |
 | `tools/` | outils : `tilo-verify` (vérification d'intégrité remise à l'administration), `tilo-simulateur` (service de restaurant simulé de bout en bout) |
 | `docs/` | exigences légales, études, conception, décisions d'architecture ([index des ADR](docs/adr/README.md)), registre des décisions, [matrice de traçabilité](docs/certification/tracabilite.md) ; site mdBook (`book.toml`, `mdbook build`) |
@@ -36,7 +36,7 @@ cp .env.exemple .env && echo "TILO_PG_MOT_DE_PASSE=$(openssl rand -hex 24)" >> .
 docker compose up -d
 ```
 
-Back-office sur <http://localhost:8000> (premier compte : `docker compose exec backoffice tilo-backoffice compte:creer admin "Administrateur" --role ADMIN`), serveur fiscal mTLS sur `localhost:8443`. Images publiées sur `ghcr.io/ecuance` : `tilo-serveur`, `tilo-backoffice`, `tilo-mcp`, `tilo-verify` (Apache-2.0 OR MIT) et `tilo-demo-amorcage`.
+Back-office sur <http://localhost:8000> (premier compte : `docker compose exec backoffice tilo-backoffice compte:creer admin "Administrateur" --role ADMIN`), serveur fiscal mTLS sur `localhost:8443`. Images publiées sur `ghcr.io/ecuance` : `tilo-serveur`, `tilo-backoffice`, `tilo-mcp`, `tilo-site`, `tilo-verify` (Apache-2.0 OR MIT) et `tilo-demo-amorcage`.
 
 > **Démonstration ≠ production fiscale** : clés et certificats jetables générés dans un volume, ni horodatage, ni stockage WORM, ni sauvegarde. Détails et passage en production : [docs/deploiement/docker.md](docs/deploiement/docker.md).
 

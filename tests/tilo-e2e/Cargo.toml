@@ -29,6 +29,9 @@ tilo-borne.workspace = true
 tilo-carte.workspace = true
 # Back-office (bibliothèque `app`) : édition du catalogue lue par un poste.
 tilo-backoffice.workspace = true
+# Site de vente en ligne (F-WEB-01 à F-WEB-04) devant le serveur de démonstration du simulateur.
+tilo-site.workspace = true
+tilo-simulateur.workspace = true
 laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }
 coset = { version = "0.4.2", features = ["std"] }
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }

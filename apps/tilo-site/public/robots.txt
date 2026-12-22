@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /panier
+Disallow: /retrait
+Disallow: /coordonnees
+Disallow: /commandes
+Disallow: /paiement

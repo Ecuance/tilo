@@ -6,6 +6,7 @@
 #   tilo-backoffice     back-office web (Laravel Rust) + front construit par bun
 #   tilo-mcp            serveur MCP d'administration (stdio ; HTTP streamable en option)
 #   tilo-borne          borne de commande à table (F-RES-12) : backend axum + PWA et écran du planning construits par bun
+#   tilo-site           site de vente en ligne (F-WEB-01, Laravel Rust) + front construit par bun
 #   tilo-verify         vérificateur d'intégrité remis aux contrôleurs (Apache-2.0 OR MIT)
 #   tilo-demo-amorcage  DÉMONSTRATION UNIQUEMENT : clés et certificats jetables dans un volume
 #
@@ -42,7 +43,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 # --- Compilation (release, Cargo.lock figé) ---------------------------------------------------
 FROM chef AS builder
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-borne -p tilo-verify"
+ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-borne -p tilo-site -p tilo-verify"
 # tilo-mcp : transport HTTP et production d'archives compilés (activés à l'exécution seulement).
 ARG FONCTIONNALITES="tilo-mcp/http,tilo-mcp/archivage"
 COPY --from=planner /src/recipe.json recipe.json
@@ -56,14 +57,14 @@ COPY . .
 RUN cargo build --release --locked $PAQUETS --features "$FONCTIONNALITES" --bins \
  && semver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" \
  && mkdir -p /out \
- && for b in tilo-serveur tilo-catalogue tilo-backoffice tilo-mcp tilo-borne tilo-verify; do \
+ && for b in tilo-serveur tilo-catalogue tilo-backoffice tilo-mcp tilo-borne tilo-site tilo-verify; do \
       cp "target/release/$b" /out/ \
       && printf '%s+%s\n' "$semver" "$(sha512sum "/out/$b" | cut -d' ' -f1)" > "/out/$b.version"; \
     done \
  && rm -rf target \
  && mkdir -p /etat/var/lib/tilo/exports /etat/var/lib/tilo/demo
 
-# --- Fronts du back-office et de la borne (workspace bun, versions figées par bun.lock) -------
+# --- Fronts du back-office, de la borne et du site (workspace bun, versions de bun.lock) ------
 # Workspace de la racine (package.json, bun.lock unique) : manifestes d'abord (couche des
 # dépendances réutilisée tant qu'ils ne changent pas), installation filtrée sur les fronts
 # livrés en image, puis sources et build.
@@ -75,15 +76,19 @@ COPY apps/tilo-poste/ui/package.json apps/tilo-poste/ui/
 COPY apps/tilo-backoffice/package.json apps/tilo-backoffice/bunfig.toml apps/tilo-backoffice/.npmrc apps/tilo-backoffice/
 COPY apps/tilo-borne/ui/package.json apps/tilo-borne/ui/bunfig.toml apps/tilo-borne/ui/
 COPY apps/tilo-borne/ui-cuisine/package.json apps/tilo-borne/ui-cuisine/bunfig.toml apps/tilo-borne/ui-cuisine/
-RUN bun install --frozen-lockfile --filter tilo-backoffice --filter tilo-borne-ui --filter tilo-borne-ui-cuisine
+COPY apps/tilo-site/package.json apps/tilo-site/bunfig.toml apps/tilo-site/.npmrc apps/tilo-site/
+RUN bun install --frozen-lockfile --filter tilo-backoffice --filter tilo-borne-ui --filter tilo-borne-ui-cuisine --filter tilo-site
 COPY apps/tilo-backoffice/ apps/tilo-backoffice/
 COPY apps/tilo-borne/ui/ apps/tilo-borne/ui/
 COPY apps/tilo-borne/ui-cuisine/ apps/tilo-borne/ui-cuisine/
+COPY apps/tilo-site/ apps/tilo-site/
 WORKDIR /front/apps/tilo-backoffice
 RUN bun run build
 WORKDIR /front/apps/tilo-borne/ui
 RUN bun run build
 WORKDIR /front/apps/tilo-borne/ui-cuisine
+RUN bun run build
+WORKDIR /front/apps/tilo-site
 RUN bun run build
 
 # --- Base d'exécution : distroless (glibc, libgcc, certificats), utilisateur non root ----------
@@ -160,6 +165,30 @@ ENV TILO_BORNE_ECOUTE=0.0.0.0:8444 \
     TILO_BORNE_UI_CUISINE=/usr/share/tilo/borne-ui-cuisine
 EXPOSE 8444
 ENTRYPOINT ["/usr/local/bin/tilo-borne"]
+
+# --- tilo-site --------------------------------------------------------------------------------
+FROM execution AS tilo-site
+LABEL org.opencontainers.image.title="tilo-site" \
+      org.opencontainers.image.description="Site de vente en ligne Tilo (Laravel Rust + Inertia + React 19 + Astryx), sans base ni clé fiscale" \
+      org.opencontainers.image.licenses="LicenseRef-Tilo-Proprietaire"
+WORKDIR /app
+COPY --from=builder /out/tilo-site /usr/local/bin/
+COPY --from=builder /out/tilo-site.version /usr/share/tilo/VERSION
+COPY --from=front /front/apps/tilo-site/public /app/public
+COPY apps/tilo-site/resources/views /app/resources/views
+COPY --from=builder --chown=65532:65532 /etat/var/lib/tilo /var/lib/tilo
+# HTTP derrière un mandataire TLS ; certificat client WEB-<site> et sa clé montés à l'exécution.
+# Sessions chiffrées (APP_KEY) : volume conseillé, sinon les paniers se perdent au redémarrage.
+ENV APP_BASE_PATH=/app \
+    APP_ENV=production \
+    SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8000 \
+    LOG_CHANNEL=stderr \
+    INERTIA_SSR=false \
+    TILO_SITE_SESSIONS=/var/lib/tilo/sessions
+EXPOSE 8000
+# Santé : GET /up (HTTP).
+ENTRYPOINT ["/usr/local/bin/tilo-site"]
 
 # --- tilo-verify (Apache-2.0 OR MIT) ----------------------------------------------------------
 FROM execution AS tilo-verify

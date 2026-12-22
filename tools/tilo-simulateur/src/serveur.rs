@@ -60,6 +60,18 @@ impl ServeurSimule {
         ecoute: SocketAddr,
     ) -> Result<Self, ErreurSimulation> {
         depot.enroler_serveur(&serveur).await?;
+        let (depot, serveur) = (Arc::new(depot), Arc::new(serveur));
+        Self::servir_routes(depot, serveur, racine_postes, ecoute, axum::Router::new()).await
+    }
+
+    /// Écoute en mTLS et sert les routes des postes et `autres`, pour une chaîne déjà enrôlée.
+    pub(crate) async fn servir_routes(
+        depot: Arc<DepotPg>,
+        serveur: Arc<ChaineServeur>,
+        racine_postes: &Path,
+        ecoute: SocketAddr,
+        autres: axum::Router,
+    ) -> Result<Self, ErreurSimulation> {
         let autorite = AutoriteEnrolement::charger_ou_creer(racine_postes).map_err(srv)?;
         let (chaine, cle) = autorite
             .certificat_serveur(serveur.source_id().as_str())
@@ -71,13 +83,12 @@ impl ServeurSimule {
             .await
             .map_err(|e| srv(format!("écoute sur {ecoute} impossible : {e}")))?;
         let adresse = ecouteur.local_addr().map_err(srv)?;
-        let depot = Arc::new(depot);
-        let serveur = Arc::new(serveur);
         let routeur = tilo_serveur::routeur(EtatServeur {
             depot: depot.clone(),
             serveur: serveur.clone(),
             exiger_mtls: true,
-        });
+        })
+        .merge(autres);
         let (arret, rx) = oneshot::channel::<()>();
         let tache = tokio::spawn(async move {
             let fin = async {

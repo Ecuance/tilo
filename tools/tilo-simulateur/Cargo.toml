@@ -41,6 +41,9 @@ rustls.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }
 
 [dev-dependencies]
+# Exemple `site` : le site de vente en ligne devant le serveur du simulateur.
+tilo-site.workspace = true
+laravel-rust = "=0.4.0"
 # Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
 tilo-essais-pg.workspace = true
 tempfile.workspace = true

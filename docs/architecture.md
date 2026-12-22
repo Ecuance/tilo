@@ -78,6 +78,7 @@ flowchart LR
         serveur["tilo-serveur<br/>axum, mTLS, TLS 1.3 ML-KEM-1024<br/>source de vérité fiscale"]
         borne["tilo-borne<br/>backend axum de la PWA<br/>calcul par tilo-domain"]
         backoffice["tilo-backoffice<br/>Laravel Rust + Inertia<br/>React 19 + Astryx"]
+        site["tilo-site<br/>vente en ligne, sans base<br/>ni clé fiscale"]
         mcp["tilo-mcp<br/>rmcp, stdio par défaut<br/>HTTP en option"]
         archivage["tilo-archivage<br/>archive annuelle scellée"]
         pg[("PostgreSQL 18<br/>ajout seul : REVOKE UPDATE DELETE TRUNCATE<br/>triggers, partitions par exercice")]
@@ -103,6 +104,7 @@ flowchart LR
     serveur -->|"SQL explicite sqlx"| pg
     backoffice -->|"référentiel, publications, exports"| pg
     backoffice -.-> valkey
+    site -->|"/v1/web, mTLS WEB-site"| serveur
     ia -->|"MCP"| mcp
     mcp -->|"outils d'administration"| pg
     archivage -->|"lit les données de l'exercice"| pg
@@ -115,7 +117,7 @@ flowchart LR
     classDef donnees fill:#2f6f4f,stroke:#1e4a34,color:#ffffff
     classDef oss fill:#e8a33d,stroke:#a86f1c,color:#000000
     classDef externe fill:#999999,stroke:#6b6b6b,color:#ffffff
-    class poste1,poste2,pwa,serveur,borne,backoffice,mcp,archivage,simulateur app
+    class poste1,poste2,pwa,serveur,borne,backoffice,site,mcp,archivage,simulateur app
     class sqlite1,sqlite2,pg,valkey donnees
     class verify oss
     class ia,tsa,worm,periph externe
@@ -141,6 +143,7 @@ flowchart TB
         serveur["tilo-serveur"]
         backoffice["tilo-backoffice"]
         borne["tilo-borne"]
+        site["tilo-site"]
         mcp["tilo-mcp"]
         simulateur["tilo-simulateur<br/>tools/"]
     end
@@ -187,6 +190,8 @@ flowchart TB
     borne --> domain
     borne --> api_types
     borne --> fiscal
+
+    site --> api_types
 
     mcp --> backoffice
     mcp --> borne
@@ -240,7 +245,7 @@ flowchart TB
     classDef io fill:#7a4fa3,stroke:#553672,color:#ffffff
     classDef noyau fill:#2f6f4f,stroke:#1e4a34,color:#ffffff
     classDef oss fill:#e8a33d,stroke:#a86f1c,color:#000000
-    class poste,serveur,backoffice,borne,mcp,simulateur app
+    class poste,serveur,backoffice,borne,site,mcp,simulateur app
     class noyau_poste,sync,store_local,store_pg,archivage io
     class domain,referentiel,scellement,peripheriques,api_types noyau
     class fiscal,verify oss

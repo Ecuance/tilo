@@ -6598,6 +6598,8 @@ dependencies = [
  "tilo-poste-noyau",
  "tilo-referentiel",
  "tilo-serveur",
+ "tilo-simulateur",
+ "tilo-site",
  "tilo-store-local",
  "tilo-store-pg",
  "tilo-sync",
@@ -6855,6 +6857,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "laravel-rust",
  "reqwest",
  "rustls",
  "serde",
@@ -6871,6 +6874,7 @@ dependencies = [
  "tilo-poste-noyau",
  "tilo-referentiel",
  "tilo-serveur",
+ "tilo-site",
  "tilo-store-local",
  "tilo-store-pg",
  "tilo-sync",
@@ -6881,6 +6885,27 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "tilo-site"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "hex",
+ "laravel-rust",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tilo-api-types",
+ "tilo-tls",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

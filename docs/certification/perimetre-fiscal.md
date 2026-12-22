@@ -47,7 +47,8 @@ S'y ajoutent :
   (nom, version, somme de contrôle) : une montée de version d'une dépendance (ex. `aws-lc-rs`,
   `sha2`, `sqlx`) modifie l'empreinte.
 
-Hors périmètre : les IHM (`apps/tilo-poste` côté React, `apps/tilo-backoffice`, `apps/tilo-borne`),
+Hors périmètre : les IHM (`apps/tilo-poste` côté React, `apps/tilo-backoffice`, `apps/tilo-borne`,
+`apps/tilo-site`),
 le serveur MCP (`apps/tilo-mcp`), les binaires d'assemblage (`apps/tilo-serveur`) et les outils de
 simulation (`tools/tilo-simulateur`). Ils n'effectuent aucun calcul fiscal : ils appellent les crates
 du périmètre (CLAUDE.md, « Règle IHM »). Un binaire hors périmètre qui écrit dans une chaîne fiscale

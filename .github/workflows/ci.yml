@@ -66,6 +66,7 @@ jobs:
               - '!apps/tilo-borne/ui/**'
               - '!apps/tilo-borne/ui-cuisine/**'
               - '!apps/tilo-backoffice/resources/js/**'
+              - '!apps/tilo-site/resources/js/**'
               - '!packages/**'
               - '!package.json'
               - '!bun.lock'
@@ -84,7 +85,7 @@ jobs:
               - '{apps/tilo-poste/ui,apps/tilo-borne/ui,apps/tilo-borne/ui-cuisine,packages}/**'
               - '!**/*.md'
             front_bo:
-              - 'apps/tilo-backoffice/{package.json,bunfig.toml,.npmrc,tsconfig.json,vite.config.ts,licences-exceptions.json,resources/js/**}'
+              - 'apps/{tilo-backoffice,tilo-site}/{package.json,bunfig.toml,.npmrc,tsconfig.json,vite.config.ts,licences-exceptions.json,resources/js/**}'
             front_racine:
               - '{package.json,bun.lock,bunfig.toml,deny.toml,.github/workflows/ci.yml}'
             verify:
@@ -164,6 +165,8 @@ jobs:
             dossier: apps/tilo-borne/ui
           - nom: planning de cuisine
             dossier: apps/tilo-borne/ui-cuisine
+          - nom: site de vente
+            dossier: apps/tilo-site
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

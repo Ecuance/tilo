@@ -1,0 +1,9 @@
+/target
+/node_modules
+/public/build
+/public/hot
+/storage/*
+!/storage/.gitkeep
+.env
+.env.*
+!.env.example

@@ -54,6 +54,7 @@ jobs:
               - 'apps/tilo-backoffice/**'
               - 'apps/tilo-mcp/**'
               - 'apps/tilo-borne/**'
+              - 'apps/tilo-site/**'
               - 'tools/tilo-verify/**'
               - 'docker/**'
               - 'docker-compose.yml'
@@ -85,6 +86,7 @@ jobs:
       serveur: ${{ steps.serveur.outputs.digest }}
       mcp: ${{ steps.mcp.outputs.digest }}
       borne: ${{ steps.borne.outputs.digest }}
+      site: ${{ steps.site.outputs.digest }}
       verify: ${{ steps.verify.outputs.digest }}
       amorcage: ${{ steps.amorcage.outputs.digest }}
     steps:
@@ -204,6 +206,22 @@ jobs:
           sbom: ${{ env.PUBLIER == 'true' }}
           build-args: TILO_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=tilo-docker
+      - name: tilo-site
+        id: site
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: tilo-site
+          platforms: linux/amd64
+          # PR : image chargée localement (:ci). main et tags : poussée par empreinte seulement
+          # (sans étiquette), provenance et SBOM attachés ; étiquetée après les essais.
+          tags: ${{ env.PUBLIER == 'true' && format('{0}/tilo-site', env.REGISTRE) || format('{0}/tilo-site:ci', env.REGISTRE) }}
+          outputs: ${{ env.PUBLIER == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          provenance: ${{ env.PUBLIER == 'true' && 'mode=max' || 'false' }}
+          sbom: ${{ env.PUBLIER == 'true' }}
+          build-args: TILO_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=tilo-docker
       - name: tilo-verify
         id: verify
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -244,6 +262,7 @@ jobs:
           EMPREINTE_SERVEUR: ${{ steps.serveur.outputs.digest }}
           EMPREINTE_MCP: ${{ steps.mcp.outputs.digest }}
           EMPREINTE_BORNE: ${{ steps.borne.outputs.digest }}
+          EMPREINTE_SITE: ${{ steps.site.outputs.digest }}
           EMPREINTE_VERIFY: ${{ steps.verify.outputs.digest }}
           EMPREINTE_AMORCAGE: ${{ steps.amorcage.outputs.digest }}
         run: |
@@ -257,19 +276,22 @@ jobs:
           tirer tilo-serveur "$EMPREINTE_SERVEUR"
           tirer tilo-mcp "$EMPREINTE_MCP"
           tirer tilo-borne "$EMPREINTE_BORNE"
+          tirer tilo-site "$EMPREINTE_SITE"
           tirer tilo-verify "$EMPREINTE_VERIFY"
           tirer tilo-demo-amorcage "$EMPREINTE_AMORCAGE"
 
       - name: Images construites (taille, version, utilisateur)
         run: |
           set -eu
-          for image in tilo-backoffice tilo-serveur tilo-mcp tilo-borne tilo-verify tilo-demo-amorcage; do
+          for image in tilo-backoffice tilo-serveur tilo-mcp tilo-borne tilo-site tilo-verify tilo-demo-amorcage; do
             docker image inspect "$REGISTRE/$image:ci" \
               --format "$image : {{.Size}} octets, utilisateur {{.Config.User}}, licence {{index .Config.Labels \"org.opencontainers.image.licenses\"}}"
           done
           docker run --rm "$REGISTRE/tilo-verify:ci" --version
           docker run --rm --entrypoint /usr/local/bin/tilo-borne "$REGISTRE/tilo-borne:ci" 2>&1 | grep -q "TILO_DATABASE_URL" \
             || { echo "::error::tilo-borne ne démarre pas (diagnostic TILO_DATABASE_URL attendu)"; exit 1; }
+          docker run --rm -e APP_KEY="base64:$(head -c 32 /dev/zero | base64)" "$REGISTRE/tilo-site:ci" 2>&1 | grep -q "TILO_SITE manquante" \
+            || { echo "::error::tilo-site ne démarre pas (diagnostic TILO_SITE attendu)"; exit 1; }
 
       - name: Essai de bout en bout (docker-compose.yml, démonstration)
         env:
@@ -345,6 +367,16 @@ jobs:
           exit-code: "0"
           format: table
           skip-setup-trivy: true
+      - name: Trivy (tilo-site, informatif)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRE }}/tilo-site:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          skip-setup-trivy: true
       - name: Trivy (tilo-verify, informatif)
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -396,6 +428,10 @@ jobs:
             sortie: borne
             licence: "LicenseRef-Tilo-Proprietaire"
             description: "Borne de commande à table Tilo (F-RES-12) : backend axum et PWA"
+          - image: tilo-site
+            sortie: site
+            licence: "LicenseRef-Tilo-Proprietaire"
+            description: "Site de vente en ligne Tilo (Laravel Rust + Inertia + React 19 + Astryx)"
           - image: tilo-verify
             sortie: verify
             licence: "Apache-2.0 OR MIT"

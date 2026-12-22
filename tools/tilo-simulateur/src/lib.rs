@@ -30,6 +30,7 @@ pub mod salle;
 pub mod scenario;
 pub mod serveur;
 pub mod servir;
+pub mod site;
 
 use std::path::PathBuf;
 
@@ -41,6 +42,7 @@ pub use salle::{ParametresSalle, simuler_salle};
 pub use scenario::simuler;
 pub use serveur::ServeurSimule;
 pub use servir::{Accueil, PosteConnu, servir};
+pub use site::SiteSimule;
 
 /// Erreur du simulateur (messages en français).
 #[derive(Debug, thiserror::Error)]

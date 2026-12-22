@@ -91,6 +91,8 @@ for f in "${fichiers[@]}"; do
     apps/tilo-borne/ui-cuisine/*) fronts_touches+=("apps/tilo-borne/ui-cuisine") ;;
     apps/tilo-backoffice/resources/*|apps/tilo-backoffice/package.json|apps/tilo-backoffice/bun.lock|apps/tilo-backoffice/vite.config.*)
       fronts_touches+=("apps/tilo-backoffice") ;;
+    apps/tilo-site/resources/*|apps/tilo-site/package.json|apps/tilo-site/vite.config.*)
+      fronts_touches+=("apps/tilo-site") ;;
   esac
   for ligne in "${membres[@]}"; do
     nom="${ligne%%$'\t'*}"; dossier="${ligne#*$'\t'}"

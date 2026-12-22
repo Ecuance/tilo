@@ -104,6 +104,31 @@
         "vitest": "catalog:",
       },
     },
+    "apps/tilo-site": {
+      "name": "tilo-site",
+      "version": "0.1.0",
+      "dependencies": {
+        "@astryxdesign/core": "catalog:",
+        "@astryxdesign/theme-neutral": "catalog:",
+        "@inertiajs/react": "3.12.0",
+        "@stylexjs/stylex": "catalog:",
+        "react": "catalog:",
+        "react-dom": "catalog:",
+      },
+      "devDependencies": {
+        "@testing-library/jest-dom": "catalog:",
+        "@testing-library/react": "catalog:",
+        "@tilo/outils-front": "workspace:*",
+        "@types/react": "catalog:",
+        "@types/react-dom": "catalog:",
+        "@vitejs/plugin-react": "catalog:",
+        "happy-dom": "catalog:",
+        "laravel-vite-plugin": "3.2.1",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
     "packages/outils-front": {
       "name": "@tilo/outils-front",
       "version": "0.1.0",
@@ -419,6 +444,8 @@
     "tilo-borne-ui-cuisine": ["tilo-borne-ui-cuisine@workspace:apps/tilo-borne/ui-cuisine"],
 
     "tilo-poste-ui": ["tilo-poste-ui@workspace:apps/tilo-poste/ui"],
+
+    "tilo-site": ["tilo-site@workspace:apps/tilo-site"],
 
     "tinybench": ["tinybench@6.2.5", "", {}, "sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA=="],
 

@@ -8,7 +8,7 @@ Exigences définies dans [obligations-caisse.md](../legal/obligations-caisse.md)
 |---|---|
 | Exigences définies | 142 |
 | citées dans le code | 61 |
-| citées dans les tests | 34 |
+| citées dans les tests | 35 |
 | citées nulle part hors du document légal | 15 |
 
 | Exigence | Libellé | Code | Tests | Docs |
@@ -38,7 +38,7 @@ Exigences définies dans [obligations-caisse.md](../legal/obligations-caisse.md)
 | LEG-CAT-14 | Balance de vente directe : IPFNA conforme et vérifiée périodiquement ; facturation au poids net. | — | — | 1 |
 | LEG-CAT-15 | Éco-contribution DEEE (et ameublement †) répercutée à l'identique, en sus du prix unitaire, visible et sépa… | — | — | 2 |
 | LEG-CAT-16 | Vente d'alcool : interdite aux mineurs avec exigence de preuve de majorité ; pas d'offre à volonté ni de ve… | — | — | 2 |
-| LEG-CAT-17 | Les 14 allergènes de l'annexe II INCO sont communiqués pour toutes les denrées, y compris non préemballées,… | [crates/tilo-api-types/src/web.rs](../../crates/tilo-api-types/src/web.rs)<br>[crates/tilo-store-pg/src/suivi_web.rs](../../crates/tilo-store-pg/src/suivi_web.rs) | — | 2 |
+| LEG-CAT-17 | Les 14 allergènes de l'annexe II INCO sont communiqués pour toutes les denrées, y compris non préemballées,… | [apps/tilo-site/src/http/handlers/textes.rs](../../apps/tilo-site/src/http/handlers/textes.rs)<br>[crates/tilo-api-types/src/web.rs](../../crates/tilo-api-types/src/web.rs)<br>[crates/tilo-store-pg/src/suivi_web.rs](../../crates/tilo-store-pg/src/suivi_web.rs) | [apps/tilo-site/tests/parcours.rs](../../apps/tilo-site/tests/parcours.rs) | 2 |
 | LEG-CAT-18 | En restauration, l'origine ou la provenance des viandes bovines, porcines, ovines et de volailles est indiq… | — | — | 2 |
 | LEG-CAT-19 | E-reporting B2C : agrégats journaliers par catégorie de transaction (TLB1, TPS1, TNT1, TMA1) et par taux ;… | — | — | 1 |
 | LEG-CHAMP-01 | L'obligation s'applique à tout assujetti à la TVA qui enregistre au moyen d'un logiciel ou système de caiss… | — | — | — |
