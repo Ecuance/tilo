@@ -26,14 +26,14 @@ use tilo_fiscal::chaine::{
 };
 use tilo_fiscal::cloture::ClotureCanonV1;
 use tilo_fiscal::domaine::Mode;
-use tilo_fiscal::export::{self, JeuExporte, document_ancre};
+use tilo_fiscal::export::{self, JeuExporte, document_ancre_sources};
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::impression::{ImpressionCanonV1, NatureImpression};
 use tilo_fiscal::jet::{CodeJet, EvenementJet, sceller_evenement};
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
 use tilo_fiscal::politique::PolitiqueVerification;
 use tilo_fiscal::referentiel::PublicationJeu;
-use tilo_fiscal::signature::{KeyId, Signataire, SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
 use tilo_fiscal::trousseau::{CleVerification, Trousseau};
 use tilo_poste_noyau::ipc::{ComptageDto, CoupureDto, LigneRetourDto, NatureMouvementDto};
@@ -240,13 +240,13 @@ fn exporter(b: &Banc, srv: &Serveur, vers: &Path) {
 
 /// Ancre de confiance remise hors export : empreintes des clés du poste et du serveur.
 fn ecrire_ancre(b: &Banc, srv: &Serveur, chemin: &Path) {
-    let ids: Vec<KeyId> = vec![
-        b.signataires.pq().key_id(),
-        b.signataires.cl().key_id(),
-        srv.pq.key_id(),
-        srv.cl.key_id(),
+    let poste = SourceId::nouveau(POSTE).unwrap();
+    let mut cles = vec![
+        CleVerification::depuis_signataire(b.signataires.pq(), Some(poste.clone())),
+        CleVerification::depuis_signataire(b.signataires.cl(), Some(poste)),
     ];
-    std::fs::write(chemin, document_ancre(&ids)).unwrap();
+    cles.extend(srv.cles());
+    std::fs::write(chemin, document_ancre_sources(&cles)).unwrap();
 }
 
 fn verifier(dir: &Path, ancre: &Path, tete: &EnregistrementScelle) -> Rapport {

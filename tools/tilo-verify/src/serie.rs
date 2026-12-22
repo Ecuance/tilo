@@ -3,7 +3,8 @@
 //! archivage.md § 14.2) : chaque archive est vérifiée complètement ([`verifier_fichier_archive`]),
 //! puis la série elle-même :
 //!
-//! - numérotation des archives sans trou à partir de 1 (`…-A-000001.zip`, AR § 6.1) ;
+//! - numérotation des archives sans trou à partir de 1 (`…-A-000001.zip`, AR § 6.1), jusqu'à la
+//!   dernière archive attendue si son rang est fourni ;
 //! - même assujetti (SIREN) et même mode (réel ou école) ;
 //! - chaînage `archive_precedente` (nom, SHA-512 du ZIP et du manifeste de l'archive de rang
 //!   précédent ; aucune pour la première), AR § 8.3 ;
@@ -136,11 +137,43 @@ fn lire_manifeste(
 }
 
 /// Vérifie les archives d'exercice du répertoire `dossier` (fichiers `*-A-<rang>.zip` et leurs
-/// compagnons) et leur enchaînement.
-#[allow(clippy::too_many_lines)]
+/// compagnons) et leur enchaînement. La fin de la série n'étant pas connue, le retrait des
+/// dernières archives est seulement signalé en avertissement (code 3 au mieux) : voir
+/// [`verifier_dossier_jusqu_a`].
 pub fn verifier_dossier(
     dossier: &Path,
     options: &OptionsArchive,
+) -> Result<RapportSerie, ErreurLecture> {
+    verifier_dossier_jusqu_a(dossier, options, None)
+}
+
+/// Rien, dans une série, ne cite sa dernière archive : si elle manque, l'enchaînement reste
+/// cohérent. Seul un rang connu hors du répertoire établit que la série est complète (AR § 6.1).
+fn controler_fin(r: &mut RapportSerie, dernier: &(u32, String), attendue: Option<u32>) {
+    let (rang, nom) = dernier;
+    r.controles
+        .push(format!("dernière archive de la série : n° {rang} ({nom})"));
+    match attendue {
+        None => r.avertissements.push(format!(
+            "fin de série non établie : le retrait d'archives postérieures au n° {rang} ne peut pas être détecté sans le rang de la dernière archive (--derniere-archive)"
+        )),
+        Some(a) if *rang < a => r.anomalies.push(anomalie(
+            "SERIE_TRONQUEE",
+            "AR-6.1",
+            GRAVITE_INCOMPLET,
+            format!("la série s'arrête au n° {rang} alors que l'archive n° {a} est attendue"),
+        )),
+        Some(_) => {}
+    }
+}
+
+/// Comme [`verifier_dossier`], avec le rang de la dernière archive attendue, connu hors du
+/// répertoire (journal d'archivage, dépôt WORM).
+#[allow(clippy::too_many_lines)]
+pub fn verifier_dossier_jusqu_a(
+    dossier: &Path,
+    options: &OptionsArchive,
+    derniere_archive: Option<u32>,
 ) -> Result<RapportSerie, ErreurLecture> {
     let lecture = std::fs::read_dir(dossier).map_err(|erreur| ErreurLecture::Io {
         chemin: dossier.to_string_lossy().into_owned(),
@@ -351,6 +384,9 @@ pub fn verifier_dossier(
         fin_par_source.len(),
         perpetuels.len()
     ));
+    if let Some(dernier) = noms.last() {
+        controler_fin(&mut r, dernier, derniere_archive);
+    }
     let mut code = r
         .archives
         .iter()
@@ -442,8 +478,26 @@ impl RapportSerie {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// Fin de série : jamais conforme sans réserve si rien n'établit la dernière archive.
+    #[test]
+    fn fin_de_serie() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("archive-123456789-2027-A-000001.zip"), b"x").unwrap();
+        let verifier =
+            |a| verifier_dossier_jusqu_a(dir.path(), &OptionsArchive::default(), a).unwrap();
+        let tronquee = |r: &RapportSerie| r.anomalies.iter().any(|a| a.code == "SERIE_TRONQUEE");
+        let r = verifier(None);
+        assert!(r.controles.iter().any(|c| c.contains("n° 1")));
+        assert_eq!(r.avertissements.len(), 1);
+        assert!(!tronquee(&r));
+        let r = verifier(Some(1));
+        assert!(r.avertissements.is_empty() && !tronquee(&r));
+        assert!(tronquee(&verifier(Some(2))));
+    }
 
     #[test]
     fn rangs_et_gravites() {

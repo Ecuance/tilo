@@ -39,7 +39,9 @@ use crate::accuse::{AccuseReception, TYPE_ACCUSE};
 use crate::archive::{ArchiveCanonV1, CouvertureArchive, racine_archive};
 use crate::attestation_export::ExportCanonV1;
 use crate::chaine::{EnregistrementScelle, RefEnregistrement};
-use crate::cloture::{ClotureScellee, Niveau, verifier_cloture_superieure, verifier_z};
+use crate::cloture::{
+    ClotureScellee, Niveau, inclusions_omises, verifier_cloture_superieure, verifier_z,
+};
 use crate::cumul::{ErreurCumul, RegistreCorrections};
 use crate::export::JeuExporte;
 use crate::hachage::Empreinte512;
@@ -52,7 +54,8 @@ use crate::session::{
     ComptageCanonV1, MouvementEspecesCanonV1, SessionFermetureCanonV1, SessionOuvertureCanonV1,
     SuiviEspeces,
 };
-use crate::ticket::{NatureTicket, TicketCanonV1};
+use crate::temps::DateMetier;
+use crate::ticket::{ErreurTicket, NatureTicket, TicketCanonV1};
 
 /// Gravité d'une anomalie de contrôle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -141,6 +144,133 @@ pub struct BilanControle {
 
 /// Type pseudo-enregistrement des jeux de référentiel dans les compteurs.
 pub const TYPE_JEU: &str = "REFERENTIEL_JEU";
+
+/// Incohérence du contenu d'un enregistrement, indépendamment des autres enregistrements.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IncoherenceContenu {
+    /// Code stable (ex. `TICKET_INCOHERENT`), identique à celui de [`AnomalieControle`].
+    pub code: &'static str,
+    /// Invariant ou exigence concerné.
+    pub invariant: &'static str,
+    /// Détail en français.
+    pub detail: String,
+    /// `Integrite`, ou `Incomplet` si cette version du logiciel ne sait pas contrôler le contenu
+    /// (type d'enregistrement ou version du moteur de calcul inconnus).
+    pub gravite: GraviteControle,
+}
+
+/// Contrôle **strict et pur** du contenu d'un enregistrement selon son type : relecture du canon
+/// (schéma fermé, type et source égaux à ceux de l'en-tête quand le canon les porte) et règles
+/// propres au type. Ne vérifie ni chaînage, ni hash, ni signature
+/// ([`crate::chaine::verifier_chaine`]), ni les relations entre enregistrements ([`controler`],
+/// [`crate::cloture::verifier_z`], [`RegistreCorrections`]). Utilisable à l'ingestion, avant
+/// d'accepter un enregistrement.
+pub fn controler_contenu(e: &EnregistrementScelle) -> Result<(), IncoherenceContenu> {
+    fn integrite<E: std::fmt::Display>(
+        code: &'static str,
+        invariant: &'static str,
+    ) -> impl Fn(E) -> IncoherenceContenu {
+        move |err| IncoherenceContenu {
+            code,
+            invariant,
+            detail: err.to_string(),
+            gravite: GraviteControle::Integrite,
+        }
+    }
+    let t = &e.en_tete.type_enr;
+    let source = &e.en_tete.source_id;
+    if *t == TypeEnr::TICKET {
+        let ticket = TicketCanonV1::depuis_enregistrement(e)
+            .map_err(integrite("TICKET_ILLISIBLE", "INV-04"))?;
+        ticket.valider().map_err(|err| incoherence_ticket(&err))
+    } else if *t == TypeEnr::CLOTURE {
+        ClotureScellee::depuis_enregistrement(e)
+            .map_err(integrite("CLOTURE_ILLISIBLE", "CL-8.2"))?
+            .cloture
+            .valider()
+            .map_err(integrite("CLOTURE_INCOHERENTE", "CL-8.2"))
+    } else if *t == TypeEnr::SESSION_OUVERTURE {
+        SessionOuvertureCanonV1::depuis_enregistrement(e)
+            .and_then(|s| s.valider())
+            .map_err(integrite("SESSION_INCOHERENTE", "INV-CLO-14"))
+    } else if *t == TypeEnr::SESSION_FERMETURE {
+        SessionFermetureCanonV1::depuis_enregistrement(e)
+            .and_then(|s| s.valider())
+            .map_err(integrite("SESSION_INCOHERENTE", "INV-CLO-14"))
+    } else if *t == TypeEnr::COMPTAGE {
+        ComptageCanonV1::depuis_enregistrement(e)
+            .and_then(|s| s.valider())
+            .map_err(integrite("SESSION_INCOHERENTE", "INV-CLO-14"))
+    } else if *t == TypeEnr::MOUVEMENT_ESPECES {
+        MouvementEspecesCanonV1::depuis_enregistrement(e)
+            .and_then(|s| s.valider())
+            .map_err(integrite("SESSION_INCOHERENTE", "INV-CLO-14"))
+    } else if *t == TypeEnr::IMPRESSION {
+        ImpressionCanonV1::depuis_enregistrement(e)
+            .and_then(|i| i.valider())
+            .map_err(integrite("IMPRESSION_INCOHERENTE", "I-INA-08"))
+    } else if *t == TypeEnr::PAIEMENT_TENTATIVE {
+        // Cycle de vie et absence de numéro de carte complet (MS § 6.4, TECH-PAI-01).
+        PaiementTentativeCanonV1::depuis_enregistrement(e)
+            .and_then(|p| p.valider())
+            .map_err(integrite("PAIEMENT_INCOHERENT", "TECH-PAI-01"))
+    } else if *t == TypeEnr::JET {
+        let non_conforme = "JET_NON_CONFORME";
+        let ev = EvenementJet::depuis_canon(&e.canon)
+            .map_err(integrite(non_conforme, "INV-INALT-08"))?;
+        ev.valider()
+            .map_err(integrite(non_conforme, "INV-INALT-08"))?;
+        if ev.source_id == *source {
+            Ok(())
+        } else {
+            Err(integrite(non_conforme, "INV-INALT-08")(
+                "source du canon différente de celle de l'en-tête",
+            ))
+        }
+    } else if *t == TypeEnr::EXPORT {
+        let x = ExportCanonV1::depuis_enregistrement(e)
+            .map_err(integrite("EXPORT_ILLISIBLE", "F-FIS-13"))?;
+        x.valider()
+            .map_err(integrite("EXPORT_ILLISIBLE", "F-FIS-13"))?;
+        if x.mode == source.mode() {
+            Ok(())
+        } else {
+            Err(integrite("EXPORT_INCOHERENT", "F-FIS-13")(
+                "mode différent de celui de la source",
+            ))
+        }
+    } else if *t == TypeEnr::ARCHIVE {
+        ArchiveCanonV1::depuis_canon(&e.canon)
+            .map_err(integrite("ARCHIVE_INCOHERENTE", "AR-9.5"))?
+            .valider()
+            .map_err(integrite("ARCHIVE_INCOHERENTE", "AR-9.5"))
+    } else if t.as_str() == TYPE_ACCUSE {
+        AccuseReception::depuis_canon(&e.canon)
+            .map(|_| ())
+            .map_err(integrite("ACCUSE_INCOHERENT", "INV-INALT-10"))
+    } else {
+        Err(IncoherenceContenu {
+            code: "TYPE_INCONNU",
+            invariant: "MS-3.4",
+            detail: format!("type d'enregistrement {t} inconnu : contenu non contrôlé"),
+            gravite: GraviteControle::Incomplet,
+        })
+    }
+}
+
+/// Refus d'un ticket : une version inconnue du moteur de calcul rend le contrôle incomplet.
+fn incoherence_ticket(err: &ErreurTicket) -> IncoherenceContenu {
+    let (code, gravite) = match err {
+        ErreurTicket::MoteurInconnu(_) => ("TICKET_MOTEUR_INCONNU", GraviteControle::Incomplet),
+        _ => ("TICKET_INCOHERENT", GraviteControle::Integrite),
+    };
+    IncoherenceContenu {
+        code,
+        invariant: "INV-04",
+        detail: err.to_string(),
+        gravite,
+    }
+}
 
 struct Contexte<'a> {
     entree: &'a EntreeControle<'a>,
@@ -684,7 +814,8 @@ fn controler_source<'a>(
                 Err(err) => cx.integrite(e, "TICKET_ILLISIBLE", "INV-04", err.to_string()),
                 Ok(ticket) => {
                     if let Err(err) = ticket.valider() {
-                        cx.integrite(e, "TICKET_INCOHERENT", "INV-04", err.to_string());
+                        let x = incoherence_ticket(&err);
+                        cx.signaler(e, x.code, x.invariant, x.detail, x.gravite);
                     }
                     tickets.push((rang, e.reference(), ticket, e));
                 }
@@ -697,34 +828,8 @@ fn controler_source<'a>(
                     clotures.push(c);
                 }
             }
-        } else if *t == TypeEnr::SESSION_OUVERTURE {
-            let r = SessionOuvertureCanonV1::depuis_enregistrement(e).and_then(|s| s.valider());
-            if let Err(err) = r {
-                cx.integrite(e, "SESSION_INCOHERENTE", "INV-CLO-14", err.to_string());
-            }
-        } else if *t == TypeEnr::SESSION_FERMETURE {
-            let r = SessionFermetureCanonV1::depuis_enregistrement(e).and_then(|s| s.valider());
-            if let Err(err) = r {
-                cx.integrite(e, "SESSION_INCOHERENTE", "INV-CLO-14", err.to_string());
-            }
-        } else if *t == TypeEnr::COMPTAGE {
-            let r = ComptageCanonV1::depuis_enregistrement(e).and_then(|s| s.valider());
-            if let Err(err) = r {
-                cx.integrite(e, "SESSION_INCOHERENTE", "INV-CLO-14", err.to_string());
-            }
-        } else if *t == TypeEnr::MOUVEMENT_ESPECES {
-            let r = MouvementEspecesCanonV1::depuis_enregistrement(e).and_then(|s| s.valider());
-            if let Err(err) = r {
-                cx.integrite(e, "SESSION_INCOHERENTE", "INV-CLO-14", err.to_string());
-            }
         } else if *t == TypeEnr::IMPRESSION {
             controler_impression(cx, e, &mut remises);
-        } else if *t == TypeEnr::PAIEMENT_TENTATIVE {
-            // Cycle de vie et absence de numéro de carte complet (MS § 6.4, TECH-PAI-01).
-            let r = PaiementTentativeCanonV1::depuis_enregistrement(e).and_then(|p| p.valider());
-            if let Err(err) = r {
-                cx.integrite(e, "PAIEMENT_INCOHERENT", "TECH-PAI-01", err.to_string());
-            }
         } else if *t == TypeEnr::JET {
             if let Ok(ev) = EvenementJet::depuis_canon(&e.canon) {
                 controler_miroir_cite(cx, e, &ev);
@@ -743,8 +848,20 @@ fn controler_source<'a>(
             controler_archive(cx, e);
         } else if *t == TypeEnr::EXPORT {
             controler_export(cx, e, enrs);
+        } else if [
+            TypeEnr::SESSION_OUVERTURE,
+            TypeEnr::SESSION_FERMETURE,
+            TypeEnr::COMPTAGE,
+            TypeEnr::MOUVEMENT_ESPECES,
+            TypeEnr::PAIEMENT_TENTATIVE,
+        ]
+        .contains(t)
+            && let Err(x) = controler_contenu(e)
+        {
+            cx.signaler(e, x.code, x.invariant, x.detail, x.gravite);
         }
     }
+    signaler_clotures_manquantes(cx, source, enrs);
     controler_miroirs(cx, enrs);
 
     // Période ouverte (après le dernier Z) : sessions et espèces (INV-CLO-14).
@@ -753,7 +870,12 @@ fn controler_source<'a>(
         .rev()
         .find(|c| c.cloture.niveau == Niveau::J)
         .map(|c| c.reference.seq);
-    if dernier_z.is_some() || chaine.depuis_genese {
+    // Un Z de contexte qui ne précède pas immédiatement le segment laisse un trou : les sessions
+    // ouvertes dans ce trou sont inconnues, rien n'est alors contrôlé.
+    let sans_trou = enrs.first().is_some_and(|p| {
+        dernier_z.is_some_and(|z| z.succ().is_ok_and(|suivant| suivant >= p.en_tete.seq))
+    });
+    if sans_trou || chaine.depuis_genese {
         let mut suivi = SuiviEspeces::nouveau();
         for e in enrs
             .iter()
@@ -765,7 +887,60 @@ fn controler_source<'a>(
             }
         }
     }
-    let _ = source;
+}
+
+/// Journées ou mois écoulés sans leur clôture (LEG-CLOT-01). Avertissement seulement : une clôture
+/// peut manquer sans altération des données (poste arrêté, clôture en retard).
+fn signaler_clotures_manquantes(
+    cx: &mut Contexte<'_>,
+    source: &SourceId,
+    enrs: &[EnregistrementScelle],
+) {
+    // Première journée vendue depuis le dernier Z ; premier mois clos par un Z depuis la dernière M.
+    // Un seul avertissement par période sans clôture.
+    let mut journee: Option<DateMetier> = None;
+    let mut signalee = false;
+    let mut mois: Option<DateMetier> = None;
+    for e in enrs {
+        if e.en_tete.type_enr == TypeEnr::CLOTURE {
+            let Ok(c) = ClotureScellee::depuis_enregistrement(e) else {
+                continue;
+            };
+            match c.cloture.niveau {
+                Niveau::J => {
+                    journee = None;
+                    signalee = false;
+                    mois = mois.or(Some(c.cloture.date_debut.premier_du_mois()));
+                }
+                Niveau::M => mois = mois.filter(|m| *m > c.cloture.date_fin),
+                Niveau::A => {}
+            }
+        } else if e.en_tete.type_enr == TypeEnr::TICKET {
+            let Ok(t) = TicketCanonV1::depuis_enregistrement(e) else {
+                continue;
+            };
+            if let Some(j) = journee.filter(|j| !signalee && *j < t.date_metier) {
+                cx.bilan.avertissements.push(format!(
+                    "{source} seq {} : vente du {} alors que la journée du {} n'a pas de clôture journalière (LEG-CLOT-01)",
+                    e.en_tete.seq,
+                    t.date_metier.en_texte(),
+                    j.en_texte()
+                ));
+                signalee = true;
+            } else {
+                journee = journee.or(Some(t.date_metier));
+            }
+            if let Some(m) = mois.filter(|m| *m < t.date_metier.premier_du_mois()) {
+                cx.bilan.avertissements.push(format!(
+                    "{source} seq {} : vente du {} alors que le mois commencé le {} n'a pas de clôture mensuelle (LEG-CLOT-01)",
+                    e.en_tete.seq,
+                    t.date_metier.en_texte(),
+                    m.en_texte()
+                ));
+                mois = None;
+            }
+        }
+    }
 }
 
 fn controler_cloture(
@@ -777,7 +952,55 @@ fn controler_cloture(
     contexte: &[&EnregistrementScelle],
 ) {
     let niveau = c.cloture.niveau;
-    let precedente = faites.iter().rev().find(|x| x.cloture.niveau == niveau);
+    let premier = chaine.enregistrements.first().map(|p| p.en_tete.seq);
+    let hors_segment = |seq: Seq| !chaine.depuis_genese && premier.is_some_and(|p| seq < p);
+    // INV-CLO-12 : une M ou une A ferme sa période.
+    if let Some(close) = faites.iter().find(|x| {
+        matches!(
+            (niveau, x.cloture.niveau),
+            (Niveau::J, Niveau::M | Niveau::A) | (Niveau::M, Niveau::A)
+        ) && x.cloture.date_fin >= c.cloture.date_debut
+    }) {
+        cx.integrite(
+            e,
+            "CLOTURE_INCOHERENTE",
+            "INV-CLO-12",
+            format!(
+                "période déjà close jusqu'au {} (clôture seq {})",
+                close.cloture.date_fin.en_texte(),
+                close.reference.seq
+            ),
+        );
+    }
+    // INV-CLO-08 : une clôture inférieure connue et omise est une altération, même si l'export est
+    // partiel.
+    let omises = inclusions_omises(c, faites);
+    for i in &omises {
+        cx.integrite(
+            e,
+            "CLOTURE_INCOHERENTE",
+            "INV-CLO-08",
+            format!(
+                "clôture {} n° {} (seq {}) de la période absente des inclusions",
+                i.niveau.code(),
+                i.numero_niveau,
+                i.seq
+            ),
+        );
+    }
+    // Une clôture de contexte n'est la précédente que si elle est à la position citée : sinon, la
+    // vraie précédente est hors de l'export (AR § 8.3).
+    let precedente = faites
+        .iter()
+        .rev()
+        .find(|x| x.cloture.niveau == niveau)
+        .filter(|x| {
+            !hors_segment(x.reference.seq)
+                || c.cloture
+                    .precedente
+                    .as_ref()
+                    .is_none_or(|p| p.seq == x.reference.seq || !hors_segment(p.seq))
+        });
     if precedente.is_none() && c.cloture.precedente.is_some() && !chaine.depuis_genese {
         cx.incomplet(
             e,
@@ -834,7 +1057,12 @@ fn controler_cloture(
                 .filter(|x| x.cloture.niveau == inferieur && liste.contains(&x.inclusion()))
                 .cloned()
                 .collect();
-            if inclus.len() < liste.len() && !chaine.depuis_genese {
+            // Seules des clôtures antérieures au segment, et inconnues, peuvent manquer.
+            let absentes_expliquees = liste.iter().all(|i| {
+                inclus.iter().any(|x| x.inclusion() == *i)
+                    || (hors_segment(i.seq) && !faites.iter().any(|x| x.reference.seq == i.seq))
+            });
+            if inclus.len() < liste.len() && absentes_expliquees {
                 cx.incomplet(
                     e,
                     "CLOTURE_HORS_EXPORT",

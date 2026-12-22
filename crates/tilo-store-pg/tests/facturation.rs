@@ -21,7 +21,7 @@ use commun::{Poste, base_neuve};
 use tilo_facturation::{Adresse, NatureFacture, Partie};
 use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::chaine::EnregistrementScelle;
-use tilo_fiscal::export::document_ancre;
+use tilo_fiscal::export::document_ancre_sources;
 use tilo_fiscal::jet::{CodeJet, EvenementJet, VersionLogicielle};
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
 use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
@@ -212,13 +212,13 @@ fn verifier_repertoire(
 ) -> tilo_verify::rapport::Rapport {
     let sans_ancre = Fichiers::depuis_repertoire(dir).unwrap().lire().unwrap();
     let ancre = racine.join("ancre.json");
-    std::fs::write(&ancre, document_ancre(&sans_ancre.key_ids)).unwrap();
+    std::fs::write(&ancre, document_ancre_sources(&sans_ancre.cles())).unwrap();
     let mut fichiers = Fichiers::depuis_repertoire(dir).unwrap();
     fichiers.ancre = Some(ancre);
     verifier_export(
         &fichiers.lire().unwrap(),
         &Options {
-            tetes: Default::default(),
+            tetes: sans_ancre.tetes_declarees(),
             exiger_tete: true,
         },
     )

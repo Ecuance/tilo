@@ -11,10 +11,10 @@ use serde::Serialize;
 use tilo_api_types::EnregistrementDto;
 use tilo_fiscal::chaine::{EnregistrementScelle, TeteAttendue};
 use tilo_fiscal::domaine::Mode;
-use tilo_fiscal::export::{JeuExporte, document_ancre};
+use tilo_fiscal::export::{JeuExporte, document_ancre_sources};
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::numerotation::Seq;
-use tilo_fiscal::signature::KeyId;
+use tilo_fiscal::trousseau::CleVerification;
 use tilo_poste_noyau::JeuSignataires as _;
 use tilo_store_local::{
     CacheReferentiel, ComplementsExport, OptionsOuverture, StoreLocal, nom_fichier,
@@ -95,13 +95,13 @@ pub fn exporter_et_verifier(
     store.exporter_controle(vers, &complements).map_err(ctl)?;
     drop(store);
 
-    let mut ids: Vec<KeyId> = vec![
-        poste.signataires.pq().key_id(),
-        poste.signataires.cl().key_id(),
+    let mut cles = vec![
+        CleVerification::depuis_signataire(poste.signataires.pq(), Some(source.clone())),
+        CleVerification::depuis_signataire(poste.signataires.cl(), Some(source.clone())),
     ];
-    ids.extend(poste.cles_serveur.iter().map(|c| *c.key_id()));
+    cles.extend(poste.cles_serveur.iter().cloned());
     let ancre: PathBuf = vers.with_extension("ancre.json");
-    std::fs::write(&ancre, document_ancre(&ids)).map_err(ctl)?;
+    std::fs::write(&ancre, document_ancre_sources(&cles)).map_err(ctl)?;
 
     let mut f = Fichiers::depuis_repertoire(vers).map_err(ctl)?;
     f.ancre = Some(ancre.clone());

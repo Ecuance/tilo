@@ -152,6 +152,23 @@ fn manifeste_vecteur_fige_et_aller_retour() {
     assert_eq!(ManifesteArchiveV1::depuis_canon(&octets).unwrap(), m);
 }
 
+/// LEG-CONS-01 : dix ans révolus, au jour près (29 février ramené au 28).
+#[test]
+fn retention_de_dix_ans_au_jour_pres() {
+    for (fin, minimum, veille) in [
+        (d(2027, 12, 31), d(2037, 12, 31), d(2037, 12, 30)),
+        (d(2028, 2, 29), d(2038, 2, 28), d(2038, 2, 27)),
+    ] {
+        let mut m = exemple();
+        m.exercice.1 = fin;
+        m.periode_metier.1 = fin;
+        m.retain_until = minimum;
+        assert!(m.canoniser().is_ok(), "{:?}", m.valider());
+        m.retain_until = veille;
+        assert!(m.canoniser().is_err());
+    }
+}
+
 #[test]
 fn manifestes_non_conformes_refuses() {
     let refuse = |m: ManifesteArchiveV1| assert!(m.canoniser().is_err());

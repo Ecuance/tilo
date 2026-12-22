@@ -20,6 +20,7 @@
 //! - [`merkle`] : arbres de Merkle SHA-512 à séparation de domaine (MS § 4.4) ;
 //! - [`schema`] : lecture stricte des canons métier (schéma fermé), sommes bornées ;
 //! - [`ticket`] : canon `TICKET` (lignes, TVA, règlements, corrections) en types simples ;
+//! - [`calcul`] : formules figées des montants d'un ticket, par version du moteur ;
 //! - [`cloture`] : canon `CLOTURE` (J, M, exercice), moteur unique de totaux, grand total
 //!   perpétuel et recalcul normatif d'une clôture (base de `tilo-verify`) ;
 //! - [`session`] : canons des sessions de caisse et des espèces, suivi pur des espèces (INV-CLO-14) ;
@@ -46,6 +47,7 @@ pub mod ancrage;
 pub mod archive;
 pub mod attestation_export;
 pub mod auteur;
+pub mod calcul;
 pub mod canon;
 pub mod chaine;
 pub mod cloture;

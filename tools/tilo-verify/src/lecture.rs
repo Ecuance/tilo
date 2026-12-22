@@ -23,7 +23,7 @@ use serde_json::value::RawValue;
 use tilo_fiscal::chaine::{
     EnTete, EnregistrementScelle, EtatChaine, ParametresGenese, TeteAttendue, genese,
 };
-use tilo_fiscal::export::{FORMAT_ANCRE, JeuExporte};
+use tilo_fiscal::export::{FORMAT_ANCRE, FORMAT_ANCRE_V2, JeuExporte};
 use tilo_fiscal::hachage::{AlgoHachage, Empreinte512};
 use tilo_fiscal::numerotation::{NumDoc, PolitiqueId, Seq, Siren, SourceId, TypeEnr};
 use tilo_fiscal::politique::{PolitiqueVerification, RegistrePolitiques};
@@ -181,9 +181,45 @@ pub struct Export {
     /// Jeux de référentiel.
     pub jeux: Vec<JeuExporte>,
     /// Ancre de confiance externe (empreintes de clés connues hors export), si fournie.
-    pub ancre: Option<BTreeSet<KeyId>>,
+    pub ancre: Option<Ancre>,
     /// Manifeste de l'export, s'il est présent.
     pub manifeste: Option<ManifesteLu>,
+    /// Export lu depuis un répertoire : un `manifeste.json` y est attendu si c'est celui d'un
+    /// serveur (F-FIS-13).
+    pub attend_manifeste: bool,
+}
+
+/// Ancre de confiance externe : clés publiques admises, connues hors de l'export (AR § 14.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ancre {
+    /// `TILO-VERIFY-ANCRE/1` : clés seules, sans la source de chacune.
+    SansSource(BTreeSet<KeyId>),
+    /// `TILO-VERIFY-ANCRE/2` : clés et source que chacune est autorisée à signer.
+    ParSource(BTreeMap<KeyId, Option<SourceId>>),
+}
+
+impl Export {
+    /// Têtes déclarées par l'export lui-même (`tete_attendue` de `sources.json`).
+    ///
+    /// À ne passer dans [`crate::verification::Options::tetes`] que si l'appelant vient de produire
+    /// l'export depuis le registre qui fait foi : pour un export reçu d'un tiers, ces têtes ne
+    /// prouvent pas l'absence de troncature (INV-INALT-10).
+    #[must_use]
+    pub fn tetes_declarees(&self) -> BTreeMap<SourceId, TeteAttendue> {
+        self.sources
+            .iter()
+            .filter_map(|(s, d)| d.tete_attendue.map(|t| (s.clone(), t)))
+            .collect()
+    }
+
+    /// Clés du trousseau, avec leur source.
+    #[must_use]
+    pub fn cles(&self) -> Vec<CleVerification> {
+        self.key_ids
+            .iter()
+            .filter_map(|k| self.trousseau.obtenir(k).cloned())
+            .collect()
+    }
 }
 
 /// Contenus déjà en mémoire, par chemin (fichiers extraits d'une archive ZIP) : un chemin présent
@@ -213,7 +249,7 @@ pub struct Fichiers {
     pub pieces_signatures: Vec<PathBuf>,
     /// Jeux de référentiel (`referentiel/jeux*.jsonl`), facultatifs.
     pub jeux: Vec<PathBuf>,
-    /// Ancre de confiance externe (`TILO-VERIFY-ANCRE/1`), fournie hors export.
+    /// Ancre de confiance externe (`TILO-VERIFY-ANCRE/2`, ou `/1`), fournie hors export.
     pub ancre: Option<PathBuf>,
     /// Manifeste de l'export (`manifeste.json`, `TILO-VERIFY-MANIFESTE/1`), facultatif.
     pub manifeste: Option<PathBuf>,
@@ -434,6 +470,7 @@ impl Fichiers {
             jeux,
             ancre,
             manifeste,
+            attend_manifeste: self.racine.is_some(),
         })
     }
 
@@ -1071,18 +1108,53 @@ fn lire_jeu(texte: &str) -> Result<JeuExporte, String> {
 #[serde(deny_unknown_fields)]
 struct FichierAncre {
     format: String,
-    key_ids: Vec<String>,
+    /// `TILO-VERIFY-ANCRE/1`.
+    #[serde(default)]
+    key_ids: Option<Vec<String>>,
+    /// `TILO-VERIFY-ANCRE/2`.
+    #[serde(default)]
+    cles: Option<Vec<CleAncre>>,
 }
 
-fn lire_ancre(memoire: &Memoire, chemin: &Path) -> Result<BTreeSet<KeyId>, ErreurLecture> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CleAncre {
+    key_id: String,
+    #[serde(default)]
+    source_id: Option<String>,
+}
+
+fn lire_ancre(memoire: &Memoire, chemin: &Path) -> Result<Ancre, ErreurLecture> {
     let f: FichierAncre = lire_json(memoire, chemin)?;
-    if f.format != FORMAT_ANCRE {
-        return Err(format_non_pris(chemin, &f.format, FORMAT_ANCRE));
+    let erreur = |detail: String| fichier(chemin, detail);
+    match (f.format.as_str(), f.key_ids, f.cles) {
+        (FORMAT_ANCRE, Some(ids), None) => ids
+            .iter()
+            .map(|k| key_id(k).map_err(erreur))
+            .collect::<Result<_, _>>()
+            .map(Ancre::SansSource),
+        (FORMAT_ANCRE_V2, None, Some(cles)) => {
+            let mut admises = BTreeMap::new();
+            for c in &cles {
+                let k = key_id(&c.key_id).map_err(erreur)?;
+                let s = c
+                    .source_id
+                    .as_deref()
+                    .map(source)
+                    .transpose()
+                    .map_err(erreur)?;
+                if admises.insert(k, s).is_some() {
+                    return Err(erreur(format!("clé {} citée deux fois", k.court())));
+                }
+            }
+            Ok(Ancre::ParSource(admises))
+        }
+        (FORMAT_ANCRE | FORMAT_ANCRE_V2, _, _) => Err(erreur(format!(
+            "champs incompatibles avec le format {}",
+            f.format
+        ))),
+        _ => Err(format_non_pris(chemin, &f.format, FORMAT_ANCRE_V2)),
     }
-    f.key_ids
-        .iter()
-        .map(|k| key_id(k).map_err(|e| fichier(chemin, e)))
-        .collect()
 }
 
 /// Analyse une tête attendue donnée en ligne de commande : `SOURCE=SEQ:HASH`.

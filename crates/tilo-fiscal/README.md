@@ -22,6 +22,7 @@ conversion depuis le modèle métier vit dans `tilo-scellement`.
 | `merkle` | arbre SHA-512 à la RFC 6962 avec étiquettes de domaine (feuille, nœud, vide) | MS § 4.4 |
 | `ticket` | `TicketCanonV1` (VENTE, ANNULATION, RETOUR ; 5 types de correction dont `CORRECTION_REGLEMENT`), encodage / décodage strict, `valider` (INV-04, CL I-04, INV-INALT-05, INV-CLO-13), `sceller_ticket` | MS § 3.4.1, D-ARB-01 |
 | `sceau` | TBS `FR-TILO/MANIFESTE/1` et `FR-TILO/ARCHIVE/1`, signature détachée du manifeste (`FR-TILO-SIGNATURE-MANIFESTE/1`) et sceau externe du ZIP (`FR-TILO-SCEAU/1`), signatures ML-DSA-87 en base64 segmenté, vérification stricte (trousseau, politique, les deux algorithmes) | AR § 9 |
+| `calcul` | formules de ligne et de TVA figées par version de moteur (`MOTEURS_TICKET`), recalculées par `TicketCanonV1::valider` (I-VEN-01, 02, 03, 05) | MET § 4.1 à 4.3 |
 | `cloture` | `ClotureCanonV1` (J / M / A), moteur de totaux unique `agreger` / `fusionner` (INV-CLO-07), `Perpetuel::avancer` sans remise à zéro (INV-CLO-04), cumuls à date (INV-CLO-10), couverture + racine de Merkle, `sceller_cloture`, recalcul normatif `verifier_z` / `verifier_cloture_superieure` (INV-CLO-01 à 13) | CL § 2–8, § 15–17 |
 
 Compilation Windows MSVC sans CMake ni NASM : `aws-lc-rs` avec la fonctionnalité `prebuilt-nasm`.

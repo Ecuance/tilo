@@ -11,12 +11,14 @@
 //! `tilo-verify`) : signes imposés par nature (CL I-04), cohérence nature / `type_correction` /
 //! référence d'origine (INV-INALT-05/06, D-ARB-01 : `CORRECTION_REGLEMENT` présent dès `canon_v = 1`),
 //! INV-04 (Σ lignes, Σ TVA, Σ règlements), une entrée de TVA par taux, mode = mode de la source
-//! (CLAUDE.md règle 4, INV-CLO-13).
+//! (CLAUDE.md règle 4, INV-CLO-13), montants recalculés avec les formules figées de la version
+//! `moteur_v` déclarée (I-VEN-01, 02, 03, 05 ; [`crate::calcul`]).
 //!
 //! Écarts assumés avec MS § 3.4.1 (`canon_v = 1` non figé, D-CERT-03) : un seul `pu` dans la base du
 //! ticket (`base_calcul`) au lieu de `pu_ttc` / `pu_ht` ; montants de ligne avant (`total_*`) **et**
 //! après (`net_*`) remise de ticket, pour que la ventilation par taux soit recalculable.
 
+use crate::calcul;
 use crate::canon::{self, CANON_V, ValeurCanonique};
 use crate::chaine::{EnregistrementScelle, ErreurScellement, EtatChaine};
 use crate::domaine::Mode;
@@ -25,7 +27,7 @@ use crate::jet::{RefOperateur, RefSession, VersionLogicielle};
 use crate::numerotation::{NatureSource, NumDoc, Seq, Siren, SourceId, TypeEnr};
 use crate::politique::PolitiqueVerification;
 use crate::schema::{
-    Champs, ErreurSchema, Objet, code_valide, entier_u64, invalide, somme, texte_valide,
+    Champs, ErreurSchema, Objet, code_valide, difference, entier_u64, invalide, somme, texte_valide,
 };
 use crate::signature::Signataire;
 use crate::temps::{DateMetier, Horodatage};
@@ -167,6 +169,15 @@ impl Montants {
             ht: somme(self.ht, autre.ht)?,
             tva: somme(self.tva, autre.tva)?,
             ttc: somme(self.ttc, autre.ttc)?,
+        })
+    }
+
+    /// Différence composante par composante, bornée.
+    pub(crate) fn moins(&self, autre: &Montants) -> Result<Montants, ErreurSchema> {
+        Ok(Montants {
+            ht: difference(self.ht, autre.ht)?,
+            tva: difference(self.tva, autre.tva)?,
+            ttc: difference(self.ttc, autre.ttc)?,
         })
     }
 
@@ -601,6 +612,10 @@ pub enum ErreurTicket {
         /// Source de la chaîne.
         chaine: String,
     },
+    /// Montants produits par une version du moteur de calcul que ce logiciel ne sait pas
+    /// recalculer : ce n'est pas une altération, le contrôle est incomplet.
+    #[error("I-VEN-01 : version {0} du moteur de calcul inconnue, montants non recalculés")]
+    MoteurInconnu(u16),
     /// Échec du scellement.
     #[error(transparent)]
     Scellement(#[from] ErreurScellement),
@@ -674,7 +689,75 @@ impl TicketCanonV1 {
         self.etablissement.valider()?;
         self.valider_correction()?;
         self.valider_lignes()?;
-        self.valider_totaux()
+        self.valider_totaux()?;
+        // En dernier : une version inconnue ne masque aucune autre incohérence.
+        match self.moteur_v {
+            1 => self.valider_calculs_v1(),
+            v => Err(ErreurTicket::MoteurInconnu(v)),
+        }
+    }
+
+    /// Recalcul des montants avec les formules figées de `moteur_v = 1` ([`crate::calcul`]) :
+    /// brut (I-VEN-02), HT et TVA avant et après remise de ticket (I-VEN-01), bornes des remises
+    /// (I-VEN-03), ventilation des remises de ticket (I-VEN-05). Le brut d'un retour est un
+    /// prorata de l'original : il est contrôlé avec lui ([`crate::cumul`]).
+    fn valider_calculs_v1(&self) -> Result<(), ErreurTicket> {
+        use std::collections::BTreeMap;
+        let vente = self.nature == NatureTicket::Vente;
+        let mut remises: BTreeMap<u32, Montants> = BTreeMap::new();
+        for l in &self.lignes {
+            let n = l.num;
+            let Some(taux) = l.taux_tva_bp else { continue };
+            if self.nature != NatureTicket::Retour {
+                exiger(
+                    calc(calcul::brut_v1(l.pu, l.quantite_milli), "I-VEN-02")? == l.brut,
+                    "I-VEN-02",
+                    format!("ligne {n} : brut ≠ PU × quantité"),
+                )?;
+            }
+            let bornes = if vente {
+                l.remise <= l.brut && l.parts_remise_ticket.iter().all(|p| *p >= 0)
+            } else {
+                l.remise >= l.brut && l.parts_remise_ticket.iter().all(|p| *p <= 0)
+            };
+            exiger(
+                bornes,
+                "I-VEN-03",
+                format!("ligne {n} : remise hors de [0, brut]"),
+            )?;
+            let net = calc(difference(l.brut, l.remise), "I-VEN-02")?;
+            exiger(
+                calc(calcul::montants_v1(net, taux, self.base_calcul), "I-VEN-01")? == l.total,
+                "I-VEN-01",
+                format!("ligne {n} : HT ou TVA différents du calcul au taux déclaré"),
+            )?;
+            let net = calc(difference(net, l.part_remise_ticket), "I-VEN-11")?;
+            exiger(
+                calc(calcul::montants_v1(net, taux, self.base_calcul), "I-VEN-01")? == l.net,
+                "I-VEN-01",
+                format!("ligne {n} : montants nets différents du calcul au taux déclaré"),
+            )?;
+            calc(
+                l.total
+                    .moins(&l.net)
+                    .and_then(|m| ajouter_taux(&mut remises, taux, &m)),
+                "I-VEN-05",
+            )?;
+        }
+        let mut ventilees: BTreeMap<u32, Montants> = BTreeMap::new();
+        for v in self.remises_globales.iter().flat_map(|r| &r.ventilation) {
+            calc(
+                ajouter_taux(&mut ventilees, v.taux_tva_bp, &v.montants),
+                "I-VEN-05",
+            )?;
+        }
+        remises.retain(|_, m| *m != Montants::ZERO);
+        ventilees.retain(|_, m| *m != Montants::ZERO);
+        exiger(
+            remises == ventilees,
+            "I-VEN-05",
+            "ventilation des remises de ticket par taux",
+        )
     }
 
     fn valider_correction(&self) -> Result<(), ErreurTicket> {

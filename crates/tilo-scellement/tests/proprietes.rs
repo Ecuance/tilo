@@ -2,6 +2,10 @@
 //! Propriétés des totaux sur des ventes du modèle métier converties en TICKET canon
 //! (CL § 17.2) : perpétuel monotone en valeur absolue cumulée et égal à la somme des Z
 //! (INV-CLO-04/05), somme des taux = total (INV-04), additivité (INV-CLO-07).
+//!
+//! Contrôle croisé des formules figées de `tilo-fiscal` (`calcul`, `cumul`) avec le moteur de
+//! `tilo-domain` : tout ticket métier, annulation et suite de retours est admis (I-VEN-01, 02, 03,
+//! 05, 12 ; INV-INALT-05/06).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -13,8 +17,16 @@ mod commun;
 
 use commun::*;
 use proptest::prelude::*;
-use tilo_domain::vente::TicketValide;
+use tilo_domain::catalogue::{CompositionResolue, LigneResolue, RoleLigne};
+use tilo_domain::valeurs::{BasePrix, Libelle, Quantite};
+use tilo_domain::vente::{
+    CumulRetours, DemandeRetour, Panier, RemiseManuelle, RemiseTicket, TicketValide,
+    TypeRemiseLigne, TypeRemiseTicket,
+};
+use tilo_fiscal::chaine::RefEnregistrement;
 use tilo_fiscal::cloture::{MOTEUR_V, Perpetuel, agreger};
+use tilo_fiscal::cumul::RegistreCorrections;
+use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::numerotation::{Seq, SourceId};
 use tilo_fiscal::ticket::{RefDocument, TicketCanonV1, TypeCorrection};
 use tilo_scellement::conversion::ticket_canon;
@@ -109,5 +121,148 @@ proptest! {
         let relu = TicketCanonV1::depuis_canon(&octets).unwrap();
         prop_assert_eq!(&relu, &t);
         prop_assert_eq!(t.totaux.ttc, v.totaux().ttc.centimes());
+    }
+}
+
+/// Ligne tirée au hasard : prix, quantité en millièmes, taux, genre (article, option de la ligne
+/// précédente, menu à deux composants), remise de ligne en points de base.
+type Tirage = (i64, i64, usize, u8, u16);
+
+fn ligne_tiree(
+    i: usize,
+    pu: i64,
+    milli: i64,
+    t: usize,
+    base: BasePrix,
+    role: RoleLigne,
+) -> LigneResolue {
+    let mut l = article(&format!("ART{i}"), pu, milli, TAUX[t]);
+    l.prix.base = base;
+    l.role = role;
+    l
+}
+
+/// Panier quelconque : bases TTC et HT, options, menus, remises de ligne et de ticket.
+fn panier(base: BasePrix, tirages: &[Tirage], remises: &[(bool, i64)]) -> Option<TicketValide> {
+    let mut p = Panier::nouveau(base);
+    let mut derniere = None;
+    for (i, (pu, milli, t, genre, remise)) in tirages.iter().enumerate() {
+        let num = match (genre, derniere) {
+            (0, Some(parent)) => {
+                let l = ligne_tiree(i, *pu, *milli, *t, base, RoleLigne::Option);
+                let Ok(n) = p.ajouter_option(parent, l) else {
+                    continue;
+                };
+                n
+            }
+            (1, _) => {
+                let mut menu = ligne_tiree(i, 0, 1000, *t, base, RoleLigne::Composition);
+                menu.taux = None;
+                let composants = vec![
+                    ligne_tiree(i, *pu, 1000, *t, base, RoleLigne::Composant),
+                    ligne_tiree(i + 100, 777, 1000, (*t + 1) % 4, base, RoleLigne::Composant),
+                ];
+                p.ajouter_composition(CompositionResolue { menu, composants })
+                    .unwrap();
+                derniere = None;
+                continue;
+            }
+            _ => p
+                .ajouter(ligne_tiree(i, *pu, *milli, *t, base, RoleLigne::Article))
+                .unwrap(),
+        };
+        derniere = Some(num);
+        if *remise > 0 {
+            let r = RemiseManuelle {
+                type_remise: TypeRemiseLigne::Pourcent(*remise),
+                libelle: Libelle::nouveau("Remise").unwrap(),
+                motif: None,
+            };
+            p.remise_ligne(num, r).unwrap();
+        }
+    }
+    for (pourcent, valeur) in remises {
+        // Une remise supérieure au restant est refusée par le panier : ignorée.
+        let _ = p.ajouter_remise_ticket(RemiseTicket {
+            type_remise: if *pourcent {
+                TypeRemiseTicket::Pourcent(u16::try_from(*valeur).unwrap())
+            } else {
+                TypeRemiseTicket::Montant(m(*valeur))
+            },
+            libelle: Libelle::nouveau("Geste").unwrap(),
+            motif: None,
+        });
+    }
+    let ttc = p.totaux().unwrap().ttc.centimes();
+    // Règlement mixte avec rendu en espèces.
+    p.valider(
+        &[
+            reglement("CB", ttc / 3),
+            reglement("ESPECES", ttc - ttc / 3 + 130),
+        ],
+        &moyens(),
+    )
+    .ok()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(384))]
+
+    #[test]
+    fn tout_ticket_metier_passe_les_controles_fiscaux(
+        ht in any::<bool>(),
+        tirages in prop::collection::vec((0i64..5_000, 1i64..9_000, 0usize..4, 0u8..4, 0u16..6_000), 1..6),
+        remises in prop::collection::vec((any::<bool>(), 0i64..3_000), 0..3),
+        retours in prop::collection::vec((0usize..6, 1i64..9_000, any::<bool>()), 0..12),
+    ) {
+        let base = if ht { BasePrix::Ht } else { BasePrix::Ttc };
+        let Some(v) = panier(base, &tirages, &remises) else { return Ok(()); };
+        let source = SourceId::nouveau("P-E01-P01").unwrap();
+        let date = d(2027, 1, 4);
+        let reference = |seq: u64| RefEnregistrement {
+            source_id: source.clone(),
+            seq: Seq::depuis_lecture(seq).unwrap(),
+            hash: Empreinte512::depuis_octets([u8::try_from(seq).unwrap(); 64]),
+        };
+        let r = RefDocument {
+            source_id: source.clone(),
+            seq: reference(1).seq,
+            numero: "E01-P01-00000001".to_owned(),
+            hash: reference(1).hash,
+        };
+        let ctx = |tc| contexte(&source, date, Some(correction(tc, r.clone(), false)));
+        // `ticket_canon` appelle `valider` : formules figées contre moteur métier.
+        let t = ticket_canon(&v, &contexte(&source, date, None)).unwrap();
+        let mut vierge = RegistreCorrections::nouveau();
+        vierge.enregistrer(&reference(1), &t).unwrap();
+
+        let a = v.annulation(reference_domaine(&r)).unwrap();
+        let a = ticket_canon(&a, &ctx(TypeCorrection::AnnulationTotale)).unwrap();
+        prop_assert_eq!(vierge.controler(&a), Ok(()));
+
+        let racines: Vec<_> = v.lignes().iter().filter(|l| l.parent_num.is_none()).collect();
+        let mut cumul = CumulRetours::nouveau();
+        let mut registre = vierge.clone();
+        let mut faits = 0u64;
+        for (i, milli, tout) in retours {
+            let l = racines[i % racines.len()];
+            let restant = l.quantite.milliemes() - cumul.ligne(l.num).quantite.milliemes();
+            let q = if tout { restant } else { milli.min(restant) };
+            if q <= 0 { continue; }
+            let demande = [DemandeRetour { num: l.num, quantite: Quantite::depuis_milliemes(q).unwrap() }];
+            let Ok(montants) = v.montants_retour(&demande, &cumul) else { continue };
+            let Ok(retour) = v.retour(
+                reference_domaine(&r), &demande, &cumul,
+                &[reglement("CB", montants.ttc.centimes())], &moyens(),
+            ) else { continue };
+            let c = ticket_canon(&retour, &ctx(TypeCorrection::RetourPartiel)).unwrap();
+            // Registre complet, puis registre qui ignore les retours des autres postes.
+            prop_assert_eq!(registre.enregistrer(&reference(faits + 2), &c), Ok(()));
+            if faits < 5 {
+                prop_assert_eq!(vierge.controler(&c), Ok(()));
+            }
+            cumul.enregistrer(&retour).unwrap();
+            faits += 1;
+        }
     }
 }

@@ -197,9 +197,14 @@ fn exiger_tete_sans_tete_est_une_entree_incomplete() {
     let s = tilo_verify(&["export", &chemin(dir.path()), "--exiger-tete"]);
     assert_eq!(s.code, 2);
     assert!(s.stderr.contains("--exiger-tete"), "{}", s.stderr);
+    // La tête déclarée par l'export lui-même ne prouve pas qu'il est complet (INV-INALT-10).
     let dir = jeu.ecrire_avec(true);
     let [a, f] = ancre(dir.path());
-    let s = tilo_verify(&["export", &chemin(dir.path()), "--exiger-tete", &a, &f]);
+    let export = chemin(dir.path());
+    let s = tilo_verify(&["export", &export, "--exiger-tete", &a, &f]);
+    assert_eq!(s.code, 2, "{}", s.stdout);
+    let tete = jeu.sources[0].tete_cli();
+    let s = tilo_verify(&["export", &export, "--exiger-tete", "--tete", &tete, &a, &f]);
     assert_eq!(s.code, 0, "{}", s.stdout);
 }
 
@@ -214,7 +219,11 @@ fn plusieurs_sources_entrelacees() {
     );
     let dir = jeu.ecrire_avec(true);
     let [a, f] = ancre(dir.path());
-    let (code, r) = rapport_json(dir.path(), &["--exiger-tete", &a, &f]);
+    let (t3, t4) = (jeu.sources[0].tete_cli(), jeu.sources[1].tete_cli());
+    let (code, r) = rapport_json(
+        dir.path(),
+        &["--exiger-tete", "--tete", &t3, "--tete", &t4, &a, &f],
+    );
     assert_eq!(code, 0, "{r:#}");
     assert_eq!(r["sources"].as_array().unwrap().len(), 2);
     assert_eq!(r["sources"][1]["source_id"], "P-E01-P04");
@@ -478,4 +487,230 @@ fn troncature_detectee_par_l_ancrage_externe() {
     let (code, r) = rapport_json(dir.path(), &opt);
     assert_eq!(code, 1);
     assert!(codes(&r).contains(&"ANCRAGE_ILLISIBLE".to_owned()));
+}
+
+fn avertissements(r: &serde_json::Value) -> String {
+    r["avertissements"].to_string()
+}
+
+/// INV-INALT-10 : un export tronqué dont `sources.json` déclare la tête tronquée n'est jamais
+/// conforme sans réserve.
+#[test]
+fn tete_declaree_par_l_export_tronque_signalee() {
+    let mut jeu = JeuEssai::simple(3);
+    let vraie_tete = jeu.sources[0].tete_cli();
+    jeu.enregistrements.pop();
+    jeu.signatures.retain(|l| !l.contains("\"seq\":5,"));
+    jeu.sources[0].chaine.pop();
+    let dir = jeu.ecrire_avec(true);
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &[&a, &f]);
+    assert_eq!(code, 3, "{r:#}");
+    assert!(
+        avertissements(&r).contains("déclarée par l'export"),
+        "{r:#}"
+    );
+    let (code, r) = rapport_json(dir.path(), &["--tete", &vraie_tete, &a, &f]);
+    assert_eq!(code, 1);
+    assert_eq!(codes(&r), ["TETE_INATTENDUE"]);
+}
+
+/// F-FIS-13 : un export du serveur sans `manifeste.json` est signalé (manifeste retiré ?).
+#[test]
+fn manifeste_absent_signale() {
+    let jeu = JeuEssai::depuis(vec![SourceEssai::nouvelle("SRV-E01", 0)], false);
+    let dir = jeu.ecrire();
+    let tete = jeu.sources[0].tete_cli();
+    let [a, f] = ancre(dir.path());
+    let (_, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert!(avertissements(&r).contains("manifeste.json"), "{r:#}");
+    commun::ecrire_manifeste(dir.path());
+    let (_, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert!(!avertissements(&r).contains("manifeste.json"), "{r:#}");
+}
+
+/// Une reprise déclarée par l'export masque le début de la chaîne : signalée.
+#[test]
+fn reprise_declaree_par_l_export_signalee() {
+    let mut jeu = JeuEssai::simple(3);
+    let chaine = &jeu.sources[0].chaine;
+    let (c2, c3) = (chaine[1].clone(), chaine[2].clone());
+    // Le début (seq 1 et 2) est retiré ; reprise juste après seq 2.
+    jeu.enregistrements.drain(..2);
+    jeu.signatures
+        .retain(|l| !l.contains("\"seq\":1,") && !l.contains("\"seq\":2,"));
+    let dir = jeu.ecrire();
+    let sources = std::fs::read_to_string(dir.path().join("sources.json")).unwrap();
+    let reprise = format!(
+        ",\"reprise\":{{\"hash\":\"{}\",\"par_type\":{{}},\"rang_politique\":1,\"seq\":2}}}}]}}",
+        c2.hash.en_hex()
+    );
+    std::fs::write(
+        dir.path().join("sources.json"),
+        sources.trim_end().strip_suffix("}]}").unwrap().to_owned() + &reprise,
+    )
+    .unwrap();
+    assert_eq!(c3.en_tete.prev_hash, c2.hash);
+    let tete = jeu.sources[0].tete_cli();
+    let [a, f] = ancre(dir.path());
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, &a, &f]);
+    assert_eq!(code, 3, "{r:#}");
+    assert!(avertissements(&r).contains("reprise"), "{r:#}");
+}
+
+/// AR § 14.1 : la clé d'un poste présentée comme celle d'un autre est détectée par une ancre qui
+/// lie chaque clé à sa source ; une ancre sans source est encore lue, avec une réserve.
+#[test]
+fn cle_attribuee_a_une_autre_source() {
+    let vrai = JeuEssai::depuis(
+        vec![
+            SourceEssai::nouvelle("P-E01-P03", 1),
+            SourceEssai::nouvelle("P-E01-P04", 1),
+        ],
+        false,
+    );
+    let (v2, v1) = (vrai.ancre_json(), vrai.ancre_v1_json());
+    // Le détenteur des clés de P04 fabrique une chaîne P03 et les étiquette P03.
+    let p04 = vrai.sources.into_iter().nth(1).unwrap();
+    let jeu = JeuEssai::depuis(vec![SourceEssai::usurpee("P-E01-P03", p04)], false);
+    let dir = jeu.ecrire();
+    let tete = jeu.sources[0].tete_cli();
+    let ancre = dir.path().join("ancre-remise.json");
+
+    std::fs::write(&ancre, v2).unwrap();
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, "--ancre", &chemin(&ancre)]);
+    assert_eq!(code, 1, "{r:#}");
+    assert_eq!(
+        codes(&r),
+        ["CLE_SOURCE_DIVERGENTE", "CLE_SOURCE_DIVERGENTE"]
+    );
+
+    std::fs::write(&ancre, v1).unwrap();
+    let (code, r) = rapport_json(dir.path(), &["--tete", &tete, "--ancre", &chemin(&ancre)]);
+    assert_eq!(code, 3, "{r:#}");
+    assert!(avertissements(&r).contains("TILO-VERIFY-ANCRE/1"), "{r:#}");
+}
+
+/// Jeton RFC 3161 fabriqué sans certificat ni signature valable, pour l'empreinte donnée.
+fn jeton_forge(empreinte: &[u8]) -> Vec<u8> {
+    use cms::cert::IssuerAndSerialNumber;
+    use cms::content_info::{CmsVersion, ContentInfo};
+    use cms::signed_data::{
+        EncapsulatedContentInfo, SignedData, SignerIdentifier, SignerInfo, SignerInfos,
+    };
+    use der::asn1::{Int, OctetString, SetOfVec};
+    use der::{Any, Encode};
+    use tilo_verify::horodatage as h;
+    use x509_cert::attr::Attribute;
+    use x509_cert::spki::AlgorithmIdentifier;
+
+    let alg = |oid| AlgorithmIdentifier {
+        oid,
+        parameters: None,
+    };
+    let octets = |o: &[u8]| OctetString::new(o.to_vec()).unwrap();
+    // TSTInfo minimal encodé à la main (RFC 3161 § 2.4.2) : version, politique, empreinte, série,
+    // date.
+    let empreinte = x509_tsp::MessageImprint {
+        hash_algorithm: alg(h::OID_SHA512),
+        hashed_message: octets(empreinte),
+    };
+    let mut corps = vec![0x02, 0x01, 0x01, 0x06, 0x03, 0x2a, 0x03, 0x04];
+    corps.extend(empreinte.to_der().unwrap());
+    corps.extend(Int::new(&[7]).unwrap().to_der().unwrap());
+    corps.extend([0x18, 15]);
+    corps.extend(b"20270115104207Z");
+    let mut tst = vec![0x30, u8::try_from(corps.len()).unwrap()];
+    tst.extend(corps);
+    let condensat = tilo_fiscal::hachage::sha512(&tst);
+    let attribut = |oid, valeur: Any| Attribute {
+        oid,
+        values: SetOfVec::try_from(vec![valeur]).unwrap(),
+    };
+    let signataire = SignerInfo {
+        version: CmsVersion::V1,
+        sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+            issuer: Default::default(),
+            serial_number: x509_cert::serial_number::SerialNumber::new(&[1]).unwrap(),
+        }),
+        digest_alg: alg(h::OID_SHA512),
+        signed_attrs: Some(
+            SetOfVec::try_from(vec![
+                attribut(
+                    h::OID_ATTR_CONTENT_TYPE,
+                    Any::encode_from(&h::OID_CT_TSTINFO).unwrap(),
+                ),
+                attribut(
+                    h::OID_ATTR_MESSAGE_DIGEST,
+                    Any::encode_from(&octets(condensat.octets())).unwrap(),
+                ),
+            ])
+            .unwrap(),
+        ),
+        signature_algorithm: alg(h::OID_ECDSA_SHA512),
+        signature: octets(&[0; 64]),
+        unsigned_attrs: None,
+    };
+    let sd = SignedData {
+        version: CmsVersion::V3,
+        digest_algorithms: SetOfVec::try_from(vec![alg(h::OID_SHA512)]).unwrap(),
+        encap_content_info: EncapsulatedContentInfo {
+            econtent_type: h::OID_CT_TSTINFO,
+            econtent: Some(Any::encode_from(&octets(&tst)).unwrap()),
+        },
+        certificates: None,
+        crls: None,
+        signer_infos: SignerInfos(SetOfVec::try_from(vec![signataire]).unwrap()),
+    };
+    ContentInfo {
+        content_type: h::OID_SIGNED_DATA,
+        content: Any::encode_from(&sd).unwrap(),
+    }
+    .to_der()
+    .unwrap()
+}
+
+/// F-FIS-15, AR § 9.4 : un jeton d'ancrage dont la signature n'est pas vérifiée n'est jamais
+/// présenté comme valide ; avec des certificats de TSA reconnus, il est refusé.
+#[test]
+fn jeton_d_ancrage_forge_jamais_valide() {
+    use tilo_fiscal::ancrage::{Ancrage, TeteAncree};
+    let jeu = JeuEssai::simple(1);
+    let d = jeu.sources[0].chaine.last().unwrap().clone();
+    let ancrage = Ancrage::nouveau(
+        tilo_fiscal::temps::Horodatage::depuis_ms_unix(1_800_100_000_000).unwrap(),
+        vec![TeteAncree {
+            source_id: d.en_tete.source_id.clone(),
+            seq: d.en_tete.seq,
+            hash: d.hash,
+        }],
+    )
+    .unwrap();
+    let hors = tempfile::tempdir().unwrap();
+    let fichier = hors.path().join("ancrage.txt");
+    std::fs::write(&fichier, ancrage.en_texte()).unwrap();
+    std::fs::write(
+        hors.path().join("ancrage.txt.tsr"),
+        jeton_forge(ancrage.empreinte().octets()),
+    )
+    .unwrap();
+    let dir = jeu.ecrire();
+    let f = chemin(&fichier);
+    let (code, r) = rapport_json(dir.path(), &["--ancrage", &f]);
+    assert_eq!(code, 3, "{r:#}");
+    let a = avertissements(&r);
+    assert!(!a.contains("valide)"), "{a}");
+    assert!(a.contains("signature de la TSA non vérifiée"), "{a}");
+    assert!(a.contains("origine du jeton non établie"), "{a}");
+
+    let reconnu = "ab".repeat(64);
+    let (code, r) = rapport_json(dir.path(), &["--ancrage", &f, "--tsa-certificat", &reconnu]);
+    // Sans certificat dans le jeton, l'origine reste non établie : jamais 0.
+    assert_eq!(code, 3, "{r:#}");
+    let a = avertissements(&r);
+    assert!(a.contains("certificat de la TSA absent du jeton"), "{a}");
+    assert!(
+        !r.to_string().contains("certificat de la TSA reconnu"),
+        "{r:#}"
+    );
 }
