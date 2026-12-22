@@ -11,6 +11,10 @@
 //! code 3), jamais un jeton accepté en silence. La signature de la TSA est classique : elle complète
 //! les signatures ML-DSA-87 du manifeste et du sceau, elle ne les remplace pas (ADR 0001).
 //!
+//! Le certificat de la TSA doit porter l'usage étendu `id-kp-timeStamping` (RFC 3161 § 2.3) et valoir à
+//! la date `genTime` du jeton ; sinon la signature, même exacte, est rendue **non vérifiée** : elle
+//! n'est pas celle d'une TSA. Ce n'est pas une altération de l'archive (avertissement, code 3).
+//!
 //! Limites (README) : chaîne de certificats de la TSA, liste de confiance eIDAS, LCR et OCSP ne sont
 //! pas validées par cette version (validation long terme : AR § 9.4, § 10).
 
@@ -27,7 +31,7 @@ use sha2::{Digest, Sha384, Sha512};
 use tilo_fiscal::hachage::{Empreinte512, sha512};
 use tilo_fiscal::temps::Horodatage;
 use x509_cert::Certificate;
-use x509_cert::ext::pkix::SubjectKeyIdentifier;
+use x509_cert::ext::pkix::{ExtendedKeyUsage, SubjectKeyIdentifier};
 use x509_cert::spki::AlgorithmIdentifierOwned;
 use x509_tsp::cmpv2::status::PkiStatus;
 use x509_tsp::{TimeStampResp, TstInfo};
@@ -194,6 +198,32 @@ fn certificat_signataire<'a>(sd: &'a SignedData, signer: &SignerInfo) -> Option<
     })
 }
 
+/// Motif pour lequel `cert` ne peut pas signer un jeton daté `date` (depuis l'époque Unix) : usage
+/// étendu `id-kp-timeStamping` absent (RFC 3161 § 2.3) ou date hors de la validité (RFC 5280).
+fn motif_certificat(cert: &Certificate, date: core::time::Duration) -> Option<String> {
+    let tbs = cert.tbs_certificate();
+    let usage = matches!(
+        tbs.get_extension::<ExtendedKeyUsage>(),
+        Ok(Some((_, u))) if u.0.contains(&OID_KP_TIMESTAMPING)
+    );
+    if !usage {
+        return Some(
+            "le certificat du jeton n'a pas l'usage id-kp-timeStamping : ce n'est pas celui d'une TSA (RFC 3161 § 2.3)"
+                .to_owned(),
+        );
+    }
+    let validite = tbs.validity();
+    // `notAfter` est inclus (RFC 5280 § 4.1.2.5), à la seconde.
+    let hors = date < validite.not_before.to_unix_duration()
+        || date.as_secs() > validite.not_after.to_unix_duration().as_secs();
+    hors.then(|| {
+        format!(
+            "date du jeton hors de la validité du certificat de la TSA (du {} au {})",
+            validite.not_before, validite.not_after
+        )
+    })
+}
+
 /// Vérifie un jeton (DER du `ContentInfo`) : `messageImprint` = `empreinte` (SHA-512) et, si
 /// donné, nonce identique à celui de la requête.
 #[allow(clippy::too_many_lines)]
@@ -345,11 +375,13 @@ pub fn verifier_jeton(
                         .map_err(|_| invalide("signature ECDSA de la TSA mal formée"))?;
                     cle.verify_prehash(&h, &sig)
                         .map_err(|_| invalide("signature de la TSA invalide"))?;
-                    SignatureTsa::Verifiee(if alg == OID_ECDSA_SHA384 {
-                        "ECDSA P-384 / SHA-384"
-                    } else {
-                        "ECDSA P-384 / SHA-512"
-                    })
+                    match motif_certificat(c, tst.gen_time.to_unix_duration()) {
+                        Some(motif) => SignatureTsa::NonVerifiee(motif),
+                        None if alg == OID_ECDSA_SHA384 => {
+                            SignatureTsa::Verifiee("ECDSA P-384 / SHA-384")
+                        }
+                        None => SignatureTsa::Verifiee("ECDSA P-384 / SHA-512"),
+                    }
                 }
             }
         }

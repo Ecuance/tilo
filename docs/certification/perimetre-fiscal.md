@@ -43,9 +43,19 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 S'y ajoutent :
 
 - `rust-toolchain.toml` (chaîne de compilation figée) ;
+- le **`Cargo.toml` de la racine**, en entier : profils de compilation (dont `overflow-checks = true`
+  en `release`), lints du workspace, versions et fonctionnalités de `[workspace.dependencies]`. Une
+  modification de ces réglages produit un autre binaire fiscal sans changer ni les crates ni
+  `Cargo.lock`. Le fichier n'est pas découpé en sections, pour qu'aucun réglage ne puisse être oublié :
+  l'ajout d'une crate au workspace, même hors périmètre, change donc aussi l'empreinte ;
 - les **entrées de `Cargo.lock`** des crates ci-dessus et de toutes leurs dépendances transitives
   (nom, version, somme de contrôle) : une montée de version d'une dépendance (ex. `aws-lc-rs`,
   `sha2`, `sqlx`) modifie l'empreinte.
+
+Non couverts par l'empreinte : les réglages donnés hors du dépôt au moment de la compilation
+(variables `RUSTFLAGS`, `CARGO_PROFILE_*`, fichier `.cargo/config.toml` ; le dépôt n'en contient pas).
+La livraison se fait par les scripts et workflows du dépôt, dont le seul `RUSTFLAGS` est
+`--remap-path-prefix` (contrôle de reproductibilité, `ci.yml`).
 
 Hors périmètre : les IHM (`apps/tilo-poste` côté React, `apps/tilo-backoffice`, `apps/tilo-borne`,
 `apps/tilo-site`),

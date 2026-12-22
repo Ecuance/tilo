@@ -383,7 +383,11 @@ async fn facture_avoir_et_refus_pg() {
     let dir = racine.path().join("export");
     depot.exporter_controle(&dir).await.unwrap();
     let rapport = verifier_repertoire(racine.path(), &dir);
-    assert_eq!(rapport.code_sortie(), 0, "{}", rapport.en_texte());
+    // Seule réserve : le contenu des factures n'est pas contrôlé par l'outil (D-FAC-01).
+    assert_eq!(rapport.code_sortie(), 3, "{}", rapport.en_texte());
+    assert_eq!(rapport.nb_anomalies, 0, "{}", rapport.en_texte());
+    assert_eq!(rapport.avertissements.len(), 1, "{}", rapport.en_texte());
+    assert!(rapport.avertissements[0].contains("3 enregistrement(s) FACTURE"));
 
     // E-reporting : tickets de la journée sans Z : exclus et signalés (TECH-EINV-04).
     let lot = depot

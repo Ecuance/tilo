@@ -36,6 +36,7 @@ tilo-verify dossier <RÉPERTOIRE> [--derniere-archive <RANG>] [--ancre <F>] [--t
 | `--sans-politiques-integrees` | n'utiliser que les politiques fournies (sans `POL-FR-2027-1` ni `POL-FR-ECOLE-2027-1`) |
 | `--tete SOURCE=SEQ:HASH` | tête attendue d'une source (répétable), connue **hors de l'export** (accusé du serveur, ancrage, registre) et prioritaire sur `sources.json` : **détecte la troncature** |
 | `--exiger-tete` | toute source sans `--tete` rend la vérification incomplète (code 2) ; la tête déclarée par `sources.json` ne suffit pas |
+| `--perimetre-partiel` | l'export est **volontairement** partiel (un seul poste, par exemple) : une source citée mais absente donne un avertissement (code 3) au lieu de `SOURCE_CITEE_ABSENTE` (code 2), voir « Sources absentes » |
 | `--ancrage <F>` | ancrage externe des têtes de chaîne ; son jeton RFC 3161 `<F>.tsr` est lu s'il est à côté |
 | `--tsa-certificat <SHA512>` | avec `--ancrage` : certificat de TSA reconnu (répétable), voir « Archive d'exercice » ; sans lui, ou si la signature du jeton n'est pas vérifiée, la date de l'ancrage reste une réserve (code 3) |
 | `--ancre <F>` | ancre de confiance externe (`TILO-VERIFY-ANCRE/2`, ci-dessous) : clés admises et source de chacune, transmises **hors de l'export** ; une clé du trousseau absente de l'ancre donne `CLE_HORS_ANCRE`, une clé attribuée à une autre source `CLE_SOURCE_DIVERGENTE` |
@@ -55,8 +56,8 @@ Alignés sur archivage.md § 14.4. Si plusieurs cas s'appliquent, priorité 1 > 
 |---|---|---|
 | 0 | `INTEGRE` | conforme : aucune anomalie, aucun avertissement |
 | 1 | `ANOMALIES` | anomalie d'intégrité (falsification, corruption, suppression, troncature, incohérence métier, ligne JSONL illisible) |
-| 2 | `INCOMPLET` | vérification incomplète : fichier ou répertoire absent, source sans enregistrement, tête exigée absente, original / clôture / document imprimé / jeu / couverture hors de l'export |
-| 3 | `AVEC_AVERTISSEMENTS` | conforme avec réserves : pas d'ancre externe (`--ancre`) ou ancre sans source, pas de `--tete`, `manifeste.json` absent d'un export du serveur, reprise déclarée par l'export, origine d'un jeton non établie, fin de série non établie, jeu publié non exporté… |
+| 2 | `INCOMPLET` | vérification incomplète : fichier ou répertoire absent, source sans enregistrement, tête exigée absente, original / clôture / document imprimé / jeu / couverture hors de l'export, source citée mais absente, type d'enregistrement inconnu |
+| 3 | `AVEC_AVERTISSEMENTS` | conforme avec réserves : pas d'ancre externe (`--ancre`) ou ancre sans source, pas de `--tete`, `manifeste.json` absent d'un export du serveur, reprise déclarée par l'export, origine d'un jeton non établie, fin de série non établie, jeu publié non exporté, contenu de factures non contrôlé, débit accepté sans vente, tentative de paiement sans issue à la clôture, source archivée dont les clôtures s'arrêtent avant la fin de l'exercice… |
 | 4 | — | format non pris en charge (`format` inconnu, par ex. `TILO-VERIFY-SOURCES/2`) |
 | 64 | — | erreur d'usage (arguments, `--tete` mal formée) |
 | 70 | — | erreur interne (sérialisation du rapport, sortie standard) |
@@ -98,6 +99,14 @@ Lit une archive `FR-TILO-ARCHIVE/1` complète (AR § 7 à § 9, § 14) **sans l'
     horodatage vérifié sur la racine de son chemin réduit, renouvellement daté avant l'expiration
     du certificat de la TSA précédente, chaque preuve préfixe de la suivante.
 
+L'archive vérifiée seule donne aussi des **avertissements** (code 3) :
+
+- une source de vente (`P-*`, `WEB-*`) dont la dernière clôture précède la fin de l'exercice : le rapport
+  donne la date où les données s'arrêtent. Le poste a pu être arrêté ou ne plus vendre ; il a pu aussi
+  être archivé, par dérogation, avant d'avoir synchronisé toutes ses ventes. Les dérogations sont
+  inscrites au JET `ARCHIVE_DEMANDEE` de `SRV-A`, présent dans l'archive **suivante** ;
+- une source couverte par l'archive précédente et absente de celle-ci (arrêtée, remplacée ou retirée).
+
 `tilo-verify dossier` vérifie chaque archive d'exercice d'un répertoire puis la **série** :
 numérotation sans trou ni doublon, même SIREN et même mode, exercices successifs, chaînage
 (`archive_precedente` = SHA-512 du ZIP précédent), couvertures contiguës et continues, grand total
@@ -105,10 +114,13 @@ perpétuel continu. Le code de sortie est le plus grave de la série. Rien dans 
 dernière archive : `--derniere-archive <RANG>` donne le rang attendu, connu hors du répertoire (journal
 d'archivage, dépôt WORM). Une série qui s'arrête avant donne `SERIE_TRONQUEE` (code 2) ; sans cette
 option, le rapport indique la dernière archive vue et signale que la fin n'est pas établie (code 3).
+Un exercice sauté entre deux archives et une source qui cesse d'être couverte sont des avertissements.
 
 `--tsa-certificat` donne le SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors de
 l'archive : un jeton signé par un autre certificat est alors une anomalie (`HORODATAGE_TSA_INCONNUE`) ;
-sans cette option, l'origine du jeton reste un avertissement (code 3). Codes d'anomalie propres aux
+sans cette option, l'origine du jeton reste un avertissement (code 3). Un jeton dont le certificat n'a pas
+l'usage étendu `id-kp-timeStamping`, ou ne valait pas à la date du jeton, a une signature « non
+vérifiée » (code 3) : l'archive n'est pas altérée, mais sa date n'est pas établie. Codes d'anomalie propres aux
 archives : `ENTREE_NON_LISTEE`, `EMPREINTE_FICHIER`, `LIGNES_FICHIER`, `FICHIER_MANQUANT` (2),
 `COUVERTURE_*`, `HORS_COUVERTURE`, `MANIFESTE_INCOHERENT`, `NOM_ARCHIVE`,
 `MANIFESTE_SIGNATURE_INVALIDE`, `HORODATAGE_ABSENT` (2), `HORODATAGE_INVALIDE`,
@@ -148,7 +160,7 @@ remplissage). Les champs inconnus sont refusés.
 Conforme à archivage.md § 5.4 :
 
 ```json
-{"canon":{"libelle":"Essai","numero":1,"t":"ESSAI","v":1},"canon_v":1,"hash":"<hex>","hash_alg":1,"num_doc":1,"politique_id":"POL-FR-2027-1","prev_hash":"<hex>","prev_type_hash":"<hex>","seq":3,"source_id":"P-E01-P03","type_enr":"ESSAI"}
+{"canon":{…,"t":"TICKET","v":1},"canon_v":1,"hash":"<hex>","hash_alg":1,"num_doc":2,"politique_id":"POL-FR-2027-1","prev_hash":"<hex>","prev_type_hash":"<hex>","seq":4,"source_id":"P-E01-P03","type_enr":"TICKET"}
 ```
 
 - `canon` : objet canonique imbriqué. L'outil reprend **octet pour octet** la sous-chaîne `canon` de
@@ -249,6 +261,9 @@ donne, par type, le nombre d'enregistrements examinés et d'anomalies.
 | `IMPRESSION` | document imprimé existant et cohérent, rang de duplicata contigu par (document, source) | `IMPRESSION_INCOHERENTE`, `DOCUMENT_IMPRIME_INCOHERENT`, `DOCUMENT_IMPRIME_ABSENT` (2), `DUPLICATA_NON_CONTIGU` |
 | miroirs JET | chaque enregistrement métier a son événement miroir et réciproquement (INV-INALT-04) | `MIROIR_ABSENT`, `MIROIR_ORPHELIN` |
 | `REFERENTIEL_PUBLIE` / `REFERENTIEL_APPLIQUE` | hash du jeu recalculé (manifeste + versions), publication présente (D-CAT-20) | `REFERENTIEL_JEU_INCOHERENT`, `REFERENTIEL_INCOHERENT`, `REFERENTIEL_PUBLICATION_ABSENTE` (2), `REFERENTIEL_JEU_ABSENT` (2) |
+| `PAIEMENT_TENTATIVE` | canon (aucun numéro de carte complet) ; chaque issue comparée à son initiale (présente, même hash, montant, sens et transaction) ; issues compatibles : une tentative acceptée ne peut plus qu'être annulée, une issue inconnue ou un échec peut être suivi d'une acceptation tardive (TECH-PAI-01, MS § 6.4). **Avertissements** : débit accepté ni cité par un règlement (`TENT:<numéro>`) ni remboursé, tentative sans issue au moment d'un Z, initiale antérieure au segment | `PAIEMENT_INCOHERENT` |
+| `FACTURE`, `POLITIQUE` | chaînage, hash et signatures seulement : le contenu n'est **pas** contrôlé (D-FAC-01), un avertissement donne leur nombre | — |
+| tout autre type | type hors du catalogue de cette version : contenu non contrôlé (MS § 3.4) | `TYPE_INCONNU` (2) |
 | `ACCUSE_RECEPTION` | canon valide, position accusée inférieure ou égale à la tête de la source | `ACCUSE_INCOHERENT`, `ACCUSE_AU_DELA_DE_LA_TETE` |
 | `ARCHIVE` | manifeste, racine de Merkle des couvertures | `ARCHIVE_INCOHERENTE`, `ARCHIVE_COUVERTURE_ABSENTE` (2) |
 | `EXPORT` | canon v1 (`tilo_fiscal::attestation_export`), miroir JET identique (nom, finalité, format, période, SHA-512 du manifeste, auteur), périmètre recoupé avec les chaînes de l'export qui le contient (INV-INALT-10) | `EXPORT_ILLISIBLE`, `EXPORT_INCOHERENT`, `EXPORT_MIROIR_DIVERGENT`, `EXPORT_PERIMETRE_DIVERGENT` |
@@ -257,6 +272,23 @@ donne, par type, le nombre d'enregistrements examinés et d'anomalies.
 (2) = anomalie de gravité « incomplet » (code 2) ; les autres sont des anomalies d'intégrité (code 1).
 Les pièces (`pieces.jsonl`) sont vérifiées isolément, chacune avec l'état de chaîne tiré de son
 en-tête.
+
+### Sources absentes
+
+Une source entière retirée d'un export ne laisse aucun trou dans les chaînes restantes. L'outil relève
+donc toute source **citée** par l'ancre (`TILO-VERIFY-ANCRE/2`), un accusé, un `EXPORT` ou une `ARCHIVE` et
+absente de l'export, et la liste au rapport (« Sources citées mais absentes », `sources_absentes[]` en
+JSON : `source_id`, `seq_max`, `cite_par`, `constat`) :
+
+| Cas | `constat` | Effet |
+|---|---|---|
+| export | `INCOMPLET` | `SOURCE_CITEE_ABSENTE`, code 2 |
+| export avec `--perimetre-partiel` | `AVERTISSEMENT` | code 3 |
+| archive (son manifeste signé déclare son périmètre) | `AVERTISSEMENT` | code 3 ; rien si l'archive précédente couvre la source |
+| chaîne du serveur, dans l'export d'un seul poste ou dans une archive où seule l'ancre la cite | `INFORMATION` | aucun |
+
+Une source que **rien** ne cite n'est pas détectable : remettre au contrôleur une ancre à jour de toutes les
+sources, ou un ancrage externe (`--ancrage`).
 
 ### Production de l'export
 
@@ -316,19 +348,17 @@ RÉSULTAT GLOBAL : ANOMALIES DÉTECTÉES (7)
   `AVEC_AVERTISSEMENTS`), `code_sortie`, `nb_anomalies`, `controles_par_type`, `pieces`,
   `sources[]` (`source_id`, `nb_enregistrements`, `tete`, `tete_attendue`, `anomalies[]` avec
   `code`, `invariant`, `message`, `index`, `seq`, `position`), `anomalies_generales[]`,
-  `avertissements[]`.
+  `sources_absentes[]`, `avertissements[]`.
 
 ## Limites de cette version (MVP)
 
-- Archives : pas de recoupement des index CSV avec les JSONL ; totaux de contrôle du manifeste
-  non recalculés ; une seconde archive d'exercice, qui contient des enregistrements `ARCHIVE`
-  antérieurs, signale `ARCHIVE_COUVERTURE_ABSENTE` (code 2) pour la couverture de l'archive
-  précédente (contrôle existant de `tilo_fiscal::controle`, à adapter).
-- Horodatage RFC 3161 : chaîne de certificats de la TSA, liste de confiance eIDAS, LCR et OCSP non
-  validées ; l'origine du jeton repose sur `--tsa-certificat`. Pas d'Evidence Record RFC 4998
-  (structure préparée dans `tilo-archivage`, sans encodage DER).
-- Arbre de Merkle : seule la racine d'archive des enregistrements `ARCHIVE` est recalculée ; pas
-  de preuves d'inclusion.
+- Archives : pas de recoupement des index CSV avec les JSONL. Les dérogations (source incomplète, TSA)
+  ne figurent ni au manifeste ni dans la notice de l'archive concernée.
+- Horodatage RFC 3161 : usage et validité à date du certificat de la TSA contrôlés, mais chaîne de
+  certificats, liste de confiance eIDAS, LCR et OCSP non validées ; l'origine du jeton repose sur
+  `--tsa-certificat`. Seules les signatures ECDSA P-384 des TSA sont vérifiées.
+- Arbre de Merkle : racines recalculées, pas de preuves d'inclusion.
+- Factures : contenu non contrôlé (D-FAC-01), et absence du miroir JET d'un avoir non signalée.
 - **Pas de PKI** : le trousseau est une liste de clés publiques ; pas de certificats, de chaîne de
   confiance, de validité à date ni de révocation. Le rapport le signale (« origine des clés non
   établie »).

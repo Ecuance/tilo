@@ -34,8 +34,9 @@ use std::path::{Path, PathBuf};
 
 use tilo_fiscal::archive::{ArchiveCanonV1, CouvertureArchive, ManifesteArchiveV1, TotauxSource};
 use tilo_fiscal::canon;
+use tilo_fiscal::cloture::ClotureScellee;
 use tilo_fiscal::hachage::{Empreinte512, sha512};
-use tilo_fiscal::numerotation::{SourceId, TypeEnr};
+use tilo_fiscal::numerotation::{NatureSource, Seq, SourceId, TypeEnr};
 use tilo_fiscal::sceau::{ContexteSceau, ErreurSceau, Sceau, SignatureManifeste};
 use tilo_fiscal::signature::{Verificateur, verificateurs_croises};
 
@@ -315,6 +316,60 @@ fn controler_couverture(m: &ManifesteArchiveV1, export: &Export, constat: &mut C
     ));
 }
 
+/// Sources de vente couvertes dont les clôtures s'arrêtent avant la fin de l'exercice (AR § 4.2,
+/// LEG-ARCH). Avertissement seulement : le poste a pu être arrêté, ou n'avoir rien vendu ensuite ;
+/// mais il a pu aussi être archivé, par dérogation, avant d'avoir synchronisé toutes ses ventes.
+fn controler_fin_exercice(m: &ManifesteArchiveV1, export: &Export, constat: &mut Constat) {
+    if m.nature != "A" {
+        return;
+    }
+    let fin = m.exercice.1;
+    let mut closes = 0usize;
+    for c in &m.couverture {
+        if !matches!(
+            c.source_id.nature(),
+            NatureSource::Poste | NatureSource::Web | NatureSource::Formation
+        ) {
+            continue;
+        }
+        let derniere = export.chaines.get(&c.source_id).and_then(|chaine| {
+            chaine
+                .enregistrements
+                .iter()
+                .filter(|e| e.en_tete.type_enr == TypeEnr::CLOTURE)
+                .filter_map(|e| ClotureScellee::depuis_enregistrement(e).ok())
+                .map(|x| x.cloture.date_fin)
+                .max()
+        });
+        if derniere.is_some_and(|d| d >= fin) {
+            closes = closes.saturating_add(1);
+            continue;
+        }
+        constat.avertissements.push(format!(
+            "{} : {} alors que l'exercice finit le {} : les données archivées de cette source peuvent être incomplètes (poste arrêté, sans vente ensuite, ou archivé par dérogation avant synchronisation ; AR § 4.2)",
+            c.source_id,
+            derniere.map_or_else(
+                || "aucune clôture dans l'archive".to_owned(),
+                |d| format!("dernière clôture au {}", d.en_texte())
+            ),
+            fin.en_texte()
+        ));
+    }
+    constat.controles.push(format!(
+        "clôtures jusqu'à la fin de l'exercice pour {closes} source(s) de vente"
+    ));
+}
+
+/// Sources couvertes par l'archive précédente et absentes de la suivante (AR § 4.2).
+pub(crate) fn sources_disparues<'a>(
+    avant: impl Iterator<Item = (&'a SourceId, Seq)>,
+    apres: &[CouvertureArchive],
+) -> Vec<(&'a SourceId, Seq)> {
+    avant
+        .filter(|(s, _)| !apres.iter().any(|c| c.source_id == **s))
+        .collect()
+}
+
 /// Notice en Markdown (AR § 6.4).
 pub const NOTICE_MD: &str = "NOTICE_FR.md";
 /// Notice HTML autoportante (AR § 6.4 ; tient lieu de PDF/A, voir le README de l'archivage).
@@ -390,6 +445,16 @@ fn controler_precedente(m: &ManifesteArchiveV1, export: &Export, constat: &mut C
                 p.nom
             ),
         );
+    }
+    let avant = inscrite
+        .couverture
+        .iter()
+        .map(|c| (&c.source_id, c.seq_fin));
+    for (source, seq_fin) in sources_disparues(avant, &m.couverture) {
+        constat.avertissements.push(format!(
+            "{source} : couverte jusqu'à seq {seq_fin} par l'archive précédente {} et absente de celle-ci (source arrêtée ou remplacée, ou retirée ; AR § 4.2)",
+            p.nom
+        ));
     }
     let mut continues = 0usize;
     for c in &m.couverture {
@@ -787,6 +852,7 @@ pub fn verifier_archive(
     // Têtes et reprises : recoupées avec la couverture du manifeste signé (controler_couverture).
     let mut rapport = verifier_chaines_archive(&export, &anterieures)?;
     controler_couverture(&manifeste, &export, &mut constat);
+    controler_fin_exercice(&manifeste, &export, &mut constat);
     controler_precedente(&manifeste, &export, &mut constat);
     controler_totaux(&manifeste, &export, &mut constat);
     controler_notice_outil(&contenus, &mut constat);
