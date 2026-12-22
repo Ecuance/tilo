@@ -220,12 +220,22 @@ pub(crate) async fn file_retraits(
     if let Err(r) = poste_autorise(&etat, &etab, identite.as_deref()).await {
         return r;
     }
-    match etat.depot.file_retraits(&etab).await {
+    let instant = match maintenant() {
+        Ok(h) => h,
+        Err(e) => return erreur_interne(&e),
+    };
+    // Le poste n'a qu'une liste : celles du jour, puis les anciennes jamais remises.
+    let lire = async || {
+        let jour = etat.depot.file_retraits(&etab, instant).await?;
+        let anciennes = etat.depot.retraits_anciens(&etab, instant).await?;
+        if jour.tronquee || anciennes.tronquee {
+            tracing::warn!(etablissement = %etab, "file des retraits tronquée");
+        }
+        Ok::<_, tilo_store_pg::ErreurDepot>(jour.commandes.into_iter().chain(anciennes.commandes))
+    };
+    match lire().await {
         Ok(f) => Json(FileRetraitsDto {
-            commandes: f
-                .into_iter()
-                .map(|r| retrait_dto(r.commande, r.reservee_par))
-                .collect(),
+            commandes: f.map(|r| retrait_dto(r.commande, r.reservee_par)).collect(),
         })
         .into_response(),
         Err(e) => erreur_depot(&e),

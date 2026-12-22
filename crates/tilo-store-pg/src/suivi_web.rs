@@ -48,6 +48,9 @@ pub enum NatureAlerte {
     /// Ticket d'un poste pour une commande annulée, expirée ou payée en ligne : à annuler ou à
     /// régulariser.
     TicketSansCommande,
+    /// Paiement dont le prestataire ne donne pas l'issue : à vérifier auprès de lui. Sa relecture
+    /// automatique s'arrête ; une acceptation annoncée ensuite reste honorée.
+    PaiementSansIssue,
 }
 
 impl NatureAlerte {
@@ -60,6 +63,7 @@ impl NatureAlerte {
             NatureAlerte::PaiementApresExpiration => "PAIEMENT_APRES_EXPIRATION",
             NatureAlerte::DoubleEncaissement => "DOUBLE_ENCAISSEMENT",
             NatureAlerte::TicketSansCommande => "TICKET_SANS_COMMANDE",
+            NatureAlerte::PaiementSansIssue => "PAIEMENT_SANS_ISSUE",
         }
     }
 
@@ -70,6 +74,7 @@ impl NatureAlerte {
             NatureAlerte::PaiementApresExpiration,
             NatureAlerte::DoubleEncaissement,
             NatureAlerte::TicketSansCommande,
+            NatureAlerte::PaiementSansIssue,
         ]
         .into_iter()
         .find(|n| n.code() == code)
@@ -125,6 +130,21 @@ const ALERTES: &str = "SELECT a.alerte_id, a.nature, a.commande_id::text AS comm
     a.reference, a.montant_attendu, a.montant_recu, \
     ARRAY(SELECT s.suite FROM web.alerte_suivi s WHERE s.alerte_id = a.alerte_id \
           ORDER BY s.horodatage, s.suite) AS suites FROM web.alerte a WHERE a.site = $1";
+
+/// Débits `i` de la commande `c` du site `$1`, d'issue `INCONNUE` et sans issue connue depuis.
+macro_rules! sans_issue {
+    () => {
+        "web.paiement u JOIN web.paiement i ON i.transaction_id = u.transaction_id \
+           AND i.phase = 'INITIEE' AND i.sens = 'DEBIT' \
+         JOIN web.commande c ON c.commande_id = i.commande_id \
+         WHERE c.site = $1 AND u.phase = 'INCONNUE' \
+           AND NOT EXISTS (SELECT 1 FROM web.paiement p \
+                 WHERE p.transaction_id = i.transaction_id \
+                   AND p.phase IN ('ACCEPTEE','REFUSEE','ANNULEE','ABANDONNEE')) \
+           AND NOT EXISTS (SELECT 1 FROM web.alerte m WHERE m.reference = i.transaction_id \
+                 AND m.nature IN ('MONTANT_DIFFERENT','PAIEMENT_EN_DOUBLE'))"
+    };
+}
 
 fn alerte_depuis(l: &sqlx::postgres::PgRow) -> Result<AlerteWeb, ErreurDepot> {
     let nature: String = l.try_get("nature")?;
@@ -182,6 +202,21 @@ impl DepotPg {
         auteur: &AuteurAction,
         maintenant: Horodatage,
     ) -> Result<u32, ErreurDepot> {
+        self.definir_textes_site_depuis(serveur, site, textes, None, auteur, maintenant)
+            .await
+    }
+
+    /// Comme [`DepotPg::definir_textes_site`], seulement si la version courante est `attendue`
+    /// (0 : textes jamais définis) ; sinon [`ErreurDepot::VersionPerimee`]. `None` : aucun contrôle.
+    pub async fn definir_textes_site_depuis(
+        &self,
+        serveur: &ChaineServeur,
+        site: &str,
+        textes: &TextesSite,
+        attendue: Option<u32>,
+        auteur: &AuteurAction,
+        maintenant: Horodatage,
+    ) -> Result<u32, ErreurDepot> {
         let champs = [
             &textes.mentions_legales,
             &textes.conditions_vente,
@@ -220,6 +255,11 @@ impl DepotPg {
         .bind(site)
         .fetch_one(&mut *tx)
         .await?;
+        crate::exiger_version(
+            || format!("textes du site {site}"),
+            attendue,
+            u32::try_from(version.saturating_sub(1)).map_err(donnee)?,
+        )?;
         let operation = if version == 1 {
             "CREATION"
         } else {
@@ -434,41 +474,76 @@ impl DepotPg {
         .await?)
     }
 
-    /// Paiements qui ont une phase scellée mais dont la suite manque, ouverts depuis `depuis` :
-    /// issue `INCONNUE` à préciser, acceptation dont la vente n'est pas scellée, second paiement
-    /// accepté sans alerte.
+    /// Paiements qui ont une phase scellée mais dont la suite manque, acceptations d'abord :
+    ///
+    /// - acceptation dont la vente n'est pas scellée, ou second paiement accepté sans alerte :
+    ///   **sans limite d'âge**, le client est débité (LEG-CHAMP-04) ;
+    /// - issue `INCONNUE` à préciser : ouverte depuis `depuis`, ou plus ancienne tant que l'alerte
+    ///   `PAIEMENT_SANS_ISSUE` n'est pas levée ([`DepotPg::signaler_paiements_sans_issue`]).
     pub async fn paiements_web_a_relire(
         &self,
         site: &str,
         depuis: Horodatage,
     ) -> Result<Vec<String>, ErreurDepot> {
-        Ok(sqlx::query_scalar(
-            "SELECT i.transaction_id FROM web.paiement i \
-             JOIN web.commande c ON c.commande_id = i.commande_id \
-             WHERE c.site = $1 AND i.phase = 'INITIEE' AND i.sens = 'DEBIT' \
-               AND i.horodatage >= $2::timestamptz \
-               AND NOT EXISTS (SELECT 1 FROM web.alerte a WHERE a.reference = i.transaction_id \
-                     AND a.nature IN ('MONTANT_DIFFERENT','PAIEMENT_EN_DOUBLE')) \
-               AND CASE WHEN EXISTS (SELECT 1 FROM web.paiement p \
-                       WHERE p.transaction_id = i.transaction_id AND p.phase = 'ACCEPTEE') \
-                   THEN NOT EXISTS (SELECT 1 FROM web.commande_etat e \
-                       WHERE e.commande_id = i.commande_id AND e.etat = 'PAYEE') \
-                     OR (SELECT count(*) FROM web.paiement p WHERE p.commande_id = i.commande_id \
-                           AND p.sens = 'DEBIT' AND p.phase = 'ACCEPTEE') \
-                        > 1 + (SELECT count(*) FROM web.alerte a \
-                           WHERE a.commande_id = i.commande_id AND a.nature = 'PAIEMENT_EN_DOUBLE') \
-                   ELSE EXISTS (SELECT 1 FROM web.paiement p \
-                       WHERE p.transaction_id = i.transaction_id AND p.phase = 'INCONNUE') \
-                     AND NOT EXISTS (SELECT 1 FROM web.paiement p \
-                       WHERE p.transaction_id = i.transaction_id \
-                         AND p.phase IN ('REFUSEE','ANNULEE','ABANDONNEE')) END \
-             ORDER BY i.horodatage, i.transaction_id LIMIT $3",
-        )
+        Ok(sqlx::query_scalar(concat!(
+            "SELECT t.transaction_id FROM ( \
+               SELECT p.transaction_id, p.horodatage, 0 AS ordre FROM web.paiement p \
+               JOIN web.commande c ON c.commande_id = p.commande_id \
+               WHERE c.site = $1 AND p.phase = 'ACCEPTEE' AND p.sens = 'DEBIT' \
+                 AND NOT EXISTS (SELECT 1 FROM web.alerte a WHERE a.reference = p.transaction_id \
+                       AND a.nature IN ('MONTANT_DIFFERENT','PAIEMENT_EN_DOUBLE')) \
+                 AND p.commande_id = ANY (ARRAY( \
+                       SELECT g.commande_id FROM web.paiement g \
+                       WHERE g.phase = 'ACCEPTEE' AND g.sens = 'DEBIT' \
+                         AND NOT EXISTS (SELECT 1 FROM web.commande_etat e \
+                               WHERE e.commande_id = g.commande_id AND e.etat = 'PAYEE') \
+                       UNION ALL \
+                       SELECT g.commande_id FROM web.paiement g \
+                       WHERE g.phase = 'ACCEPTEE' AND g.sens = 'DEBIT' \
+                       GROUP BY g.commande_id HAVING count(*) > 1 AND count(*) > 1 + (SELECT count(*) \
+                         FROM web.alerte a WHERE a.commande_id = g.commande_id \
+                           AND a.nature = 'PAIEMENT_EN_DOUBLE'))) \
+               UNION ALL \
+               SELECT i.transaction_id, i.horodatage, 1 FROM ",
+            sans_issue!(),
+            " AND (i.horodatage >= $2::timestamptz OR NOT EXISTS (SELECT 1 FROM web.alerte a \
+                   WHERE a.reference = i.transaction_id AND a.nature = 'PAIEMENT_SANS_ISSUE')) \
+             ) t ORDER BY t.ordre, t.horodatage, t.transaction_id LIMIT $3"
+        ))
         .bind(site)
         .bind(depuis.en_rfc3339())
         .bind(PAGE)
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    /// Lève l'alerte `PAIEMENT_SANS_ISSUE` des paiements ouverts avant `limite` et toujours
+    /// `INCONNUE` : à appeler **après** leur relecture, qu'elle arrête. Rend le nombre d'alertes
+    /// levées.
+    pub async fn signaler_paiements_sans_issue(
+        &self,
+        site: &str,
+        limite: Horodatage,
+        maintenant: Horodatage,
+    ) -> Result<u64, ErreurDepot> {
+        let n = sqlx::query(concat!(
+            "INSERT INTO web.alerte (nature, site, commande_id, reference, montant_attendu, \
+             montant_recu, horodatage) \
+             SELECT 'PAIEMENT_SANS_ISSUE', c.site, c.commande_id, i.transaction_id, i.montant, 0, \
+               $3::timestamptz FROM ",
+            sans_issue!(),
+            " AND i.horodatage < $2::timestamptz ON CONFLICT (nature, reference) DO NOTHING"
+        ))
+        .bind(site)
+        .bind(limite.en_rfc3339())
+        .bind(maintenant.en_rfc3339())
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        if n > 0 {
+            tracing::warn!(site, alertes = n, "paiements en ligne sans issue");
+        }
+        Ok(n)
     }
 
     /// Efface les coordonnées devenues inutiles (RGPD) : commande close avant `limite` ou, si elle

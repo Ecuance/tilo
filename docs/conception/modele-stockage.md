@@ -176,7 +176,7 @@ Acteurs : caissier, responsable (back-office), **administrateur de l'assujetti**
 | M5 | Exfiltration de la clé poste | root lit la mémoire du signataire | ECDSA P-384 non extractible (TPM) **et** ML-DSA scellée ; il faut les **deux** clés (politique) ; révocation ; contre-signature | ML-DSA en logiciel tant que les TPM v185 ne sont pas disponibles (§ 5.4) |
 | M6 | Rétrogradation / retrait d'une signature | supprimer la signature ML-DSA pour ne garder qu'ECDSA (cassé par CRQC) | la politique déclarée **dans l'en-tête haché** exige les deux ; une politique ne peut pas être plus ancienne que celle en vigueur pour la source | — |
 | M7 | Adversaire quantique (forge a posteriori) | forger des enregistrements 2027 en 2038 | ML-DSA-87 sur chaque enregistrement, contre-signature et manifeste ML-DSA, ré-horodatage RFC 4998 | dépend de la robustesse de ML-DSA |
-| M8 | Substitution de clé / fausse AC | enrôler un faux poste | PKI par assujetti, racines épinglées dans la politique, journal d'émission des certificats (JET serveur) archivé | initié éditeur avec accès aux deux racines : cérémonie M-de-N (§ 5.2) |
+| M8 | Substitution de clé / fausse AC | enrôler un faux poste | PKI par assujetti, racines épinglées dans la politique, journal d'émission des certificats (JET serveur) archivé ; clé ajoutée à une source enrôlée : refusée, sa genèse ne la lie pas (trigger de la migration 0018 et contrôle à chaque lecture, `trousseau.rs`) | initié éditeur avec accès aux deux racines : cérémonie M-de-N (§ 5.2) |
 | M9 | Données hors clôture | ticket antidaté après un Z | clôture par **intervalle de séquences** ; refus de tout enregistrement de date métier ≤ dernière date close | — |
 | M10 | Mélange formation / réel | test comptabilisé | base, sources, clés, AC, domaine distincts ; le vérificateur rejette une clé école dans une chaîne réelle | — |
 | M11 | Horloge falsifiée | antidater | heure locale + monotonie + heure serveur signée par la contre-signature + ancrage TSA | écart borné par la fréquence de sync |
@@ -1740,7 +1740,7 @@ Disponibilité de ML-DSA dans les HSM : PKCS#11 3.2 définit `CKM_ML_DSA` (`cryp
 
 ### 5.5 Rotation, révocation, remplacement
 
-- **Rotation** annuelle (ou à l'expiration) : nouvelles paires générées, nouveaux certificats ; JET `CLE_ROTATION` contenant les nouveaux key_ids, signé par **les anciennes et les nouvelles** clés (4 signatures) ; la chaîne de la source continue.
+- **Rotation** annuelle (ou à l'expiration) : nouvelles paires générées, nouveaux certificats ; JET `CLE_ROTATION` contenant les nouveaux key_ids, signé par **les anciennes et les nouvelles** clés (4 signatures) ; la chaîne de la source continue. **Pas encore mise en œuvre** : le serveur n'admet que les deux clés de la genèse, à l'écriture (trigger `fiscal.controler_cle`), à l'ingestion, dans l'export et dans l'archive. La rotation devra étendre cette règle aux quatre endroits : une nouvelle clé n'est légitime que si un `CLE_ROTATION` de la chaîne, signé des clés précédentes, l'introduit.
 - **Révocation** : JET serveur `CLE_REVOQUEE` + table `revocation` + LCR publiée par l'AC (et OCSP en option) ; la source est bloquée à l'ingestion jusqu'à réenrôlement.
 - **Remplacement de poste, réinstallation avec perte des clés ou TPM défaillant** : nouvelle `source_id` (suffixe de génération, ex. `P03` → `P03B` **[défaut D-INA-10]**) dont la genèse engage le hash de tête de l'ancienne source (`source_precedente`) ; JET serveur `SOURCE_REMPLACEE` ; compteurs repartant à 1. Les totaux perpétuels de l'établissement continuent ; ceux de la source repartent de 0, le premier Z portant `report` (`SOURCE_PRECEDENTE`, informatif) et le JET `COMPTEURS_REPORT` (LEG-CLOT-03, CL § 4.6). Une source n'est jamais réutilisée par un autre matériel.
 - **Clés serveur** : rotation annuelle, mêmes règles ; les clés publiques et certificats sont conservés à vie (`certificat`) et copiés dans chaque archive.
@@ -2228,7 +2228,7 @@ Poste (profil B) : ≈ 2,4 Go par an de SQLite, ≈ 2,6 Go avec la rétention lo
 ### 11.4 Index (PostgreSQL)
 
 - `chaine_index` : PK `(source_id, seq)`, unique `(source_id, type_enr, num_doc)`, unique `(hash)`, index `(date_metier, source_id)`.
-- `enregistrement` : PK `(source_id, seq, classe, mois)` ; index `(type_enr, date_metier)` par partition ; `(lot_seq)`.
+- `enregistrement` : PK `(source_id, seq, classe, mois)` ; index `(type_enr, date_metier)` par partition ; index `(fiscal.code_jet(canon), recu_le) WHERE type_enr = 'JET'` (présélection, le canon est redécodé en Rust ; migration 0019, qui bloque les écritures pendant la création des index : à jouer hors service sur une base remplie) ; `(lot_seq)`.
 - `ticket` : `(numero)`, `(date_metier, source_id)`, `(ref_source_id, ref_seq)` (retrouver les corrections d'un ticket).
 - `reglement` : `(moyen, mois)` ; `ticket_ligne` : `(article_id, mois)`.
 - `jet` : `(code, horodatage)`, `(gravite, horodatage) WHERE gravite <> 'INFO'` (I-INA-07) ; `cloture` : `(cible, periode, date_debut)` ; `cloture_inclusion` : `(inc_source_id, inc_seq)`.

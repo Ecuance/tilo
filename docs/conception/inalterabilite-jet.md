@@ -257,6 +257,8 @@ L'inaltérabilité ne repose **pas** sur la RLS (elle est redondante avec les pr
 
 Chaque version du logiciel embarque l'**empreinte SHA-512 attendue** d'une description canonique du schéma fiscal : tables, colonnes, contraintes, index uniques, triggers (définition et état activé), fonctions fiscales (`prosrc` et `prosecdef`), event triggers, privilèges (`relacl`), propriétaires. Calcul au démarrage, toutes les heures sur le serveur et avant chaque clôture ou archive. Écart → JET `ANOMALIE_INTEGRITE {nature: SCHEMA, attendu, obtenu, differences}`, **blocage** des écritures fiscales (§ 7) jusqu'à intervention (`INTERVENTION_TECHNIQUE`). Sur SQLite, l'empreinte porte sur le contenu de `sqlite_schema` (texte `sql` normalisé), `PRAGMA application_id` et `user_version`.
 
+**Mise en œuvre côté serveur** : `DepotPg::controler_demarrage` (`tilo-store-pg`, module `demarrage`) contrôle en lecture seule les paramètres du § 3.2 règle 3, le rôle de connexion et ses droits, l'état des triggers (partitions comprises), le registre monotone comparé à la chaîne (INV-INALT-02) et l'empreinte du schéma. Chaque anomalie est typée et porte sa `nature` et sa suite : `CONFIGURATION` (paramètre ou rôle) refuse le démarrage, `SCHEMA` et `INVARIANT` bloquent les écritures fiscales. L'appelant inscrit le JET et applique la suite. L'empreinte couvre `fiscal` et `referentiel` ; elle exclut les partitions, créées au fil du temps (leurs triggers et leurs droits sont contrôlés à part), et le nom du propriétaire, propre à l'installation. Elle vaut pour PostgreSQL 18 et se recalcule avec chaque migration de ces schémas (test `demarrage::schema_attendu`).
+
 ### 3.9 DDL PostgreSQL (complète MS § 3.6 et CL § 14.1, mêmes conventions)
 
 ```sql

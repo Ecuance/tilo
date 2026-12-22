@@ -22,12 +22,12 @@ pub use ticket_reel::ticket;
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 static VERROU: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Base neuve migrée, ou None (test ignoré) si TILO_TEST_DATABASE_URL est absente.
+/// Base neuve migrée, ou None (test ignoré) si aucune base n'est disponible ni exigée.
+///
+/// Le dépôt rendu travaille sous les droits réels du service, `caisse_app` (I-INA-02) ; l'URL
+/// rendue est celle du propriétaire, pour ce que le service ne peut pas faire ([`proprietaire`]).
 pub async fn base_neuve() -> Option<(DepotPg, String)> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let _garde = VERROU.lock().await; // rôles de cluster : migrations en série
     let nom = format!(
         "tilo_t_{}_{}",
@@ -42,7 +42,23 @@ pub async fn base_neuve() -> Option<(DepotPg, String)> {
     let url_test = format!("{base}/{nom}");
     let depot = DepotPg::connecter(&url_test).await.unwrap();
     depot.migrer().await.unwrap();
+    depot.pool().close().await;
+    let depot = DepotPg::connecter(&url_sous_role(&url_test, "caisse_app"))
+        .await
+        .unwrap();
     Some((depot, url_test))
+}
+
+/// URL dont chaque connexion prend le rôle `role` dès l'ouverture, sans mot de passe à créer.
+pub fn url_sous_role(url: &str, role: &str) -> String {
+    let separateur = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separateur}options[role]={role}")
+}
+
+/// Connexion du propriétaire de la base : falsifications et lectures que le service ne peut pas
+/// faire.
+pub async fn proprietaire(url: &str) -> sqlx::PgPool {
+    sqlx::PgPool::connect(url).await.unwrap()
 }
 
 pub struct Poste {
@@ -58,7 +74,11 @@ impl Poste {
             source: SourceId::nouveau(source).unwrap(),
             pq: SignataireMlDsa87::generer().unwrap(),
             cl: SignataireEcdsaP384::generer().unwrap(),
-            politique: PolitiqueVerification::pol_fr_2027_1(),
+            politique: if source.starts_with("F-") {
+                PolitiqueVerification::pol_fr_ecole_2027_1()
+            } else {
+                PolitiqueVerification::pol_fr_2027_1()
+            },
         }
     }
 

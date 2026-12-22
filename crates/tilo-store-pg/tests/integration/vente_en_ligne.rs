@@ -17,7 +17,7 @@ use tilo_store_pg::vente_en_ligne::{
 };
 use tilo_store_pg::{ChaineServeur, DepotPg, ErreurDepot};
 
-use crate::commun::base_neuve;
+use crate::commun::{base_neuve, proprietaire};
 
 /// Lundi 2027-01-04, 09:00 à Paris.
 pub(crate) const MATIN: &str = "2027-01-04T08:00:00.000Z";
@@ -36,7 +36,7 @@ pub(crate) fn auteur() -> AuteurAction {
     AuteurAction::nouveau("RESP-1", "RESPONSABLE", OrigineAction::Cli, false).unwrap()
 }
 
-fn serveur() -> ChaineServeur {
+pub(crate) fn serveur() -> ChaineServeur {
     ChaineServeur::nouvelle(
         SourceId::nouveau("SRV-E01").unwrap(),
         "Serveur de test",
@@ -49,7 +49,7 @@ fn serveur() -> ChaineServeur {
 }
 
 /// Lundi de 12:00 à 13:00, créneaux de 15 minutes, `capacite` commandes, délai de 30 minutes.
-fn definition(capacite: u16) -> DefinitionSite {
+pub(crate) fn definition(capacite: u16) -> DefinitionSite {
     DefinitionSite {
         site: "SHOP1".to_owned(),
         etablissement: "E01".to_owned(),
@@ -425,18 +425,15 @@ async fn expiration_libere_le_creneau() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn update_delete_truncate_interdits() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     site(&depot, 5).await;
     creer(&depot, 1, ModePaiementWeb::EnLigne).await;
     let essai = |sql: String| {
-        let depot = &depot;
-        async move {
-            sqlx::query(sqlx::AssertSqlSafe(sql))
-                .execute(depot.pool())
-                .await
-        }
+        let proprio = &proprio;
+        async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(proprio).await }
     };
     // Même le propriétaire de la base est arrêté par les triggers.
     for (table, colonne) in [

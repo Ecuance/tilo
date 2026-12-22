@@ -17,7 +17,7 @@ use crate::commun;
 
 use std::collections::BTreeMap;
 
-use commun::{Poste, base_neuve};
+use commun::{Poste, base_neuve, proprietaire};
 use tilo_facturation::{Adresse, NatureFacture, Partie};
 use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::chaine::EnregistrementScelle;
@@ -62,7 +62,7 @@ fn client() -> Partie {
     }
 }
 
-fn auteur() -> AuteurAction {
+pub(crate) fn auteur() -> AuteurAction {
     AuteurAction::nouveau(
         "agent-ia",
         "GESTIONNAIRE",
@@ -227,9 +227,10 @@ fn verifier_repertoire(
 
 #[tokio::test]
 async fn facture_avoir_et_refus_pg() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let srv = ChaineServeur::nouvelle(
         SourceId::nouveau("SRV-E01").unwrap(),
         "Serveur",
@@ -372,10 +373,7 @@ async fn facture_avoir_et_refus_pg() {
         "DELETE FROM fiscal.facture_ticket",
         "UPDATE referentiel.client_pro_version SET nom = 'X'",
     ] {
-        assert!(
-            sqlx::query(sql).execute(depot.pool()).await.is_err(),
-            "{sql}"
-        );
+        assert!(sqlx::query(sql).execute(&proprio).await.is_err(), "{sql}");
     }
 
     // Export de contrôle vérifié par tilo-verify (factures et miroir inclus).
@@ -405,7 +403,7 @@ async fn facture_avoir_et_refus_pg() {
 }
 
 /// Chaîne serveur `SRV-E01` enrôlée et un poste avec deux ventes ingérées le 15/03/2027.
-async fn boutique(
+pub(crate) async fn boutique(
     depot: &tilo_store_pg::DepotPg,
 ) -> (ChaineServeur, Poste, tilo_fiscal::chaine::EtatChaine) {
     let srv = ChaineServeur::nouvelle(
@@ -438,7 +436,7 @@ async fn boutique(
     (srv, poste, etat)
 }
 
-fn demande_ticket(num: u32) -> DemandeFacturePg {
+pub(crate) fn demande_ticket(num: u32) -> DemandeFacturePg {
     DemandeFacturePg {
         client_siren: "552100554".to_owned(),
         client: Some(client()),
@@ -505,9 +503,10 @@ async fn date_emission_dans_le_fuseau_de_l_etablissement_pg() {
 /// ticket ordinaire n'y figure pas ; ajout seul, LEG-INALT-01).
 #[tokio::test]
 async fn ticket_corrige_non_facturable_pg() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let (srv, poste, mut etat) = boutique(&depot).await;
     let original = depot
         .lire_enregistrement("P-E01-P01", etat.tete().unwrap().0.get() - 1)
@@ -560,10 +559,7 @@ async fn ticket_corrige_non_facturable_pg() {
         "DELETE FROM fiscal.ticket_correction",
         "UPDATE fiscal.ticket_correction SET origine_seq = 99",
     ] {
-        assert!(
-            sqlx::query(sql).execute(depot.pool()).await.is_err(),
-            "{sql}"
-        );
+        assert!(sqlx::query(sql).execute(&proprio).await.is_err(), "{sql}");
     }
 
     // Base déjà en service : la migration reprend les corrections reçues avant elle.
@@ -571,11 +567,11 @@ async fn ticket_corrige_non_facturable_pg() {
         "DROP TABLE fiscal.ticket_correction; \
          DROP FUNCTION fiscal.projeter_ticket_correction() CASCADE;",
     )
-    .execute(depot.pool())
+    .execute(&proprio)
     .await
     .unwrap();
     sqlx::raw_sql(include_str!("../../migrations/0011_ticket_correction.sql"))
-        .execute(depot.pool())
+        .execute(&proprio)
         .await
         .unwrap();
     let repris: Vec<(i64, String, i64)> =

@@ -22,6 +22,52 @@ use sqlx::{Connection, PgConnection};
 /// Variable d'environnement de l'URL PostgreSQL de test (rôle autorisé à créer des bases).
 pub const VARIABLE_URL: &str = "TILO_TEST_DATABASE_URL";
 
+/// Variable qui règle l'exigence d'une base : `1` l'impose, `0` en dispense explicitement, même en
+/// intégration continue (tâche Windows, sans PostgreSQL). Absente : imposée si `CI` est définie.
+pub const VARIABLE_EXIGER: &str = "TILO_EXIGER_PG";
+
+/// URL de la base de test, ou `None` : le test appelant s'ignore alors. **Seul** point d'entrée des
+/// tests PostgreSQL : sans base, un test ne passe au vert que là où c'est admis.
+///
+/// # Panics
+/// Base absente alors qu'elle est exigée ([`VARIABLE_EXIGER`], `CI`), ou valeur de
+/// [`VARIABLE_EXIGER`] inconnue : le test échoue.
+#[must_use]
+pub fn url_de_test() -> Option<String> {
+    let lire = |nom: &str| std::env::var(nom).ok();
+    match choisir_url(lire(VARIABLE_URL), lire("CI"), lire(VARIABLE_EXIGER)) {
+        Ok(Some(url)) => Some(url),
+        Ok(None) => {
+            eprintln!("{VARIABLE_URL} absente : test PostgreSQL ignoré");
+            None
+        }
+        #[allow(clippy::panic)] // Outil de test : l'échec du test est l'effet voulu.
+        Err(motif) => panic!("{motif}"),
+    }
+}
+
+/// Règle de [`url_de_test`]. Une variable vide compte comme absente.
+fn choisir_url(
+    url: Option<String>,
+    ci: Option<String>,
+    exiger: Option<String>,
+) -> Result<Option<String>, String> {
+    let exigee = match exiger.as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        None | Some("") => ci.is_some_and(|v| !matches!(v.trim(), "" | "0" | "false")),
+        Some(autre) => return Err(format!("{VARIABLE_EXIGER}={autre} : 0 ou 1 attendu")),
+    };
+    match url.filter(|u| !u.trim().is_empty()) {
+        Some(url) => Ok(Some(url)),
+        None if exigee => Err(format!(
+            "{VARIABLE_URL} absente alors qu'une base PostgreSQL est exigée (CI ou \
+             {VARIABLE_EXIGER}=1) ; {VARIABLE_EXIGER}=0 en dispense"
+        )),
+        None => Ok(None),
+    }
+}
+
 /// Clé du verrou consultatif de cluster (« tiloRole » en ASCII).
 pub const CLE_VERROU_CLUSTER: i64 = 0x7469_6c6f_526f_6c65;
 
@@ -149,10 +195,25 @@ mod tests {
         assert!(!est_base_de_test("postgres"));
     }
 
+    /// En intégration continue, l'absence de base est un échec, sauf dispense explicite.
+    #[test]
+    fn base_exigee_en_integration_continue() {
+        let s = |v: &str| Some(v.to_owned());
+        let url = s("postgres://x");
+        assert_eq!(choisir_url(url.clone(), s("true"), None), Ok(url.clone()));
+        assert_eq!(choisir_url(url.clone(), None, s("0")), Ok(url));
+        assert_eq!(choisir_url(None, None, None), Ok(None));
+        assert_eq!(choisir_url(None, s("false"), s("")), Ok(None));
+        assert!(choisir_url(None, s("true"), None).is_err());
+        assert!(choisir_url(s(" "), s("1"), None).is_err());
+        assert!(choisir_url(None, None, s("1")).is_err());
+        assert_eq!(choisir_url(None, s("true"), s("0")), Ok(None));
+        assert!(choisir_url(s("postgres://x"), None, s("oui")).is_err());
+    }
+
     #[tokio::test]
     async fn base_neuve_meme_si_orpheline() {
-        let Ok(url) = std::env::var(VARIABLE_URL) else {
-            eprintln!("{VARIABLE_URL} absente : test PostgreSQL ignoré");
+        let Some(url) = url_de_test() else {
             return;
         };
         let nom = format!("tilo_t_{}_999999", std::process::id());
@@ -173,8 +234,7 @@ mod tests {
     /// deux lancements simultanés du test (deux worktrees) ne se gênent pas.
     #[tokio::test]
     async fn verrou_exclusif_entre_sessions() {
-        let Ok(url) = std::env::var(VARIABLE_URL) else {
-            eprintln!("{VARIABLE_URL} absente : test PostgreSQL ignoré");
+        let Some(url) = url_de_test() else {
             return;
         };
         let cle = CLE_VERROU_CLUSTER ^ i64::from(std::process::id());

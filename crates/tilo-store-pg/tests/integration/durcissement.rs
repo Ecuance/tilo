@@ -14,10 +14,10 @@ use crate::commun;
 
 /// Banc de scellement du poste (tickets et clôtures réels), partagé avec `tilo-scellement`.
 #[path = "../../../tilo-scellement/tests/commun/mod.rs"]
-mod banc;
+pub(crate) mod banc;
 
 use banc::{Banc, d, reglement, vente_demo};
-use commun::{Poste, base_neuve, ticket};
+use commun::{Poste, base_neuve, proprietaire, ticket};
 use tilo_fiscal::accuse::AccuseReception;
 use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::{EnregistrementScelle, hash_enregistrement};
@@ -33,7 +33,7 @@ use tilo_fiscal::temps::Horodatage;
 use tilo_scellement::moteur::Reel;
 use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement, IssueLot, ResultatLot};
 
-async fn serveur(depot: &DepotPg) -> ChaineServeur {
+pub(crate) async fn serveur(depot: &DepotPg) -> ChaineServeur {
     let srv = ChaineServeur::nouvelle(
         SourceId::nouveau("SRV-E01").unwrap(),
         "Serveur",
@@ -351,7 +351,7 @@ async fn type_ou_code_inconnu_n_est_pas_une_alteration() {
 
 // ------------------------------------------------------------ clôtures (CL § 9)
 
-async fn enroler_banc(depot: &DepotPg, b: &Banc<Reel>) {
+pub(crate) async fn enroler_banc(depot: &DepotPg, b: &Banc<Reel>) {
     depot
         .enroler(&Enrolement {
             siren: Siren::nouveau("123456789").unwrap(),
@@ -365,7 +365,7 @@ async fn enroler_banc(depot: &DepotPg, b: &Banc<Reel>) {
         .unwrap();
 }
 
-fn journee(b: &mut Banc<Reel>, jour: tilo_fiscal::temps::DateMetier, ventes: usize) {
+pub(crate) fn journee(b: &mut Banc<Reel>, jour: tilo_fiscal::temps::DateMetier, ventes: usize) {
     for _ in 0..ventes {
         let v = vente_demo(&[reglement("CB", 1524)]);
         let ctx = b.contexte(jour, None);
@@ -473,9 +473,10 @@ async fn z_incoherent_refuse_et_source_bloquee() {
 /// (une future partition sans trigger fait échouer ce test).
 #[tokio::test]
 async fn truncate_refuse_sur_chaque_partition() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let poste = Poste::nouveau("P-E01-P03");
     let mut etat = poste.enroler(&depot).await;
     let lot = poste.tickets(&mut etat, 1, 2);
@@ -494,7 +495,7 @@ async fn truncate_refuse_sur_chaque_partition() {
     );
     let mut admises = Vec::new();
     for t in &tables {
-        let mut tx = depot.pool().begin().await.unwrap();
+        let mut tx = proprio.begin().await.unwrap();
         // Nom lu dans le catalogue de la base de test.
         let r = sqlx::query(sqlx::AssertSqlSafe(format!("TRUNCATE fiscal.{t} CASCADE")))
             .execute(&mut *tx)
@@ -511,9 +512,10 @@ async fn truncate_refuse_sur_chaque_partition() {
 /// ligne reprend exactement l'index de chaîne.
 #[tokio::test]
 async fn ajout_tardif_a_un_enregistrement_scelle_refuse() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let poste = Poste::nouveau("P-E01-P03");
     let mut etat = poste.enroler(&depot).await;
     let lot = poste.tickets(&mut etat, 1, 2);
@@ -532,7 +534,7 @@ async fn ajout_tardif_a_un_enregistrement_scelle_refuse() {
     let sursignature = signature.replace("2, role", "2, 'TEMOIN'");
     for sql in [seconde_ligne, signature, sursignature] {
         let r = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
-            .execute(depot.pool())
+            .execute(&proprio)
             .await;
         assert!(r.is_err(), "doit être refusé : {sql}");
     }
