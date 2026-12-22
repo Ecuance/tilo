@@ -493,7 +493,7 @@ async fn update_delete_truncate_interdits() {
     .fetch_all(depot.pool())
     .await
     .unwrap();
-    assert_eq!(droits.len(), 12);
+    assert_eq!(droits.len(), 13);
     for (table, supprime, reecrit, lecture) in droits {
         let client = table == "commande_client";
         // Empreintes des secrets de suivi : sans usage pour la lecture.

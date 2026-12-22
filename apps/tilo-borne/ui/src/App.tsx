@@ -189,6 +189,11 @@ function Borne({client}: {client: ClientBorne}) {
                 {a.prix_barre !== null && <span className="prix-barre">{formaterCentimes(a.prix_barre)}</span>}
                 {formaterCentimes(a.pu_ttc)}
               </Text>
+              {a.prix_par_quantite?.map((p) => (
+                <Text key={p.quantite_min_milli} color="secondary">
+                  {`${formaterQuantite(p.quantite_min_milli)} pour ${formaterCentimes(p.total_ttc)}`}
+                </Text>
+              ))}
             </VStack>
             <span className="espace" />
             {(quantites[a.code] ?? 0) > 0 && (

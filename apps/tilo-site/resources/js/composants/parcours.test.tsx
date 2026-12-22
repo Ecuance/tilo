@@ -89,7 +89,7 @@ describe('Carte', () => {
     <Carte
       libelle="Commande en ligne"
       categories={[
-        {code: 'B', libelle: 'Boissons', articles: [{code: 'CAFE', libelle: 'Café', prix: '1,80 €', prix_barre: null, quantite: '2'}]},
+        {code: 'B', libelle: 'Boissons', articles: [{code: 'CAFE', libelle: 'Café', prix: '1,80 €', prix_barre: null, prix_par_quantite: ['3 pour 5,00 €'], quantite: '2'}]},
       ]}
       mention_allergenes="Allergènes."
       panier={panier}

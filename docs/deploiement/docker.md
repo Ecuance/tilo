@@ -154,6 +154,52 @@ Signature des images : les images ne sont **pas signées** pour l'instant. La si
 suivie par la décision ouverte **D-DEP-01** ([registre](../decisions-ouvertes.md)), à rapprocher
 de D-IHM-06. Les attestations de provenance et le SBOM ne remplacent pas une signature.
 
+## Site de vente en ligne (F-WEB-01 à F-WEB-04)
+
+`tilo-serveur` sert les sites décrits par le fichier JSON que désigne `TILO_SITES` (absent : aucun
+site). `TILO_ENVIRONNEMENT` vaut `production` par défaut ; seule la valeur `developpement` admet le
+prestataire de paiement simulé. **Aucun prestataire réel n'est encore intégré** (D-FON-09) : en
+production, un site ne peut proposer que le paiement au retrait (sans la clé `vente`).
+
+```json
+{
+  "sites": [{
+    "site": "SHOP1",
+    "etablissement": "E01",
+    "territoire": "METROPOLE",
+    "cloture_retrait_min": 0,
+    "vente": {
+      "siret": "<SIRET>", "nom": "<nom>", "adresse": "<adresse>", "libelle": "Commande en ligne",
+      "cle_mldsa87": "/secrets/web-shop1/mldsa87.pk8",
+      "cle_ecdsa_p384": "/secrets/web-shop1/ecdsa-p384.pk8",
+      "mise_en_service": "2027-01-04",
+      "exercices": [{ "id": "2027", "debut": "2027-01-01", "fin": "2027-12-31" }],
+      "delai_issue_min": 15,
+      "prestataire": { "type": "SIMULE", "secret": "/secrets/web-shop1/notification" }
+    }
+  }]
+}
+```
+
+| Clé | Sens |
+|---|---|
+| `territoire` | `METROPOLE` (défaut) ou `CORSE` |
+| `cloture_retrait_min` | minutes après la fin de la journée du créneau avant de clore une commande à payer au retrait jamais retirée (0 par défaut, D-FON-20) |
+| `delai_issue_min` | attente après minuit avant de sceller `INCONNUE` un paiement sans issue (15 par défaut, D-FON-16) |
+| `exercices` | dans l'ordre, celui de la mise en service d'abord ; ajouter le suivant avant la fin du dernier |
+
+1. **Clés de signature du site** : une paire par site, distincte de celles du serveur et des postes
+   (`tilo-backoffice cles:generer <dossier>`), fichiers privés en `0600`.
+2. **Certificat mTLS du site** : sur la machine qui détient l'autorité,
+   `tilo-certificat-site --racine <dossiers> --site SHOP1` écrit `WEB-SHOP1/tls/site.pem` et
+   `site.cle.pem`, à remettre au site. 13 mois par défaut ; `--renouveler` avant l'échéance, puis
+   redémarrer le site. L'ancien certificat se révoque par `TILO_TLS_LCR_POSTES`.
+3. **Réglages** : au back-office (`/site/reglages`) ou par le serveur MCP (`site_definir`,
+   `site_textes_definir`), définir le site, ses créneaux et ses textes obligatoires. Le site reste
+   fermé tant qu'un texte manque ; Tilo n'en fournit aucun.
+4. Publier le catalogue pour le site, puis démarrer le serveur : il enrôle `WEB-SHOP1` et l'inscrit
+   au JET.
+
 ## Sauvegarde et restauration du serveur (F-ADM-04)
 
 La sauvegarde protège contre la perte du serveur ; elle n'est **jamais** une archive fiscale

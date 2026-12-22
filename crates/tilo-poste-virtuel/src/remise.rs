@@ -3,6 +3,8 @@
 //! `ENVOI_ELECTRONIQUE`, suivante `DUPLICATA` avec son miroir au JET. Le canal est `QR` (affichage
 //! d'un justificatif dématérialisé) : le canon n'en a pas d'autre pour une page consultée.
 
+use tilo_carte::moyens_en_ligne;
+use tilo_domain::valeurs::Code;
 use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::impression::{
@@ -26,6 +28,13 @@ const DUPLICATAS_MAX: u32 = 1;
 const MOTIF: &str = "DEMANDE_CLIENT";
 
 impl PosteVirtuel {
+    /// Vrai si le ticket `seq` de cette chaîne peut encore être remis en ligne : ni l'original ni
+    /// son duplicata, ou l'original seul, l'ont été.
+    pub async fn ticket_remettable(&self, seq: u64) -> Result<bool, ErreurPosteVirtuel> {
+        let (_, m) = self.relire().await?;
+        Ok(m.remises.get(&seq).copied().unwrap_or_default() <= DUPLICATAS_MAX)
+    }
+
     /// Remet au client le ticket de sa commande, rendu depuis le canon scellé. La remise est
     /// scellée **avant** d'être rendue.
     pub async fn remettre_ticket(
@@ -111,11 +120,22 @@ impl PosteVirtuel {
             poste: self.cles.source.as_str().to_owned(),
             identifiant_impression: identifiant,
         });
+        // Libellé du moyen à la place de son code, sur la seule copie affichée.
+        let mut canon = canon;
+        let moyens = moyens_en_ligne().map_err(donnee)?;
+        for r in &mut canon.reglements {
+            if let Ok(m) = Code::nouveau(&r.moyen)
+                .map_err(donnee)
+                .and_then(|c| moyens.actif(&c).map_err(donnee))
+            {
+                m.libelle.as_str().clone_into(&mut r.moyen);
+            }
+        }
         let rendu = rendre_ticket(&canon, &document, &gabarit, &ContexteRendu { duplicata })?;
         e.valider().await?;
         Ok(TicketRemis {
             numero: document.numero,
-            texte: rendu.en_texte(),
+            texte: rendu.en_texte_ecran(),
             duplicata: rang,
         })
     }

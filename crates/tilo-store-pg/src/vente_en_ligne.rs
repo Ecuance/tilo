@@ -346,6 +346,7 @@ macro_rules! utc {
         )
     };
 }
+pub(crate) use utc;
 
 pub(crate) const SELECTION_COMMANDE: &str = concat!(
     "SELECT c.commande_id::text AS commande_id, c.numero, c.site, c.etablissement, \
@@ -368,7 +369,10 @@ pub(crate) const SELECTION_COMMANDE: &str = concat!(
      LEFT JOIN web.commande_client p ON p.commande_id = c.commande_id "
 );
 
-fn horodatage(ligne: &sqlx::postgres::PgRow, colonne: &str) -> Result<Horodatage, ErreurDepot> {
+pub(crate) fn horodatage(
+    ligne: &sqlx::postgres::PgRow,
+    colonne: &str,
+) -> Result<Horodatage, ErreurDepot> {
     let texte: String = ligne.try_get(colonne)?;
     Horodatage::depuis_rfc3339(&texte).map_err(donnee)
 }
@@ -1015,6 +1019,11 @@ impl DepotPg {
                 ));
             }
             if suivant == EtatCommandeWeb::Annulee {
+                if commande.ticket.is_some() {
+                    return Err(refus(
+                        "commande encaissée par un poste : la vente s'y annule",
+                    ));
+                }
                 crate::retrait_web::exiger_non_reservee(&mut tx, &commande).await?;
             }
         }

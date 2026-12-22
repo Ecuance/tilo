@@ -450,6 +450,28 @@ async fn ticket_remis_original_puis_un_duplicata() {
         (vente.numero.as_str(), None)
     );
     assert!(original.texte.contains(&vente.numero) && !original.texte.contains("DUPLICATA"));
+    // Lisible à l'écran : ni commande d'imprimante, ni code ; données du QR et mentions gardées.
+    for absent in ["[QR", "[COUPE]", "PAIEMENT_EN_LIGNE"] {
+        assert!(!original.texte.contains(absent), "{}", original.texte);
+    }
+    for present in [
+        "Paiement en ligne",
+        "SIRET",
+        "TOTAL TTC",
+        "Total TVA",
+        "Empreinte",
+        "Logiciel Tilo",
+    ] {
+        assert!(
+            original.texte.contains(present),
+            "{present} : {}",
+            original.texte
+        );
+    }
+    let verification = format!("tilo:v1:{}:{}:{}", vente.source_id, vente.seq, vente.hash);
+    let sans_retours: String = original.texte.split_whitespace().collect();
+    assert!(sans_retours.contains(&verification), "{}", original.texte);
+    assert!(b.pv.ticket_remettable(vente.seq).await.unwrap());
     // Autre processus : le rang vient de la chaîne, pas de la mémoire.
     let autre = b.autre_instance("ab", T2).await;
     let double = autre.remettre_ticket(&c.commande_id, h(T2)).await.unwrap();
@@ -459,6 +481,7 @@ async fn ticket_remis_original_puis_un_duplicata() {
         b.pv.remettre_ticket(&c.commande_id, h(T2)).await,
         Err(ErreurPosteVirtuel::DuplicataResponsable(_))
     ));
+    assert!(!b.pv.ticket_remettable(vente.seq).await.unwrap());
     let suite = b.suite().await;
     assert_eq!(
         suite[suite.len() - 3..],

@@ -10,6 +10,8 @@ interface Article {
   libelle: string;
   prix: string;
   prix_barre: string | null;
+  /** « 3 pour 3,00 € » ; vide si le prix ne dépend pas de la quantité. */
+  prix_par_quantite: string[];
   quantite: string | null;
 }
 
@@ -50,6 +52,9 @@ export default function Carte({libelle, categories, mention_allergenes, panier, 
                     )}
                     <strong>{a.prix}</strong>
                   </span>
+                  {a.prix_par_quantite.map((p) => (
+                    <span key={p}>{p}</span>
+                  ))}
                 </div>
                 <div className="quantite">
                   {a.quantite && (

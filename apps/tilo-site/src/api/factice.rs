@@ -9,8 +9,8 @@ use tilo_api_types::commandes_table::{LigneCommandeTableDto, LigneDemandeeDto};
 use tilo_api_types::web::{
     ArticleCarteDto, CarteDto, CarteSiteDto, CategorieCarteDto, CommandeCreeeDto,
     CommandeSuivieDto, CreneauDto, CreneauxDto, DemandePanierDto, EtatCommandeDto, IssueSimuleeDto,
-    ModePaiementDto, NouvelleCommandeDto, PaiementAOuvrirDto, PanierCalculeDto, TextesSiteDto,
-    TicketEnLigneDto,
+    ModePaiementDto, NouvelleCommandeDto, PaiementAOuvrirDto, PanierCalculeDto, PrixQuantiteDto,
+    TextesSiteDto, TicketEnLigneDto,
 };
 
 use super::{ApiVente, ErreurApi, Notification, Reponse, codes};
@@ -280,6 +280,14 @@ impl ApiVente for ApiFactice {
                             pu_ttc: *pu_ttc,
                             prix_barre: (*code == "CROISSANT").then_some(150),
                             taux_bp: Some(550),
+                            prix_par_quantite: if *code == "CROISSANT" {
+                                vec![PrixQuantiteDto {
+                                    quantite_min_milli: 3000,
+                                    total_ttc: 300,
+                                }]
+                            } else {
+                                Vec::new()
+                            },
                         })
                         .collect(),
                     mention_allergenes: "Allergènes : demandez la liste.".to_owned(),

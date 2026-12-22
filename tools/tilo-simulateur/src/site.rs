@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tilo_enrolement::dev::siret_fictif;
-use tilo_enrolement::{AutoriteEnrolement, cles_chaine_serveur};
+use tilo_enrolement::{AutoriteEnrolement, DossierSite, cles_chaine_serveur};
 use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
@@ -158,11 +158,9 @@ impl SiteSimule {
         let serveur = ServeurSimule::servir_routes(depot, serveur, racine, boucle, routes).await?;
 
         let autorite = AutoriteEnrolement::charger(racine).map_err(srv)?;
-        let (certificat_pem, cle_pem) =
-            autorite.emettre_pem(&format!("WEB-{SITE}")).map_err(srv)?;
-        let (certificat, cle) = (racine.join("site.pem"), racine.join("site.cle.pem"));
-        std::fs::write(&certificat, certificat_pem).map_err(srv)?;
-        ecrire_secret(&cle, cle_pem.as_bytes())?;
+        let dossier = DossierSite::nouveau(racine, SITE).map_err(srv)?;
+        dossier.emettre(&autorite).map_err(srv)?;
+        let (certificat, cle) = (dossier.certificat(), dossier.cle_certificat());
         Ok(SiteSimule {
             serveur,
             certificat,

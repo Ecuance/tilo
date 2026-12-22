@@ -46,7 +46,7 @@ pub fn h(texte: &str) -> Horodatage {
     Horodatage::depuis_rfc3339(texte).unwrap()
 }
 
-fn version() -> VersionLogicielle {
+pub fn version() -> VersionLogicielle {
     VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap()
 }
 
@@ -202,6 +202,10 @@ impl Banc {
         *self.heure.lock().unwrap() = h(instant);
     }
 
+    pub fn maintenant(&self) -> Horodatage {
+        *self.heure.lock().unwrap()
+    }
+
     pub async fn passer(&self) {
         let maintenant = *self.heure.lock().unwrap();
         taches::passer(&self.web, maintenant).await;
@@ -295,13 +299,13 @@ impl Banc {
         serde_json::from_value(v).unwrap()
     }
 
-    async fn suivre(&self, c: &CommandeCreeeDto) -> CommandeSuivieDto {
+    pub async fn suivre(&self, c: &CommandeCreeeDto) -> CommandeSuivieDto {
         let (s, v) = self.avec_secret(Method::GET, c, "").await;
         assert_eq!(s, StatusCode::OK, "{v}");
         serde_json::from_value(v).unwrap()
     }
 
-    async fn avec_secret(
+    pub async fn avec_secret(
         &self,
         methode: Method,
         c: &CommandeCreeeDto,
@@ -336,7 +340,7 @@ impl Banc {
     }
 
     /// Nombre d'enregistrements d'un type dans la chaîne du site.
-    async fn scelles(&self, type_enr: &str) -> usize {
+    pub async fn scelles(&self, type_enr: &str) -> usize {
         let source = SourceId::nouveau(SHOP1).unwrap();
         let mut e = self.depot.ecrire_source(&source).await.unwrap();
         let (mut vus, mut n) = (0_u64, 0);
@@ -361,7 +365,7 @@ impl Banc {
     }
 }
 
-fn transaction(c: &CommandeCreeeDto) -> &str {
+pub fn transaction(c: &CommandeCreeeDto) -> &str {
     &c.paiement.as_ref().unwrap().transaction_id
 }
 
@@ -911,17 +915,34 @@ async fn ticket_en_ligne_apres_paiement_seulement() {
         (s, &v["code"]),
         (StatusCode::CONFLICT, &json!("TICKET_ABSENT"))
     );
-    assert!(b.suivre(&c).await.mention.contains("NON VALANT TICKET"));
+    // Chaque mode annonce où trouver son ticket.
+    let retrait = b.commander("AU_RETRAIT").await.commande.mention;
+    let en_ligne = b.suivre(&c).await.mention;
+    for m in [&retrait, &en_ligne] {
+        assert!(m.contains("NOTE NON VALANT TICKET"), "{m}");
+    }
+    assert!(retrait.contains("caisse") && !en_ligne.contains("caisse"));
+    assert_eq!(en_ligne, c.commande.mention);
+    let demande = json!({"lignes": [{"code_article": "CAFE", "quantite_milli": 1000}]});
+    let (s, v) = b.envoyer("/v1/web/SHOP1/panier", &demande).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let m = v["mention"].as_str().unwrap();
+    assert!(
+        m.contains("payée en ligne") && m.contains("payée au retrait"),
+        "{m}"
+    );
     b.prestataire
         .decider(transaction(&c), IssueSimuleeDto::Accepter, None);
     b.passer().await;
     for attendu in [None, Some(1)] {
+        assert!(b.suivre(&c).await.ticket_disponible);
         let (s, v) = b.avec_secret(Method::POST, &c, "/ticket").await;
         assert_eq!(s, StatusCode::OK, "{v}");
         let t: TicketEnLigneDto = serde_json::from_value(v).unwrap();
         assert_eq!(t.duplicata, attendu);
         assert!(t.texte.contains(&t.numero));
     }
+    assert!(!b.suivre(&c).await.ticket_disponible);
     let (s, v) = b.avec_secret(Method::POST, &c, "/ticket").await;
     assert_eq!(
         (s, &v["code"]),

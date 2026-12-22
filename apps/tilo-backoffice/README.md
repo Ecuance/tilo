@@ -42,6 +42,12 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   propres à un article, préparateurs (ajout, renommage, désactivation, effacement confirmé), tâches
   d'avance en lecture. Paramètres non fiscaux, inscrits au JET (`PARAM_MODIFIE`, sans prénom) après
   second facteur ; une saisie faite sur une version dépassée est refusée.
+- **Site de vente** (`/site/commandes`, `/site/reglages`, F-WEB-01 à F-WEB-04) : commandes et leur
+  suivi, alertes, réglages, créneaux et textes obligatoires (aucun texte n'est proposé ; site fermé
+  tant qu'il en manque). Annuler une commande (droit `CORRECTION`, motif obligatoire) inscrit une
+  demande que `tilo-serveur` exécute : remboursement, puis inverse exact du ticket. Lever la
+  réservation d'un poste et traiter une alerte demandent le droit `RESPONSABLE` ; toute écriture
+  exige le second facteur. Coordonnées des clients : seulement pour ces deux droits.
 - **Paramètres fiscaux pilotés par l'IA** (`/catalogue/propositions`, D-MCP-02) : les versions
   figées (empreinte SHA-512) ne sont écrites qu'à la décision, en une transaction par lot, avec leur
   JET `PARAM_FISCAL_MODIFIE`. La page affiche la **politique en vigueur** (dernière trace JET de

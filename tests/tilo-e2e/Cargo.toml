@@ -27,6 +27,12 @@ tilo-serveur.workspace = true
 tilo-borne.workspace = true
 # Vente en ligne (F-WEB-03) : commande du site encaissée par un poste.
 tilo-carte.workspace = true
+# Journée d'un site (F-WEB-01 à 04) : poste virtuel, certificat WEB-<site>, export vérifié.
+tilo-poste-virtuel.workspace = true
+tilo-scellement.workspace = true
+tilo-enrolement = { workspace = true, features = ["pki-dev"] }
+tilo-verify.workspace = true
+reqwest.workspace = true
 # Back-office (bibliothèque `app`) : édition du catalogue lue par un poste.
 tilo-backoffice.workspace = true
 # Site de vente en ligne (F-WEB-01 à F-WEB-04) devant le serveur de démonstration du simulateur.

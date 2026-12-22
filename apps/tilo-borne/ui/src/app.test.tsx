@@ -25,7 +25,7 @@ const carte: Carte = {
   ],
   articles: [
     {code: 'CAFE', libelle: 'Café', categorie: 'BOISSONS', pu_ttc: 180, prix_barre: null, taux_bp: 1000},
-    {code: 'PIZZA', libelle: 'Pizza', categorie: 'PLATS', pu_ttc: 1250, prix_barre: null, taux_bp: 1000},
+    {code: 'PIZZA', libelle: 'Pizza', categorie: 'PLATS', pu_ttc: 1250, prix_par_quantite: [{quantite_min_milli: 3000, total_ttc: 3300}], prix_barre: null, taux_bp: 1000},
   ],
   mention_allergenes: borne.mention_allergenes,
 };
@@ -120,6 +120,7 @@ describe('borne de commande à table (F-RES-12)', () => {
 
     await userEvent.click(screen.getByRole('button', {name: 'Plats'}));
     expect(await screen.findByText('Pizza')).toBeInTheDocument();
+    expect(screen.getByText(/^3 pour 33,00/)).toBeInTheDocument();
   });
 
   it('renvoie la même clé tant que la réponse manque, une nouvelle après un changement de panier', async () => {

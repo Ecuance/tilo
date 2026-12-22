@@ -6,6 +6,7 @@
 mod commun;
 
 mod administration;
+mod administration_web;
 mod catalogue;
 mod durcissement;
 mod export;

@@ -144,6 +144,14 @@ async fn carte_et_panier_calcules_par_le_serveur(app: Application) {
         p["categories"][1]["articles"][0]["prix_barre"],
         "1,50\u{a0}€"
     );
+    assert_eq!(
+        p["categories"][1]["articles"][0]["prix_par_quantite"],
+        json!(["3 pour 3,00\u{a0}€"])
+    );
+    assert_eq!(
+        p["categories"][0]["articles"][0]["prix_par_quantite"],
+        json!([])
+    );
     assert_eq!(p["panier"], Value::Null);
     assert_eq!(p["mention_allergenes"], "Allergènes : demandez la liste.");
     v.remplir().await;

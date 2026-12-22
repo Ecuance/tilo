@@ -39,6 +39,13 @@ pub async fn show(api: Inject<dyn ApiVente>, session: Session) -> Page {
                         "libelle": a.libelle,
                         "prix": montant(a.pu_ttc),
                         "prix_barre": a.prix_barre.map(montant),
+                        "prix_par_quantite": a
+                            .prix_par_quantite
+                            .iter()
+                            .map(|p| {
+                                format!("{} pour {}", quantite(p.quantite_min_milli), montant(p.total_ttc))
+                            })
+                            .collect::<Vec<_>>(),
                         "quantite": (q > 0).then(|| quantite(q)),
                     })
                 })

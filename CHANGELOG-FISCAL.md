@@ -17,7 +17,7 @@ Règles :
 
 ## [3.0.0] — 2026-12-22
 
-Empreinte du périmètre (SHA-512) : `5c2ccdb5ce7bb25a8a566ffdd618b2536a0771b76edbddbc1f082df0577c1469b0a0e90899797bc96154414be39946793ab65c42f6ab2a9980165771848edd0b`
+Empreinte du périmètre (SHA-512) : `ef187c0b75589b60f9e37ae9061359530e30475ae0eb58ce67e751004aa1b3a8c516282b31df8a98bda2440c6eb9984d70c58974cf7707426df3cfd640ed28d6`
 
 Justification : `A_ETABLIR` (aucune version n'est encore certifiée). Les critères **inaltérabilité** et
 **sécurisation** sont touchés (nouvelle source scellée par le serveur) : à couvrir par la justification
@@ -43,6 +43,12 @@ scellés restent vérifiables.
 - Commande payée au retrait (D-FON-03 b) : le poste l'encaisse par un ticket de **sa** chaîne, sur
   réservation accordée par le serveur ; le ticket cite `COMMANDE_WEB:<id>` et rien n'est scellé sur la
   chaîne du site. Migration 0014 (non fiscale, ajout seul) : mentions, suivi, alertes, réservations.
+- Annulation d'une vente en ligne demandée au back-office (LEG-INALT-02, LEG-INALT-05) : demande en ajout
+  seul (migration 0016), exécutée par le serveur : remboursement idempotent, puis inverse exact au nom de
+  l'auteur. Commande à payer au retrait jamais retirée : close sans écriture fiscale (D-FON-20, proposée).
+- Affichage seul, calcul et canon du ticket inchangés : prix de la carte égal au prix facturé pour une
+  unité, prix par quantité exposés (`prix_par_quantite`) ; ticket en ligne rendu pour l'écran (libellé du
+  moyen, données de vérification en clair) ; mention selon le mode de paiement.
 - Une source `WEB-<site>` n'est jamais alimentée par lot : les routes des postes la refusent.
 - Planning de préparation (non fiscal, F-RES-07) : crate `tilo-preparation`, migrations 0013 et 0015, dans le
   périmètre parce que `tilo-store-pg` en dépend ; paramètres inscrits au JET serveur (`PARAM_MODIFIE`),

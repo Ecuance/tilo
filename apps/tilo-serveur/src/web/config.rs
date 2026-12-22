@@ -43,6 +43,10 @@ pub struct ConfigSite {
     /// Territoire de TVA (`METROPOLE` par défaut, `CORSE`).
     #[serde(default)]
     pub territoire: Territoire,
+    /// Minutes après la fin de la journée du créneau avant de clore une commande à payer au retrait
+    /// que personne n'est venu chercher (0 par défaut).
+    #[serde(default)]
+    pub cloture_retrait_min: u16,
     /// Vente en ligne. Absente : paiement au retrait seulement.
     #[serde(default)]
     pub vente: Option<ConfigVente>,
@@ -179,7 +183,8 @@ impl ConfigSite {
             },
             vente,
             delai_ms,
-        ))
+        )
+        .avec_cloture_retrait(u32::from(self.cloture_retrait_min)))
     }
 }
 

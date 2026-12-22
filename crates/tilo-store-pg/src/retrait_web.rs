@@ -275,6 +275,7 @@ impl DepotPg {
             )));
         }
         if commande.etat != EtatCommandeWeb::Retiree {
+            crate::administration_web::exiger_sans_annulation(&mut tx, &commande).await?;
             ajouter_etat(
                 &mut tx,
                 &commande,

@@ -21,8 +21,9 @@ use tilo_domain::valeurs::{Code, Montant};
 use tilo_fiscal::jet::RefOperateur;
 use tilo_fiscal::paiement::{PhaseTentative, SensPaiement};
 use tilo_fiscal::temps::Horodatage;
-use tilo_poste_virtuel::{ErreurPosteVirtuel, IssuePaiement, PaiementInitie};
+use tilo_poste_virtuel::{DemandeAnnulation, ErreurPosteVirtuel, IssuePaiement, PaiementInitie};
 use tilo_store_pg::DepotPg;
+use tilo_store_pg::administration_web::AnnulationAExecuter;
 use tilo_store_pg::suivi_web::{AlerteWeb, NatureAlerte, SuiteAlerte};
 use tilo_store_pg::vente_en_ligne::{CommandeWeb, EtatCommandeWeb};
 
@@ -136,6 +137,7 @@ struct Simulation {
     transactions: BTreeMap<String, EtatPaiement>,
     remboursements: BTreeMap<String, i64>,
     en_panne: bool,
+    refuse_remboursements: bool,
 }
 
 /// Prestataire **simulé** : développement et démonstration, refusé en production. Son état est en
@@ -172,6 +174,11 @@ impl PrestataireSimule {
     /// Coupe ou rétablit le prestataire.
     pub fn panne(&self, en_panne: bool) {
         self.verrou().en_panne = en_panne;
+    }
+
+    /// Refuse, ou accepte de nouveau, les remboursements.
+    pub fn refuser_remboursements(&self, refuse: bool) {
+        self.verrou().refuse_remboursements = refuse;
     }
 
     /// Décision du client sur la page de paiement ; `montant` : autre montant débité. `false` :
@@ -285,6 +292,14 @@ impl PrestatairePaiement for PrestataireSimule {
                 return Err(ErreurPrestataire::Inexploitable(format!(
                     "transaction {debit} non remboursable"
                 )));
+            }
+            if s.refuse_remboursements && !s.remboursements.contains_key(cle) {
+                return Ok(EtatPaiement {
+                    phase: PhasePrestataire::Refusee,
+                    montant,
+                    autorisation: None,
+                    code_reponse: None,
+                });
             }
             let rembourse = *s.remboursements.entry(cle.to_owned()).or_insert(montant);
             Ok(EtatPaiement {
@@ -541,6 +556,59 @@ impl SiteServi {
         depot
             .suivre_alerte_web(a.alerte_id, suite, &acteur, None, maintenant)
             .await?;
+        Ok(())
+    }
+
+    /// Exécute une demande d'annulation : remboursement demandé, toujours avec la même clé
+    /// d'idempotence, puis ticket d'annulation scellé au nom de l'auteur de la demande
+    /// (LEG-INALT-02). Refus du prestataire : il est scellé et la vente reste. Une coupure à
+    /// n'importe quelle étape est reprise à la passe suivante.
+    pub(super) async fn executer_annulation(
+        &self,
+        v: &VenteEnLigne,
+        a: &AnnulationAExecuter,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurWeb> {
+        let [debit] = a.debits.as_slice() else {
+            // Un second paiement vient d'être accepté : son alerte désignera celui de la vente.
+            tracing::info!(site = %self.site, commande = %a.commande_id, "annulation reportée");
+            return Ok(());
+        };
+        let cle = format!("{debit}-R{}", a.rang);
+        let p = match v.poste.paiement(&cle).await? {
+            Some(p) => p,
+            None => {
+                v.poste
+                    .initier_remboursement(&a.commande_id, debit, &a.auteur, maintenant)
+                    .await?
+            }
+        };
+        if p.transaction_id != cle {
+            return Err(ErreurWeb::interne(format!(
+                "remboursement {} scellé, {cle} attendu",
+                p.transaction_id
+            )));
+        }
+        let etat = attendre(v.prestataire.rembourser(debit, &cle, p.montant)).await?;
+        let Some(issue) = issue(&p, &etat)? else {
+            return Ok(());
+        };
+        if issue.phase == PhaseTentative::Acceptee {
+            let demande = DemandeAnnulation {
+                motif_code: a.demande.motif_code.clone(),
+                motif: a.demande.motif.clone(),
+                auteur: a.auteur.clone(),
+            };
+            v.poste
+                .annuler_vente(&a.commande_id, &issue, &demande, maintenant)
+                .await?;
+        } else {
+            tracing::warn!(site = %self.site, commande = %a.commande_id, remboursement = %cle,
+                "remboursement refusé : la vente n'est pas annulée");
+            v.poste
+                .sceller_echec_paiement(&a.commande_id, &issue, maintenant)
+                .await?;
+        }
         Ok(())
     }
 }

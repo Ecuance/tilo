@@ -103,7 +103,7 @@ pub struct LigneCommandeTableDto {
     pub libelle: String,
     /// Quantité en millièmes.
     pub quantite_milli: i64,
-    /// Prix unitaire TTC en centimes (promotion comprise).
+    /// Prix unitaire TTC de la liste, en centimes, avant promotion : seul `total_ttc` est facturé.
     pub pu_ttc: i64,
     /// Total TTC de la ligne en centimes.
     pub total_ttc: i64,

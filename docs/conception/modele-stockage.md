@@ -1671,7 +1671,7 @@ Racine ÉCOLE PQ / Racine ÉCOLE CL : hiérarchies séparées, jamais acceptées
 - Certificats X.509 v3 : ML-DSA dans X.509 selon le RFC de l'IETF LAMPS (OID `id-ml-dsa-87` = 2.16.840.1.101.3.4.3.19) **[à vérifier : numéro de RFC final et prise en charge par `x509-cert` 0.3.2 / `rcgen` 0.14.12]**. Construction avec `x509-cert` + `der` + `spki` et un `Signer` interne si `rcgen` ne couvre pas ML-DSA.
 - **Qui opère les AC ?** Mode SaaS : l'éditeur (cérémonies, HSM). Mode sur site : AC assujetti dans le HSM de l'installation, racines de l'éditeur. **[décision D-02]**. Dans tous les cas la clé n'est pas connue de l'utilisateur (LNE 8).
 - Durées : racines 20 ans ; AC intermédiaires 5 ans ; certificats de scellement de poste **13 mois** (rotation annuelle) ; services 13 mois.
-- **Certificats mTLS des postes** (`tilo-enrolement`) : 13 mois (396 jours) par défaut, `TILO_CERTIFICAT_JOURS` pour l'enrôlement par le serveur MCP (825 au plus) ; usage `digitalSignature`, EKU `clientAuth`. Renouvellement : `tilo-renouveler-certificat --racine <dossiers de poste> --source <P-…>` (nouvelle clé TLS, ancien couple conservé, clés de signature inchangées). Révocation : `TILO_TLS_LCR_POSTES` (une LCR PEM par autorité, lue au démarrage du serveur ; une LCR en retard de mise à jour reste appliquée).
+- **Certificats mTLS des postes** (`tilo-enrolement`) : 13 mois (396 jours) par défaut, `TILO_CERTIFICAT_JOURS` pour l'enrôlement par le serveur MCP (825 au plus) ; usage `digitalSignature`, EKU `clientAuth`. Renouvellement : `tilo-renouveler-certificat --racine <dossiers de poste> --source <P-…>` (nouvelle clé TLS, ancien couple conservé, clés de signature inchangées). Site de vente : `tilo-certificat-site --racine <dossiers> --site <SITE>` émet le certificat `WEB-<SITE>` aux mêmes conditions (`--renouveler` pour le remplacer) ; les outils des postes refusent une source `WEB-` et inversement. Révocation : `TILO_TLS_LCR_POSTES` (une LCR PEM par autorité, lue au démarrage du serveur ; une LCR en retard de mise à jour reste appliquée).
 - **Transition** : les certificats émis auparavant, sans borne de validité ni EKU, restent acceptés ; le serveur les signale dans son journal technique, comme ceux qui expirent dans moins de 30 jours. Les renouveler, puis inscrire leurs numéros de série dans la LCR : sans cette seconde étape, l'ancien certificat reste utilisable.
 
 ### 5.2 Cérémonies et stockage
@@ -1935,11 +1935,26 @@ Si un poste a perdu des enregistrements non synchronisés (disque détruit) : JE
 
 ### 7.6 Postes virtuels web (e-commerce, back-office encaissant)
 
-- Le module web appelle `POST /v1/fiscal/web/{site}/tickets` avec la commande payée (ou `…/tentatives`, `…/impressions` pour l'envoi électronique du justificatif).
-- Le serveur : `fiscal.verrouiller_tete('WEB-<site>')` (`SELECT … FOR UPDATE` sur la tête ; **remplace** le `pg_advisory_xact_lock(hashtext('WEB-' || site))` de la r1, ADR 0002, I-INA-01) ; lit la tête et le compteur (`fiscal.lire_compteur`) ; construit le canon (même code `tilo-fiscal`) ; signe via le HSM avec les clés de service `WEB-<site>` (deux PKI), le verrou étant tenu pendant la signature (quelques ms **[à mesurer]**) ; insère (miroir JET le cas échéant) ; commit. Au-delà de quelques centaines de ventes par seconde sur un même site : plusieurs sources `WEB-<site>-<n>`, chacune sa série. Pas de contre-signature distincte (le signataire est déjà le serveur), mais même ancrage quotidien.
-- Z journalier automatique de la source `WEB-<site>` à l'heure de coupure.
-- Les paiements PSP sont des règlements `PAIEMENT_EN_LIGNE` (D-FON-18, proposée) avec la référence de transaction ; la dispense éventuelle (BOI §35-37) n'est pas présumée.
-- Le module web n'a **aucun** droit d'écriture direct en base.
+*Révisé le 2026-12-22 sur les routes réelles ([ADR 0006](../adr/0006-site-poste-virtuel.md), proposé).*
+
+- **Transport** : le site appelle `tilo-serveur` en mTLS avec un certificat client `WEB-<site>` (`tilo-certificat-site`, § 5.1). Ce certificat n'ouvre que les routes `/v1/web/<site>/…` de ce site ; celui d'un poste n'en ouvre aucune, et inversement. Le site n'a ni clé de signature, ni accès à la base.
+
+| Route (`/v1/web/{site}`) | Rôle | Écriture fiscale |
+|---|---|---|
+| `GET /carte` | carte, prix et textes obligatoires ; site fermé tant qu'un texte manque | aucune |
+| `POST /panier`, `GET /creneaux?jour=` | calcul du panier ; créneaux libres | aucune |
+| `POST /commandes` | commande idempotente (clé du client), recalculée par le serveur ; rend le secret de suivi une seule fois | `PAIEMENT_TENTATIVE` si payée en ligne |
+| `GET /commandes/{id}` | suivi, avec le secret | aucune |
+| `POST /commandes/{id}/paiement` | nouvelle tentative après un refus | `PAIEMENT_TENTATIVE` |
+| `POST /commandes/{id}/ticket` | ticket : original, puis un duplicata | `IMPRESSION`, JET `ENVOI_ELECTRONIQUE` |
+| `POST /paiements/notification` | notification signée du prestataire ; l'issue est relue chez lui | issue, puis `TICKET` si acceptée |
+| `POST /paiements/simulation` | prestataire simulé, hors production | comme ci-dessus |
+
+- **Écriture** (`tilo-poste-virtuel`) : le verrou de tête `WEB-<site>` (`SELECT … FOR UPDATE`, ADR 0002) est tenu de la lecture à l'insertion, toujours avant celui de `SRV-…`. Même canon (`tilo-fiscal`), mêmes contrôles et mêmes triggers que l'ingestion d'un lot. Le ticket et l'état `PAYEE` sont dans la même transaction. Signature par les clés de la source, lues dans des fichiers privés (HSM à venir, § 5.2). Pas de contre-signature : le signataire est déjà le serveur ; même ancrage quotidien.
+- **Tâche périodique** du serveur (30 s) : relit les paiements sans issue, exécute les annulations demandées, ferme les commandes jamais retirées, puis scelle les clôtures dues. Z à minuit au fuseau du site ; un paiement sans issue le diffère (`CLOTURE_DIFFEREE`, D-FON-16).
+- **Annulation d'une vente payée** : le back-office inscrit une demande en ajout seul (`web.annulation_demande`) ; le serveur demande le remboursement avec la clé idempotente `<paiement>-R<rang>`, puis scelle l'inverse exact du ticket au nom de l'auteur. Remboursement refusé : la vente reste, une nouvelle demande est possible.
+- **Commande payée au retrait** : le poste la lit et la réserve par `GET /v1/etablissements/{etab}/commandes-retrait` et `POST …/{id}/actions` (`RESERVER`, `LIBERER`, `ENCAISSER`, `REMETTRE`), puis l'encaisse dans **sa** chaîne. Un ticket reçu pour une commande close ou inconnue lève l'alerte `TICKET_SANS_COMMANDE`.
+- Les paiements sont des règlements `PAIEMENT_EN_LIGNE` (D-FON-18, proposée) avec la référence de transaction ; la dispense éventuelle (BOI § 35 et § 37) n'est pas présumée.
 
 ---
 

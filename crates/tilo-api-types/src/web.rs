@@ -69,6 +69,15 @@ pub struct CategorieCarteDto {
     pub ordre: u16,
 }
 
+/// Prix d'un article à partir d'une quantité.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrixQuantiteDto {
+    /// Quantité à partir de laquelle ce prix s'applique, en millièmes.
+    pub quantite_min_milli: i64,
+    /// Total TTC facturé pour exactement cette quantité, en centimes.
+    pub total_ttc: i64,
+}
+
 /// Article de la carte (prix TTC du régime et du canal de vente, résolu par `tilo-domain`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArticleCarteDto {
@@ -78,8 +87,12 @@ pub struct ArticleCarteDto {
     pub libelle: String,
     /// Code de la catégorie.
     pub categorie: String,
-    /// Prix unitaire TTC en centimes (promotion comprise).
+    /// Prix TTC réellement facturé pour une unité, en centimes, promotions comprises.
     pub pu_ttc: i64,
+    /// Prix plus avantageux à partir d'une quantité (promotion ou palier), dans l'ordre des
+    /// quantités ; absent s'il n'y en a pas. `pu_ttc` ne les comprend pas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prix_par_quantite: Vec<PrixQuantiteDto>,
     /// Prix de référence barré (promotion annoncée), en centimes.
     pub prix_barre: Option<i64>,
     /// Taux de TVA en points de base.
@@ -115,6 +128,17 @@ pub struct PanierCalculeDto {
     /// Mention « NOTE NON VALANT TICKET » (TECH-RES-01).
     pub mention: String,
 }
+
+/// Mention du panier d'un site qui vend en ligne : le mode de paiement n'est pas encore choisi.
+pub const MENTION_PANIER: &str = "Récapitulatif de commande : NOTE NON VALANT TICKET (commande \
+    payée en ligne : ticket disponible en ligne après le paiement ; payée au retrait : ticket \
+    remis par la caisse)";
+/// Mention d'une commande payée en ligne.
+pub const MENTION_EN_LIGNE: &str = "Récapitulatif de commande : NOTE NON VALANT TICKET (le \
+    ticket est disponible en ligne après le paiement)";
+/// Mention d'une commande payée au retrait.
+pub const MENTION_AU_RETRAIT: &str = "Récapitulatif de commande : NOTE NON VALANT TICKET (le \
+    ticket est remis par la caisse au retrait)";
 
 /// Mode de paiement choisi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,7 +264,8 @@ pub struct CommandeSuivieDto {
     pub recue_le: String,
     /// Créneau de retrait.
     pub creneau: CreneauDto,
-    /// Un ticket peut être demandé par `POST commandes/{id}/ticket`.
+    /// Un ticket peut être demandé par `POST commandes/{id}/ticket` : faux avant le paiement, et
+    /// de nouveau après la remise de l'original et de son duplicata.
     pub ticket_disponible: bool,
     /// Mention à afficher avec le récapitulatif (TECH-RES-01).
     pub mention: String,

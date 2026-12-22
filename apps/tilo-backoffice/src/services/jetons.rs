@@ -7,7 +7,7 @@
 //!   affiché qu'une fois, à la création ; seule l'empreinte **Argon2id** du secret est stockée
 //!   (mêmes paramètres que les mots de passe, D-INA-08).
 //! - Droits effectifs : intersection des droits du compte (actif) et de ceux du rôle plafond
-//!   (REF § 9.1) ; un compte désactivé, un jeton révoqué ou expiré n'ont plus aucun droit.
+//!   (REF § 9.1), moins ceux réservés à une personne (`CORRECTION`, `RESPONSABLE`) ; un compte désactivé, un jeton révoqué ou expiré n'ont plus aucun droit.
 //! - Le jeton ne remplace pas le second facteur WebAuthn (D-REF-06) : les écritures qui
 //!   l'exigent au back-office restent soumises, côté agent, aux restrictions du serveur MCP
 //!   (proposition seulement pour les paramètres fiscaux, publication désactivée par défaut).
@@ -53,10 +53,13 @@ impl Identite {
         Role::depuis_code(&self.jeton.role).unwrap_or(Role::Lecteur)
     }
 
-    /// Vrai si le compte (actif) **et** le rôle plafond détiennent le droit.
+    /// Vrai si le compte (actif) **et** le rôle plafond détiennent le droit, et s'il n'est pas
+    /// réservé à une personne.
     #[must_use]
     pub fn a_droit(&self, droit: Droit) -> bool {
-        self.compte.a_droit(droit) && self.role_plafond().droits().contains(&droit)
+        !droit.reserve_a_une_personne()
+            && self.compte.a_droit(droit)
+            && self.role_plafond().droits().contains(&droit)
     }
 
     /// Droits effectifs.
@@ -121,6 +124,7 @@ pub async fn preparer(compte: &Compte, role: Role) -> Result<JetonPrepare, Erreu
     if !role
         .droits()
         .iter()
+        .filter(|d| !d.reserve_a_une_personne())
         .all(|d| compte.droits().droits().contains(d))
     {
         return Err(ErreurJeton::Technique(format!(
