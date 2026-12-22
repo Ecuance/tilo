@@ -101,6 +101,114 @@ impl Horloge for HorlogeSysteme {
     }
 }
 
+/// Règle de passage à l'heure d'été d'un fuseau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegleHeureEte {
+    /// Décalage constant toute l'année.
+    Aucune,
+    /// Union européenne (directive 2000/84/CE) : +1 h du dernier dimanche de mars, 01:00 UTC,
+    /// au dernier dimanche d'octobre, 01:00 UTC.
+    UnionEuropeenne,
+}
+
+/// Jours depuis le 1970-01-01 d'une date civile (algorithme « days from civil »).
+fn jours_depuis_date(annee: i64, mois: i64, jour: i64) -> i64 {
+    let a = if mois <= 2 { annee - 1 } else { annee };
+    let ere = a.div_euclid(400);
+    let yoe = a - ere * 400;
+    let mp = (mois + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + jour - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    ere * 146_097 + doe - 719_468
+}
+
+/// Dernier dimanche du mois (31 jours) `mois` de `annee`, 01:00 UTC, en ms UNIX.
+fn dernier_dimanche_01h_utc(annee: i64, mois: i64) -> i64 {
+    let j31 = jours_depuis_date(annee, mois, 31);
+    // 1970-01-01 était un jeudi : (jours + 4) mod 7 = 0 le dimanche.
+    let dimanche = j31 - (j31 + 4).rem_euclid(7);
+    dimanche * MS_JOUR + 3_600_000
+}
+
+impl RegleHeureEte {
+    /// Vrai si l'heure d'été s'applique à l'instant `ms_unix`.
+    #[must_use]
+    pub fn en_ete(self, ms_unix: i64) -> bool {
+        match self {
+            RegleHeureEte::Aucune => false,
+            RegleHeureEte::UnionEuropeenne => {
+                let Ok(date) = date_depuis_jours(ms_unix.div_euclid(MS_JOUR)) else {
+                    return false;
+                };
+                let annee = i64::from(date.annee());
+                (dernier_dimanche_01h_utc(annee, 3)..dernier_dimanche_01h_utc(annee, 10))
+                    .contains(&ms_unix)
+            }
+        }
+    }
+
+    /// Règle d'un fuseau IANA connu (`Europe/Paris` et fuseaux de l'Union) ; `Aucune` sinon
+    /// (outre-mer : pas d'heure d'été).
+    #[must_use]
+    pub fn du_fuseau(fuseau: &str) -> Self {
+        const UE: &[&str] = &[
+            "Europe/Paris",
+            "Europe/Monaco",
+            "Europe/Brussels",
+            "Europe/Luxembourg",
+            "Europe/Berlin",
+            "Europe/Madrid",
+            "Europe/Rome",
+            "Europe/Amsterdam",
+            "Europe/Andorra",
+        ];
+        if UE.contains(&fuseau) {
+            RegleHeureEte::UnionEuropeenne
+        } else {
+            RegleHeureEte::Aucune
+        }
+    }
+}
+
+/// Horloge système d'un fuseau à heure d'été (F-ACC-06) : décalage d'hiver, règle de passage à
+/// l'heure d'été et heure de coupure de la journée commerciale. Le `tz_min` inscrit dans
+/// chaque enregistrement est le décalage effectif à l'instant considéré.
+#[derive(Clone, Copy, Debug)]
+pub struct HorlogeFuseau {
+    /// Décalage d'hiver en minutes (60 pour Europe/Paris).
+    pub tz_hiver_min: i16,
+    /// Règle d'heure d'été.
+    pub heure_ete: RegleHeureEte,
+    /// Heure de coupure en minutes après minuit local.
+    pub coupure_min: u16,
+}
+
+impl HorlogeFuseau {
+    /// Instant correspondant à des millisecondes UNIX données.
+    pub fn instant(&self, ms_unix: i64) -> Result<InstantPoste, ErreurNoyau> {
+        let tz_min = if self.heure_ete.en_ete(ms_unix) {
+            self.tz_hiver_min.saturating_add(60)
+        } else {
+            self.tz_hiver_min
+        };
+        HorlogeSysteme {
+            tz_min,
+            coupure_min: self.coupure_min,
+        }
+        .instant(ms_unix)
+    }
+}
+
+impl Horloge for HorlogeFuseau {
+    fn maintenant(&self) -> Result<InstantPoste, ErreurNoyau> {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| ErreurNoyau::Horloge(e.to_string()))?
+            .as_millis();
+        self.instant(i64::try_from(ms).map_err(|e| ErreurNoyau::Horloge(e.to_string()))?)
+    }
+}
+
 /// Horloge réglée à la main (tests, simulateurs, démonstrations).
 #[derive(Debug)]
 pub struct HorlogeManuelle(Mutex<InstantPoste>);
@@ -440,6 +548,44 @@ mod tests {
         assert_eq!(date_depuis_jours(0).unwrap().en_texte(), "1970-01-01");
         assert_eq!(date_depuis_jours(19_783).unwrap().en_texte(), "2024-03-01");
         assert_eq!(date_depuis_jours(19_782).unwrap().en_texte(), "2024-02-29");
+    }
+
+    /// F-ACC-06 : heure d'été de l'Union européenne (2027 : 28 mars et 31 octobre, 01:00 UTC).
+    #[test]
+    fn heure_ete_union_europeenne() {
+        let ue = RegleHeureEte::UnionEuropeenne;
+        assert!(!ue.en_ete(1806195600000 - 1));
+        assert!(ue.en_ete(1806195600000));
+        assert!(ue.en_ete(1824944400000 - 1));
+        assert!(!ue.en_ete(1824944400000));
+        assert!(!RegleHeureEte::Aucune.en_ete(1806195600000));
+        assert_eq!(RegleHeureEte::du_fuseau("Europe/Paris"), ue);
+        assert_eq!(
+            RegleHeureEte::du_fuseau("America/Martinique"),
+            RegleHeureEte::Aucune
+        );
+        assert_eq!(jours_depuis_date(1970, 1, 1), 0);
+        assert_eq!(jours_depuis_date(2024, 3, 1), 19_783);
+        let h = HorlogeFuseau {
+            tz_hiver_min: 60,
+            heure_ete: ue,
+            coupure_min: 240,
+        };
+        // Été : 2027-07-01T02:30Z = 04:30 à Paris (UTC+2) : journée du 1er juillet.
+        let i = h.instant(1814409000000).unwrap();
+        assert_eq!(i.tz_min, 120);
+        assert_eq!(i.date_metier.en_texte(), "2027-07-01");
+        // Avec un décalage fixe, la même heure serait 03:30 : journée du 30 juin (erreur).
+        let fixe = HorlogeSysteme {
+            tz_min: 60,
+            coupure_min: 240,
+        };
+        assert_eq!(
+            fixe.instant(1814409000000).unwrap().date_metier.en_texte(),
+            "2027-06-30"
+        );
+        // Hiver : décalage d'hiver.
+        assert_eq!(h.instant(1_799_029_800_000).unwrap().tz_min, 60);
     }
 
     #[test]

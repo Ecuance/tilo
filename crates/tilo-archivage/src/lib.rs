@@ -21,6 +21,7 @@
 //! RFC 4998 encodées en DER ([`ers`] : preuve initiale `.zip.ers.1`, renouvellement groupé par
 //! arbre de hachage) et ré-horodatage périodique ([`rehorodatage`], JET `REHORODATAGE`).
 
+pub mod ancrage;
 pub mod contenu;
 pub mod ers;
 pub mod production;

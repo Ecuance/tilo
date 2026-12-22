@@ -259,6 +259,18 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 
 ---
 
+### 2.5 Décisions d'exploitation du poste et du serveur (D-EXP, lot L)
+
+| ID | Domaine | Intitulé | Options | Défaut recommandé | Impact | Bloquant noyau | Lot | Dépendances | Source |
+|---|---|---|---|---|---|---|---|---|---|
+| D-EXP-01 | Exploitation | Chiffrement des sauvegardes du poste (F-ADM-04) | a) copie SQLite vérifiée dans le répertoire du poste, protégée par le système ; b) chiffrement AES-256-GCM, clé dérivée par HKDF-SHA-512 d'un secret de l'établissement ; c) b) et copie hors du poste | **a)** au MVP (l'intégrité reste prouvée par le chaînage et les signatures, la sauvegarde n'est jamais une archive) ; **b)** avant la mise en production — **reste ouverte** | S, P | non | 3 | ADR 0001 | [couverture MVP](specifications/couverture-mvp.md) |
+| D-EXP-02 | Exploitation | Fréquence et rétention des sauvegardes du poste | a) après chaque Z et à la demande, 7 conservées ; b) en plus, toutes les N heures | **Tranché le 2026-12-22 (délégation) : a)** ; la purge ne touche que des copies, jamais la base | P | non | 2 | D-EXP-01 | crates/tilo-poste-noyau/src/noyau/exploitation.rs |
+| D-EXP-03 | Exploitation | Période de la vérification d'intégrité (F-FIS-06) | a) poste toutes les 4 h, serveur par l'outil `integrite_controler` planifié chaque jour ; b) tâche serveur intégrée | **a)** au MVP ; b) avec la supervision (F-ADM-05) — **reste ouverte** pour le serveur | S | non | 2 | F-ADM-05 | apps/tilo-poste/src-tauri/src/service.rs |
+| D-EXP-04 | Sécurité | Délai de verrouillage automatique du poste (F-SEC-03) | a) 3 min fixes ; b) paramètre d'établissement | **a)** au MVP ; b) avec les paramètres d'établissement — **reste ouverte** | métier | non | 2 | — | apps/tilo-poste/ui/src/App.tsx |
+| D-EXP-05 | Exploitation | Plancher de restauration du poste (F-ADM-04, TECH-HORO-01) | a) restauration refusée sous le dernier accusé du serveur et sous une base courante lisible plus longue ; b) restauration libre tracée | **Tranché le 2026-12-22 (délégation) : a)** ; les enregistrements postérieurs à la sauvegarde et jamais accusés sont perdus et le JET `RESTAURATION` le consigne ; responsable exigé | C, S | non | 2 | — | crates/tilo-store-local/src/sauvegarde.rs |
+| D-EXP-06 | Inaltérabilité | Forme de l'ancrage externe (F-FIS-15) | a) document `TILO-ANCRAGE/1` horodaté RFC 3161 et déposé en WORM, contrôlé par `tilo-verify export --ancrage` ; b) en plus, enregistrement `ANCRAGE` de `SRV-A` avec racine Merkle des têtes et des clôtures du jour (MS § 3.4.6) | **a)** livré ; **b)** reste à faire (changement de canon `SRV-A`, nouvelle justification à évaluer) — **reste ouverte** | C, S | non | 3 | D-A07 | crates/tilo-archivage/src/ancrage.rs |
+| D-EXP-07 | Formats | Heure d'été du poste (F-ACC-06) | a) règle de l'Union européenne codée pour les fuseaux de l'Union, décalage fixe ailleurs (outre-mer) ; b) base IANA embarquée | **a)** (règle stable depuis la directive 2000/84/CE) ; b) si la suppression du changement d'heure est adoptée — **reste ouverte** | métier | non | 3 | — | crates/tilo-poste-noyau/src/services.rs |
+
 ## 3. Doublons et décisions liées fusionnés
 
 | Décision retenue | Identifiants fusionnés | Nature | Remarque |

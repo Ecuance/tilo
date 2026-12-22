@@ -2318,6 +2318,8 @@ Une fonctionnalité à double palier (ex. « MVP (impression) ; V1 (courriel) »
 
 **Socle** : sécurité F-SEC-01 à F-SEC-09 ; back-office minimal F-BO-01, 02 (TVA, moyens, période), 03, 07, 08 ; API interne F-INT-04 ; administration F-ADM-01 à 04, 06, 07 ; ergonomie F-ACC-01, 05, 06.
 
+**État de réalisation** : voir [couverture-mvp.md](couverture-mvp.md) (audit sur preuve dans le code et les tests).
+
 **Liste exhaustive des 101 fonctionnalités MVP** : F-ENC-01, F-ENC-02, F-ENC-05, F-ENC-06, F-ENC-07, F-ENC-08, F-ENC-09, F-ENC-10, F-ENC-11, F-ENC-12, F-ENC-14, F-ENC-16, F-PAI-01, F-PAI-02, F-PAI-03, F-PAI-05, F-PAI-07, F-PAI-08, F-COR-01, F-COR-02, F-COR-03, F-COR-04, F-COR-05, F-COR-08, F-COR-09, F-COR-10, F-COR-11, F-SES-01, F-SES-02, F-SES-03, F-SES-04, F-SES-05, F-SES-06, F-SES-07, F-SES-08, F-SES-09, F-SES-10, F-SES-11, F-SES-12, F-SES-13, F-CAT-01, F-CAT-02, F-CAT-03, F-CAT-04, F-CAT-12, F-BO-01, F-BO-02, F-BO-03, F-BO-07, F-BO-08, F-PER-01, F-PER-02, F-PER-03, F-PER-06, F-PER-09, F-PER-10, F-SYN-01, F-SYN-02, F-SYN-03, F-SYN-04, F-SYN-05, F-SYN-06, F-SYN-07, F-SYN-08, F-SYN-09, F-SEC-01, F-SEC-02, F-SEC-03, F-SEC-04, F-SEC-05, F-SEC-06, F-SEC-07, F-SEC-08, F-SEC-09, F-FIS-01, F-FIS-02, F-FIS-03, F-FIS-04, F-FIS-05, F-FIS-06, F-FIS-07, F-FIS-08, F-FIS-09, F-FIS-10, F-FIS-12, F-FIS-13, F-FIS-14, F-FIS-15, F-FIS-16, F-FIS-17, F-FIS-20, F-INT-04, F-ADM-01, F-ADM-02, F-ADM-03, F-ADM-04, F-ADM-06, F-ADM-07, F-ACC-01, F-ACC-05, F-ACC-06.
 
 **Hors MVP volontairement** : restauration, balance, factures (donc pas de client B2B au MVP : l'assujetti à activité B2B doit attendre la V1 ou facturer hors caisse **[à vérifier : acceptabilité pour les pilotes]**), stocks, fidélité, e-commerce, FEC, e-reporting.

@@ -56,6 +56,7 @@ impl Coeur {
             .map(|j| j.en_texte())
     }
 
+    // F-SES-11 : Z de secours au démarrage.
     fn cloture_automatique(
         &mut self,
         origine: OrigineClotureAuto,

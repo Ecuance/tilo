@@ -47,8 +47,8 @@ pub use peripheriques::Peripheriques;
 pub use referentiel::CatalogueReferentiel;
 pub use services::{
     Authentificateur, AuthentificateurMemoire, Catalogue, CatalogueFixe, ConfigPoste, Horloge,
-    HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur, RoleOperateur,
-    Services, SignatairesLogiciels,
+    HorlogeFuseau, HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur,
+    RegleHeureEte, RoleOperateur, Services, SignatairesLogiciels,
 };
 pub use sync::{FileOutbox, TacheSync};
 /// Pilotes des périphériques (configuration, transports, rendu ESC/POS).

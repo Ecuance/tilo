@@ -497,6 +497,7 @@ impl Coeur {
         }
     }
 
+    // F-FIS-07 : Mode formation isolé.
     fn entrer_formation(&mut self, responsable_id: &str, pin: &str) -> Result<(), ErreurNoyau> {
         let op_ref = self.exiger_operateur()?.reference();
         if self.mode == Mode::Formation {

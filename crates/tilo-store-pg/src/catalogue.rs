@@ -174,6 +174,7 @@ impl DepotPg {
     /// Comme [`DepotPg::importer_catalogue`], avec le mode de validation explicite : double
     /// validation, ou mandat d'un agent (D-MCP-02) inscrit au JET de chaque version fiscale
     /// (`validation` : mode, politique, mention, empreinte de la proposition).
+    // F-CAT-12 : Désactivation sans suppression.
     pub async fn importer_catalogue_valide(
         &self,
         serveur: &ChaineServeur,

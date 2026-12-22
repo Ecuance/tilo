@@ -157,6 +157,7 @@ impl fmt::Display for Montant {
 /// (négative sur une correction). Décimale à 3 chiffres, sans flottant (MET § 4.1).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize)]
 #[serde(transparent)]
+// F-ENC-05 : Quantités décimales.
 pub struct Quantite(i64);
 
 impl Quantite {

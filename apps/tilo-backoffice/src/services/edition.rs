@@ -183,6 +183,7 @@ pub struct DonneesArticle {
 }
 
 /// Nouvelle version d'un article (`id = None` : création, version 1).
+// F-CAT-01 : Articles versionnés.
 pub fn version_article(
     versions: &[VersionScellee],
     id: Option<&str>,

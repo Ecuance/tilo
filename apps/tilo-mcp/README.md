@@ -69,11 +69,11 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Référentiel | `referentiel_consulter`, `comptes_lister` (sans secret) | `BACKOFFICE_ACCES`, `UTILISATEUR_GERER` |
 | Catalogue (lecture) | `catalogue_consulter`, `catalogue_references`, `liste_prix_consulter`, `article_detail`, `promotions_lister`, `propositions_lister`, `catalogue_apercu` | `BACKOFFICE_ACCES` / gestionnaire |
 | Catalogue (écriture, ajout seul) | `categorie_creer`, `categorie_modifier`, `liste_prix_creer`, `article_creer`, `article_modifier`, `categorie_reserver`, `prix_changer`, `promotion_creer`, `classe_fiscale_proposer`, `taux_proposer`, `regle_tva_proposer` (paramètre `lot`), `propositions_valider` (politique `AGENT_MANDATE`, `confirmer`), `propositions_refuser`, `catalogue_publier` | `CATALOGUE_GERER`, `PRIX_GERER`, `PARAM_FISCAL_PROPOSER`, `PARAM_FISCAL_VALIDER`, publication : gestionnaire + autorisation + `confirmer` |
-| Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
+| Exports et archives | `exports_lister`, `export_controle_creer`, `archive_produire` (`confirmer`), `ancrage_produire` (F-FIS-15 : têtes de chaîne horodatées RFC 3161, déposées en WORM si `TILO_S3_*` est configuré ; à planifier chaque jour) | `EXPORT_CONTROLE`, `ARCHIVE_GERER` |
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
 | Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
 | Bornes de table (F-RES-12) | `borne_enregistrer` (une borne par table : jeton remis une fois, URL, QR code SVG ; URL de base : paramètre `url_borne` ou `TILO_BORNE_URL_PUBLIQUE`), `bornes_lister`, `borne_revoquer` (`confirmer`) ; JET `PARAM_MODIFIE` | `CATALOGUE_GERER` |
-| Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat` | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
+| Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat`, `dossier_justification` (F-FIS-20 : version et empreinte du périmètre, fichiers du périmètre, CHANGELOG-FISCAL, traçabilité, contrôle d'intégrité, manifeste SHA-512, écrit dans `TILO_MCP_ARCHIVES_REPERTOIRE` ou le répertoire temporaire) | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
 
 Précisions sur les outils ajoutés :
 
@@ -140,7 +140,10 @@ Mêmes variables que le back-office (`DATABASE_URL`, `TILO_DATABASE_URL`, `TILO_
 
 Production d'archives (feature `archivage`) : `TILO_ARCHIVE_CLE_MLDSA87`,
 `TILO_ARCHIVE_CLE_ECDSA_P384`, `TILO_ARCHIVE_TSA_URL`, `TILO_ARCHIVE_TSA_CERTIFICATS`,
-`TILO_ARCHIVE_SORTIE`. Sans cette feature, `archive_produire` répond `INDISPONIBLE`.
+`TILO_ARCHIVE_SORTIE` (les ancrages vont dans `<sortie>/ancrages`) ; dépôt WORM des ancrages :
+`TILO_S3_POINT_ACCES`, `TILO_S3_SEAU`, `TILO_S3_PREFIXE`, `TILO_S3_CLE_ACCES`, `TILO_S3_SECRET`,
+`TILO_S3_REGION`. Sans cette feature, `archive_produire` et `ancrage_produire` répondent
+`INDISPONIBLE`.
 
 Jamais d'URL ni de secret dans le dépôt : variables d'environnement ou fichier hors dépôt.
 

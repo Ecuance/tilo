@@ -547,6 +547,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
         }
     }
 
+    // F-SES-09 : Grand total perpétuel.
     fn perpetuel(
         &self,
         precedente: Option<&ClotureScellee>,
@@ -710,6 +711,7 @@ impl<M: ModeCloture> MoteurCloture<M> {
     }
 
     /// Prépare la clôture de l'exercice, à partir de toutes ses M (LEG-CLOT-01).
+    // F-SES-08 : Clôtures mensuelles et d'exercice.
     pub fn preparer_a(
         &self,
         etat: &EtatChaine,

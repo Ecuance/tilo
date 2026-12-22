@@ -64,6 +64,7 @@ pub fn fournisseur() -> Arc<CryptoProvider> {
 
 /// Configuration du serveur : certificat serveur P-384, **certificat client exigé**, signé par
 /// l'autorité des postes (`racines_postes`).
+// F-SEC-08 : Transport sécurisé.
 pub fn config_serveur(
     chaine: Vec<CertificateDer<'static>>,
     cle: PrivateKeyDer<'static>,

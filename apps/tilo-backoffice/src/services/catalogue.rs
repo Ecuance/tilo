@@ -664,6 +664,7 @@ pub async fn en_attente(ids: &[u64]) -> laravel::Result<Result<Vec<Proposition>,
 /// Humain : auteur unique et distinct du décideur (validateurs : auteur puis décideur).
 /// Mandat : propositions du seul compte de service, JET avec la mention du mandat et
 /// l'empreinte de chaque proposition (D-MCP-02). `Err(motif)` : rien n'est écrit.
+// F-SEC-06 : Double validation des paramètres fiscaux.
 pub async fn valider_lot(
     registre: &Registre,
     propositions: &[Proposition],

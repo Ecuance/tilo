@@ -541,6 +541,7 @@ impl PosteNoyau {
     /// un échec d'envoi est tracé puis signalé (`PERIPHERIQUE`), le duplicata restant compté.
     /// Dès le 2ᵉ duplicata d'un même ticket, l'accord d'un responsable est exigé (D-INA-06) ;
     /// il est cité dans l'`IMPRESSION` et le JET `DUPLICATA`.
+    // F-FIS-05 : Duplicata tracé.
     pub(crate) fn imprimer_duplicata(
         &self,
         numero: &str,
@@ -634,6 +635,7 @@ impl PosteNoyau {
     /// Impulsion du tiroir après un encaissement ou un mouvement d'espèces **réel** validé (la
     /// commande suit toujours l'écriture qui la justifie, INA § 10.4) ; seulement si les
     /// périphériques sont branchés et le tiroir actif.
+    // F-PER-02 : Tiroir-caisse.
     pub(crate) fn tiroir_apres_especes(&self) {
         let actif = matches!(self.peripheriques.branches(), Ok(true))
             && self.peripheriques.reglages().is_ok_and(|r| r.tiroir.actif);

@@ -174,8 +174,9 @@ impl ServicePoste {
     fn aujourd_hui(
         options: &OptionsDemarrage,
     ) -> Result<tilo_poste_noyau::InstantPoste, ErreurIpc> {
-        let defaut = tilo_poste_noyau::HorlogeSysteme {
-            tz_min: 60,
+        let defaut = tilo_poste_noyau::HorlogeFuseau {
+            tz_hiver_min: 60,
+            heure_ete: tilo_poste_noyau::RegleHeureEte::UnionEuropeenne,
             coupure_min: 240,
         };
         match &options.horloge {
@@ -194,8 +195,9 @@ impl ServicePoste {
         std::fs::create_dir_all(repertoire)
             .map_err(|e| ErreurDemarrage::Repertoire(format!("{} : {e}", repertoire.display())))?;
         let chemin_cfg = repertoire.join(crate::config::NOM_FICHIER);
-        let defaut = tilo_poste_noyau::HorlogeSysteme {
-            tz_min: 60,
+        let defaut = tilo_poste_noyau::HorlogeFuseau {
+            tz_hiver_min: 60,
+            heure_ete: tilo_poste_noyau::RegleHeureEte::UnionEuropeenne,
             coupure_min: 240,
         };
         let aujourd_hui = match &options.horloge {
