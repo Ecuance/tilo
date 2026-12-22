@@ -30,6 +30,8 @@ pub mod facturation;
 pub mod organisation;
 pub mod preparation;
 pub mod restauration;
+pub mod source_serveur;
+pub mod vente_en_ligne;
 
 use std::collections::BTreeMap;
 
@@ -126,6 +128,9 @@ pub enum ErreurDepot {
     /// rapprochement, F-DOC-01, TECH-EINV-04).
     #[error("facturation : {0}")]
     Facturation(String),
+    /// Vente en ligne refusée (site, créneau, commande, transition d'état, F-WEB-01 à 04).
+    #[error("vente en ligne : {0}")]
+    VenteEnLigne(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {
@@ -739,41 +744,10 @@ impl DepotPg {
             });
         }
 
-        // 3. Vérification complète par tilo-fiscal (MS § 4.3, § 12.5 : deux implémentations).
-        let depart = self
-            .etat_chaine(&mut tx, source, dernier_seq, dernier_hash)
+        // 3. Vérification complète par tilo-fiscal, chronologie et contenu.
+        let refus = self
+            .refus_des_nouveaux(&mut tx, source, (dernier_seq, dernier_hash), &nouveaux)
             .await?;
-        let trousseau = charger_trousseau(&mut tx, source).await?;
-        let verificateurs: Vec<&dyn Verificateur> = self
-            .verificateurs
-            .iter()
-            .map(|v| v as &dyn Verificateur)
-            .collect();
-        let contexte = ContexteVerification {
-            politiques: &self.politiques,
-            trousseau: &trousseau,
-            verificateurs: &verificateurs,
-        };
-        let rapport = verifier_chaine(&depart, &nouveaux, &contexte, None);
-        // 3 bis. Chronologie (INV-INALT-09, TECH-HORO-01) : aucun horodatage antérieur, au-delà
-        // de la tolérance de la politique, au précédent enregistrement horodaté de la source
-        // (déjà accepté ou du lot). Même règle pure que le poste et tilo-verify.
-        let mut anomalies = rapport.anomalies;
-        let tolerance = nouveaux
-            .iter()
-            .filter_map(|e| self.politiques.obtenir(&e.en_tete.politique_id))
-            .map(PolitiqueVerification::tolerance_horloge_ms)
-            .min();
-        if let Some(tolerance) = tolerance {
-            let precedent = dernier_horodatage(&mut tx, source, dernier_seq).await?;
-            anomalies.extend(verifier_chronologie(precedent, &nouveaux, tolerance));
-            anomalies.sort_by_key(|a| a.index);
-        }
-        // 3 ter. Contenu : décodage strict par type et recalcul des clôtures (MS § 7.2 étape 4).
-        let refus = match refus_de_chaine(&anomalies, &nouveaux) {
-            Some(r) => Some(r),
-            None => controler_contenu(&mut tx, source, dernier_seq, &nouveaux).await?,
-        };
         if let Some(refus) = refus {
             drop(tx);
             return self.refuser(source, lot, brut, serveur, refus).await;
@@ -811,6 +785,53 @@ impl DepotPg {
             },
             accuse,
         })
+    }
+
+    /// Contrôles d'enregistrements nouveaux, contigus à la tête verrouillée, avant leur insertion :
+    /// les mêmes pour un lot reçu d'un poste et pour une source tenue par le serveur
+    /// ([`source_serveur`]).
+    async fn refus_des_nouveaux(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        source: &SourceId,
+        (dernier_seq, dernier_hash): (u64, Empreinte512),
+        nouveaux: &[EnregistrementScelle],
+    ) -> Result<Option<RefusContenu>, ErreurDepot> {
+        // 3. Vérification complète par tilo-fiscal (MS § 4.3, § 12.5 : deux implémentations).
+        let depart = self
+            .etat_chaine(tx, source, dernier_seq, dernier_hash)
+            .await?;
+        let trousseau = charger_trousseau(tx, source).await?;
+        let verificateurs: Vec<&dyn Verificateur> = self
+            .verificateurs
+            .iter()
+            .map(|v| v as &dyn Verificateur)
+            .collect();
+        let contexte = ContexteVerification {
+            politiques: &self.politiques,
+            trousseau: &trousseau,
+            verificateurs: &verificateurs,
+        };
+        let rapport = verifier_chaine(&depart, nouveaux, &contexte, None);
+        // 3 bis. Chronologie (INV-INALT-09, TECH-HORO-01) : aucun horodatage antérieur, au-delà
+        // de la tolérance de la politique, au précédent enregistrement horodaté de la source
+        // (déjà accepté ou du lot). Même règle pure que le poste et tilo-verify.
+        let mut anomalies = rapport.anomalies;
+        let tolerance = nouveaux
+            .iter()
+            .filter_map(|e| self.politiques.obtenir(&e.en_tete.politique_id))
+            .map(PolitiqueVerification::tolerance_horloge_ms)
+            .min();
+        if let Some(tolerance) = tolerance {
+            let precedent = dernier_horodatage(tx, source, dernier_seq).await?;
+            anomalies.extend(verifier_chronologie(precedent, nouveaux, tolerance));
+            anomalies.sort_by_key(|a| a.index);
+        }
+        // 3 ter. Contenu : décodage strict par type et recalcul des clôtures (MS § 7.2 étape 4).
+        match refus_de_chaine(&anomalies, nouveaux) {
+            Some(r) => Ok(Some(r)),
+            None => controler_contenu(tx, source, dernier_seq, nouveaux).await,
+        }
     }
 
     /// Refuse un lot : quarantaine et, avec une chaîne serveur, JET (et blocage) selon la suite

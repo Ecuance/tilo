@@ -19,6 +19,7 @@ path = "src/main.rs"
 tilo-domain.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-referentiel.workspace = true
+tilo-carte.workspace = true
 tilo-api-types.workspace = true
 tilo-tls.workspace = true
 tilo-store-pg.workspace = true

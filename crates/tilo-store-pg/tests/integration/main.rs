@@ -12,4 +12,5 @@ mod export;
 mod facturation;
 mod ingestion;
 mod preparation;
+mod vente_en_ligne;
 mod version;

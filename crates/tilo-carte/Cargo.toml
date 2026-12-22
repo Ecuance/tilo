@@ -1,0 +1,23 @@
+[package]
+name = "tilo-carte"
+description = "Carte, panier et ticket calculés par tilo-domain depuis un jeu de catalogue publié : même chemin pour la borne et le site de vente en ligne (sans I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-domain.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-referentiel.workspace = true
+tilo-api-types.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

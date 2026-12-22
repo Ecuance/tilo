@@ -20,7 +20,7 @@ use crate::ipc::{
     LigneRetourDto, MontantsDto, VueEvaluationRetour, VueLigneRetournable, VuePanier,
 };
 use crate::operations as op;
-use crate::reconstruction::{cumul_retours, reconstruire_vente};
+use tilo_scellement::reconstruction::{cumul_retours, reconstruire_vente};
 
 fn evaluer<M: ModeCloture>(
     c: &Chaine<M>,

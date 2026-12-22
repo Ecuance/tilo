@@ -22,8 +22,8 @@ use tilo_store_local::Metadonnees;
 use crate::chaine::{Chaine, Lot, meta};
 use crate::erreurs::{ErreurNoyau, donnee, metier};
 use crate::ipc::{VueFermeture, VueSession, VueTicket};
-use crate::reconstruction::{cumul_retours, reconstruire_vente};
 use crate::services::{ConfigPoste, InstantPoste, Operateur};
+use tilo_scellement::reconstruction::{cumul_retours, reconstruire_vente};
 
 /// Borne de sécurité du rattrapage en un lot (M de plusieurs exercices et leurs A).
 const RATTRAPAGE_MAX: usize = 600;

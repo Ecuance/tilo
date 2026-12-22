@@ -1,0 +1,32 @@
+[package]
+name = "tilo-poste-virtuel"
+description = "Poste virtuel WEB-<site> : ventes en ligne scellées par le serveur dans leur propre chaîne, clôtures et annulations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+tilo-domain.workspace = true
+tilo-fiscal = { workspace = true, features = ["aws-lc"] }
+tilo-scellement.workspace = true
+tilo-carte.workspace = true
+tilo-store-pg.workspace = true
+tilo-version.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
+tilo-essais-pg.workspace = true
+tilo-referentiel.workspace = true
+tilo-verify.workspace = true # export du serveur vérifié de bout en bout
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true

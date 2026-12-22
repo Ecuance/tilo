@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
-//! Heure locale de la borne (journée commerciale et bascules datées, D-BOR-05, F-ACC-06) :
+//! Heure locale de l'établissement (journée commerciale et bascules datées, D-BOR-05, F-ACC-06) :
 //! heure de Paris avec passage à l'heure d'été, ou décalage fixe imposé par configuration. Les
 //! territoires servis (métropole, Corse) partagent cette heure.
 

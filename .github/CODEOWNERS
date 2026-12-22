@@ -14,6 +14,8 @@
 /crates/tilo-archivage/     @jmorille
 /crates/tilo-poste-noyau/   @jmorille
 /crates/tilo-preparation/   @jmorille
+/crates/tilo-poste-virtuel/ @jmorille
+/crates/tilo-carte/         @jmorille
 /crates/tilo-peripheriques/ @jmorille
 /crates/tilo-version/       @jmorille
 /crates/tilo-facturation/   @jmorille

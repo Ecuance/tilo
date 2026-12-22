@@ -308,7 +308,7 @@ fn relire(ligne: &sqlx::postgres::PgRow) -> Result<EnregistrementScelle, ErreurD
 }
 
 /// Enregistrements stockés `[de, a]`, tous présents (sinon erreur, jamais un Z déclaré faux).
-async fn charger_intervalle(
+pub(crate) async fn charger_intervalle(
     tx: &mut Transaction<'_, Postgres>,
     source: &SourceId,
     de: u64,

@@ -15,7 +15,7 @@ pub enum ErreurNoyau {
     Stockage(#[source] ErreurStoreLocal),
     /// Refus fiscal (période close, cumul des corrections, session, invariant…).
     #[error("refus fiscal : {0}")]
-    Fiscal(#[from] tilo_scellement::Erreur),
+    Fiscal(#[source] tilo_scellement::Erreur),
     /// Événement du JET invalide (INV-INALT-08).
     #[error("JET : {0}")]
     Jet(#[from] tilo_fiscal::jet::ErreurJet),
@@ -91,6 +91,15 @@ pub enum ErreurNoyau {
     /// concerne une remise (INA § 8.3).
     #[error("périphérique : {0}")]
     Peripherique(String),
+}
+
+impl From<tilo_scellement::Erreur> for ErreurNoyau {
+    fn from(e: tilo_scellement::Erreur) -> Self {
+        match e {
+            tilo_scellement::Erreur::Reconstruction(d) => ErreurNoyau::ReconstructionImpossible(d),
+            e => ErreurNoyau::Fiscal(e),
+        }
+    }
 }
 
 impl ErreurNoyau {

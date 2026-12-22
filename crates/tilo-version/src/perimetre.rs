@@ -9,6 +9,7 @@
 pub const CRATES_PERIMETRE: &[&str] = &[
     "crates/tilo-api-types",
     "crates/tilo-archivage",
+    "crates/tilo-carte",
     "crates/tilo-domain",
     "crates/tilo-enrolement",
     "crates/tilo-facturation",
@@ -16,6 +17,7 @@ pub const CRATES_PERIMETRE: &[&str] = &[
     "crates/tilo-peripheriques",
     "crates/tilo-poste-noyau",
     "crates/tilo-preparation",
+    "crates/tilo-poste-virtuel",
     "crates/tilo-referentiel",
     "crates/tilo-scellement",
     "crates/tilo-store-local",

@@ -25,7 +25,10 @@ use tilo_fiscal::temps::DateMetier;
 
 use crate::erreurs::{ErreurCatalogue, format};
 use crate::jeu::{JeuCatalogue, VersionScellee};
-use crate::modele::{CiblePromotion, Contenu, Domaine, ValeurPromotion, date, instant_ms, uuid};
+use crate::modele::{
+    CiblePromotion, Contenu, ContenuListe, Domaine, TypeListe, ValeurPromotion, date, instant_ms,
+    uuid,
+};
 
 /// Paramètres de vente du poste (contexte de résolution, CAT § 7.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,14 +302,7 @@ impl JeuCatalogue {
                     base_prix: l.base_prix.into(),
                     priorite: l.priorite,
                     actif: l.actif,
-                    portees: l
-                        .etablissements
-                        .iter()
-                        .map(|e| dom::Portee {
-                            etablissement: Some(etablissement_id(e)),
-                            ..dom::Portee::default()
-                        })
-                        .collect(),
+                    portees: portees_liste(l),
                 }),
                 Contenu::ReglePrix(r) if retenue(v) => {
                     regles_prix.push(dom::ReglePrix {
@@ -542,6 +538,33 @@ impl JeuCatalogue {
         }
         Ok(())
     }
+}
+
+/// Canal visé par une liste de type `CANAL`. Le canon d'une liste ne porte pas de champ de canal :
+/// son **code** le désigne, `WEB` ou `WEB-<suite>` (F-WEB-01). Une liste de canal d'un autre code
+/// ne s'applique à aucune vente, comme avant.
+fn canal_de_liste(l: &ContenuListe) -> Option<Canal> {
+    (l.type_liste == TypeListe::Canal && (l.code == "WEB" || l.code.starts_with("WEB-")))
+        .then_some(Canal::Web)
+}
+
+/// Portées d'une liste : ses établissements, et son canal pour une liste de canal.
+fn portees_liste(l: &ContenuListe) -> Vec<dom::Portee> {
+    let canal = canal_de_liste(l);
+    if l.etablissements.is_empty() && canal.is_some() {
+        return vec![dom::Portee {
+            canal,
+            ..dom::Portee::default()
+        }];
+    }
+    l.etablissements
+        .iter()
+        .map(|e| dom::Portee {
+            etablissement: Some(etablissement_id(e)),
+            canal,
+            ..dom::Portee::default()
+        })
+        .collect()
 }
 
 /// Contexte de vente du poste (CAT § 7.1) : établissement, territoire, canal, régime par défaut,
