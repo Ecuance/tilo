@@ -1,6 +1,9 @@
-import {Link, router} from '@inertiajs/react';
+import {Link} from '@inertiajs/react';
 import {Banner, Button, Card, Heading, HStack, Text, VStack} from '@astryxdesign/core';
 
+import {BoutonConfirme} from '../../composants/BoutonConfirme';
+import {useEnvoi} from '../../composants/envoi';
+import {jourFr} from '../../dates';
 import {Gabarit} from '../../composants/Gabarit';
 
 interface Ligne {
@@ -22,9 +25,10 @@ interface Apercu {
 
 /** Aperçu du jeu avant publication (lecture seule, même calcul que la publication). */
 export default function ApercuPage({apercu}: {apercu: Apercu | null}) {
+  const {enCours, erreur, envoyer} = useEnvoi();
   return (
     <Gabarit titre="Aperçu de la publication">
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>Aperçu avant publication</Heading>
         <Button label="Retour au catalogue" variant="secondary" href="/catalogue" as={Link} />
       </HStack>
@@ -49,7 +53,7 @@ export default function ApercuPage({apercu}: {apercu: Apercu | null}) {
           <ul aria-label="Nouveautés">
             {apercu.nouvelles.map((n) => (
               <li key={`${n.objet}-${n.version}`}>
-                {n.objet} (v{n.version}, effet {n.effet})
+                {n.objet} (v{n.version}, effet {jourFr(n.effet)})
               </li>
             ))}
           </ul>
@@ -57,12 +61,21 @@ export default function ApercuPage({apercu}: {apercu: Apercu | null}) {
           <ul aria-label="Bascules futures">
             {apercu.bascules.map((b) => (
               <li key={`${b.objet}-${b.version}-${b.effet}`}>
-                {b.objet} (v{b.version}) le {b.effet}
+                {b.objet} (v{b.version}) le {jourFr(b.effet)}
               </li>
             ))}
           </ul>
           {!apercu.erreur && !apercu.identique && (
-            <Button label="Publier ce jeu" variant="primary" onClick={() => router.post('/catalogue/publications')} />
+            <>
+              {erreur && <Banner status="error" title={erreur} />}
+              <BoutonConfirme
+                label="Publier ce jeu"
+                question={`Le jeu est signé et envoyé aux postes de l'établissement ${apercu.etablissement}.`}
+                confirmer="Publier"
+                enCours={enCours}
+                onConfirme={() => envoyer('/catalogue/publications', {})}
+              />
+            </>
           )}
         </>
       )}

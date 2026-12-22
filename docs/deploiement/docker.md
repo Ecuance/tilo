@@ -80,7 +80,8 @@ Ce que fait `docker compose up` :
    `P-E01-P01` (ECDSA P-384), `APP_KEY` du back-office, dans le volume `demo` ;
 3. `serveur` : migrations fiscales au démarrage (`TILO_MIGRER=1`), enrôlement de la chaîne
    `SRV-E01`, écoute mTLS sur 8443 ;
-4. `backoffice-migrations` puis `backoffice` : schéma `backoffice`, puis l'application sur 8000.
+4. `backoffice-migrations` puis `backoffice` : tables du schéma `backoffice` (créé par les
+   migrations de l'étape 3 ; relancé tant qu'elles ne sont pas finies), puis l'application sur 8000.
 
 Valkey n'est pas déployé : le back-office n'en a pas besoin à ce stade (sessions en base, cache
 en mémoire).
@@ -168,7 +169,7 @@ pour des données fiscales réelles (CLAUDE.md, règles 1 et 6).
 |---|---|---|
 | Clés de signature (ML-DSA-87, ECDSA P-384) | générées en clair dans un volume | générées et conservées hors conteneur (HSM à venir, MS § 5.2), montées en lecture seule par des secrets Docker / Kubernetes, en `0400` pour le compte du service (uid 65532) ou en `0440` à root avec son groupe (le mode `0444` par défaut est refusé au démarrage) ; jamais générées au démarrage |
 | Certificats mTLS | autorité unique jetable | PKI des postes et du serveur distinctes et gérées (D-STO-02, D-STO-03) |
-| Rôle de base de données | propriétaire de la base, migrations au démarrage | migrations par le rôle de migration ; serveur et back-office avec le rôle applicatif (`REVOKE UPDATE/DELETE/TRUNCATE`) ; `TILO_MIGRER` absent |
+| Rôle de base de données | propriétaire de la base, migrations au démarrage | migrations par le rôle de migration ; serveur, back-office et migrations du back-office (`tilo-backoffice migrate`, toujours après celles du registre) avec le rôle applicatif (`REVOKE UPDATE/DELETE/TRUNCATE`) ; `TILO_MIGRER` absent |
 | Horodatage | aucun | TSA RFC 3161 (`TILO_ARCHIVE_TSA_URL`), ré-horodatage RFC 4998 |
 | Archives | aucune | archive annuelle scellée sur stockage objet WORM (S3 Object Lock, mode compliance), rétention ≥ 10 ans |
 | Sauvegardes | aucune | sauvegardes PostgreSQL chiffrées et testées ; aucune purge sans archive vérifiée |

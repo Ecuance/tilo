@@ -114,12 +114,16 @@ services:
         condition: service_healthy
       amorcage:
         condition: service_completed_successfully
+      # Le schéma « backoffice » vient des migrations du registre, faites par le serveur à son
+      # démarrage (ARC-01) : tant qu'elles ne sont pas finies, cette étape échoue et recommence.
+      serveur:
+        condition: service_started
     environment: *env-backoffice
     # Laravel Rust lit .env (APP_KEY) dans le répertoire courant.
     working_dir: /var/lib/tilo/demo/backoffice
     volumes:
       - demo:/var/lib/tilo/demo:ro
-    restart: "no"
+    restart: on-failure
 
   backoffice:
     image: "${TILO_REGISTRE:-ghcr.io/ecuance}/tilo-backoffice:${TILO_VERSION:-edge}"

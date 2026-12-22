@@ -335,7 +335,7 @@ async fn un_controleur_exporte_avec_le_jet_et_l_export_est_atteste(
     app.post("/exports")
         .acting_as(&compte)
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     assert!(
         !ExportControle::query()
             .filter(ExportControle::compte_id.eq(compte.id))
@@ -440,5 +440,26 @@ async fn un_controleur_exporte_avec_le_jet_et_l_export_est_atteste(
         .acting_as(&compte)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+/// Le tableau de bord ne relit jamais dix ans de tickets : la période est refusée, et dite.
+#[laravel::test(app = app_reporting)]
+async fn une_periode_trop_longue_est_refusee(app: Application) -> laravel::Result<()> {
+    let compte = Compte::factory().create().await?;
+    app.get("/?du=2020-01-01&au=2030-01-01")
+        .acting_as(&compte)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("tableau", Value::Null)
+        .satisfies("refus", |r: String| r.contains("366"));
+    app.get("/?du=2027-01-01&au=2027-12-31")
+        .acting_as(&compte)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("refus", Value::Null)
+        .has("tableau.jours");
     Ok(())
 }

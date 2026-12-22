@@ -24,7 +24,7 @@ use tilo_enrolement::{
     AutoriteEnrolement, DossierPoste, EtablissementFichier, PreparationPoste, cles_chaine_serveur,
 };
 use tilo_fiscal::numerotation::{Siren, SourceId};
-use tilo_fiscal::signature::Signataire as _;
+use tilo_fiscal::signature::{Signataire as _, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_store_pg::organisation::{
     EtablissementEnregistre, FicheEtablissement, FichePoste, PosteEnregistre, ProfilPoste,
     ValidationOrganisation,
@@ -128,12 +128,58 @@ fn vue_poste(p: &PosteEnregistre, racine: Option<&PathBuf>) -> Value {
     })
 }
 
+/// Clés ML-DSA-87 + ECDSA P-384 de la chaîne serveur `source`, fournies par l'exploitant dans
+/// `<racine>/serveurs/<source>/` : fichiers de `tilo-backoffice cles:generer`, ou dossier
+/// `cles-developpement/` d'une installation antérieure. Jamais créées ici : seule la
+/// fonctionnalité de démonstration `pki-dev`, qu'aucun binaire livré n'active, le fait.
+fn cles_fournies(
+    racine: &std::path::Path,
+    source: &str,
+) -> Result<(SignataireMlDsa87, SignataireEcdsaP384), ErreurOutil> {
+    let dossier = racine.join(tilo_enrolement::DOSSIER_SERVEURS).join(source);
+    let (pq, cl) = (dossier.join("mldsa87.pk8"), dossier.join("ecdsa-p384.pk8"));
+    if pq.exists() || cl.exists() {
+        let lire = |chemin: &std::path::Path| {
+            tilo_tls::fichiers::lire_secret(chemin).map_err(|e| {
+                ErreurOutil::Indisponible(format!("lecture de {} : {e}", chemin.display()))
+            })
+        };
+        return Ok((
+            SignataireMlDsa87::depuis_pkcs8(&lire(&pq)?)
+                .map_err(|e| ErreurOutil::Technique(e.to_string()))?,
+            SignataireEcdsaP384::depuis_pkcs8(&lire(&cl)?)
+                .map_err(|e| ErreurOutil::Technique(e.to_string()))?,
+        ));
+    }
+    #[cfg(not(feature = "pki-dev"))]
+    if !tilo_enrolement::cles_chaine_serveur_presentes(racine, source) {
+        return Err(ErreurOutil::Indisponible(format!(
+            "clés de la chaîne {source} absentes : l'exploitant les génère par « tilo-backoffice \
+             cles:generer {} » avant toute écriture pour cet établissement",
+            dossier.display()
+        )));
+    }
+    cles_chaine_serveur(racine, source).map_err(pki)
+}
+
 /// Chaîne serveur propre à l'établissement `code` (`SRV-<code>`, ses postes n'acceptent que ses
-/// publications, schema-catalogue-prix § 6.4), enrôlée au registre (idempotent) avec des clés de
-/// **démonstration** ML-DSA-87 + ECDSA P-384 conservées hors dépôt
-/// (`<TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<code>/`). `None` pour l'établissement de la chaîne
-/// principale (`TILO_SERVEUR_SOURCE`).
+/// publications, schema-catalogue-prix § 6.4), enrôlée au registre (idempotent) avec les clés
+/// fournies ([`cles_fournies`]). `None` pour l'établissement de la chaîne principale
+/// (`TILO_SERVEUR_SOURCE`).
 pub async fn chaine_etablissement(
+    ctx: &Contexte,
+    registre: &app::services::registre::Registre,
+    code: &str,
+) -> Result<Option<ChaineServeur>, ErreurOutil> {
+    let Some(chaine) = preparer_chaine(ctx, registre, code)? else {
+        return Ok(None);
+    };
+    registre.depot().enroler_serveur(&chaine).await?;
+    Ok(Some(chaine))
+}
+
+/// Comme [`chaine_etablissement`], sans rien écrire au registre.
+fn preparer_chaine(
     ctx: &Contexte,
     registre: &app::services::registre::Registre,
     code: &str,
@@ -146,8 +192,7 @@ pub async fn chaine_etablissement(
         .map_err(|e| ErreurOutil::Saisie(e.to_string()))?;
     let racine = ctx.config.postes_repertoire.clone().ok_or_else(|| {
         ErreurOutil::Indisponible(
-            "répertoire des clés de démonstration non configuré (TILO_MCP_POSTES_REPERTOIRE)"
-                .to_owned(),
+            "répertoire des clés non configuré (TILO_MCP_POSTES_REPERTOIRE)".to_owned(),
         )
     })?;
     let siren =
@@ -155,7 +200,7 @@ pub async fn chaine_etablissement(
             ErreurOutil::Indisponible("SIREN non configuré (TILO_SIREN)".to_owned())
         })?;
     let siren = Siren::nouveau(&siren).map_err(|e| ErreurOutil::Saisie(e.to_string()))?;
-    let (pq, cl) = cles_chaine_serveur(&racine, source.as_str()).map_err(pki)?;
+    let (pq, cl) = cles_fournies(&racine, source.as_str())?;
     let chaine = ChaineServeur::nouvelle(
         source,
         &format!("Serveur {code}"),
@@ -164,7 +209,6 @@ pub async fn chaine_etablissement(
         cl,
         principale.version().clone(),
     )?;
-    registre.depot().enroler_serveur(&chaine).await?;
     Ok(Some(chaine))
 }
 
@@ -177,6 +221,8 @@ pub async fn etablissement_creer(
     exiger_mandat(&ctx)?;
     let registre = registre().await?;
     let serveur = registre.serveur()?;
+    // Un établissement sans clés de chaîne ne pourrait rien publier : vérifié avant d'écrire.
+    preparer_chaine(&ctx, &registre, &p.code.trim().to_ascii_uppercase())?;
     registre.depot().enroler_serveur(serveur).await?;
     let auteur = ctx.auteur_action()?;
     politique_fiscale::tracer_si_changee(
@@ -303,7 +349,7 @@ pub async fn postes_lister(
     Ok(json!({ "postes": vues, "nombre": vues.len() }))
 }
 
-/// Enrôle un poste : dossier de démonstration (clés, certificat mTLS, configuration) puis
+/// Enrôle un poste : son dossier (clés, certificat mTLS, configuration) puis
 /// source, fiche et JET en une transaction (`enroler_poste`).
 pub async fn poste_enroler(ctx: Contexte, p: EnrolementPoste) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;

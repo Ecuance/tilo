@@ -129,7 +129,7 @@ async fn droits_et_second_facteur_exiges(app: Application) -> laravel::Result<()
             .acting_as(&gestionnaire)
             .json(corps)
             .await
-            .assert_forbidden();
+            .assert_invalid(&["second_facteur"]);
     }
     // L'administrateur règle le site mais n'annule pas une vente (REF § 9.2).
     let admin = Compte::factory().administrateur().create().await?;
@@ -354,6 +354,35 @@ async fn site_regle_commandes_annulees_et_alertes_traitees(
         .assert_inertia()
         .has_count("commandes", 1)
         .equals("commandes.0.etat", "Annulée");
+    // Payée en ligne et jamais remise : montrée à part, jamais close d'office.
+    sqlx::raw_sql(
+        "INSERT INTO web.commande (commande_id, site, site_version, etablissement, mode_paiement, \
+           lignes, total_ttc, jeu_hash, recue_le, tz_min, cle_client, contenu_hash) \
+         SELECT md5(m)::uuid, 'SHOP1', 1, 'E01', m, '[]', 100, repeat('a', 128), \
+           now() - interval '3 days', 60, md5('k' || m)::uuid, sha512(m::bytea) \
+           FROM unnest(ARRAY['EN_LIGNE', 'AU_RETRAIT']) m; \
+         INSERT INTO web.commande_etat SELECT commande_id, 1, \
+           CASE mode_paiement WHEN 'EN_LIGNE' THEN 'PAYEE' ELSE 'PAYEE_A_RETIRER' END, recue_le, 'x', NULL, \
+           CASE mode_paiement WHEN 'EN_LIGNE' THEN \
+           '{\"numero\":\"1\",\"source_id\":\"WEB-SHOP1\",\"seq\":1,\"hash\":\"00\"}'::jsonb END \
+           FROM web.commande WHERE total_ttc = 100; \
+         INSERT INTO web.creneau_reservation SELECT commande_id, 'E01', recue_le, \
+           recue_le + interval '15 min' FROM web.commande WHERE total_ttc = 100;",
+    )
+    .execute(depot.pool())
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        app.get("/site/commandes?site=SHOP1")
+            .acting_as(&compte)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .has_count("anciennes", 1)
+            .equals("anciennes.0.mode", "En ligne")
+            .equals("anciennes.0.etat", "Payée")
+            .equals("anciennes_tronquees", false);
+    }
     app.get("/site/commandes?filtre=AUTRE")
         .acting_as(&compte)
         .await

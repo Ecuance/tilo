@@ -37,6 +37,20 @@ pub const CODES_ANOMALIES: [CodeJet; 9] = [
     CodeJet::SyncEchec,
 ];
 
+/// Événements de l'un des `codes`, du plus récent au plus ancien, et leur nombre total : lus par
+/// leur code, ils ne disparaissent pas derrière des événements plus récents d'une autre nature.
+pub async fn evenements(
+    depot: &DepotPg,
+    codes: &[CodeJet],
+    limite: u32,
+) -> Result<(Vec<LigneCanon>, u64), ErreurDepot> {
+    let tout = Selection::default();
+    Ok((
+        depot.lister_jets_par_code(codes, &tout, limite, 0).await?,
+        depot.compter_jets_par_code(codes, &tout).await?,
+    ))
+}
+
 /// Une page de liste.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PageListe<T> {

@@ -323,7 +323,7 @@ async fn proposition_decidee_une_seule_fois() {
                 ValidationFiscale::Validateurs(&[]),
                 ConditionsImport {
                     attendues: &attendues,
-                    proposition: Some(reference),
+                    propositions: &[reference.to_owned()],
                 },
                 h(MATIN),
             )
@@ -346,7 +346,7 @@ async fn proposition_decidee_une_seule_fois() {
         let lot = [categorie(courante + 1, &format!("C{tour}"))];
         let (accepte, refuse) = tokio::join!(
             importer(&lot, courante, &reference),
-            depot.refuser_proposition(&reference, &acteur, h(MATIN))
+            depot.refuser_propositions(std::slice::from_ref(&reference), &acteur, h(MATIN))
         );
         assert_ne!(accepte.is_ok(), refuse.is_ok(), "{accepte:?} / {refuse:?}");
         let d = depot
@@ -366,7 +366,7 @@ async fn proposition_decidee_une_seule_fois() {
 
     // Refusée d'abord : aucune version, aucun JET.
     depot
-        .refuser_proposition("lot-refuse", &acteur, h(MATIN))
+        .refuser_propositions(&["lot-refuse".to_owned()], &acteur, h(MATIN))
         .await
         .unwrap();
     let avant = tete().await;
@@ -406,4 +406,15 @@ async fn proposition_decidee_une_seule_fois() {
         ))
     );
     assert_eq!(d.decidee_le, h(MATIN));
+    // Un lot se décide en entier : une proposition déjà décidée retient les autres.
+    let references = ["lot-neuf".to_owned(), "lot-bon".to_owned()];
+    let r = depot
+        .refuser_propositions(&references, &acteur, h(MATIN))
+        .await;
+    assert!(
+        matches!(&r, Err(ErreurDepot::PropositionDecidee { reference, .. }) if reference == "lot-bon"),
+        "{r:?}"
+    );
+    let neuve = depot.decision_proposition("lot-neuf").await.unwrap();
+    assert!(neuve.is_none());
 }

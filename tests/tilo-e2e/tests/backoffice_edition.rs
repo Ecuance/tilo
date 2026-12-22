@@ -260,7 +260,7 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
         .acting_as(&a)
         .json(article.clone())
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     app.post("/catalogue/articles")
         .acting_as(&a)
         .with_session(session_verifiee(&a))
@@ -367,7 +367,7 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
     ))
     .acting_as(&b)
     .await
-    .assert_forbidden();
+    .assert_invalid(&["second_facteur"]);
     app.post(format!(
         "/catalogue/propositions/{}/validation",
         proposition.id

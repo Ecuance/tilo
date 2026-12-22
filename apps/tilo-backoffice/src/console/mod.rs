@@ -14,7 +14,7 @@ use laravel::model::create;
 use tilo_fiscal::canon::ValeurCanonique;
 
 use crate::models::{Compte, JetonService, Role};
-use crate::services::{jetons, journal_acces, mots_de_passe};
+use crate::services::{jetons, journal_acces, mots_de_passe, second_facteur};
 
 /// Crée un compte back-office (mot de passe saisi masqué, ou lu dans `TILO_MOT_DE_PASSE` pour
 /// un amorçage non interactif ; haché en Argon2id).
@@ -115,6 +115,66 @@ pub async fn mot_de_passe_compte(
     .await?;
     console.success(format!("Mot de passe de « {identifiant} » défini."));
     Ok(0)
+}
+
+/// Liste les clés de sécurité d'un compte, retirées comprises.
+#[command("cle-securite:lister")]
+pub async fn lister_cles_securite(
+    /// Identifiant de connexion.
+    identifiant: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(compte) = Compte::query()
+        .filter(Compte::identifiant.eq(identifiant.as_str()))
+        .first()
+        .await?
+    else {
+        console.error("Compte inconnu.");
+        return Ok(1);
+    };
+    for c in second_facteur::toutes_les_cles(&compte).await? {
+        let etat = c
+            .revoquee_le
+            .map_or_else(|| "en service".to_owned(), |t| format!("retirée le {t}"));
+        console.line(format!(
+            "{} : {} (enrôlée le {}, {etat})",
+            c.id, c.nom, c.created_at
+        ));
+    }
+    Ok(0)
+}
+
+/// Retire une clé de sécurité perdue ou volée d'un compte (révocation datée, inscrite au JET). La
+/// dernière clé en service ne se retire pas : son titulaire se connecte avec un code de secours
+/// et enrôle d'abord sa remplaçante, ou le compte est désactivé.
+#[command("cle-securite:retirer")]
+pub async fn retirer_cle_securite(
+    /// Identifiant de connexion.
+    identifiant: String,
+    /// Numéro de la clé (voir cle-securite:lister).
+    cle: u64,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(compte) = Compte::query()
+        .filter(Compte::identifiant.eq(identifiant.as_str()))
+        .first()
+        .await?
+    else {
+        console.error("Compte inconnu.");
+        return Ok(1);
+    };
+    let registre = journal_acces::registre_console().await?;
+    let par = journal_acces::auteur_console()?;
+    match second_facteur::revoquer_cle(registre.as_deref(), &compte, cle, Some(&par)).await? {
+        Ok(()) => {
+            console.success(format!("Clé {cle} de « {identifiant} » retirée."));
+            Ok(0)
+        }
+        Err(motif) => {
+            console.error(format!("Refusé : {motif}."));
+            Ok(1)
+        }
+    }
 }
 
 /// Crée un jeton de service (serveur MCP d'administration) pour un compte existant et actif. Le

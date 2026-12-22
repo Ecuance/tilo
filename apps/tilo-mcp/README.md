@@ -112,15 +112,24 @@ Précisions sur les outils ajoutés :
   `PARAM_FISCAL_MODIFIE` (domaine `ETABLISSEMENT` ou `POSTE`, précédé de `CLE_ENROLEMENT` pour un
   poste) dans la chaîne serveur principale, d'auteur `MCP:<compte>`. Chaque établissement non
   principal reçoit sa **propre chaîne serveur `SRV-<etab>`** (exigée par `tilo-fiscal` pour la
-  publication de son référentiel) ; ses clés de **démonstration** sont rangées sous
-  `<TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<etab>/cles-developpement/`.
+  publication de son référentiel). Ses clés sont **fournies par l'exploitant**, jamais créées par le
+  serveur MCP : `tilo-backoffice cles:generer <TILO_MCP_POSTES_REPERTOIRE>/serveurs/SRV-<etab>`
+  avant `etablissement_creer`, qui n'inscrit rien sans elles (les clés d'une installation antérieure,
+  sous `cles-developpement/`, restent lues ; seule la fonctionnalité `pki-dev` en crée).
 - `poste_enroler` produit un dossier de poste de **démonstration** hors dépôt
   (`<TILO_MCP_POSTES_REPERTOIRE>/P-<etab>-<poste>/`) : clés ML-DSA-87 + ECDSA P-384, certificat
   mTLS signé par l'autorité de développement, configuration pointant vers `TILO_MCP_SERVEUR_URL`
   et SPKI de la chaîne `SRV-<etab>`. Jamais pour la production (clés en clair sur disque).
 - `catalogue_publier` publie chaque établissement visé par sa chaîne `SRV-<etab>` ; la réponse
-  reprend la première publication au premier niveau, puis `publications` et `ignores` (un
-  établissement non principal sans `TILO_MCP_POSTES_REPERTOIRE` est ignoré).
+  reprend la première publication au premier niveau, puis `publications`, `refus` (établissement et
+  motif : un refus n'arrête pas les suivants) et `ignores` (un établissement non principal sans
+  `TILO_MCP_POSTES_REPERTOIRE` est ignoré).
+- `promotion_corriger` / `promotion_arreter` : nouvelle version, à publier. Une promotion commencée ne
+  change plus que de libellé et de fin (LEG-CAT-11) ; à venir, elle est annulée par l'arrêt.
+- `article_modifier` : les changements déjà programmés sont conservés et le contenu modifié y est
+  reporté ; `version` (rendue par `article_consulter`) limite la modification aux champs changés.
+- `borne_enregistrer` contrôle toutes les tables avant d'écrire ; si une écriture échoue ensuite,
+  `interruption` accompagne les bornes déjà créées et leurs jetons.
 
 Chaque outil d'écriture porte les annotations MCP (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`). Les erreurs sont structurées : `REFUS`, `POLITIQUE_HUMAIN`, `CONFIRMATION_REQUISE`,
@@ -142,7 +151,7 @@ Mêmes variables que le back-office (`DATABASE_URL`, `TILO_DATABASE_URL`, `TILO_
 | `TILO_MCP_PUBLICATION` | `AUTORISEE` pour permettre `catalogue_publier` | interdite |
 | `TILO_MCP_GESTION_COMPTES` | `AUTORISEE` pour créer, changer de rôle, réactiver | interdite |
 | `TILO_MCP_VALIDATION_FISCALE` | `AGENT_MANDATE` : l'agent valide ses propositions fiscales par mandat (D-MCP-02) | `HUMAIN` |
-| `TILO_MCP_POSTES_REPERTOIRE` | racine des dossiers de poste et des clés de chaîne `SRV-<etab>` de démonstration (hors dépôt) | `~/.local/mcp/tilo-postes` |
+| `TILO_MCP_POSTES_REPERTOIRE` | racine des dossiers de poste et des clés fournies des chaînes `SRV-<etab>` (hors dépôt) | `~/.local/mcp/tilo-postes` |
 | `TILO_MCP_SERVEUR_URL` | URL du serveur de synchronisation écrite dans la configuration des postes enrôlés | `https://127.0.0.1:8443` |
 | `TILO_MCP_ARCHIVES_REPERTOIRE` | répertoire des archives vérifiables par `archive_verifier` | — |
 | `TILO_MCP_HTTP_ADRESSE` | adresse du mode HTTP (boucle locale seulement) | `127.0.0.1:8765` |

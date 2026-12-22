@@ -1,7 +1,10 @@
 import {useState} from 'react';
-import {Link, router, useForm} from '@inertiajs/react';
+import {Link, useForm} from '@inertiajs/react';
 import {Badge, Banner, Button, Card, Heading, HStack, Text, TextInput, VStack} from '@astryxdesign/core';
 
+import {BoutonConfirme} from '../../composants/BoutonConfirme';
+import {useEnvoi} from '../../composants/envoi';
+import {instantFr, jourFr} from '../../dates';
 import {Gabarit} from '../../composants/Gabarit';
 import {ChampCase, ChampChoix, ChampDate} from '../../composants/Champs';
 import type {References} from '../../types-edition';
@@ -41,7 +44,7 @@ interface Props {
   politique: Politique;
   lots: Lot[];
   journal: Lot[];
-  classes: {id: string; code: string; actif: boolean; version: number}[];
+  classes: {id: string; code: string; actif: boolean; version: number; programmes: [string, boolean][]}[];
   taux: {libelle: string; periodes: {debut: string; fin: string | null; taux: string}[]}[];
 }
 
@@ -79,6 +82,7 @@ function Detail({lot}: {lot: Lot}) {
 /** Une opération proposée par l'IA : récapitulatif et une seule décision pour tout le lot. */
 function DecisionLot({lot}: {lot: Lot}) {
   const [motif, setMotif] = useState('');
+  const {enCours, erreur, envoyer} = useEnvoi();
   return (
     <Card padding={4}>
       <VStack gap={2}>
@@ -86,13 +90,28 @@ function DecisionLot({lot}: {lot: Lot}) {
           {lot.auteur.startsWith('MCP:') ? "L'IA propose" : `${lot.auteur} propose`} : {lot.libelle}
         </Heading>
         <Text>{lot.resume}</Text>
-        <Text color="secondary">Proposé le {lot.creee}</Text>
+        <Text color="secondary">Proposé le {instantFr(lot.creee)}</Text>
         <Detail lot={lot} />
+        {erreur && <Banner status="error" title={erreur} />}
         {lot.peut_decider ? (
-          <HStack gap={2}>
-            <Button label="Accepter" variant="primary" onClick={() => router.post('/catalogue/lots/acceptation', {ids: lot.ids})} />
+          <HStack gap={2} wrap="wrap">
+            <BoutonConfirme
+              label="Accepter"
+              question="Les paramètres fiscaux entrent au catalogue. Les corriger demandera une nouvelle proposition."
+              confirmer="Confirmer l'acceptation"
+              enCours={enCours}
+              onConfirme={() => envoyer('/catalogue/lots/acceptation', {ids: lot.ids})}
+            />
             <TextInput label="Motif du refus" value={motif} onChange={setMotif} />
-            <Button label="Refuser" variant="secondary" onClick={() => router.post('/catalogue/lots/refus', {ids: lot.ids, motif})} />
+            <BoutonConfirme
+              label="Refuser"
+              question="Le refus est définitif : il faudra une nouvelle proposition."
+              confirmer="Confirmer le refus"
+              variant="secondary"
+              enCours={enCours}
+              desactive={!motif.trim()}
+              onConfirme={() => envoyer('/catalogue/lots/refus', {ids: lot.ids, motif})}
+            />
           </HStack>
         ) : (
           <Text color="secondary">Proposé par vous : la décision revient à un autre gestionnaire.</Text>
@@ -108,18 +127,18 @@ function EntreeJournal({lot}: {lot: Lot}) {
   return (
     <Card padding={4}>
       <VStack gap={2}>
-        <HStack gap={2}>
+        <HStack gap={2} wrap="wrap">
           <Text weight="bold">
             {lot.libelle} {accepte ? 'paramétré' : 'refusé'} : {lot.resume}
           </Text>
           {lot.mandat && <Badge label="Mandat IA" />}
         </HStack>
         <Text color="secondary">
-          Par {lot.decision_par ?? lot.auteur} le {lot.decidee_le ?? lot.creee}
+          Par {lot.decision_par ?? lot.auteur} le {instantFr(lot.decidee_le ?? lot.creee)}
           {lot.mention && ` — ${lot.mention}`}
           {!accepte && lot.motif && ` — motif : ${lot.motif}`}
         </Text>
-        <HStack gap={3}>
+        <HStack gap={3} wrap="wrap">
           <LienJet jet={lot.jet} />
           <Detail lot={lot} />
         </HStack>
@@ -137,11 +156,12 @@ function EntreeJournal({lot}: {lot: Lot}) {
 export default function Propositions({politique, lots, journal, classes, taux}: Props) {
   const classe = useForm({id: '', code: '', actif: true, effet: ''});
   const tauxForm = useForm({code_taux: 'NORMAL', territoire: 'METROPOLE', debut: '', fin: '', taux: '', categorie: 'S', vatex: '', mention: ''});
-  const erreurs = {...classe.errors, ...tauxForm.errors} as Record<string, string | undefined>;
+  const erreur = Object.values({...classe.errors, ...tauxForm.errors} as Record<string, string | undefined>)[0];
+  const choisie = classes.find((c) => c.id === classe.data.id);
   const mandat = politique.code === 'AGENT_MANDATE';
   return (
     <Gabarit titre="Paramètres fiscaux">
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>{mandat ? "Paramètres fiscaux — ce que l'IA a changé" : 'Paramètres fiscaux'}</Heading>
         <Button label="Retour au catalogue" variant="secondary" href="/catalogue" as={Link} />
       </HStack>
@@ -150,7 +170,7 @@ export default function Propositions({politique, lots, journal, classes, taux}: 
         title={`Politique en vigueur : ${mandat ? "validation par mandat de l'IA" : 'double validation humaine'}`}
         description={`${politique.explication} (${politique.variable}${politique.trace ? `, inscrite au JET n° ${politique.trace.seq}` : ', valeur par défaut'})`}
       />
-      {erreurs.formulaire && <Banner status="error" title={erreurs.formulaire} />}
+      {erreur && <Banner status="error" title={erreur} />}
       {lots.length > 0 && (
         <>
           <Heading level={2}>{mandat ? 'Décisions en attente (propositions humaines)' : 'À décider'}</Heading>
@@ -187,6 +207,11 @@ export default function Propositions({politique, lots, journal, classes, taux}: 
                 if (c) classe.setData((d) => ({...d, id: v, code: c.code, actif: c.actif}));
               }}
             />
+            {choisie?.programmes.map(([depuis, actif]) => (
+              <Text key={depuis}>
+                Déjà programmé : {actif ? 'active' : 'inactive'} à partir du {jourFr(depuis)}. Ce changement est conservé.
+              </Text>
+            ))}
             <TextInput label="Code" value={classe.data.code} onChange={(v) => classe.setData('code', v)} />
             <ChampCase libelle="Active" valeur={classe.data.actif} onChange={(v) => classe.setData('actif', v)} />
             <ChampDate libelle="Date d'effet (défaut : aujourd'hui)" type="date" valeur={classe.data.effet} onChange={(v) => classe.setData('effet', v)} />

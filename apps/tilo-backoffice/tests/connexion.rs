@@ -103,3 +103,34 @@ async fn une_empreinte_bcrypt_n_est_jamais_acceptee(app: Application) -> laravel
         .assert_guest();
     Ok(())
 }
+
+/// Un compte désactivé perd aussitôt sa session ouverte, sur toutes les pages : catalogue, enrôlement
+/// d'une clé compris.
+#[laravel::test(app = commun::app)]
+async fn un_compte_desactive_perd_sa_session(app: Application) -> laravel::Result<()> {
+    let mut compte = Compte::factory().gestionnaire().create().await?;
+    let session = app
+        .post("/connexion")
+        .form([
+            ("identifiant", compte.identifiant.as_str()),
+            ("mot_de_passe", MOT_DE_PASSE),
+        ])
+        .await;
+    app.get("/catalogue")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    laravel::model::update!(compte { actif: false }).await?;
+    for page in ["/", "/catalogue", "/compte/securite"] {
+        app.get(page)
+            .with_cookies_from(&session)
+            .await
+            .assert_redirect_to("/connexion");
+    }
+    app.post("/compte/securite/cles")
+        .with_cookies_from(&session)
+        .form([("nom", "x"), ("reponse", "{}")])
+        .await
+        .assert_redirect_to("/connexion");
+    Ok(())
+}

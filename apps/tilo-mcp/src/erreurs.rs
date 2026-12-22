@@ -84,6 +84,10 @@ impl From<tilo_store_pg::ErreurDepot> for ErreurOutil {
             | tilo_store_pg::ErreurDepot::Export(m)
             | tilo_store_pg::ErreurDepot::Archive(m)
             | tilo_store_pg::ErreurDepot::Facturation(m) => ErreurOutil::Saisie(m),
+            // Refus à corriger par l'appelant, pas une panne.
+            e @ (tilo_store_pg::ErreurDepot::VersionPerimee { .. }
+            | tilo_store_pg::ErreurDepot::PropositionDecidee { .. }
+            | tilo_store_pg::ErreurDepot::PeriodeRefusee(_)) => ErreurOutil::Saisie(e.to_string()),
             autre => ErreurOutil::Technique(autre.to_string()),
         }
     }

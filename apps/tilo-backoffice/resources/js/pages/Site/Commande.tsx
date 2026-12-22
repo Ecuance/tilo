@@ -6,6 +6,7 @@ import {Gabarit} from '../../composants/Gabarit';
 import {ChampCase, ChampChoix} from '../../composants/Champs';
 import {useEnvoi} from '../../composants/envoi';
 import type {LigneCommande} from './Commandes';
+import {Grille} from '../../composants/Grille';
 
 interface TicketCite {
   numero: string;
@@ -132,7 +133,7 @@ export default function Commande({site, commande, peut_annuler, peut_liberer}: P
   return (
     <Gabarit titre={`Commande n° ${c.numero}`}>
       <Link href={`/site/commandes?site=${site}`}>Toutes les commandes</Link>
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>Commande n° {c.numero}</Heading>
         <Badge label={c.etat} />
       </HStack>
@@ -152,8 +153,7 @@ export default function Commande({site, commande, peut_annuler, peut_liberer}: P
           {c.ticket_annulation && <LienTicket libelle="Ticket d’annulation" ticket={c.ticket_annulation} />}
         </VStack>
       </Card>
-      <table className="tableau">
-        <caption className="sr-only">Articles</caption>
+      <Grille legende="Articles">
         <thead>
           <tr>
             <th scope="col">Article</th>
@@ -174,12 +174,11 @@ export default function Commande({site, commande, peut_annuler, peut_liberer}: P
             <td className="nombre">{c.total}</td>
           </tr>
         </tbody>
-      </table>
+      </Grille>
       {c.reservee_par && <Reservation site={site} commande={c} poste={c.reservee_par} peutLiberer={peut_liberer} />}
       {peut_annuler && c.annulable && <Annulation site={site} commande={c} />}
       <Heading level={2}>Historique</Heading>
-      <table className="tableau">
-        <caption className="sr-only">Historique de la commande</caption>
+      <Grille legende="Historique de la commande">
         <thead>
           <tr>
             <th scope="col">Le</th>
@@ -198,12 +197,11 @@ export default function Commande({site, commande, peut_annuler, peut_liberer}: P
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grille>
       {c.paiements.length > 0 && (
         <>
           <Heading level={2}>Paiements</Heading>
-          <table className="tableau">
-            <caption className="sr-only">Paiements et remboursements</caption>
+          <Grille legende="Paiements et remboursements">
             <thead>
               <tr>
                 <th scope="col">Le</th>
@@ -224,7 +222,7 @@ export default function Commande({site, commande, peut_annuler, peut_liberer}: P
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Grille>
         </>
       )}
     </Gabarit>

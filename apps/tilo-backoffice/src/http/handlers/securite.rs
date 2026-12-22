@@ -19,9 +19,7 @@ use crate::http::handlers::connexion::signaler_verrou;
 use crate::models::{CleWebauthn, Compte};
 use crate::services::journal_acces::{self, Methode, SEUIL_ECHECS};
 use crate::services::registre::Registre;
-use crate::services::second_facteur::{
-    self as sf, ErreurSecondFacteur, SESSION_ATTENTE, SecondFacteur,
-};
+use crate::services::second_facteur::{self as sf, SESSION_ATTENTE, SecondFacteur};
 use crate::services::webauthn;
 
 /// Durée de validité d'une connexion en attente du second facteur (ms).
@@ -180,6 +178,8 @@ pub struct VueCle {
     pub uv: bool,
     /// Algorithme (`ES384`, `ES256`).
     pub algorithme: String,
+    /// Retirée le ; `None` : en service.
+    pub retiree: Option<String>,
 }
 
 /// Page « Sécurité du compte ».
@@ -188,12 +188,13 @@ pub async fn edit(
     service: Inject<SecondFacteur>,
     Authenticated(compte): Authenticated<Compte>,
 ) -> laravel::Result<Page> {
+    let toutes = sf::toutes_les_cles(&compte).await?;
     let cles = sf::cles(&compte).await?;
     let verifie = sf::est_verifie(&session, &compte);
     let peut_enroler = cles.is_empty() || verifie;
     let options = if peut_enroler {
         let defi = sf::nouveau_defi(&session, "inscription", compte.id)?;
-        let exclues: Vec<Vec<u8>> = cles.iter().map(|c| c.identifiant.clone()).collect();
+        let exclues: Vec<Vec<u8>> = toutes.iter().map(|c| c.identifiant.clone()).collect();
         Some(webauthn::options_inscription(
             &service.rp,
             &defi,
@@ -205,7 +206,7 @@ pub async fn edit(
     } else {
         None
     };
-    let vues: Vec<VueCle> = cles
+    let vues: Vec<VueCle> = toutes
         .iter()
         .map(|c| VueCle {
             id: c.id,
@@ -215,6 +216,7 @@ pub async fn edit(
             uv: c.uv,
             algorithme: webauthn::AlgorithmeCle::depuis_cose(i64::from(c.alg))
                 .map_or_else(|| format!("COSE {}", c.alg), |a| a.nom().to_owned()),
+            retiree: c.revoquee_le.map(|t| t.to_string()),
         })
         .collect();
     let codes_restants = sf::codes_restants(&compte).await?;
@@ -252,7 +254,7 @@ pub async fn enroler(
 ) -> laravel::Result<Redirect> {
     let cles = sf::cles(&compte).await?;
     if !cles.is_empty() && !sf::est_verifie(&session, &compte) {
-        return Err(ErreurSecondFacteur::Requis.into());
+        return Err(sf::requis().into());
     }
     let defi = sf::consommer_defi(&session, "inscription", compte.id)?;
     let reponse: webauthn::ReponseInscription = match serde_json::from_str(&form.reponse) {
@@ -263,12 +265,16 @@ pub async fn enroler(
         Ok(c) => c,
         Err(e) => invalid!(reponse => format!("Clé refusée : {e}")),
     };
-    let deja = CleWebauthn::query()
+    let connue = CleWebauthn::query()
         .filter(CleWebauthn::identifiant.eq(&cle.identifiant))
-        .exists()
+        .first()
         .await?;
-    if deja {
-        invalid!(reponse => "Cette clé est déjà enrôlée.");
+    if let Some(c) = connue {
+        invalid!(reponse => if c.revoquee_le.is_some() {
+            "Cette clé a été retirée : elle ne peut plus être enrôlée."
+        } else {
+            "Cette clé est déjà enrôlée."
+        });
     }
     let poignee = sf::poignee(&cles)?;
     journal_acces::secret_modifie(&registre, &compte, "CLE_WEBAUTHN", None).await?;
@@ -301,6 +307,27 @@ pub async fn enroler(
     Ok(Redirect::to("/compte/securite"))
 }
 
+/// Retire une clé du compte (perdue ou volée), après vérification du second facteur.
+pub async fn retirer(
+    session: Session,
+    registre: Inject<Registre>,
+    Authenticated(compte): Authenticated<Compte>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Redirect> {
+    if !sf::est_verifie(&session, &compte) {
+        return Err(sf::requis().into());
+    }
+    if let Err(motif) = sf::revoquer_cle(Some(&registre), &compte, id, None).await? {
+        invalid!(cle => motif);
+    }
+    inertia::flash(
+        "succes",
+        "Clé retirée : elle n'ouvre plus rien. Si elle a été volée, changez aussi le mot de passe : \
+         les sessions ouvertes sont alors fermées.",
+    )?;
+    Ok(Redirect::to("/compte/securite"))
+}
+
 /// Régénère les codes de secours (les anciens deviennent inutilisables).
 pub async fn regenerer_codes(
     session: Session,
@@ -313,7 +340,7 @@ pub async fn regenerer_codes(
         return Ok(Redirect::to("/compte/securite"));
     }
     if !sf::est_verifie(&session, &compte) {
-        return Err(ErreurSecondFacteur::Requis.into());
+        return Err(sf::requis().into());
     }
     journal_acces::secret_modifie(&registre, &compte, "CODES_SECOURS", None).await?;
     let codes = sf::regenerer_codes(&compte).await?;
@@ -341,7 +368,8 @@ pub async fn verifier(
     }
     sf::marquer_verifie(&session, &compte);
     inertia::flash("succes", "Second facteur vérifié.")?;
-    Ok(Redirect::to("/compte/securite"))
+    // La vérification se fait depuis toute page : on y reste, avec sa saisie.
+    Ok(Redirect::back())
 }
 
 /// Options d'authentification pour une vérification en cours de session (JSON).

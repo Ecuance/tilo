@@ -4,12 +4,13 @@ import {Gabarit} from '../../composants/Gabarit';
 import {Preuves} from '../../composants/Preuves';
 import {TableauTaux} from '../../composants/TableauTaux';
 import type {VueEnregistrement, VueTicket} from '../../types';
+import {Grille} from '../../composants/Grille';
 
 /** Détail d'un ticket scellé (lecture seule). */
 export default function Show({detail, enregistrement}: {detail: VueTicket; enregistrement: VueEnregistrement}) {
   return (
     <Gabarit titre={`Ticket ${enregistrement.numero}`}>
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>Ticket {enregistrement.numero}</Heading>
         <Badge label={detail.nature} />
         {detail.mode === 'FORMATION' && <Badge label="FORMATION" variant="error" />}
@@ -26,8 +27,7 @@ export default function Show({detail, enregistrement}: {detail: VueTicket; enreg
           {detail.correction && <Text>Correction : {detail.correction}</Text>}
         </VStack>
       </Card>
-      <table className="tableau">
-        <caption className="sr-only">Lignes</caption>
+      <Grille legende="Lignes">
         <thead>
           <tr>
             <th scope="col">Article</th>
@@ -52,7 +52,7 @@ export default function Show({detail, enregistrement}: {detail: VueTicket; enreg
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grille>
       <TableauTaux ventilation={detail.tva} />
       <Text weight="bold">
         Total TTC {detail.totaux.ttc} (HT {detail.totaux.ht}, TVA {detail.totaux.tva})

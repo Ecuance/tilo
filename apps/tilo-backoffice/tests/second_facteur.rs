@@ -15,6 +15,7 @@ mod commun;
 use std::sync::{Arc, Mutex};
 
 use app::models::{CleWebauthn, Compte, MOT_DE_PASSE_TEST};
+use app::services::second_facteur as sf;
 use commun::authentificateur::Authentificateur;
 use commun::{options_defi, session_defi, session_verifiee};
 use laravel::testing::prelude::*;
@@ -151,6 +152,7 @@ async fn une_cle_es256_integree_est_toleree(app: Application) -> laravel::Result
     let d = defi();
     let reponse = cle.authentifier(&options_defi(&d));
     app.post("/compte/securite/verification")
+        .from("/compte/securite")
         .acting_as(&compte)
         .with_session(session_defi(&compte, "authentification", &d, false))
         .form([("reponse", serde_json::to_string(&reponse).unwrap().as_str())])
@@ -245,7 +247,7 @@ async fn une_seconde_cle_exige_le_second_facteur(app: Application) -> laravel::R
         .with_session(session_defi(&compte, "inscription", &d, false))
         .json(corps.clone())
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     app.post("/compte/securite/cles")
         .acting_as(&compte)
         .with_session(session_defi(&compte, "inscription", &d, true))
@@ -266,6 +268,7 @@ async fn un_compteur_non_croissant_est_refuse(app: Application) -> laravel::Resu
     let d = defi();
     let reponse = cle.authentifier(&options_defi(&d));
     app.post("/compte/securite/verification")
+        .from("/compte/securite")
         .acting_as(&compte)
         .with_session(session_defi(&compte, "authentification", &d, false))
         .form([("reponse", serde_json::to_string(&reponse).unwrap().as_str())])
@@ -279,6 +282,7 @@ async fn un_compteur_non_croissant_est_refuse(app: Application) -> laravel::Resu
     let d = defi();
     let reponse = cle.authentifier(&options_defi(&d));
     app.post("/compte/securite/verification")
+        .from("/compte/securite")
         .acting_as(&compte)
         .with_session(session_defi(&compte, "authentification", &d, false))
         .form([("reponse", serde_json::to_string(&reponse).unwrap().as_str())])
@@ -346,7 +350,7 @@ async fn le_drapeau_d_un_autre_compte_ne_vaut_rien(app: Application) -> laravel:
         .acting_as(&compte)
         .with_session(session_verifiee(&autre))
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     Ok(())
 }
 
@@ -368,6 +372,103 @@ async fn un_code_de_secours_ne_sert_qu_une_fois_en_concurrence(
         );
         let acceptes = [a?, b?, c?].into_iter().filter(|x| *x).count();
         assert_eq!(acceptes, 1);
+    }
+    Ok(())
+}
+
+/// Une clé perdue se retire, datée et jamais effacée ; elle n'ouvre plus rien, ne se réenrôle pas,
+/// et la dernière clé en service ne se retire pas (D-REF-06, TECH-JET-01).
+#[laravel::test(app = commun::app)]
+async fn une_cle_perdue_se_retire_sans_s_effacer(app: Application) -> laravel::Result<()> {
+    let compte = Compte::factory().gestionnaire().create().await?;
+    let mut perdue = Authentificateur::nouveau(RP, ORIGINE);
+    enroler(&app, &compte, &mut perdue).await;
+    let premiere = sf::cles(&compte).await?[0].id;
+    let retirer = |id: u64, verifiee: bool| {
+        let requete = app
+            .post(format!("/compte/securite/cles/{id}/retrait"))
+            .acting_as(&compte);
+        if verifiee {
+            requete.with_session(session_verifiee(&compte))
+        } else {
+            requete
+        }
+    };
+    retirer(premiere, true).await.assert_invalid(&["cle"]);
+    let mut neuve = Authentificateur::nouveau(RP, ORIGINE);
+    let d = defi();
+    let reponse = neuve.inscrire(&options_defi(&d));
+    app.post("/compte/securite/cles")
+        .acting_as(&compte)
+        .with_session(session_defi(&compte, "inscription", &d, true))
+        .json(json!({ "nom": "neuve", "reponse": serde_json::to_string(&reponse).unwrap() }))
+        .await
+        .assert_redirect_to("/compte/securite");
+    retirer(premiere, false)
+        .await
+        .assert_invalid(&["second_facteur"]);
+    retirer(premiere, true)
+        .await
+        .assert_redirect_to("/compte/securite");
+    retirer(premiere, true).await.assert_invalid(&["cle"]);
+    let seconde = sf::cles(&compte).await?[0].id;
+    retirer(seconde, true).await.assert_invalid(&["cle"]);
+    // La ligne reste, datée ; une clé d'un autre compte ne se retire pas.
+    assert_eq!(sf::toutes_les_cles(&compte).await?.len(), 2);
+    let autre = Compte::factory().gestionnaire().create().await?;
+    assert!(
+        sf::revoquer_cle(None, &autre, seconde, None)
+            .await?
+            .is_err()
+    );
+
+    let d = defi();
+    let reponse = perdue.authentifier(&options_defi(&d));
+    app.post("/compte/securite/verification")
+        .from("/compte/securite")
+        .acting_as(&compte)
+        .with_session(session_defi(&compte, "authentification", &d, false))
+        .form([("reponse", serde_json::to_string(&reponse).unwrap().as_str())])
+        .await
+        .assert_invalid(&["reponse"]);
+    let d = defi();
+    let reponse = perdue.inscrire(&options_defi(&d));
+    app.post("/compte/securite/cles")
+        .acting_as(&compte)
+        .with_session(session_defi(&compte, "inscription", &d, true))
+        .json(json!({ "nom": "retour", "reponse": serde_json::to_string(&reponse).unwrap() }))
+        .await
+        .assert_invalid(&["reponse"]);
+    Ok(())
+}
+
+/// Deux clés retirées au même instant : une seule l'est, le compte garde une clé.
+#[laravel::test(app = commun::app)]
+async fn deux_retraits_simultanes_laissent_une_cle(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    for n in 0_u8..8 {
+        let compte = Compte::factory().gestionnaire().create().await?;
+        for rang in 0_u8..2 {
+            laravel::model::create!(app::models::CleWebauthn {
+                compte_id: compte.id,
+                poignee: &vec![n; 32],
+                identifiant: &vec![n, rang],
+                cle_publique: &vec![4; 97],
+                alg: -35,
+                aaguid: &vec![0; 16],
+                nom: "clé",
+                compteur: 0_i64,
+                uv: true,
+            })
+            .await?;
+        }
+        let cles = sf::cles(&compte).await?;
+        let (a, b) = tokio::join!(
+            sf::revoquer_cle(None, &compte, cles[0].id, None),
+            sf::revoquer_cle(None, &compte, cles[1].id, None),
+        );
+        assert_eq!([a?, b?].iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(sf::cles(&compte).await?.len(), 1);
     }
     Ok(())
 }

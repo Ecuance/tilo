@@ -177,7 +177,7 @@ async fn jets_par_code_et_dernieres_clotures() {
 /// Agrégats lus par pages : mêmes montants que le calcul sur tous les canons.
 #[tokio::test]
 async fn agregats_par_page_identiques_au_calcul_en_memoire() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
     let jour = DateMetier::nouvelle(2027, 1, 15).unwrap();
@@ -223,6 +223,27 @@ async fn agregats_par_page_identiques_au_calcul_en_memoire() {
         let r = depot.agreger_tickets(du, au).await;
         assert!(matches!(r, Err(ErreurDepot::PeriodeRefusee(_))), "{r:?}");
     }
+
+    // Un ticket illisible (falsifié en base) fait échouer le calcul : jamais ignoré en silence.
+    let mut admin = <sqlx::PgConnection as sqlx::Connection>::connect(&url)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "SET session_replication_role = replica; \
+         UPDATE fiscal.enregistrement SET canon = 'illisible'::bytea \
+           WHERE source_id = 'P-E01-P04' AND type_enr = 'TICKET' \
+             AND seq = (SELECT max(seq) FROM fiscal.enregistrement \
+                        WHERE source_id = 'P-E01-P04' AND type_enr = 'TICKET'); \
+         SET session_replication_role = origin;",
+    )
+    .execute(&mut admin)
+    .await
+    .unwrap();
+    let r = depot.agreger_tickets(du, jour).await;
+    assert!(
+        matches!(&r, Err(e) if e.to_string().contains("illisible")),
+        "{r:?}"
+    );
 }
 
 /// Remises comptées sans le verrou de tête, pour le bon ticket et réussies seulement.

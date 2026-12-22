@@ -155,7 +155,11 @@ pub struct CreationArticle {
 pub struct ModificationArticle {
     /// Identifiant (UUID) de l'article.
     pub id: String,
-    /// Nouveau contenu complet de l'article.
+    /// Version lue par article_consulter (champ `version`) : seuls les champs qui en diffèrent
+    /// sont modifiés. Absente : le contenu donné est l'état voulu à la date d'effet. Dans les
+    /// deux cas, les changements programmés ensuite sont conservés.
+    pub version: Option<u32>,
+    /// Contenu complet de l'article.
     #[serde(flatten)]
     pub article: Article,
 }
@@ -203,6 +207,43 @@ pub struct Promotion {
     /// Priorité.
     pub priorite: Option<i32>,
     /// Annonce de réduction (prix barré) : prix de référence 30 jours calculé et figé.
+    pub annonce_reduction: Option<bool>,
+}
+
+/// Arrêt d'une promotion.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ArretPromotion {
+    /// Identifiant (UUID) de la promotion (voir promotions_lister).
+    pub id: String,
+}
+
+/// Correction d'une promotion : les champs absents ne changent pas. Une fois la promotion
+/// commencée, seuls le libellé et la fin se corrigent.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CorrectionPromotion {
+    /// Identifiant (UUID) de la promotion (voir promotions_lister).
+    pub id: String,
+    /// Libellé imprimé.
+    pub libelle: Option<String>,
+    /// `PRIX_FIXE`, `REMISE_POURCENT` ou `REMISE_MONTANT` ; à donner avec `valeur`.
+    pub type_valeur: Option<String>,
+    /// Valeur (euros ou pourcentage, `12,5`) ; à donner avec `type_valeur`.
+    pub valeur: Option<String>,
+    /// Début (RFC 3339, jamais passé).
+    pub debut: Option<String>,
+    /// Fin exclue (RFC 3339) ; chaîne vide : sans fin.
+    pub fin: Option<String>,
+    /// Établissements ; `[]` : partout.
+    pub etablissements: Option<Vec<String>>,
+    /// Articles ciblés (UUID).
+    pub articles: Option<Vec<String>>,
+    /// Quantité minimale (`2`).
+    pub quantite_min: Option<String>,
+    /// Cumulable.
+    pub cumulable: Option<bool>,
+    /// Priorité.
+    pub priorite: Option<i32>,
+    /// Annonce de réduction (prix barré).
     pub annonce_reduction: Option<bool>,
 }
 

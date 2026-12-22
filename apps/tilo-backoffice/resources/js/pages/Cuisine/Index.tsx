@@ -5,6 +5,7 @@ import {Badge, Banner, Button, Card, Heading, HStack, Text, TextInput, VStack} f
 import {Gabarit} from '../../composants/Gabarit';
 import {ChampChoix, type Choix} from '../../composants/Champs';
 import {useEnvoi} from '../../composants/envoi';
+import {Grille} from '../../composants/Grille';
 
 interface Temps {
   code: string;
@@ -74,8 +75,7 @@ function FormulaireTemps({cuisine, fige}: {cuisine: Cuisine; fige: boolean}) {
           <Heading level={2}>Temps de préparation</Heading>
           <Text color="secondary">Durées en minutes (5) ou minutes et secondes (1:30).</Text>
           {erreur && <Banner status="error" title={erreur} />}
-          <table className="tableau">
-            <caption className="sr-only">Postes de préparation</caption>
+          <Grille legende="Postes de préparation" saisie>
             <thead>
               <tr>
                 <th scope="col">Poste</th>
@@ -90,25 +90,24 @@ function FormulaireTemps({cuisine, fige}: {cuisine: Cuisine; fige: boolean}) {
                   <th scope="row">
                     {p.libelle} {!p.parametre && <Badge label="Par défaut" />}
                   </th>
-                  <td>
+                  <td data-titre="Tâches de front">
                     <Duree libelle={`Tâches de front, ${p.libelle}`} valeur={p.capacite} onChange={(capacite) => poste(p.code, {capacite})} fige={fige} />
                   </td>
-                  <td>
+                  <td data-titre="Durée fixe">
                     <Duree libelle={`Durée fixe, ${p.libelle}`} valeur={p.fixe} onChange={(fixe) => poste(p.code, {fixe})} fige={fige} />
                   </td>
-                  <td>
+                  <td data-titre="Durée par unité">
                     <Duree libelle={`Durée par unité, ${p.libelle}`} valeur={p.par_unite} onChange={(par_unite) => poste(p.code, {par_unite})} fige={fige} />
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Grille>
           <Heading level={3}>Articles ayant leur propre temps</Heading>
           {articles.length === 0 ? (
             <Text>Aucun : chaque article suit le temps de son poste.</Text>
           ) : (
-            <table className="tableau">
-              <caption className="sr-only">Articles ayant leur propre temps</caption>
+            <Grille legende="Articles ayant leur propre temps" saisie>
               <thead>
                 <tr>
                   <th scope="col">Article</th>
@@ -121,10 +120,10 @@ function FormulaireTemps({cuisine, fige}: {cuisine: Cuisine; fige: boolean}) {
                 {articles.map((a) => (
                   <tr key={a.code}>
                     <th scope="row">{a.libelle}</th>
-                    <td>
+                    <td data-titre="Durée fixe">
                       <Duree libelle={`Durée fixe, ${a.libelle}`} valeur={a.fixe} onChange={(fixe) => article(a.code, {fixe})} fige={fige} />
                     </td>
-                    <td>
+                    <td data-titre="Durée par unité">
                       <Duree libelle={`Durée par unité, ${a.libelle}`} valeur={a.par_unite} onChange={(par_unite) => article(a.code, {par_unite})} fige={fige} />
                     </td>
                     <td>
@@ -141,7 +140,7 @@ function FormulaireTemps({cuisine, fige}: {cuisine: Cuisine; fige: boolean}) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Grille>
           )}
           {!fige && (
             <ChampChoix
@@ -227,7 +226,7 @@ function Preparateurs({cuisine, fige}: {cuisine: Cuisine; fige: boolean}) {
               e.preventDefault();
               envoi.envoyer('/cuisine/preparateurs', {etablissement, nom: nouveau}, () => setNouveau(''));
             }}>
-            <HStack gap={2} vAlign="end">
+            <HStack gap={2} vAlign="end" wrap="wrap">
               <TextInput label="Nouveau préparateur" value={nouveau} onChange={setNouveau} />
               <Button type="submit" label="Ajouter" variant="primary" isLoading={envoi.enCours} />
             </HStack>
@@ -267,8 +266,7 @@ export default function Index({etablissements, cuisine, ecriture_possible}: Prop
               {cuisine.taches.length === 0 ? (
                 <Text>Aucune tâche à venir.</Text>
               ) : (
-                <table className="tableau">
-                  <caption className="sr-only">Tâches d'avance</caption>
+                <Grille legende="Tâches d'avance">
                   <thead>
                     <tr>
                       <th scope="col">Pour</th>
@@ -289,7 +287,7 @@ export default function Index({etablissements, cuisine, ecriture_possible}: Prop
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </Grille>
               )}
             </VStack>
           </Card>

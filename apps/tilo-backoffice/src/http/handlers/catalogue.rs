@@ -2,16 +2,21 @@
 //! Catalogue maître : articles, séries de prix datées et publication courante, relus et vérifiés
 //! par `tilo-store-pg` (empreinte de chaque canon revérifiée). Lecture seule.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 use tilo_referentiel::VersionScellee;
-use tilo_referentiel::modele::Contenu;
+use tilo_referentiel::modele::{Contenu, Domaine};
 
+use crate::http::handlers::exiger_droit;
+use crate::models::{Compte, Droit};
+use crate::services::catalogue::periodes_prix;
 use crate::services::format;
-use crate::services::registre::Registre;
+use crate::services::programmation::en_vigueur;
+use crate::services::registre::{Registre, maintenant};
+use crate::services::tableau::aujourd_hui;
 
 /// Article (dernière version connue).
 #[derive(Clone, Debug, Serialize)]
@@ -28,6 +33,8 @@ pub struct VueArticle {
     pub effet: String,
     /// Actif.
     pub actif: bool,
+    /// Prochain changement programmé (`AAAA-MM-JJ`).
+    pub change_le: Option<String>,
     /// Prix (séries datées, toutes listes).
     pub prix: Vec<VuePrix>,
 }
@@ -57,9 +64,13 @@ pub struct VuePublication {
 }
 
 /// Page du catalogue.
-pub async fn index(registre: Inject<Registre>) -> laravel::Result<Page> {
+pub async fn index(
+    registre: Inject<Registre>,
+    Authenticated(compte): Authenticated<Compte>,
+) -> laravel::Result<Page> {
+    exiger_droit(&compte, Droit::BackofficeAcces)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
-    let articles = articles(&versions);
+    let articles = articles(&versions, &aujourd_hui(maintenant()?)?.en_texte());
     let publication = match registre.etablissement() {
         Some(etab) => registre
             .depot()
@@ -71,70 +82,79 @@ pub async fn index(registre: Inject<Registre>) -> laravel::Result<Page> {
             }),
         None => None,
     };
+    // Le bouton ne publie que cet établissement ; les autres se publient par le serveur MCP.
+    let etablissement = registre.etablissement();
+    let autres_etablissements: Vec<String> = registre
+        .etablissements()
+        .await?
+        .into_iter()
+        .filter(|e| Some(e) != etablissement.as_ref())
+        .collect();
     let nb_versions = versions.len();
     let ecriture_possible = registre.serveur().is_ok();
     Ok(inertia::render(
         "Catalogue/Index",
-        props! { articles, publication, nb_versions, ecriture_possible },
+        props! {
+            articles, publication, nb_versions, ecriture_possible, etablissement,
+            autres_etablissements,
+        },
     ))
 }
 
-/// Dernière version de chaque article, avec les périodes de ses séries de prix (partagé avec le
-/// serveur MCP d'administration).
+/// Articles en vigueur le jour `jour`, avec leurs prix et la date du prochain changement programmé
+/// (partagé avec le serveur MCP d'administration).
 #[must_use]
-pub fn articles(versions: &[VersionScellee]) -> Vec<VueArticle> {
-    let mut derniers: BTreeMap<&str, &VersionScellee> = BTreeMap::new();
-    let mut prix: BTreeMap<&str, &VersionScellee> = BTreeMap::new();
-    let mut listes: BTreeMap<&str, String> = BTreeMap::new();
+pub fn articles(versions: &[VersionScellee], jour: &str) -> Vec<VueArticle> {
+    let mut identifiants: BTreeSet<&str> = BTreeSet::new();
+    let mut series: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
+    let mut listes: BTreeMap<&str, &str> = BTreeMap::new();
     for v in versions {
-        let cible = match &v.version.contenu {
-            Contenu::Article(_) => &mut derniers,
-            Contenu::Prix(_) => &mut prix,
-            Contenu::ListePrix(l) => {
-                listes.insert(v.version.id.as_str(), l.code.clone());
-                continue;
+        match &v.version.contenu {
+            Contenu::Article(_) => {
+                identifiants.insert(&v.version.id);
             }
-            _ => continue,
-        };
-        let plus_recente = cible
-            .get(v.version.id.as_str())
-            .is_none_or(|w| w.version.version < v.version.version);
-        if plus_recente {
-            cible.insert(v.version.id.as_str(), v);
+            Contenu::Prix(p) => {
+                series
+                    .entry(&p.article)
+                    .or_default()
+                    .insert(&v.version.id, &p.liste);
+            }
+            Contenu::ListePrix(l) => {
+                listes.insert(&v.version.id, &l.code);
+            }
+            _ => {}
         }
     }
-    derniers
-        .values()
-        .filter_map(|v| match &v.version.contenu {
-            Contenu::Article(a) => Some(VueArticle {
-                id: v.version.id.clone(),
+    identifiants
+        .into_iter()
+        .filter_map(|id| {
+            let (v, futures) = en_vigueur(versions, Domaine::Article, id, jour)?;
+            let Contenu::Article(a) = &v.version.contenu else {
+                return None;
+            };
+            let prix = series.get(id).into_iter().flatten();
+            Some(VueArticle {
+                id: id.to_owned(),
                 code: a.code.clone(),
                 libelle: a.libelle.clone(),
                 version: v.version.version,
                 effet: v.version.effet.clone(),
                 actif: a.actif,
+                change_le: futures.first().map(|f| f.depuis.clone()),
                 prix: prix
-                    .values()
-                    .filter_map(|p| match &p.version.contenu {
-                        Contenu::Prix(s) if s.article == v.version.id => Some(s),
-                        _ => None,
-                    })
-                    .flat_map(|s| {
-                        let liste = listes
-                            .get(s.liste.as_str())
-                            .cloned()
-                            .unwrap_or_else(|| s.liste.clone());
-                        s.periodes.iter().map(move |p| VuePrix {
-                            liste: liste.clone(),
-                            debut: p.debut.clone(),
-                            fin: p.fin.clone(),
-                            palier: format::quantite(p.palier_milli),
-                            montant: format::montant(p.montant),
-                        })
+                    .flat_map(|(serie, liste)| {
+                        periodes_prix(versions, serie, jour)
+                            .into_iter()
+                            .map(|p| VuePrix {
+                                liste: listes.get(liste).unwrap_or(liste).to_string(),
+                                debut: p.debut,
+                                fin: p.fin,
+                                palier: format::quantite(p.palier_milli),
+                                montant: format::montant(p.montant),
+                            })
                     })
                     .collect(),
-            }),
-            _ => None,
+            })
         })
         .collect()
 }

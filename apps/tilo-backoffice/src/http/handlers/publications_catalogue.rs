@@ -24,11 +24,15 @@ pub async fn store(
     exiger_gestionnaire(&compte)?;
     service.exiger(&session, &compte)?;
     let auteur = auteur_session(&session, &compte)?;
+    let etab = registre.etablissement().unwrap_or_default();
     let message = match catalogue::publier(&registre, &auteur).await? {
-        Ok(p) if p.nouvelle => format!("Jeu publié ({} versions).", p.nb_versions),
-        Ok(p) => format!("Jeu inchangé, déjà publié ({} versions).", p.nb_versions),
+        Ok(p) if p.nouvelle => format!("Jeu publié pour {etab} ({} versions).", p.nb_versions),
+        Ok(p) => format!(
+            "Jeu inchangé, déjà publié pour {etab} ({} versions).",
+            p.nb_versions
+        ),
         Err(motif) => {
-            inertia::flash("erreur", format!("Publication refusée : {motif}"))?;
+            inertia::flash("erreur", format!("Publication de {etab} refusée : {motif}"))?;
             return Ok(Redirect::to("/catalogue"));
         }
     };

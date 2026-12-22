@@ -11,18 +11,20 @@ use serde::Serialize;
 use tilo_fiscal::hachage::sha512;
 use tilo_referentiel::edition::{
     FENETRE_REFERENCE_MS, chronologie_prix, chronologie_taux, date_de, derniere_version,
-    instant_texte, prix_reference_30j, prochaine_version, serie_prix,
-    verifier_codes_barres_uniques,
+    etablissements_connus, instant_texte, prix_reference_30j, prochaine_version, serie_prix,
+    verifier_codes_barres_uniques, verifier_reduction_annoncee,
 };
 use tilo_referentiel::import::FichierCatalogue;
 use tilo_referentiel::modele::{
-    Base, CategorieUntdid, CodeTaux, Contenu, ContenuArticle, ContenuCategorie, ContenuClasse,
-    ContenuListe, ContenuPrix, ContenuPromotion, ContenuRegleTva, ContenuTaux, Domaine, EntreeTva,
-    MethodeReference, ModeQuantite, NatureArticle, NatureOperation, PeriodePrix, PeriodeTaux,
-    PrixReferencePromotion, Regime, Territoire, TypeListe, Unite, ValeurPromotion,
-    VersionCatalogue, normaliser_portee,
+    Base, CategorieUntdid, CiblePromotion, CodeTaux, Contenu, ContenuArticle, ContenuCategorie,
+    ContenuClasse, ContenuListe, ContenuPrix, ContenuPromotion, ContenuRegleTva, ContenuTaux,
+    Domaine, EntreeTva, MethodeReference, ModeQuantite, NatureArticle, NatureOperation,
+    PeriodePrix, PeriodeTaux, PrixReferencePromotion, Regime, Territoire, TypeListe, Unite,
+    ValeurPromotion, VersionCatalogue, normaliser_portee,
 };
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
+
+use crate::services::programmation::{Etape, appliquer, en_vigueur, reporter};
 
 /// Saisie refusée (message affiché sous le champ concerné).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -148,6 +150,82 @@ fn existe(versions: &[VersionScellee], domaine: Domaine, id: &str) -> bool {
     derniere_version(versions, domaine, id).is_some()
 }
 
+/// Nouvelles versions d'un objet : `premier` à la date `effet`, puis chaque changement programmé
+/// ensuite, réémis à sa date avec le contenu reporté (numéros successifs).
+fn emettre(
+    versions: &[VersionScellee],
+    domaine: Domaine,
+    id: &str,
+    maintenant_ms: i64,
+    premier: (String, Contenu),
+    suite: Vec<(String, Contenu)>,
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
+    let mut numero = prochaine_version(versions, domaine, id)?;
+    let mut sortie = Vec::with_capacity(suite.len().saturating_add(1));
+    for (effet, contenu) in core::iter::once(premier).chain(suite) {
+        sortie.push(version(
+            id.to_owned(),
+            numero,
+            maintenant_ms,
+            effet,
+            contenu,
+        )?);
+        numero = numero
+            .checked_add(1)
+            .ok_or_else(|| refus("numéro de version épuisé"))?;
+    }
+    Ok(sortie)
+}
+
+/// Dates des changements programmés, avec leurs contenus reportés.
+fn dates(futures: &[Etape<'_>], contenus: Vec<Contenu>) -> Vec<(String, Contenu)> {
+    futures
+        .iter()
+        .map(|f| f.depuis.clone())
+        .zip(contenus)
+        .collect()
+}
+
+/// Modification d'un objet à la date `effet`. Seuls les champs changés par rapport à la version
+/// `lue` (celle affichée ; à défaut, celle en vigueur à l'effet) sont appliqués à la version en
+/// vigueur à cette date ; les changements programmés ensuite sont conservés et la reçoivent
+/// (TECH-CAT-04, I-CAT-06).
+fn modifier(
+    versions: &[VersionScellee],
+    domaine: Domaine,
+    id: &str,
+    lue: Option<u32>,
+    effet: String,
+    maintenant_ms: i64,
+    saisir: impl FnOnce(&Contenu) -> Result<Contenu, ErreurSaisie>,
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
+    let (base, futures) =
+        en_vigueur(versions, domaine, id, &effet).ok_or_else(|| refus("objet inconnu"))?;
+    let affiche = match lue {
+        None => base,
+        Some(n) => versions
+            .iter()
+            .find(|v| {
+                v.version.domaine() == domaine && v.version.id == id && v.version.version == n
+            })
+            .ok_or_else(|| refus(format!("version {n} inconnue")))?,
+    };
+    let saisi = saisir(&affiche.version.contenu)?;
+    let contenu = appliquer(&affiche.version.contenu, &saisi, &base.version.contenu)?;
+    let suite = dates(
+        &futures,
+        reporter(&base.version.contenu, &contenu, &futures)?,
+    );
+    emettre(
+        versions,
+        domaine,
+        id,
+        maintenant_ms,
+        (effet, contenu),
+        suite,
+    )
+}
+
 /// Article saisi.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DonneesArticle {
@@ -180,86 +258,96 @@ pub struct DonneesArticle {
     pub etablissements: Option<Vec<String>>,
     /// Date d'effet (`AAAA-MM-JJ`, défaut : aujourd'hui).
     pub effet: Option<String>,
+    /// Version affichée à la saisie : seuls les champs qui en diffèrent sont modifiés. `None` :
+    /// la saisie est l'état complet voulu à la date d'effet.
+    pub lue: Option<u32>,
 }
 
-/// Nouvelle version d'un article (`id = None` : création, version 1).
+/// Nouvelle version d'un article (`id = None` : création, version 1), suivie des changements
+/// déjà programmés, réémis avec cette modification.
 // F-CAT-01 : Articles versionnés.
 pub fn version_article(
     versions: &[VersionScellee],
     id: Option<&str>,
     d: &DonneesArticle,
     maintenant_ms: i64,
-) -> Result<VersionScellee, ErreurSaisie> {
-    let mut portee_precedente: Vec<String> = Vec::new();
-    let (id, numero) = match id {
-        None => {
-            let deja = versions.iter().any(
-                |v| matches!(&v.version.contenu, Contenu::Article(a) if a.code == d.code.trim()),
-            );
-            if deja {
-                return Err(refus(format!("code {} déjà utilisé", d.code.trim())));
-            }
-            (nouvel_id(), 1)
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
+    let code_saisi = d.code.trim();
+    if let Some(id) = id {
+        let Some(derniere) = derniere_version(versions, Domaine::Article, id) else {
+            return Err(refus("article inconnu"));
+        };
+        if matches!(&derniere.version.contenu, Contenu::Article(a) if a.code != code_saisi) {
+            return Err(refus("le code d'un article est figé (CAT § 4.2)"));
         }
-        Some(id) => {
-            let Some(derniere) = derniere_version(versions, Domaine::Article, id) else {
-                return Err(refus("article inconnu"));
-            };
-            if let Contenu::Article(a) = &derniere.version.contenu {
-                if a.code != d.code.trim() {
-                    return Err(refus("le code d'un article est figé (CAT § 4.2)"));
-                }
-                portee_precedente.clone_from(&a.etablissements);
-            }
-            (
-                id.to_owned(),
-                prochaine_version(versions, Domaine::Article, id)?,
-            )
-        }
-    };
+    } else if versions
+        .iter()
+        .any(|v| matches!(&v.version.contenu, Contenu::Article(a) if a.code == code_saisi))
+    {
+        return Err(refus(format!("code {code_saisi} déjà utilisé")));
+    }
     if !existe(versions, Domaine::Categorie, &d.categorie) {
         return Err(refus("catégorie inconnue"));
     }
     if !existe(versions, Domaine::ClasseFiscale, &d.classe_fiscale) {
         return Err(refus("classe fiscale inconnue"));
     }
-    let codes_barres: Vec<String> = d
-        .codes_barres
-        .iter()
-        .map(|c| c.trim().to_owned())
-        .filter(|c| !c.is_empty())
-        .collect();
-    verifier_codes_barres_uniques(versions, &id, &codes_barres)?;
-    let contenu = Contenu::Article(ContenuArticle {
-        code: d.code.trim().to_owned(),
-        libelle: d.libelle.trim().to_owned(),
-        libelle_ticket: d
-            .libelle_ticket
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned),
-        categorie: d.categorie.clone(),
-        classe_fiscale: d.classe_fiscale.clone(),
-        nature: code::<NatureArticle>(&d.nature, "nature")?,
-        nature_operation: code::<NatureOperation>(&d.nature_operation, "nature d'opération")?,
-        unite: code::<Unite>(&d.unite, "unité")?,
-        mode_quantite: code::<ModeQuantite>(&d.mode_quantite, "mode de quantité")?,
-        prix_libre: d.prix_libre,
-        actif: d.actif,
-        codes_barres,
-        etablissements: match &d.etablissements {
-            Some(codes) => normaliser_portee(codes)?,
-            None => portee_precedente,
-        },
-    });
-    version(
-        id,
-        numero,
-        maintenant_ms,
-        effet(d.effet.as_deref(), maintenant_ms)?,
-        contenu,
-    )
+    let saisir = |precedent: Option<&Contenu>| -> Result<Contenu, ErreurSaisie> {
+        Ok(Contenu::Article(ContenuArticle {
+            code: code_saisi.to_owned(),
+            libelle: d.libelle.trim().to_owned(),
+            libelle_ticket: d
+                .libelle_ticket
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
+            categorie: d.categorie.clone(),
+            classe_fiscale: d.classe_fiscale.clone(),
+            nature: code::<NatureArticle>(&d.nature, "nature")?,
+            nature_operation: code::<NatureOperation>(&d.nature_operation, "nature d'opération")?,
+            unite: code::<Unite>(&d.unite, "unité")?,
+            mode_quantite: code::<ModeQuantite>(&d.mode_quantite, "mode de quantité")?,
+            prix_libre: d.prix_libre,
+            actif: d.actif,
+            codes_barres: d
+                .codes_barres
+                .iter()
+                .map(|c| c.trim().to_owned())
+                .filter(|c| !c.is_empty())
+                .collect(),
+            etablissements: match (&d.etablissements, precedent) {
+                (Some(codes), _) => normaliser_portee(codes)?,
+                (None, Some(Contenu::Article(a))) => a.etablissements.clone(),
+                (None, _) => Vec::new(),
+            },
+        }))
+    };
+    let effet = effet(d.effet.as_deref(), maintenant_ms)?;
+    let nouvelles = match id {
+        None => vec![version(
+            nouvel_id(),
+            1,
+            maintenant_ms,
+            effet,
+            saisir(None)?,
+        )?],
+        Some(id) => modifier(
+            versions,
+            Domaine::Article,
+            id,
+            d.lue,
+            effet,
+            maintenant_ms,
+            |precedent| saisir(Some(precedent)),
+        )?,
+    };
+    for v in &nouvelles {
+        if let Contenu::Article(a) = &v.version.contenu {
+            verifier_codes_barres_uniques(versions, &v.version.id, &a.codes_barres)?;
+        }
+    }
+    Ok(nouvelles)
 }
 
 /// Réservation en lot (D-CAT-31) : sélection des catégories par code exact, par UUID ou par
@@ -329,6 +417,7 @@ pub struct Reservation {
 /// Réservation en lot des articles d'une sélection de catégories à des établissements
 /// (D-CAT-31) : une **nouvelle version** de chaque article dont la portée diffère (ajout seul,
 /// LEG-INALT-01), contenu inchangé hormis la portée ; `etablissements` vide lève la réservation.
+/// Chaque article part de sa version en vigueur à l'effet ; ses changements programmés restent.
 /// Les articles retirés reçoivent aussi la portée (cohérence de l'historique publié).
 pub fn versions_reservation(
     versions: &[VersionScellee],
@@ -356,13 +445,17 @@ pub fn versions_reservation(
             Contenu::Article(_) => {}
             _ => continue,
         }
-        let Some(derniere) = derniere_version(versions, Domaine::Article, &v.version.id) else {
-            continue;
-        };
-        if derniere.version.version != v.version.version {
+        // Une fois par article : à sa dernière version.
+        let id = &v.version.id;
+        if derniere_version(versions, Domaine::Article, id)
+            .is_none_or(|d| d.version.version != v.version.version)
+        {
             continue;
         }
-        let Contenu::Article(a) = &derniere.version.contenu else {
+        let Some((base, _)) = en_vigueur(versions, Domaine::Article, id, &effet) else {
+            continue;
+        };
+        let Contenu::Article(a) = &base.version.contenu else {
             continue;
         };
         if !categories.contains(&a.categorie) {
@@ -372,16 +465,19 @@ pub fn versions_reservation(
             bilan.inchanges.push(a.code.clone());
             continue;
         }
-        let contenu = Contenu::Article(ContenuArticle {
-            etablissements: portee.clone(),
-            ..a.clone()
-        });
-        nouvelles.push(version(
-            v.version.id.clone(),
-            prochaine_version(versions, Domaine::Article, &v.version.id)?,
-            maintenant_ms,
+        nouvelles.extend(modifier(
+            versions,
+            Domaine::Article,
+            id,
+            None,
             effet.clone(),
-            contenu,
+            maintenant_ms,
+            |_| {
+                Ok(Contenu::Article(ContenuArticle {
+                    etablissements: portee.clone(),
+                    ..a.clone()
+                }))
+            },
         )?);
         bilan.articles.push(a.code.clone());
     }
@@ -442,16 +538,18 @@ fn parent_de(versions: &[VersionScellee], id: &str) -> Option<String> {
     }
 }
 
-/// Nouvelle version d'une catégorie (`id = None` : création, version 1). Le code est figé ;
+/// Nouvelle version d'une catégorie (`id = None` : création, version 1), suivie de ses
+/// changements déjà programmés. Le code est figé ;
 /// le parent doit exister, sans cycle et sans dépasser [`PROFONDEUR_MAX_CATEGORIES`] niveaux.
 pub fn version_categorie(
     versions: &[VersionScellee],
     id: Option<&str>,
     d: &DonneesCategorie,
     maintenant_ms: i64,
-) -> Result<VersionScellee, ErreurSaisie> {
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
     let code = code_objet(&d.code)?;
-    let (id, numero) = match id.filter(|i| !i.is_empty()) {
+    let id = id.filter(|i| !i.is_empty());
+    match id.map(|i| derniere_version(versions, Domaine::Categorie, i)) {
         None => {
             if versions
                 .iter()
@@ -459,23 +557,14 @@ pub fn version_categorie(
             {
                 return Err(refus(format!("catégorie {code} déjà existante")));
             }
-            (nouvel_id(), 1)
         }
-        Some(id) => {
-            let Some(derniere) = derniere_version(versions, Domaine::Categorie, id) else {
-                return Err(refus("catégorie inconnue"));
-            };
-            if let Contenu::Categorie(c) = &derniere.version.contenu
-                && c.code != code
-            {
+        Some(None) => return Err(refus("catégorie inconnue")),
+        Some(Some(derniere)) => {
+            if matches!(&derniere.version.contenu, Contenu::Categorie(c) if c.code != code) {
                 return Err(refus("le code d'une catégorie est figé (CAT § 5)"));
             }
-            (
-                id.to_owned(),
-                prochaine_version(versions, Domaine::Categorie, id)?,
-            )
         }
-    };
+    }
     let parent = d
         .parent
         .as_deref()
@@ -490,7 +579,7 @@ pub fn version_categorie(
         let mut profondeur = 2usize;
         let mut courant = Some(p.clone());
         while let Some(c) = courant {
-            if c == id {
+            if Some(c.as_str()) == id {
                 return Err(refus("une catégorie ne peut pas être sa propre ancêtre"));
             }
             if profondeur > PROFONDEUR_MAX_CATEGORIES {
@@ -508,13 +597,25 @@ pub fn version_categorie(
         libelle: Some(libelle_obligatoire(&d.libelle)?),
         ordre: d.ordre,
     });
-    version(
-        id,
-        numero,
-        maintenant_ms,
-        effet(d.effet.as_deref(), maintenant_ms)?,
-        contenu,
-    )
+    let effet = effet(d.effet.as_deref(), maintenant_ms)?;
+    match id {
+        None => Ok(vec![version(
+            nouvel_id(),
+            1,
+            maintenant_ms,
+            effet,
+            contenu,
+        )?]),
+        Some(id) => modifier(
+            versions,
+            Domaine::Categorie,
+            id,
+            None,
+            effet,
+            maintenant_ms,
+            |_| Ok(contenu),
+        ),
+    }
 }
 
 /// Liste de prix saisie.
@@ -646,13 +747,15 @@ pub struct DonneesPrix {
     pub fin_ms: Option<i64>,
 }
 
-/// Nouvelle version de la série de prix (liste, article) : chronologie non rétroactive.
+/// Nouvelle version de la série de prix (liste, article) : chronologie non rétroactive. Sans fin,
+/// le nouveau prix remplace aussi les prix de même palier prévus après son début. Une version à
+/// effet futur (fichier importé) est conservée et reçoit le même changement.
 pub fn version_prix(
     versions: &[VersionScellee],
     article: &str,
     d: &DonneesPrix,
     maintenant_ms: i64,
-) -> Result<VersionScellee, ErreurSaisie> {
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
     if !existe(versions, Domaine::Article, article) {
         return Err(refus("article inconnu"));
     }
@@ -665,34 +768,53 @@ pub fn version_prix(
         fin: d.fin_ms.map(instant_texte).transpose()?,
         montant: d.montant,
     };
-    let (id, numero, existantes) = match serie_prix(versions, &d.liste, article) {
-        Some(s) => {
-            let periodes = match &s.version.contenu {
-                Contenu::Prix(p) => p.periodes.clone(),
-                _ => Vec::new(),
-            };
-            (
-                s.version.id.clone(),
-                prochaine_version(versions, Domaine::Prix, &s.version.id)?,
-                periodes,
-            )
-        }
-        None => (nouvel_id(), 1, Vec::new()),
+    let aujourd_hui = effet(None, maintenant_ms)?;
+    let changer = |contenu: Option<&Contenu>| -> Result<Contenu, ErreurSaisie> {
+        let existantes = match contenu {
+            Some(Contenu::Prix(p)) => p.periodes.as_slice(),
+            _ => &[],
+        };
+        Ok(Contenu::Prix(ContenuPrix {
+            liste: d.liste.clone(),
+            article: article.to_owned(),
+            actif: true,
+            periodes: chronologie_prix(existantes, &nouvelle, maintenant_ms)?,
+        }))
     };
-    let periodes = chronologie_prix(&existantes, &nouvelle, maintenant_ms)?;
-    let contenu = Contenu::Prix(ContenuPrix {
-        liste: d.liste.clone(),
-        article: article.to_owned(),
-        actif: true,
-        periodes,
-    });
-    version(
+    let Some(serie) = serie_prix(versions, &d.liste, article) else {
+        let premiere = version(nouvel_id(), 1, maintenant_ms, aujourd_hui, changer(None)?)?;
+        return Ok(vec![premiere]);
+    };
+    let id = &serie.version.id;
+    changer_serie(
+        versions,
+        Domaine::Prix,
         id,
-        numero,
         maintenant_ms,
-        effet(None, maintenant_ms)?,
-        contenu,
+        aujourd_hui,
+        changer,
     )
+}
+
+/// Applique un changement à une série datée : à sa version en vigueur aujourd'hui, puis à chacune
+/// de ses versions à effet futur, réémise à sa date.
+fn changer_serie(
+    versions: &[VersionScellee],
+    domaine: Domaine,
+    id: &str,
+    maintenant_ms: i64,
+    aujourd_hui: String,
+    changer: impl Fn(Option<&Contenu>) -> Result<Contenu, ErreurSaisie>,
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
+    let (base, futures) =
+        en_vigueur(versions, domaine, id, &aujourd_hui).ok_or_else(|| refus("série inconnue"))?;
+    let contenus = futures
+        .iter()
+        .map(|f| changer(Some(&f.version.version.contenu)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let premier = (aujourd_hui, changer(Some(&base.version.contenu))?);
+    let suite = dates(&futures, contenus);
+    emettre(versions, domaine, id, maintenant_ms, premier, suite)
 }
 
 /// Promotion saisie.
@@ -722,20 +844,6 @@ pub struct DonneesPromotion {
     pub annonce_reduction: bool,
 }
 
-/// Établissements connus du catalogue (portées des listes et promotions) et `defaut`.
-#[must_use]
-pub fn etablissements_connus(versions: &[VersionScellee], defaut: Option<&str>) -> Vec<String> {
-    let mut e: BTreeSet<String> = defaut.map(str::to_owned).into_iter().collect();
-    for v in versions {
-        match &v.version.contenu {
-            Contenu::ListePrix(l) => e.extend(l.etablissements.iter().cloned()),
-            Contenu::ReglePrix(r) => e.extend(r.etablissements.iter().cloned()),
-            _ => {}
-        }
-    }
-    e.into_iter().collect()
-}
-
 /// Nouvelle promotion (version 1) ; avec annonce de réduction, prix de référence figé pour chaque
 /// article ciblé (plus bas prix pratiqué des 30 jours précédents, LEG-CAT-11, I-CAT-23).
 pub fn version_promotion(
@@ -744,13 +852,25 @@ pub fn version_promotion(
     etablissement_defaut: Option<&str>,
     maintenant_ms: i64,
 ) -> Result<VersionScellee, ErreurSaisie> {
-    let code = d.code.trim().to_owned();
+    let code = d.code.trim();
     if versions
         .iter()
         .any(|v| matches!(&v.version.contenu, Contenu::ReglePrix(r) if r.code == code))
     {
         return Err(refus(format!("code de promotion {code} déjà utilisé")));
     }
+    promotion_saisie(versions, None, d, etablissement_defaut, maintenant_ms)
+}
+
+/// Création, ou nouvelle version d'une promotion pas encore commencée (`existante`) : contenu
+/// entièrement ressaisi, prix de référence recalculés, réduction annoncée vérifiée.
+fn promotion_saisie(
+    versions: &[VersionScellee],
+    existante: Option<&str>,
+    d: &DonneesPromotion,
+    etablissement_defaut: Option<&str>,
+    maintenant_ms: i64,
+) -> Result<VersionScellee, ErreurSaisie> {
     if d.articles.is_empty() {
         return Err(refus("au moins un article ciblé"));
     }
@@ -767,13 +887,21 @@ pub fn version_promotion(
     if d.fin_ms.is_some_and(|f| f <= d.debut_ms) {
         return Err(refus("fin antérieure ou égale au début"));
     }
+    let id = existante.map_or_else(nouvel_id, str::to_owned);
+    // Hors de la version corrigée elle-même : elle n'a encore rien pratiqué.
+    let mut connues: Vec<VersionScellee> = versions
+        .iter()
+        .filter(|v| v.version.domaine() != Domaine::ReglePrix || v.version.id != id)
+        .cloned()
+        .collect();
+    let etablissements = etablissements_connus(versions, etablissement_defaut);
     let mut prix_reference = Vec::new();
     if d.annonce_reduction {
-        let jeu = JeuCatalogue::construire(versions.to_vec())?;
+        let jeu = JeuCatalogue::construire(connues.clone())?;
         let etabs = if d.etablissements.is_empty() {
-            etablissements_connus(versions, etablissement_defaut)
+            &etablissements
         } else {
-            d.etablissements.clone()
+            &d.etablissements
         };
         let fenetre_debut = instant_texte(
             d.debut_ms
@@ -784,7 +912,7 @@ pub fn version_promotion(
         for a in &d.articles {
             prix_reference.push(PrixReferencePromotion {
                 article: a.clone(),
-                montant: prix_reference_30j(&jeu, a, &etabs, d.debut_ms)?,
+                montant: prix_reference_30j(&jeu, a, etabs, d.debut_ms)?,
                 methode: MethodeReference::PlusBas30j,
                 fenetre_debut: fenetre_debut.clone(),
                 fenetre_fin: fenetre_fin.clone(),
@@ -792,7 +920,7 @@ pub fn version_promotion(
         }
     }
     let contenu = Contenu::ReglePrix(ContenuPromotion {
-        code,
+        code: d.code.trim().to_owned(),
         libelle: d.libelle.trim().to_owned(),
         valeur: d.valeur.clone(),
         debut: instant_texte(d.debut_ms)?,
@@ -801,7 +929,7 @@ pub fn version_promotion(
         cibles: d
             .articles
             .iter()
-            .map(|a| tilo_referentiel::modele::CiblePromotion::Article(a.clone()))
+            .map(|a| CiblePromotion::Article(a.clone()))
             .collect(),
         exclusions: Vec::new(),
         quantite_min_milli: d.quantite_min_milli,
@@ -811,16 +939,195 @@ pub fn version_promotion(
         annonce_reduction: d.annonce_reduction,
         prix_reference,
     });
-    version(
-        nouvel_id(),
-        1,
+    let nouvelle = version(
+        id.clone(),
+        prochaine_version(versions, Domaine::ReglePrix, &id)?,
         maintenant_ms,
         effet(None, maintenant_ms)?,
         contenu,
+    )?;
+    if d.annonce_reduction {
+        // LEG-CAT-11 : le prix demandé doit être inférieur au prix de référence annoncé.
+        connues.push(nouvelle.clone());
+        verifier_reduction_annoncee(&JeuCatalogue::construire(connues)?, &id, &etablissements)?;
+    }
+    Ok(nouvelle)
+}
+
+/// Valeur de promotion saisie : type (`PRIX_FIXE`, `REMISE_POURCENT`, `REMISE_MONTANT`) et nombre.
+pub fn valeur_promotion(type_valeur: &str, valeur: &str) -> Result<ValeurPromotion, ErreurSaisie> {
+    match type_valeur {
+        "PRIX_FIXE" => Ok(ValeurPromotion::PrixFixe(centimes(valeur)?)),
+        "REMISE_POURCENT" => Ok(ValeurPromotion::RemisePourcent(points_de_base(valeur)?)),
+        "REMISE_MONTANT" => Ok(ValeurPromotion::RemiseMontant(centimes(valeur)?)),
+        autre => Err(refus(format!("type de valeur {autre} inconnu"))),
+    }
+}
+
+impl DonneesPromotion {
+    /// Saisie équivalente à une promotion existante, à corriger champ par champ.
+    pub fn depuis(r: &ContenuPromotion) -> Result<Self, ErreurSaisie> {
+        let ms = |t: &str| tilo_referentiel::modele::instant_ms(t);
+        Ok(Self {
+            code: r.code.clone(),
+            libelle: r.libelle.clone(),
+            valeur: r.valeur.clone(),
+            debut_ms: ms(&r.debut)?,
+            fin_ms: r.fin.as_deref().map(ms).transpose()?,
+            etablissements: r.etablissements.clone(),
+            articles: articles_cibles(r),
+            quantite_min_milli: r.quantite_min_milli,
+            cumulable: r.cumulable,
+            priorite: r.priorite,
+            annonce_reduction: r.annonce_reduction,
+        })
+    }
+}
+
+/// Articles visés nommément par une promotion.
+#[must_use]
+pub fn articles_cibles(r: &ContenuPromotion) -> Vec<String> {
+    r.cibles
+        .iter()
+        .filter_map(|c| match c {
+            CiblePromotion::Article(a) => Some(a.clone()),
+            CiblePromotion::Categorie(_) => None,
+        })
+        .collect()
+}
+
+/// Où en est une promotion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EtatPromotion {
+    /// Pas encore commencée.
+    AVenir,
+    /// En cours.
+    EnCours,
+    /// Terminée, ou arrêtée après son début.
+    Terminee,
+    /// Annulée avant son début.
+    Annulee,
+}
+
+/// État d'une promotion à un instant.
+pub fn etat_promotion(
+    r: &ContenuPromotion,
+    maintenant_ms: i64,
+) -> Result<EtatPromotion, ErreurSaisie> {
+    let ms = |t: &str| tilo_referentiel::modele::instant_ms(t);
+    let finie = match &r.fin {
+        Some(f) => ms(f)? <= maintenant_ms,
+        None => false,
+    };
+    Ok(if !r.actif {
+        EtatPromotion::Annulee
+    } else if finie {
+        EtatPromotion::Terminee
+    } else if ms(&r.debut)? > maintenant_ms {
+        EtatPromotion::AVenir
+    } else {
+        EtatPromotion::EnCours
+    })
+}
+
+fn promotion_modifiable<'a>(
+    versions: &'a [VersionScellee],
+    id: &str,
+    maintenant_ms: i64,
+) -> Result<(&'a ContenuPromotion, EtatPromotion), ErreurSaisie> {
+    let Some(Contenu::ReglePrix(r)) =
+        derniere_version(versions, Domaine::ReglePrix, id).map(|v| &v.version.contenu)
+    else {
+        return Err(refus("promotion inconnue"));
+    };
+    match etat_promotion(r, maintenant_ms)? {
+        EtatPromotion::Terminee => Err(refus(format!("promotion {} déjà terminée", r.code))),
+        EtatPromotion::Annulee => Err(refus(format!("promotion {} déjà arrêtée", r.code))),
+        etat => Ok((r, etat)),
+    }
+}
+
+/// Arrête une promotion par une nouvelle version (ajout seul, LEG-INALT-01) : sa fin devient
+/// maintenant si elle a commencé, sinon elle est annulée.
+pub fn arret_promotion(
+    versions: &[VersionScellee],
+    id: &str,
+    maintenant_ms: i64,
+) -> Result<VersionScellee, ErreurSaisie> {
+    let (r, etat) = promotion_modifiable(versions, id, maintenant_ms)?;
+    let mut contenu = r.clone();
+    if etat == EtatPromotion::AVenir {
+        contenu.actif = false;
+    } else {
+        contenu.fin = Some(instant_texte(maintenant_ms)?);
+    }
+    version(
+        id.to_owned(),
+        prochaine_version(versions, Domaine::ReglePrix, id)?,
+        maintenant_ms,
+        effet(None, maintenant_ms)?,
+        Contenu::ReglePrix(contenu),
+    )
+}
+
+/// Corrige une promotion par une nouvelle version. Avant son début : tout sauf le code, prix de
+/// référence recalculés. Une fois commencée : seulement le libellé et la fin, pour que le prix
+/// barré déjà annoncé garde sa référence (LEG-CAT-11).
+pub fn correction_promotion(
+    versions: &[VersionScellee],
+    id: &str,
+    d: &DonneesPromotion,
+    etablissement_defaut: Option<&str>,
+    maintenant_ms: i64,
+) -> Result<VersionScellee, ErreurSaisie> {
+    let (r, etat) = promotion_modifiable(versions, id, maintenant_ms)?;
+    if r.code != d.code.trim() {
+        return Err(refus("le code d'une promotion est figé"));
+    }
+    let actuelles = articles_cibles(r);
+    if etat == EtatPromotion::AVenir {
+        if actuelles.len() != r.cibles.len() || !r.exclusions.is_empty() {
+            return Err(refus(
+                "promotion importée visant une catégorie ou des exclusions : l'arrêter et en créer \
+                 une autre, ou importer un fichier corrigé",
+            ));
+        }
+        return promotion_saisie(versions, Some(id), d, etablissement_defaut, maintenant_ms);
+    }
+    let ensemble = |l: &[String]| l.iter().cloned().collect::<BTreeSet<_>>();
+    if d.valeur != r.valeur
+        || ensemble(&d.articles) != ensemble(&actuelles)
+        || ensemble(&d.etablissements) != ensemble(&r.etablissements)
+        || d.quantite_min_milli != r.quantite_min_milli
+        || d.cumulable != r.cumulable
+        || d.priorite != r.priorite
+        || d.annonce_reduction != r.annonce_reduction
+        || d.debut_ms != tilo_referentiel::modele::instant_ms(&r.debut)?
+    {
+        return Err(refus(
+            "promotion commencée : seuls le libellé et la fin se corrigent. Pour changer le reste, \
+             arrêtez-la et créez-en une autre",
+        ));
+    }
+    if d.fin_ms.is_some_and(|f| f < maintenant_ms) {
+        return Err(refus("fin passée : rétroactivité interdite (I-CAT-06)"));
+    }
+    version(
+        id.to_owned(),
+        prochaine_version(versions, Domaine::ReglePrix, id)?,
+        maintenant_ms,
+        effet(None, maintenant_ms)?,
+        Contenu::ReglePrix(ContenuPromotion {
+            libelle: d.libelle.trim().to_owned(),
+            fin: d.fin_ms.map(instant_texte).transpose()?,
+            ..r.clone()
+        }),
     )
 }
 
 /// Classe fiscale proposée (création ou nouvelle version) : paramètre fiscal, double validation.
+/// Les changements programmés de la classe sont conservés.
 pub fn version_classe(
     versions: &[VersionScellee],
     id: Option<&str>,
@@ -828,39 +1135,40 @@ pub fn version_classe(
     actif: bool,
     effet_saisi: Option<&str>,
     maintenant_ms: i64,
-) -> Result<VersionScellee, ErreurSaisie> {
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
     let code = code.trim().to_owned();
-    let (id, numero) = match id.filter(|i| !i.is_empty()) {
-        None => {
-            if versions
-                .iter()
-                .any(|v| matches!(&v.version.contenu, Contenu::ClasseFiscale(c) if c.code == code))
-            {
-                return Err(refus(format!("classe {code} déjà existante")));
-            }
-            (nouvel_id(), 1)
+    let effet = effet(effet_saisi, maintenant_ms)?;
+    let Some(id) = id.filter(|i| !i.is_empty()) else {
+        if versions
+            .iter()
+            .any(|v| matches!(&v.version.contenu, Contenu::ClasseFiscale(c) if c.code == code))
+        {
+            return Err(refus(format!("classe {code} déjà existante")));
         }
-        Some(id) => {
-            let Some(d) = derniere_version(versions, Domaine::ClasseFiscale, id) else {
-                return Err(refus("classe fiscale inconnue"));
-            };
-            if let Contenu::ClasseFiscale(c) = &d.version.contenu
-                && c.code != code
-            {
-                return Err(refus("le code d'une classe fiscale est figé"));
-            }
-            (
-                id.to_owned(),
-                prochaine_version(versions, Domaine::ClasseFiscale, id)?,
-            )
-        }
+        let contenu = Contenu::ClasseFiscale(ContenuClasse { code, actif });
+        return Ok(vec![version(
+            nouvel_id(),
+            1,
+            maintenant_ms,
+            effet,
+            contenu,
+        )?]);
     };
-    version(
+    match derniere_version(versions, Domaine::ClasseFiscale, id).map(|v| &v.version.contenu) {
+        None => return Err(refus("classe fiscale inconnue")),
+        Some(Contenu::ClasseFiscale(c)) if c.code != code => {
+            return Err(refus("le code d'une classe fiscale est figé"));
+        }
+        Some(_) => {}
+    }
+    modifier(
+        versions,
+        Domaine::ClasseFiscale,
         id,
-        numero,
+        None,
+        effet,
         maintenant_ms,
-        effet(effet_saisi, maintenant_ms)?,
-        Contenu::ClasseFiscale(ContenuClasse { code, actif }),
+        |_| Ok(Contenu::ClasseFiscale(ContenuClasse { code, actif })),
     )
 }
 
@@ -886,11 +1194,12 @@ pub struct DonneesTaux {
 }
 
 /// Nouvelle version d'une série de taux (code, territoire) : paramètre fiscal, double validation.
+/// Une version à effet futur est conservée et reçoit le même changement.
 pub fn version_taux(
     versions: &[VersionScellee],
     d: &DonneesTaux,
     maintenant_ms: i64,
-) -> Result<VersionScellee, ErreurSaisie> {
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
     let code_taux: CodeTaux = code(&d.code_taux, "code de taux")?;
     let territoire: Territoire = code(&d.territoire, "territoire")?;
     let nouvelle = PeriodeTaux {
@@ -913,29 +1222,48 @@ pub fn version_taux(
         })
         .max_by_key(|v| v.version.version);
     let aujourd_hui = date_de(maintenant_ms)?;
-    let (id, numero, existantes) = match serie {
-        Some(s) => (
-            s.version.id.clone(),
-            prochaine_version(versions, Domaine::TauxTva, &s.version.id)?,
-            match &s.version.contenu {
-                Contenu::TauxTva(t) => t.periodes.clone(),
-                _ => Vec::new(),
-            },
-        ),
-        None => (nouvel_id(), 1, Vec::new()),
-    };
-    let periodes = chronologie_taux(&existantes, &nouvelle, aujourd_hui)?;
-    version(
-        id,
-        numero,
-        maintenant_ms,
-        aujourd_hui.en_texte(),
-        Contenu::TauxTva(ContenuTaux {
+    let changer = |contenu: Option<&Contenu>| -> Result<Contenu, ErreurSaisie> {
+        let existantes = match contenu {
+            Some(Contenu::TauxTva(t)) => t.periodes.as_slice(),
+            _ => &[],
+        };
+        Ok(Contenu::TauxTva(ContenuTaux {
             code_taux,
             territoire,
-            periodes,
-        }),
-    )
+            periodes: chronologie_taux(existantes, &nouvelle, aujourd_hui)?,
+        }))
+    };
+    let Some(serie) = serie else {
+        let premiere = version(
+            nouvel_id(),
+            1,
+            maintenant_ms,
+            aujourd_hui.en_texte(),
+            changer(None)?,
+        )?;
+        return Ok(vec![premiere]);
+    };
+    let mut nouvelles = changer_serie(
+        versions,
+        Domaine::TauxTva,
+        &serie.version.id,
+        maintenant_ms,
+        aujourd_hui.en_texte(),
+        changer,
+    )?;
+    // Une version ne porte aucune période antérieure à son effet (I-CAT-06).
+    for v in &mut nouvelles {
+        let mut rognee = v.version.clone();
+        if let Contenu::TauxTva(t) = &mut rognee.contenu {
+            t.periodes
+                .retain(|p| p.fin.as_ref().is_none_or(|f| *f > rognee.effet));
+            for p in &mut t.periodes {
+                p.debut = p.debut.clone().max(rognee.effet.clone());
+            }
+        }
+        *v = VersionScellee::nouvelle(rognee)?;
+    }
+    Ok(nouvelles)
 }
 
 /// Entrée saisie de la matrice de TVA (classe × régime → code de taux), à partir de l'effet.
@@ -965,15 +1293,18 @@ pub struct DonneesRegleTva {
 }
 
 /// Nouvelle version de la matrice de TVA du territoire (portée `TERRITOIRE`) : paramètre fiscal,
-/// double validation (TECH-CAT-04). Les entrées existantes sont reprises à partir de l'effet
-/// (non-rétroactivité, I-CAT-06) sauf les couples (classe, régime) redéfinis, qui prennent le code
-/// saisi. La matrice obtenue doit rester **totale** pour chaque classe active (TECH-CAT-02,
-/// I-CAT-17) ; les classes et les séries de taux citées doivent déjà être inscrites (validées).
+/// double validation (TECH-CAT-04). Les entrées de la matrice en vigueur à l'effet sont reprises à
+/// partir de celui-ci (non-rétroactivité, I-CAT-06) sauf les couples (classe, régime) redéfinis,
+/// qui prennent le code saisi **jusqu'au prochain changement déjà programmé** pour ce couple ; pour
+/// revenir sur un changement programmé, saisir le code voulu à sa date. Une matrice à effet futur
+/// est réémise à sa date de la même façon. Chaque matrice obtenue doit rester **totale** pour
+/// chaque classe active depuis son effet (TECH-CAT-02, I-CAT-17), et ne pas rendre impubliable un
+/// catalogue qui l'était ; les classes et les séries de taux citées doivent déjà être inscrites.
 pub fn version_regle_tva(
     versions: &[VersionScellee],
     d: &DonneesRegleTva,
     maintenant_ms: i64,
-) -> Result<VersionScellee, ErreurSaisie> {
+) -> Result<Vec<VersionScellee>, ErreurSaisie> {
     let territoire: Territoire = code(d.territoire.trim(), "territoire")?;
     let effet_texte = effet(d.effet.as_deref(), maintenant_ms)?;
     if d.entrees.is_empty() {
@@ -1023,53 +1354,123 @@ pub fn version_regle_tva(
             matches!(&v.version.contenu, Contenu::RegleTva(r) if r.portee == "TERRITOIRE" && r.territoire == territoire)
         })
         .max_by_key(|v| v.version.version);
-    let (id, numero, existantes) = match serie {
-        Some(s) => (
-            s.version.id.clone(),
-            prochaine_version(versions, Domaine::RegleTva, &s.version.id)?,
-            match &s.version.contenu {
-                Contenu::RegleTva(r) => r.entrees.clone(),
-                _ => Vec::new(),
-            },
-        ),
-        None => (nouvel_id(), 1, Vec::new()),
+    let regle = |entrees: Vec<EntreeTva>| {
+        Contenu::RegleTva(ContenuRegleTva {
+            portee: "TERRITOIRE".to_owned(),
+            territoire,
+            actif: true,
+            entrees,
+        })
     };
-    // Reprise des entrées non redéfinies, rognées à [effet, ∞) (I-CAT-06).
-    let mut entrees: Vec<EntreeTva> = Vec::new();
-    for e in existantes {
-        if nouvelles
+    let Some(serie) = serie else {
+        exiger_totale(versions, &nouvelles, &effet_texte)?;
+        let premiere = version(nouvel_id(), 1, maintenant_ms, effet_texte, regle(nouvelles))?;
+        return Ok(vec![premiere]);
+    };
+    let entrees_de = |c: &Contenu| match c {
+        Contenu::RegleTva(r) => r.entrees.clone(),
+        _ => Vec::new(),
+    };
+    let id = serie.version.id.as_str();
+    let (base, futures) = en_vigueur(versions, Domaine::RegleTva, id, &effet_texte)
+        .ok_or_else(|| refus("matrice inconnue"))?;
+    let mut precedente = entrees_de(&base.version.contenu);
+    let premiere = reprendre(&precedente, &nouvelles, &effet_texte);
+    exiger_totale(versions, &premiere, &effet_texte)?;
+    // Couples dont un changement programmé fixe déjà le code : il est gardé.
+    let mut restantes = nouvelles;
+    let mut suite = Vec::with_capacity(futures.len());
+    for f in &futures {
+        let future = entrees_de(&f.version.version.contenu);
+        restantes.retain(|n| {
+            entrees_couple(&precedente, n, &f.depuis) == entrees_couple(&future, n, &f.depuis)
+        });
+        let entrees = reprendre(&future, &restantes, &f.depuis);
+        exiger_totale(versions, &entrees, &f.depuis)?;
+        suite.push((f.depuis.clone(), regle(entrees)));
+        precedente = future;
+    }
+    let sortie = emettre(
+        versions,
+        Domaine::RegleTva,
+        id,
+        maintenant_ms,
+        (effet_texte, regle(premiere)),
+        suite,
+    )?;
+    exiger_publiable(versions, &sortie, maintenant_ms)?;
+    Ok(sortie)
+}
+
+/// Entrées du couple (classe, régime) de `n`, rognées à `[depuis, ∞)`, dans l'ordre des dates.
+fn entrees_couple(entrees: &[EntreeTva], n: &EntreeTva, depuis: &str) -> Vec<EntreeTva> {
+    let mut couple: Vec<EntreeTva> = entrees
+        .iter()
+        .filter(|e| e.classe == n.classe && e.regime == n.regime)
+        .filter(|e| e.fin.as_deref().is_none_or(|f| f > depuis))
+        .map(|e| EntreeTva {
+            debut: e.debut.clone().max(depuis.to_owned()),
+            ..e.clone()
+        })
+        .collect();
+    couple.sort_by(|a, b| a.debut.cmp(&b.debut));
+    couple
+}
+
+/// Matrice à partir de `depuis` : entrées existantes, et `nouvelles` jusqu'au prochain changement
+/// que la matrice existante prévoit pour le même couple.
+fn reprendre(existantes: &[EntreeTva], nouvelles: &[EntreeTva], depuis: &str) -> Vec<EntreeTva> {
+    let redefini = |e: &EntreeTva| {
+        nouvelles
             .iter()
             .any(|n| n.classe == e.classe && n.regime == e.regime)
-        {
-            continue;
-        }
-        if e.fin.as_ref().is_some_and(|f| *f <= effet_texte) {
-            continue;
-        }
+    };
+    let mut entrees: Vec<EntreeTva> = existantes
+        .iter()
+        .filter(|e| !redefini(e))
+        .filter(|e| e.fin.as_deref().is_none_or(|f| f > depuis))
+        .map(|e| EntreeTva {
+            debut: e.debut.clone().max(depuis.to_owned()),
+            ..e.clone()
+        })
+        .collect();
+    for n in nouvelles {
+        let mut programmees = entrees_couple(existantes, n, depuis);
+        programmees.retain(|e| e.debut.as_str() > depuis);
         entrees.push(EntreeTva {
-            debut: e.debut.clone().max(effet_texte.clone()),
-            ..e
+            debut: depuis.to_owned(),
+            fin: programmees.first().map(|e| e.debut.clone()),
+            ..n.clone()
         });
+        entrees.extend(programmees);
     }
-    entrees.extend(nouvelles);
     entrees.sort_by(|a, b| (&a.classe, a.regime, &a.debut).cmp(&(&b.classe, b.regime, &b.debut)));
-    // Totalité pour chaque classe active (dernière version) et chaque régime : une entrée ouverte.
+    entrees
+}
+
+/// Refuse une matrice qui, pour une classe active et un régime, laisse un jour sans taux à partir
+/// de `depuis` (TECH-CAT-02, I-CAT-17).
+fn exiger_totale(
+    versions: &[VersionScellee],
+    entrees: &[EntreeTva],
+    depuis: &str,
+) -> Result<(), ErreurSaisie> {
     let regimes = [
         Regime::SurPlace,
         Regime::AEmporter,
         Regime::Livraison,
         Regime::SansObjet,
     ];
-    let mut manquantes = Vec::new();
     let classes: BTreeSet<&str> = versions
         .iter()
         .filter(|v| v.version.domaine() == Domaine::ClasseFiscale)
         .map(|v| v.version.id.as_str())
         .collect();
+    let mut manquantes = Vec::new();
     for id_classe in classes {
         let Some(Contenu::ClasseFiscale(c)) =
-            derniere_version(versions, Domaine::ClasseFiscale, id_classe)
-                .map(|v| &v.version.contenu)
+            en_vigueur(versions, Domaine::ClasseFiscale, id_classe, depuis)
+                .map(|(v, _)| &v.version.contenu)
         else {
             continue;
         };
@@ -1077,33 +1478,57 @@ pub fn version_regle_tva(
             continue;
         }
         for regime in regimes {
-            let couverte = entrees
+            let mut du_couple: Vec<&EntreeTva> = entrees
                 .iter()
-                .any(|e| e.classe == id_classe && e.regime == regime && e.fin.is_none());
-            if !couverte {
+                .filter(|e| e.classe == id_classe && e.regime == regime)
+                .collect();
+            du_couple.sort_by(|a, b| a.debut.cmp(&b.debut));
+            // Premier jour sans taux ; `None` : couverte sans fin.
+            let mut decouvert = Some(depuis);
+            for e in du_couple {
+                if decouvert.is_some_and(|j| e.debut.as_str() <= j) {
+                    decouvert = e.fin.as_deref();
+                }
+            }
+            if let Some(jour) = decouvert {
                 let r = serde_json::to_string(&regime).unwrap_or_default();
-                manquantes.push(format!("{} × {}", c.code, r.trim_matches('"')));
+                manquantes.push(format!("{} × {} au {jour}", c.code, r.trim_matches('"')));
             }
         }
     }
-    if !manquantes.is_empty() {
-        return Err(refus(format!(
-            "matrice incomplète (TECH-CAT-02, I-CAT-17) : {}",
-            manquantes.join(", ")
-        )));
+    if manquantes.is_empty() {
+        return Ok(());
     }
-    version(
-        id,
-        numero,
-        maintenant_ms,
-        effet_texte,
-        Contenu::RegleTva(ContenuRegleTva {
-            portee: "TERRITOIRE".to_owned(),
-            territoire,
-            actif: true,
-            entrees,
-        }),
-    )
+    Err(refus(format!(
+        "matrice incomplète (TECH-CAT-02, I-CAT-17) : {}",
+        manquantes.join(", ")
+    )))
+}
+
+/// Refuse des versions qui rendraient impubliable un catalogue aujourd'hui publiable. Inscrites en
+/// ajout seul, elles bloqueraient ensuite toute publication, prix compris.
+fn exiger_publiable(
+    versions: &[VersionScellee],
+    nouvelles: &[VersionScellee],
+    maintenant_ms: i64,
+) -> Result<(), ErreurSaisie> {
+    let jour = date_de(maintenant_ms)?;
+    let etablissements = etablissements_connus(versions, None);
+    let verifier = |versions: Vec<VersionScellee>| {
+        let jeu = JeuCatalogue::construire(versions)?;
+        if etablissements.is_empty() {
+            return jeu.verifier_coherence("E01", maintenant_ms, jour);
+        }
+        etablissements
+            .iter()
+            .try_for_each(|e| jeu.verifier_coherence(e, maintenant_ms, jour))
+    };
+    if verifier(versions.to_vec()).is_err() {
+        // Catalogue en construction ou déjà bloqué : rien à protéger.
+        return Ok(());
+    }
+    verifier([versions, nouvelles].concat())
+        .map_err(|e| refus(format!("cette matrice bloquerait toute publication : {e}")))
 }
 
 /// Sérialise des versions (proposition) et calcule leur empreinte : SHA-512 de la concaténation
@@ -1255,7 +1680,7 @@ pub fn references(versions: &[VersionScellee], etablissement: Option<&str>) -> R
 }
 
 #[cfg(test)]
-#[allow(clippy::panic)]
+#[allow(clippy::panic, clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -1312,11 +1737,12 @@ mod tests {
             codes_barres: Vec::new(),
             etablissements: None,
             effet: None,
+            lue: None,
         };
         let id = cafe.version.id.clone();
         let v = version_article(&versions, Some(&id), &d, MAINTENANT_MS);
         assert!(
-            matches!(&v, Ok(v) if v.version.version == 3
+            matches!(v.as_deref(), Ok([v]) if v.version.version == 3
                 && matches!(&v.version.contenu, Contenu::Article(a) if a.etablissements == etabs)),
             "{v:?}"
         );
@@ -1347,8 +1773,8 @@ mod tests {
             .map_err(|e| e.0);
         assert!(racine.is_ok(), "{racine:?}");
         let Ok(racine) = racine else { return };
-        let id_racine = racine.version.id.clone();
-        versions.push(racine);
+        let id_racine = racine[0].version.id.clone();
+        versions.extend(racine);
         assert!(
             version_categorie(&versions, None, &categorie("PLATS", None), MAINTENANT_MS).is_err(),
             "code en double"
@@ -1365,8 +1791,8 @@ mod tests {
         let Ok(enfant) = enfant else {
             panic!("enfant refusé")
         };
-        let id_enfant = enfant.version.id.clone();
-        versions.push(enfant);
+        let id_enfant = enfant[0].version.id.clone();
+        versions.extend(enfant);
         // Cycle : la racine ne peut pas devenir fille de sa fille.
         assert!(
             version_categorie(
@@ -1393,7 +1819,7 @@ mod tests {
             &categorie("PLATS", None),
             MAINTENANT_MS,
         );
-        assert_eq!(v2.map(|v| v.version.version).ok(), Some(2));
+        assert_eq!(v2.map(|v| v[0].version.version).ok(), Some(2));
     }
 
     #[test]
@@ -1491,8 +1917,8 @@ mod tests {
         let Ok(classe) = classe else {
             panic!("classe refusée")
         };
-        let id = classe.version.id.clone();
-        versions.push(classe);
+        let id = classe[0].version.id.clone();
+        versions.extend(classe);
         let entree = |regime: &str| DonneesEntreeTva {
             classe: id.clone(),
             regime: regime.to_owned(),
@@ -1518,7 +1944,12 @@ mod tests {
             ..partielle
         };
         let v = version_regle_tva(&versions, &totale, MAINTENANT_MS);
-        let Ok(v) = v else { panic!("matrice refusée") };
+        let Ok(v) = v else {
+            panic!("matrice refusée : {v:?}")
+        };
+        let [v] = v.as_slice() else {
+            panic!("une seule version attendue")
+        };
         assert_eq!(v.version.version, 2);
         let Contenu::RegleTva(r) = &v.version.contenu else {
             panic!("règle attendue")
@@ -1526,6 +1957,389 @@ mod tests {
         // 16 entrées reprises (4 classes × 4 régimes) + 4 nouvelles, toutes depuis l'effet.
         assert_eq!(r.entrees.len(), 20);
         assert!(r.entrees.iter().all(|e| e.debut == v.version.effet));
+    }
+
+    const FEVRIER: &str = "2027-02-01";
+    const LENDEMAIN_MS: i64 = MAINTENANT_MS + 86_400_000;
+
+    fn id_de(versions: &[VersionScellee], code: &str) -> String {
+        versions
+            .iter()
+            .find(|v| match &v.version.contenu {
+                Contenu::Article(a) => a.code == code,
+                Contenu::ClasseFiscale(c) => c.code == code,
+                Contenu::Categorie(c) => c.code == code,
+                _ => false,
+            })
+            .map(|v| v.version.id.clone())
+            .unwrap()
+    }
+
+    /// Contenu appliqué à un objet un jour donné, selon la règle de lecture du noyau.
+    fn au<'a>(versions: &'a [VersionScellee], id: &str, jour: &str) -> &'a Contenu {
+        let jour = tilo_referentiel::modele::date(jour).unwrap();
+        &versions
+            .iter()
+            .filter(|v| v.version.id == id && v.applicable(i64::MAX, jour))
+            .max_by_key(|v| v.version.version)
+            .unwrap()
+            .version
+            .contenu
+    }
+
+    fn article_au<'a>(versions: &'a [VersionScellee], id: &str, jour: &str) -> &'a ContenuArticle {
+        let Contenu::Article(a) = au(versions, id, jour) else {
+            panic!("article attendu")
+        };
+        a
+    }
+
+    fn formulaire(a: &ContenuArticle) -> DonneesArticle {
+        let texte = |v: serde_json::Value| v.as_str().unwrap().to_owned();
+        DonneesArticle {
+            code: a.code.clone(),
+            libelle: a.libelle.clone(),
+            libelle_ticket: a.libelle_ticket.clone(),
+            categorie: a.categorie.clone(),
+            classe_fiscale: a.classe_fiscale.clone(),
+            nature: texte(serde_json::to_value(a.nature).unwrap()),
+            nature_operation: texte(serde_json::to_value(a.nature_operation).unwrap()),
+            unite: texte(serde_json::to_value(a.unite).unwrap()),
+            mode_quantite: texte(serde_json::to_value(a.mode_quantite).unwrap()),
+            prix_libre: a.prix_libre,
+            actif: a.actif,
+            codes_barres: a.codes_barres.clone(),
+            etablissements: Some(a.etablissements.clone()),
+            effet: None,
+            lue: None,
+        }
+    }
+
+    /// Catalogue d'essai où le café change de classe fiscale au 1er février (v2).
+    fn cafe_programme() -> (Vec<VersionScellee>, String, String, String) {
+        let mut versions = catalogue();
+        let id = id_de(&versions, "CAFE");
+        let avant = article_au(&versions, &id, "2027-01-01").clone();
+        let autre = versions
+            .iter()
+            .find(|v| {
+                v.version.domaine() == Domaine::ClasseFiscale
+                    && v.version.id != avant.classe_fiscale
+            })
+            .unwrap()
+            .version
+            .id
+            .clone();
+        let d = DonneesArticle {
+            classe_fiscale: autre.clone(),
+            effet: Some(FEVRIER.to_owned()),
+            ..formulaire(&avant)
+        };
+        let v2 = version_article(&versions, Some(&id), &d, MAINTENANT_MS).unwrap();
+        assert_eq!(v2.len(), 1);
+        versions.extend(v2);
+        (versions, id, avant.classe_fiscale, autre)
+    }
+
+    /// TECH-CAT-04, I-CAT-06 : corriger un libellé n'avance ni n'efface la classe programmée.
+    #[test]
+    fn modification_immediate_garde_la_classe_programmee() {
+        let (mut versions, id, avant, apres) = cafe_programme();
+        let d = DonneesArticle {
+            libelle: "Café serré".to_owned(),
+            lue: Some(1),
+            ..formulaire(article_au(&versions, &id, "2027-01-02"))
+        };
+        let nouvelles = version_article(&versions, Some(&id), &d, LENDEMAIN_MS).unwrap();
+        let numeros: Vec<_> = nouvelles
+            .iter()
+            .map(|v| (v.version.version, v.version.effet.as_str()))
+            .collect();
+        assert_eq!(numeros, [(3, "2027-01-02"), (4, FEVRIER)]);
+        versions.extend(nouvelles);
+        for (jour, classe) in [
+            ("2027-01-02", &avant),
+            ("2027-01-31", &avant),
+            (FEVRIER, &apres),
+        ] {
+            let a = article_au(&versions, &id, jour);
+            assert_eq!(
+                (&a.classe_fiscale, a.libelle.as_str()),
+                (classe, "Café serré")
+            );
+        }
+    }
+
+    /// Une saisie faite sur la version en vigueur, mais datée après le changement programmé, ne
+    /// change que les champs touchés : la nouvelle classe reste.
+    #[test]
+    fn modification_datee_apres_le_changement_programme() {
+        let (mut versions, id, avant, apres) = cafe_programme();
+        let d = DonneesArticle {
+            libelle: "Café de mars".to_owned(),
+            effet: Some("2027-03-01".to_owned()),
+            lue: Some(1),
+            ..formulaire(article_au(&versions, &id, "2027-01-02"))
+        };
+        let nouvelles = version_article(&versions, Some(&id), &d, LENDEMAIN_MS).unwrap();
+        assert_eq!(nouvelles.len(), 1);
+        versions.extend(nouvelles);
+        assert_eq!(
+            article_au(&versions, &id, "2027-01-15").classe_fiscale,
+            avant
+        );
+        assert_eq!(article_au(&versions, &id, FEVRIER).classe_fiscale, apres);
+        let mars = article_au(&versions, &id, "2027-03-01");
+        assert_eq!(
+            (&mars.classe_fiscale, mars.libelle.as_str()),
+            (&apres, "Café de mars")
+        );
+    }
+
+    #[test]
+    fn reservation_garde_la_classe_programmee() {
+        let (mut versions, id, avant, apres) = cafe_programme();
+        let e01 = ["E01".to_owned()];
+        let (nouvelles, bilan) =
+            versions_reservation(&versions, "BOISSONS", &e01, None, LENDEMAIN_MS).unwrap();
+        assert_eq!(bilan.articles, ["BIERE", "CAFE"]);
+        versions.extend(nouvelles);
+        for (jour, classe) in [("2027-01-15", &avant), (FEVRIER, &apres)] {
+            let a = article_au(&versions, &id, jour);
+            assert_eq!(
+                (&a.classe_fiscale, a.etablissements.as_slice()),
+                (classe, &e01[..])
+            );
+        }
+    }
+
+    #[test]
+    fn categorie_et_classe_gardent_leur_changement_programme() {
+        let mut versions = catalogue();
+        let id = id_de(&versions, "BOISSONS");
+        let saisie = |libelle: &str, ordre, effet: Option<&str>| DonneesCategorie {
+            code: "BOISSONS".to_owned(),
+            libelle: libelle.to_owned(),
+            parent: None,
+            ordre: Some(ordre),
+            effet: effet.map(str::to_owned),
+        };
+        for d in [
+            saisie("Boissons", 1, None),
+            saisie("Bar", 1, Some(FEVRIER)),
+            saisie("Boissons", 7, None),
+        ] {
+            let v = version_categorie(&versions, Some(&id), &d, MAINTENANT_MS).unwrap();
+            versions.extend(v);
+        }
+        for (jour, libelle) in [("2027-01-15", "Boissons"), (FEVRIER, "Bar")] {
+            let Contenu::Categorie(c) = au(&versions, &id, jour) else {
+                panic!("catégorie attendue")
+            };
+            assert_eq!((c.libelle.as_deref(), c.ordre), (Some(libelle), Some(7)));
+        }
+
+        let classe = version_classe(&versions, None, "BIO", true, None, MAINTENANT_MS).unwrap();
+        let id = classe[0].version.id.clone();
+        versions.extend(classe);
+        for (actif, effet) in [(false, Some(FEVRIER)), (true, None)] {
+            let v = version_classe(&versions, Some(&id), "BIO", actif, effet, MAINTENANT_MS);
+            versions.extend(v.unwrap());
+        }
+        for (jour, actif) in [("2027-01-15", true), (FEVRIER, false)] {
+            assert!(
+                matches!(au(&versions, &id, jour), Contenu::ClasseFiscale(c) if c.actif == actif)
+            );
+        }
+    }
+
+    fn matrice_au(versions: &[VersionScellee], id: &str, jour: &str, classe: &str) -> CodeTaux {
+        let Contenu::RegleTva(r) = au(versions, id, jour) else {
+            panic!("matrice attendue")
+        };
+        let en_cours: Vec<_> = r
+            .entrees
+            .iter()
+            .filter(|e| {
+                e.classe == classe
+                    && e.regime == Regime::SurPlace
+                    && e.debut.as_str() <= jour
+                    && e.fin.as_deref().is_none_or(|f| f > jour)
+            })
+            .collect();
+        assert_eq!(en_cours.len(), 1, "{jour} : un seul taux par couple");
+        en_cours[0].code_taux
+    }
+
+    /// TECH-CAT-02, I-CAT-17 : une matrice corrigée pendant qu'une autre est programmée laisse le
+    /// catalogue publiable, et n'efface pas ce qui est programmé.
+    #[test]
+    fn matrice_corrigee_pendant_qu_une_autre_est_programmee() {
+        let mut versions = catalogue();
+        let (boisson, autre) = {
+            let a = article_au(&versions, &id_de(&versions, "CAFE"), "2027-01-01");
+            let b = a.classe_fiscale.clone();
+            let autre = versions
+                .iter()
+                .find(|v| v.version.domaine() == Domaine::ClasseFiscale && v.version.id != b)
+                .unwrap();
+            (b, autre.version.id.clone())
+        };
+        let saisie = |classe: &str, taux: &str, effet: Option<&str>| DonneesRegleTva {
+            territoire: "METROPOLE".to_owned(),
+            effet: effet.map(str::to_owned),
+            entrees: vec![DonneesEntreeTva {
+                classe: classe.to_owned(),
+                regime: "SUR_PLACE".to_owned(),
+                code_taux: taux.to_owned(),
+                vatex: None,
+                mention: None,
+            }],
+        };
+        let programmee = saisie(&boisson, "NORMAL", Some(FEVRIER));
+        let v2 = version_regle_tva(&versions, &programmee, MAINTENANT_MS).unwrap();
+        let id = v2[0].version.id.clone();
+        let avant = matrice_au(&versions, &id, "2027-01-15", &boisson);
+        assert_ne!(avant, CodeTaux::Normal);
+        versions.extend(v2);
+        // Correction immédiate d'une autre classe, puis de la même.
+        for (classe, taux) in [(&autre, "INTERMEDIAIRE"), (&boisson, "REDUIT")] {
+            let v = version_regle_tva(&versions, &saisie(classe, taux, None), LENDEMAIN_MS);
+            let v = v.unwrap();
+            assert_eq!(v.len(), 2);
+            versions.extend(v);
+        }
+        let au = |jour, classe: &String| matrice_au(&versions, &id, jour, classe);
+        assert_eq!(au("2027-01-15", &boisson), CodeTaux::Reduit);
+        assert_eq!(au(FEVRIER, &boisson), CodeTaux::Normal);
+        assert_eq!(au("2027-01-15", &autre), CodeTaux::Intermediaire);
+        assert_eq!(au(FEVRIER, &autre), CodeTaux::Intermediaire);
+        let jeu = JeuCatalogue::construire(versions.clone()).unwrap();
+        let jour = date_de(LENDEMAIN_MS).unwrap();
+        jeu.verifier_coherence("E01", LENDEMAIN_MS, jour).unwrap();
+        // Revenir sur le changement programmé : le code voulu, à sa date.
+        let retour = saisie(&boisson, "REDUIT", Some(FEVRIER));
+        let v = version_regle_tva(&versions, &retour, LENDEMAIN_MS).unwrap();
+        let versions = [versions, v].concat();
+        assert_eq!(
+            matrice_au(&versions, &id, FEVRIER, &boisson),
+            CodeTaux::Reduit
+        );
+    }
+
+    /// Un trou entre l'effet et une entrée ultérieure est refusé, même si la dernière est ouverte.
+    #[test]
+    fn matrice_a_trou_refusee() {
+        let versions = catalogue();
+        let classe = id_de(&versions, "CAFE");
+        let classe = article_au(&versions, &classe, "2027-01-01")
+            .classe_fiscale
+            .clone();
+        let entree = |debut: &str, fin: Option<&str>| EntreeTva {
+            classe: classe.clone(),
+            regime: Regime::SurPlace,
+            debut: debut.to_owned(),
+            fin: fin.map(str::to_owned),
+            code_taux: CodeTaux::Normal,
+            vatex: None,
+            mention: None,
+        };
+        let trou = [
+            entree("2027-01-01", Some("2027-01-10")),
+            entree(FEVRIER, None),
+        ];
+        let e = exiger_totale(&versions, &trou, "2027-01-01").unwrap_err().0;
+        assert!(e.contains("SUR_PLACE au 2027-01-10"), "{e}");
+    }
+
+    fn promotion(
+        versions: &[VersionScellee],
+        debut_ms: i64,
+        fin_ms: Option<i64>,
+    ) -> DonneesPromotion {
+        DonneesPromotion {
+            code: "SOLDES".to_owned(),
+            libelle: "Soldes".to_owned(),
+            valeur: ValeurPromotion::RemisePourcent(5000),
+            debut_ms,
+            fin_ms,
+            etablissements: Vec::new(),
+            articles: vec![id_de(versions, "CAFE")],
+            quantite_min_milli: 0,
+            cumulable: false,
+            priorite: 0,
+            annonce_reduction: true,
+        }
+    }
+
+    /// F-CAT, LEG-INALT-01 : arrêter ou corriger une promotion crée une version, sans toucher à
+    /// la précédente ; une promotion commencée ne change plus que de libellé et de fin.
+    #[test]
+    fn promotion_corrigee_puis_arretee_par_de_nouvelles_versions() {
+        let mut versions = catalogue();
+        let d = promotion(&versions, LENDEMAIN_MS, None);
+        let v1 = version_promotion(&versions, &d, Some("E01"), MAINTENANT_MS).unwrap();
+        let id = v1.version.id.clone();
+        versions.push(v1);
+        // Avant le début : tout se corrige, sauf le code.
+        let corrigee = DonneesPromotion {
+            valeur: ValeurPromotion::RemisePourcent(2000),
+            ..d.clone()
+        };
+        let v2 = correction_promotion(&versions, &id, &corrigee, Some("E01"), MAINTENANT_MS);
+        let v2 = v2.unwrap();
+        assert_eq!(v2.version.version, 2);
+        assert!(
+            correction_promotion(
+                &versions,
+                &id,
+                &DonneesPromotion {
+                    code: "AUTRE".to_owned(),
+                    ..d.clone()
+                },
+                Some("E01"),
+                MAINTENANT_MS
+            )
+            .is_err()
+        );
+        let annulee = arret_promotion(&versions, &id, MAINTENANT_MS).unwrap();
+        assert!(matches!(&annulee.version.contenu, Contenu::ReglePrix(r) if !r.actif));
+        versions.push(v2);
+        // Commencée : la fin et le libellé seulement.
+        let pendant = LENDEMAIN_MS + 3_600_000;
+        let e = correction_promotion(&versions, &id, &d, Some("E01"), pendant).unwrap_err();
+        assert!(e.0.contains("commencée"), "{e}");
+        let prolongee = DonneesPromotion {
+            fin_ms: Some(pendant + 86_400_000),
+            ..corrigee
+        };
+        let v3 = correction_promotion(&versions, &id, &prolongee, Some("E01"), pendant).unwrap();
+        versions.push(v3);
+        let v4 = arret_promotion(&versions, &id, pendant).unwrap();
+        let Contenu::ReglePrix(r) = &v4.version.contenu else {
+            panic!("promotion attendue")
+        };
+        assert_eq!(v4.version.version, 4);
+        assert_eq!(r.fin, Some(instant_texte(pendant).unwrap()));
+        versions.push(v4);
+        let e = arret_promotion(&versions, &id, pendant + 1).unwrap_err();
+        assert!(e.0.contains("terminée"), "{e}");
+    }
+
+    /// LEG-CAT-11 : une « réduction » qui ne baisse pas le prix de référence est refusée.
+    #[test]
+    fn reduction_annoncee_sans_baisse_refusee() {
+        let versions = catalogue();
+        let d = DonneesPromotion {
+            valeur: ValeurPromotion::PrixFixe(99_900),
+            ..promotion(&versions, LENDEMAIN_MS, None)
+        };
+        assert!(version_promotion(&versions, &d, Some("E01"), MAINTENANT_MS).is_err());
+        let simple = DonneesPromotion {
+            annonce_reduction: false,
+            ..d
+        };
+        assert!(version_promotion(&versions, &simple, Some("E01"), MAINTENANT_MS).is_ok());
     }
 
     #[test]

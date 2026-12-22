@@ -219,8 +219,11 @@ pub async fn lister_commandes(ctx: Contexte, p: SiteVise) -> Result<Value, Erreu
     let bornes = (COMMANDES_MAX, 0);
     let (commandes, suite) =
         site_web::commandes(&registre, &site, FiltreCommandes::EnCours, bornes).await?;
+    let (anciennes, anciennes_tronquees) = site_web::payees_non_retirees(&registre, &site).await?;
     Ok(json!({
         "site": site,
+        "payees_non_retirees": anciennes,
+        "payees_non_retirees_tronquees": anciennes_tronquees,
         "commandes_en_cours": commandes,
         "liste_tronquee": suite,
         "alertes": site_web::alertes(&registre, &site).await?,

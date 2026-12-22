@@ -1,11 +1,15 @@
-import {router} from '@inertiajs/react';
-import {Banner, Button, Card, Heading, Text, VStack} from '@astryxdesign/core';
+import {Banner, Card, Heading, Text, VStack} from '@astryxdesign/core';
 
+import {BoutonConfirme} from '../../composants/BoutonConfirme';
+import {useEnvoi} from '../../composants/envoi';
 import {Gabarit} from '../../composants/Gabarit';
+import {instantFr} from '../../dates';
 import type {VueExport} from '../../types';
+import {Grille} from '../../composants/Grille';
 
 /** Exports de contrôle (F-FIS-13) : format de tilo-verify, toutes les chaînes, JET compris. */
 export default function Index({exports}: {exports: VueExport[]}) {
+  const {enCours, erreur, envoyer} = useEnvoi();
   return (
     <Gabarit titre="Exports de contrôle">
       <Heading level={1}>Exports de contrôle</Heading>
@@ -15,7 +19,14 @@ export default function Index({exports}: {exports: VueExport[]}) {
             L'export relit tout le registre sans le modifier (chaînes des postes et du serveur, JET compris, sources, trousseau, jeux de
             référentiel). Il se vérifie avec l'outil libre tilo-verify.
           </Text>
-          <Button label="Lancer un export de contrôle" variant="primary" onClick={() => router.post('/exports')} />
+          {erreur && <Banner status="error" title={erreur} />}
+          <BoutonConfirme
+            label="Lancer un export de contrôle"
+            question="Tout le registre est relu et l'export est inscrit définitivement à la chaîne fiscale."
+            confirmer="Lancer l'export"
+            enCours={enCours}
+            onConfirme={() => envoyer('/exports', {})}
+          />
         </VStack>
       </Card>
       <Banner
@@ -26,8 +37,7 @@ export default function Index({exports}: {exports: VueExport[]}) {
       {exports.length === 0 ? (
         <Text>Aucun export.</Text>
       ) : (
-        <table className="tableau">
-          <caption className="sr-only">Exports</caption>
+        <Grille legende="Exports">
           <thead>
             <tr>
               <th scope="col">Export</th>
@@ -45,7 +55,7 @@ export default function Index({exports}: {exports: VueExport[]}) {
               <tr key={e.id}>
                 <td className="empreinte">{e.nom}</td>
                 <td>{e.demandeur}</td>
-                <td>{e.cree_le}</td>
+                <td>{instantFr(e.cree_le)}</td>
                 <td className="nombre">
                   {e.enregistrements} ({e.sources} source(s))
                 </td>
@@ -60,7 +70,7 @@ export default function Index({exports}: {exports: VueExport[]}) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Grille>
       )}
     </Gabarit>
   );

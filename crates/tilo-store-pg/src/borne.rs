@@ -174,6 +174,32 @@ pub struct DemandeBorne {
     pub libelle: String,
 }
 
+impl DemandeBorne {
+    /// Contrôle de forme, à faire pour toutes les bornes d'un lot avant d'en enregistrer une.
+    pub fn controler(&self) -> Result<(), ErreurDepot> {
+        if !self
+            .etablissement
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            || !code_valide(&self.etablissement, 16)
+        {
+            return Err(refus(
+                "établissement invalide ([A-Z0-9], 16 caractères au plus)",
+            ));
+        }
+        if !code_valide(&self.table, 16) {
+            return Err(refus(format!(
+                "table « {} » invalide ([A-Z0-9_-], 16 caractères au plus)",
+                self.table
+            )));
+        }
+        if self.libelle.trim().is_empty() || self.libelle.trim().chars().count() > 80 {
+            return Err(refus("libellé obligatoire, 80 caractères au plus"));
+        }
+        Ok(())
+    }
+}
+
 /// Révocation d'une borne.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Revocation {
@@ -301,23 +327,8 @@ impl DepotPg {
         auteur: &AuteurAction,
         maintenant: Horodatage,
     ) -> Result<BorneEnregistree, ErreurDepot> {
-        if !demande
-            .etablissement
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            || !code_valide(&demande.etablissement, 16)
-        {
-            return Err(refus(
-                "établissement invalide ([A-Z0-9], 16 caractères au plus)",
-            ));
-        }
-        if !code_valide(&demande.table, 16) {
-            return Err(refus("table invalide ([A-Z0-9_-], 16 caractères au plus)"));
-        }
+        demande.controler()?;
         let libelle = demande.libelle.trim();
-        if libelle.is_empty() || libelle.chars().count() > 80 {
-            return Err(refus("libellé obligatoire, 80 caractères au plus"));
-        }
         let borne_id = uuid_v4()?;
         let prefixe = en_hex(&aleatoire::<8>()?);
         let jeton = format!("{PREFIXE_JETON}{prefixe}_{}", en_hex(&aleatoire::<32>()?));

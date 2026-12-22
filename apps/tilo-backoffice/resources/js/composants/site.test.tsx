@@ -77,7 +77,7 @@ const saisir = (champ: string | RegExp, valeur: string) => fireEvent.change(scre
 describe('commandes du site', () => {
   const liste = (props: Partial<PropsCommandes> = {}) =>
     render(
-      <Commandes sites={['SHOP1']} site="SHOP1" filtre="EN_COURS" page={1} suite={false} commandes={[detail]} alertes={[alerte]} refusees={[]} peut_traiter {...props} />,
+      <Commandes sites={['SHOP1']} site="SHOP1" filtre="EN_COURS" page={1} suite={false} commandes={[detail]} alertes={[alerte]} refusees={[]} anciennes={[]} anciennes_tronquees={false} peut_traiter {...props} />,
     );
 
   it('traite une alerte avec ce qui a été fait', async () => {
@@ -98,6 +98,13 @@ describe('commandes du site', () => {
     unmount();
     liste({peut_traiter: false});
     expect(screen.queryByRole('button', {name: 'Marquer traitée'})).toBeNull();
+  });
+
+  it('montre à part les commandes payées et jamais retirées', () => {
+    liste({commandes: [], anciennes: [{...detail, numero: 3, etat: 'Payée'}], anciennes_tronquees: true});
+    const partie = screen.getByRole('region', {name: 'Payées et non retirées'});
+    expect(within(partie).getByText('n° 3')).toBeTruthy();
+    expect(within(partie).getByText('Seules les plus anciennes sont affichées.')).toBeTruthy();
   });
 
   it('signale un remboursement refusé', () => {

@@ -2,13 +2,14 @@ import {Badge, Banner, Card, Heading, HStack, Text, VStack} from '@astryxdesign/
 
 import {Gabarit} from '../../composants/Gabarit';
 import type {VueFacture} from '../../types';
+import {Grille} from '../../composants/Grille';
 
 /** Détail d'une facture scellée (lecture seule) ; XML CII EN 16931 et PDF téléchargeables. */
 export default function Show({detail}: {detail: VueFacture}) {
   const avoir = detail.nature === 'AVOIR';
   return (
     <Gabarit titre={`${avoir ? 'Avoir' : 'Facture'} ${detail.numero}`}>
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>
           {avoir ? 'Avoir' : 'Facture'} {detail.numero}
         </Heading>
@@ -25,8 +26,7 @@ export default function Show({detail}: {detail: VueFacture}) {
           {detail.motif && <Text>Motif : {detail.motif}</Text>}
         </VStack>
       </Card>
-      <table className="tableau">
-        <caption className="sr-only">Lignes</caption>
+      <Grille legende="Lignes">
         <thead>
           <tr>
             <th scope="col">Désignation</th>
@@ -47,9 +47,8 @@ export default function Show({detail}: {detail: VueFacture}) {
             </tr>
           ))}
         </tbody>
-      </table>
-      <table className="tableau">
-        <caption className="sr-only">Ventilation de la TVA</caption>
+      </Grille>
+      <Grille legende="Ventilation de la TVA">
         <thead>
           <tr>
             <th scope="col">Taux</th>
@@ -68,14 +67,14 @@ export default function Show({detail}: {detail: VueFacture}) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grille>
       <Text weight="bold">
         Total TTC {detail.total_ttc} (HT {detail.total_ht}, TVA {detail.total_tva}) — déjà réglé en caisse
       </Text>
       {detail.avertissements.length > 0 && (
         <Banner status="warning" title={`Écarts EN 16931 signalés : ${detail.avertissements.join(' ; ')}`} />
       )}
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <a href={`/factures/${detail.numero}/xml`}>XML CII (EN 16931)</a>
         <a href={`/factures/${detail.numero}/pdf`}>PDF</a>
       </HStack>

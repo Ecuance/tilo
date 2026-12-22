@@ -19,6 +19,7 @@ use tilo_store_pg::vente_en_ligne::{
     CommandeWeb, DefinitionSite, EtatCommandeWeb, ModePaiementWeb, RegleCreneau, SiteWeb,
 };
 
+use crate::services::catalogue::MODIFIE_ENTRE_TEMPS;
 use crate::services::cuisine::heure_texte;
 use crate::services::format;
 use crate::services::registre::{ErreurRegistre, Registre, maintenant};
@@ -44,6 +45,7 @@ impl From<ErreurDepot> for ErreurSite {
     fn from(e: ErreurDepot) -> Self {
         match e {
             ErreurDepot::VenteEnLigne(motif) => ErreurSite::Saisie(motif),
+            ErreurDepot::VersionPerimee { .. } => refus(MODIFIE_ENTRE_TEMPS),
             autre => ErreurSite::Registre(autre.into()),
         }
     }
@@ -52,9 +54,6 @@ impl From<ErreurDepot> for ErreurSite {
 fn refus(motif: impl Into<String>) -> ErreurSite {
     ErreurSite::Saisie(motif.into())
 }
-
-const MODIFIE_ENTRE_TEMPS: &str =
-    "réglages modifiés entre-temps par quelqu'un d'autre : rechargez la page";
 
 // ---------------------------------------------------------------------------------------------
 // Réglages
@@ -98,7 +97,7 @@ pub async fn reglages(registre: &Registre, site: &str) -> Result<Option<Reglages
 }
 
 /// Enregistre un site (nouvelle version). `version_vue` : version affichée à la saisie, 0 pour un
-/// nouveau site ; refusé si elle a changé depuis.
+/// nouveau site ; refusé si elle a changé depuis (contrôle sous verrou).
 pub async fn definir(
     registre: &Registre,
     definition: &DefinitionSite,
@@ -114,16 +113,16 @@ pub async fn definir(
             connus.join(", ")
         )));
     }
-    let courante = reglages(registre, &definition.site)
-        .await?
-        .map_or(0, |r| r.site.version);
-    if courante != version_vue {
-        return Err(refus(MODIFIE_ENTRE_TEMPS));
-    }
     let depot = registre.depot();
     depot.enroler_serveur(serveur).await?;
     Ok(depot
-        .definir_site(serveur, definition, auteur, maintenant()?)
+        .definir_site_depuis(
+            serveur,
+            definition,
+            Some(version_vue),
+            auteur,
+            maintenant()?,
+        )
         .await?)
 }
 
@@ -137,12 +136,16 @@ pub async fn definir_textes(
 ) -> Result<u32, ErreurSite> {
     let serveur = registre.serveur()?;
     let depot = registre.depot();
-    if depot.version_textes_site(site).await? != version_vue {
-        return Err(refus(MODIFIE_ENTRE_TEMPS));
-    }
     depot.enroler_serveur(serveur).await?;
     Ok(depot
-        .definir_textes_site(serveur, site, textes, auteur, maintenant()?)
+        .definir_textes_site_depuis(
+            serveur,
+            site,
+            textes,
+            Some(version_vue),
+            auteur,
+            maintenant()?,
+        )
         .await?)
 }
 
@@ -401,7 +404,7 @@ fn vue_alerte(a: AlerteWeb) -> VueAlerte {
         ),
         NatureAlerte::PaiementSansIssue => (
             "Paiement sans réponse du prestataire",
-            "Vérifier ce paiement chez le prestataire. S'il est accepté et que la commande n'est pas payée ici, rembourser le client.",
+            "Tilo ne relit plus ce paiement : regarder son état chez le prestataire. Refusé ou absent : rien à rembourser. Accepté : il peut encore être annoncé ici, et la commande passe alors à « Payée ». Ne rembourser chez le prestataire que si elle n'y passe pas.",
         ),
     };
     let a_rembourser = matches!(
@@ -432,6 +435,39 @@ fn vue_alerte(a: AlerteWeb) -> VueAlerte {
             .collect(),
         traitable: !a_rembourser || conclue,
     }
+}
+
+/// Commandes payées en ligne et jamais remises, dont le créneau est passé depuis 24 heures ou
+/// plus, et présence d'autres non rendues. Rien ne les clôt d'office : elles restent dues.
+pub async fn payees_non_retirees(
+    registre: &Registre,
+    site: &str,
+) -> Result<(Vec<VueCommande>, bool), ErreurSite> {
+    let depot = registre.depot();
+    let Some(etablissement) = depot
+        .sites_web()
+        .await?
+        .into_iter()
+        .find(|s| s.definition.site == site)
+        .map(|s| s.definition.etablissement)
+    else {
+        return Ok((Vec::new(), false));
+    };
+    let ouvertes = depot.annulations_web_ouvertes(site).await?;
+    let file = depot
+        .retraits_anciens(&etablissement, maintenant()?)
+        .await?;
+    let vues = file
+        .commandes
+        .iter()
+        .map(|r| &r.commande)
+        .filter(|c| c.site == site && c.mode == ModePaiementWeb::EnLigne)
+        .map(|c| {
+            let a = ouvertes.iter().find(|(id, ..)| *id == c.commande_id);
+            vue_commande(c, a.map(|(_, _, refusee)| *refusee))
+        })
+        .collect();
+    Ok((vues, file.tronquee))
 }
 
 /// Alertes à traiter d'un site.

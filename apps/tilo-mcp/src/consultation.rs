@@ -12,7 +12,6 @@ use app::services::registre::maintenant;
 use app::services::{catalogue, edition, tableau, vues};
 use serde_json::{Value, json};
 use tilo_fiscal::jet::CodeJet;
-use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_store_pg::consultation::{LIMITE_BALAYAGE, LIMITE_MAX, Selection};
 
 use crate::contexte::{Contexte, registre};
@@ -148,12 +147,7 @@ pub async fn grands_totaux(ctx: Contexte, p: SourceFacultative) -> Result<Value,
     let registre = registre().await?;
     let recentes = registre
         .depot()
-        .lister_canons(
-            "CLOTURE",
-            &selection(p.source.as_deref(), None, None),
-            LIMITE_BALAYAGE,
-            0,
-        )
+        .dernieres_clotures(non_vide(p.source.as_deref()))
         .await?;
     en_json(&consultation::perpetuels(&recentes))
 }
@@ -213,16 +207,11 @@ pub async fn synchronisation(ctx: Contexte, p: Seuil) -> Result<Value, ErreurOut
         .iter()
         .map(|e| consultation::source(e, maintenant_ms, i64::from(seuil)))
         .collect();
-    let filtre = FiltreJet {
-        codes: CODES_ANOMALIES.to_vec(),
-        gravite: None,
-    };
-    let anomalies: Vec<_> = depot
-        .lister_canons("JET", &Selection::default(), LIMITE_BALAYAGE, 0)
-        .await?
+    let filtre = FiltreJet::default();
+    let (lignes, total) = consultation::evenements(depot, &CODES_ANOMALIES, 100).await?;
+    let anomalies: Vec<_> = lignes
         .iter()
         .filter_map(|l| consultation::ligne_jet(l, &filtre))
-        .take(100)
         .collect();
     let en_retard = sources
         .iter()
@@ -233,6 +222,7 @@ pub async fn synchronisation(ctx: Contexte, p: Seuil) -> Result<Value, ErreurOut
         "en_retard_ou_bloquees": en_retard,
         "sources": en_json(&sources)?,
         "anomalies": en_json(&anomalies)?,
+        "anomalies_total": total,
     }))
 }
 
@@ -244,16 +234,9 @@ pub async fn archives(ctx: Contexte) -> Result<Value, ErreurOutil> {
     let archives = depot
         .lister_canons("ARCHIVE", &Selection::default(), LIMITE_MAX, 0)
         .await?;
-    let filtre = FiltreJet {
-        codes: consultation::codes_archivage(),
-        gravite: None,
-    };
-    let jet: Vec<_> = depot
-        .lister_canons("JET", &Selection::default(), LIMITE_BALAYAGE, 0)
-        .await?
-        .into_iter()
-        .filter(|l| consultation::ligne_jet(l, &filtre).is_some())
-        .collect();
+    let filtre = FiltreJet::default();
+    let (jet, total) =
+        consultation::evenements(depot, &consultation::codes_archivage(), LIMITE_BALAYAGE).await?;
     let evenements: Vec<_> = jet
         .iter()
         .filter_map(|l| consultation::ligne_jet(l, &filtre))
@@ -262,34 +245,25 @@ pub async fn archives(ctx: Contexte) -> Result<Value, ErreurOutil> {
     Ok(json!({
         "archives": en_json(&consultation::archives(&archives, &jet))?,
         "evenements": en_json(&evenements)?,
+        "evenements_total": total,
+        // Vrai : le statut des plus anciennes archives n'est plus établi.
+        "statuts_incomplets": total > u64::from(LIMITE_BALAYAGE),
     }))
 }
 
-fn date_de(h: Horodatage) -> Result<DateMetier, ErreurOutil> {
-    let texte = h.en_rfc3339();
-    DateMetier::depuis_texte(texte.get(..10).unwrap_or_default())
-        .map_err(|e| ErreurOutil::Technique(e.to_string()))
-}
-
-/// Tableau de bord : CA par journée et par taux (formation exclue), calculé en Rust.
+/// Tableau de bord : CA par journée et par taux (formation exclue), calculé en Rust ; 366 jours
+/// au plus.
 pub async fn tableau_de_bord(ctx: Contexte, p: Periode) -> Result<Value, ErreurOutil> {
     ctx.exiger(Droit::LectureFiscale)?;
     let registre = registre().await?;
-    let maintenant = maintenant()?;
-    let au = match consultation::date(p.au.as_deref()) {
-        Some(d) => d,
-        None => date_de(maintenant)?,
-    };
-    let du = match consultation::date(p.du.as_deref()) {
-        Some(d) => d,
-        None => date_de(
-            Horodatage::depuis_ms_unix(maintenant.ms_unix().saturating_sub(30 * 24 * 3600 * 1000))
-                .map_err(|e| ErreurOutil::Technique(e.to_string()))?,
-        )?,
-    };
-    let (du, au) = if du <= au { (du, au) } else { (au, du) };
-    let canons = registre.depot().canons_tickets(du, au).await?;
-    let vue = tableau::calculer(&canons).map_err(|e| ErreurOutil::Technique(e.to_string()))?;
+    let calcul = |e: tableau::ErreurTableau| ErreurOutil::Technique(e.to_string());
+    let (du, au) = tableau::bornes(
+        consultation::date(p.du.as_deref()),
+        consultation::date(p.au.as_deref()),
+        maintenant()?,
+    )
+    .map_err(calcul)?;
+    let vue = tableau::vue(&registre.depot().agreger_tickets(du, au).await?).map_err(calcul)?;
     Ok(json!({ "du": du.en_texte(), "au": au.en_texte(), "tableau": en_json(&vue)? }))
 }
 
@@ -318,10 +292,12 @@ pub async fn referentiel(ctx: Contexte) -> Result<Value, ErreurOutil> {
         Vec::new()
     };
     let versions = registre.depot().versions_catalogue_completes().await?;
-    let mut etablissements: BTreeSet<String> =
-        edition::etablissements_connus(&versions, registre.etablissement().as_deref())
-            .into_iter()
-            .collect();
+    let mut etablissements: BTreeSet<String> = tilo_referentiel::edition::etablissements_connus(
+        &versions,
+        registre.etablissement().as_deref(),
+    )
+    .into_iter()
+    .collect();
     for e in registre.depot().etablissements().await? {
         etablissements.insert(e.fiche.code);
     }
@@ -366,7 +342,7 @@ pub async fn referentiel(ctx: Contexte) -> Result<Value, ErreurOutil> {
         "roles": roles(),
         "moyens_paiement": non_tenu("moyens de paiement"),
         "parametres": non_tenu("paramètres"),
-        "gestion_postes": "etablissement_creer, poste_enroler (clés de démonstration, certificat mTLS, configuration), postes_lister ; aucun outil de déblocage n'est exposé",
+        "gestion_postes": "etablissement_creer, poste_enroler (clés, certificat mTLS, configuration), postes_lister ; aucun outil de déblocage n'est exposé",
     }))
 }
 
@@ -419,7 +395,12 @@ pub async fn catalogue(ctx: Contexte) -> Result<Value, ErreurOutil> {
         None => None,
     };
     Ok(json!({
-        "articles": en_json(&app::http::handlers::catalogue::articles(&versions))?,
+        "articles": en_json(&app::http::handlers::catalogue::articles(
+            &versions,
+            &tableau::aujourd_hui(maintenant()?)
+                .map_err(|e| ErreurOutil::Technique(e.to_string()))?
+                .en_texte(),
+        ))?,
         "publication": publication,
         "nb_versions": versions.len(),
         "ecriture_possible": registre.serveur().is_ok(),
@@ -482,13 +463,16 @@ pub async fn listes_prix(ctx: Contexte) -> Result<Value, ErreurOutil> {
     Ok(json!({ "listes": listes }))
 }
 
-/// Fiche d'un article (dernière version, prix, historique).
+/// Fiche d'un article (version en vigueur, changements programmés, prix, historique).
 pub async fn article(ctx: Contexte, p: IdArticle) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
     let registre = registre().await?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let fiche = catalogue::fiche_article(&versions, &references, &p.id)
+    let jour = tilo_referentiel::edition::date_de(maintenant()?.ms_unix())
+        .map_err(|e| ErreurOutil::Technique(e.to_string()))?
+        .en_texte();
+    let fiche = catalogue::fiche_article(&versions, &references, &p.id, &jour)
         .ok_or_else(|| ErreurOutil::Introuvable(format!("article {} inconnu", p.id)))?;
     en_json(&fiche)
 }
@@ -499,14 +483,19 @@ pub async fn promotions(ctx: Contexte) -> Result<Value, ErreurOutil> {
     let registre = registre().await?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    en_json(&catalogue::promotions(&versions, &references))
+    en_json(&catalogue::promotions(
+        &versions,
+        &references,
+        maintenant()?.ms_unix(),
+    )?)
 }
 
 /// Propositions de paramètres fiscaux et leur décision.
 pub async fn propositions(ctx: Contexte) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
-    let vues = catalogue::propositions(ctx.identite.compte.id).await?;
-    let (en_attente, journal) = catalogue::lots(ctx.identite.compte.id).await?;
+    let registre = registre().await?;
+    let vues = catalogue::propositions(&registre, ctx.identite.compte.id).await?;
+    let (en_attente, journal) = catalogue::lots(&registre, ctx.identite.compte.id).await?;
     let politique = ctx.config.validation_fiscale;
     Ok(json!({
         "politique": politique.code(),

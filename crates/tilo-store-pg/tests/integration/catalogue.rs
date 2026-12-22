@@ -25,7 +25,10 @@ use tilo_fiscal::signature::{
 };
 use tilo_fiscal::temps::Horodatage;
 use tilo_referentiel::exemple::catalogue_test;
-use tilo_referentiel::modele::{Contenu, PeriodePrix};
+use tilo_referentiel::modele::{
+    CiblePromotion, Contenu, ContenuPromotion, MethodeReference, PeriodePrix,
+    PrixReferencePromotion, ValeurPromotion, VersionCatalogue,
+};
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
 use tilo_store_pg::{ChaineServeur, ErreurDepot};
 
@@ -391,4 +394,103 @@ fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
         false,
     )
     .unwrap()
+}
+
+/// LEG-CAT-11, TECH-CAT-11 : un prix baissé entre la saisie d'une réduction annoncée et son début
+/// bloque la publication, tant que la promotion garde l'ancien prix de référence. Un établissement
+/// que la promotion ne vise pas publie normalement.
+#[tokio::test]
+async fn reference_en_baisse_refusee_a_la_publication_pg() {
+    let Some((depot, _)) = base_neuve().await else {
+        return;
+    };
+    let (e01, e02) = (serveur_de("SRV-E01"), serveur_de("SRV-E02"));
+    depot.enroler_serveur(&e01).await.unwrap();
+    depot.enroler_serveur(&e02).await.unwrap();
+    let versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    let cafe = versions
+        .iter()
+        .find(|v| matches!(&v.version.contenu, Contenu::Article(a) if a.code == "CAFE"))
+        .unwrap()
+        .version
+        .id
+        .clone();
+    let (jour, debut) = ("2027-01-10T09:00:00.000Z", "2027-01-20T00:00:00.000Z");
+    let promotion = |numero: u32, reference: i64| {
+        VersionScellee::nouvelle(VersionCatalogue {
+            id: "00000000-0000-4000-8000-00000000f001".to_owned(),
+            version: numero,
+            valide_depuis: jour.to_owned(),
+            effet: "2027-01-10".to_owned(),
+            contenu: Contenu::ReglePrix(ContenuPromotion {
+                code: "SOLDES".to_owned(),
+                libelle: "Soldes".to_owned(),
+                valeur: ValeurPromotion::RemisePourcent(5000),
+                debut: debut.to_owned(),
+                fin: None,
+                etablissements: vec!["E01".to_owned()],
+                cibles: vec![CiblePromotion::Article(cafe.clone())],
+                exclusions: Vec::new(),
+                quantite_min_milli: 0,
+                cumulable: false,
+                priorite: 0,
+                actif: true,
+                annonce_reduction: true,
+                prix_reference: vec![PrixReferencePromotion {
+                    article: cafe.clone(),
+                    montant: reference,
+                    methode: MethodeReference::PlusBas30j,
+                    fenetre_debut: "2026-12-21T00:00:00.000Z".to_owned(),
+                    fenetre_fin: debut.to_owned(),
+                }],
+            }),
+        })
+        .unwrap()
+    };
+    // Le café passe à 1,50 € avant le début de la promotion.
+    let baisse = versions
+        .iter()
+        .filter(|v| matches!(&v.version.contenu, Contenu::Prix(p) if p.article == cafe))
+        .max_by_key(|v| v.version.version)
+        .map(|v| {
+            let mut v = v.version.clone();
+            v.version += 1;
+            v.valide_depuis = jour.to_owned();
+            v.effet = "2027-01-10".to_owned();
+            if let Contenu::Prix(p) = &mut v.contenu {
+                p.periodes = vec![PeriodePrix {
+                    palier_milli: 0,
+                    debut: jour.to_owned(),
+                    fin: None,
+                    montant: 150,
+                }];
+            }
+            VersionScellee::nouvelle(v).unwrap()
+        })
+        .unwrap();
+    let importer = async |v: &[VersionScellee]| {
+        depot
+            .importer_catalogue(&e01, v, &auteur_test(), &validateurs(), t(jour))
+            .await
+            .unwrap();
+    };
+    importer(&versions).await;
+    importer(&[promotion(1, 180)]).await;
+    let apres = t("2027-01-11T09:00:00.000Z");
+    let publier = async |s: &ChaineServeur| {
+        depot
+            .publier_catalogue(s, "POSTE", apres, None, &auteur_test())
+            .await
+    };
+    assert!(publier(&e01).await.unwrap().nouvelle);
+    importer(&[baisse]).await;
+    let motif = publier(&e01).await.unwrap_err().to_string();
+    for attendu in ["SOLDES", "CAFE", "1,80", "1,50", "nouvelle version"] {
+        assert!(motif.contains(attendu), "{attendu} absent : {motif}");
+    }
+    let apercu = depot.apercu_catalogue("E01", "POSTE", apres).await.unwrap();
+    assert!(apercu.coherence.is_err_and(|m| motif.contains(&m)));
+    assert!(publier(&e02).await.unwrap().nouvelle);
+    importer(&[promotion(2, 150)]).await;
+    assert!(publier(&e01).await.unwrap().nouvelle);
 }

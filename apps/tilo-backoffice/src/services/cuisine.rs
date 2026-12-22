@@ -19,6 +19,7 @@ use tilo_store_pg::preparation::{
     Preparateur, PreparateurEnregistre, TacheAvanceDefinie, TempsEnregistres, TempsPreparationLus,
 };
 
+use crate::services::catalogue::MODIFIE_ENTRE_TEMPS;
 use crate::services::edition::Choix;
 use crate::services::format;
 use crate::services::registre::{ErreurRegistre, Registre, maintenant};
@@ -40,6 +41,7 @@ impl From<ErreurDepot> for ErreurCuisine {
     fn from(e: ErreurDepot) -> Self {
         match e {
             ErreurDepot::Preparation(motif) => ErreurCuisine::Saisie(motif),
+            ErreurDepot::VersionPerimee { .. } => refus(MODIFIE_ENTRE_TEMPS),
             autre => ErreurCuisine::Registre(autre.into()),
         }
     }
@@ -170,17 +172,6 @@ pub async fn definir_temps(
     let serveur = registre.serveur()?;
     exiger_etablissement(registre, etab).await?;
     let depot = registre.depot();
-    if let Some(vue) = version_vue {
-        let courante = depot
-            .temps_preparation(etab)
-            .await?
-            .map_or(0, |t| t.version);
-        if courante != vue {
-            return Err(refus(
-                "réglages modifiés entre-temps par quelqu'un d'autre : rechargez la page",
-            ));
-        }
-    }
     if !parametres.articles.is_empty() {
         let connus: BTreeSet<String> = articles(registre)
             .await?
@@ -193,7 +184,14 @@ pub async fn definir_temps(
     }
     depot.enroler_serveur(serveur).await?;
     Ok(depot
-        .definir_temps_preparation(serveur, etab, parametres, auteur, maintenant()?)
+        .definir_temps_preparation_depuis(
+            serveur,
+            etab,
+            parametres,
+            version_vue,
+            auteur,
+            maintenant()?,
+        )
         .await?)
 }
 

@@ -26,16 +26,11 @@ pub async fn index(
     let archives = depot
         .lister_canons("ARCHIVE", &Selection::default(), LIMITE_MAX, 0)
         .await?;
-    let filtre = FiltreJet {
-        codes: consultation::codes_archivage(),
-        gravite: None,
-    };
-    let jet: Vec<_> = depot
-        .lister_canons("JET", &Selection::default(), LIMITE_BALAYAGE, 0)
-        .await?
-        .into_iter()
-        .filter(|l| consultation::ligne_jet(l, &filtre).is_some())
-        .collect();
+    let filtre = FiltreJet::default();
+    let (jet, total_evenements) =
+        consultation::evenements(depot, &consultation::codes_archivage(), LIMITE_BALAYAGE).await?;
+    // Au-delà, le statut des plus anciennes archives n'est plus établi : la page le dit.
+    let tronque = total_evenements > u64::from(LIMITE_BALAYAGE);
     let vues = consultation::archives(&archives, &jet);
     let evenements: Vec<consultation::VueLigneJet> = jet
         .iter()
@@ -44,6 +39,6 @@ pub async fn index(
         .collect();
     Ok(inertia::render(
         "Archives/Index",
-        props! { archives => vues, evenements },
+        props! { archives => vues, evenements, total_evenements, tronque },
     ))
 }
