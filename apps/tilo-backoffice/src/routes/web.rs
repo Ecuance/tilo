@@ -8,8 +8,9 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    archives, catalogue, clotures, connexion, edition_catalogue, exports, imports_catalogue,
-    journal, publications_catalogue, securite, synchronisation, tableau, tickets,
+    archives, catalogue, clotures, connexion, edition_catalogue, exports, factures,
+    imports_catalogue, journal, publications_catalogue, securite, synchronisation, tableau,
+    tickets,
 };
 
 /// Déclare les routes.
@@ -73,6 +74,10 @@ pub fn routes(route: &mut Router) {
         route.post("/compte/securite/verification", securite::verifier);
         route.get("/tickets", tickets::index);
         route.get("/tickets/{source}/{seq}", tickets::show);
+        // Factures : lecture seule (émission par le serveur MCP), XML CII et PDF.
+        route.get("/factures", factures::index);
+        route.get("/factures/{numero}", factures::show);
+        route.get("/factures/{numero}/{format}", factures::telecharger);
         route.get("/clotures", clotures::index);
         route.get("/clotures/{source}/{seq}", clotures::show);
         route.get("/journal", journal::index);

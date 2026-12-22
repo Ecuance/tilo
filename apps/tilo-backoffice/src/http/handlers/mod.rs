@@ -7,6 +7,7 @@ pub mod clotures;
 pub mod connexion;
 pub mod edition_catalogue;
 pub mod exports;
+pub mod factures;
 pub mod imports_catalogue;
 pub mod journal;
 pub mod publications_catalogue;

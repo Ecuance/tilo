@@ -31,6 +31,8 @@ tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-version.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
+# Factures : XML CII EN 16931 et PDF générés depuis le canon scellé (lot N).
+tilo-facturation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

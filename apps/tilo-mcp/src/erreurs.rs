@@ -82,7 +82,8 @@ impl From<tilo_store_pg::ErreurDepot> for ErreurOutil {
         match e {
             tilo_store_pg::ErreurDepot::Referentiel(m)
             | tilo_store_pg::ErreurDepot::Export(m)
-            | tilo_store_pg::ErreurDepot::Archive(m) => ErreurOutil::Saisie(m),
+            | tilo_store_pg::ErreurDepot::Archive(m)
+            | tilo_store_pg::ErreurDepot::Facturation(m) => ErreurOutil::Saisie(m),
             autre => ErreurOutil::Technique(autre.to_string()),
         }
     }

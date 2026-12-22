@@ -248,3 +248,37 @@ export interface VueExport {
   trace: string | null;
   fichiers: string[];
 }
+
+/** Ligne de la liste des factures (montants formatés par Rust). */
+export interface VueLigneFacture {
+  numero: string;
+  nature: string;
+  date_emission: string;
+  client: string;
+  client_siren: string;
+  ttc: string;
+  lien: string | null;
+}
+
+/** Détail d'une facture (F-DOC-01, F-DOC-02). */
+export interface VueFacture {
+  numero: string;
+  nature: string;
+  date_emission: string;
+  cadre: string;
+  categorie: string;
+  vendeur: string;
+  client: string;
+  tickets: string[];
+  origine: string | null;
+  motif: string | null;
+  annulee_par: string | null;
+  lignes: {num: number; libelle: string; quantite: string; taux: string; ht: string; ttc: string}[];
+  tva: [string, string, string, string][];
+  total_ht: string;
+  total_tva: string;
+  total_ttc: string;
+  auteur: string;
+  empreinte: string;
+  avertissements: string[];
+}

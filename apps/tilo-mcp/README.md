@@ -60,7 +60,7 @@ logicielle) ; l'outil `identite` affiche la politique en vigueur. `propositions_
 retire des propositions de l'agent (rien n'est écrit au registre). **Ce changement touche le
 contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (CLAUDE.md règle 10).**
 
-## Outils (51)
+## Outils (56)
 
 | Famille | Outils | Droit requis |
 |---|---|---|
@@ -73,6 +73,7 @@ contrôle des paramètres fiscaux : à évaluer pour la justification fiscale (C
 | Comptes | `compte_creer`, `compte_changer_role`, `compte_desactiver`, `compte_reactiver` | `UTILISATEUR_GERER`, `DROITS_GERER` (+ autorisation) |
 | Organisation (ajout seul) | `etablissement_creer`, `etablissement_consulter`, `poste_enroler`, `postes_lister` écriture : gestionnaire + politique `AGENT_MANDATE` (sinon `POLITIQUE_HUMAIN`) ; lecture : `BACKOFFICE_ACCES` |
 | Bornes de table (F-RES-12) | `borne_enregistrer` (une borne par table : jeton remis une fois, URL, QR code SVG ; URL de base : paramètre `url_borne` ou `TILO_BORNE_URL_PUBLIQUE`), `bornes_lister`, `borne_revoquer` (`confirmer`) ; JET `PARAM_MODIFIE` | `CATALOGUE_GERER` |
+| Facturation (F-DOC-01, F-DOC-02, F-INT-03) | `facture_creer` (tickets désignés par leur numéro ; fiche client reprise par SIREN, identité seulement au premier appel ; montants recopiés des tickets, rien à valider), `facture_avoir` (avoir total, motif, `confirmer` ; miroir JET `CONTRE_PASSATION`), `factures_lister`, `facture_detail` (XML CII EN 16931, PDF en base64 sur demande, non PDF/A-3 : D-FAC-03), `ereporting_preparer` (lot pivot B2C d'une période depuis les Z, SHA-512, aucune transmission : D-FAC-05) | `FACTURE_EMETTRE`, `FACTURE_AVOIR`, `LECTURE_FISCALE` |
 | Diagnostic | `integrite_controler` (export temporaire revérifié par `tilo-verify`), `archive_verifier`, `base_etat`, `dossier_justification` (F-FIS-20 : version et empreinte du périmètre, fichiers du périmètre, CHANGELOG-FISCAL, traçabilité, contrôle d'intégrité, manifeste SHA-512, écrit dans `TILO_MCP_ARCHIVES_REPERTOIRE` ou le répertoire temporaire) | `LECTURE_FISCALE` + `EXPORT_CONTROLE` |
 
 Précisions sur les outils ajoutés :

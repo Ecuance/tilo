@@ -31,6 +31,7 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 | `crates/tilo-tls` | transport TLS 1.3 / mTLS (ML-KEM-1024, AES-256-GCM ; ADR 0001), extrait de `tilo-api-types` |
 | `crates/tilo-enrolement` | enrôlement des postes : autorité, clés ML-DSA-87 + ECDSA P-384, certificats (la PKI de démonstration `pki-dev` n'est jamais livrée) |
 | `crates/tilo-archivage` | archive annuelle scellée, RFC 3161, dépôt WORM |
+| `crates/tilo-facturation` | canon de l'enregistrement `FACTURE` (facture sur demande et avoir), XML CII EN 16931 et PDF, préparation de l'e-reporting B2C (sans I/O) |
 | `crates/tilo-poste-noyau` | noyau du poste (ventes, corrections, clôtures, JET, version) |
 | `crates/tilo-peripheriques` | impression des tickets et duplicatas, tiroir (JET `TIROIR_OUVERT`) |
 | `crates/tilo-version` | calcul de l'empreinte du périmètre, version du noyau, détails `VERSION_LOGICIEL` |

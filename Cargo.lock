@@ -6504,6 +6504,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tilo-essais-pg",
+ "tilo-facturation",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
@@ -6609,6 +6610,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilo-facturation"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "quick-xml",
+ "thiserror 2.0.21",
+ "tilo-fiscal",
+]
+
+[[package]]
 name = "tilo-fiscal"
 version = "0.1.0"
 dependencies = [
@@ -6630,6 +6641,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "base64 0.23.1",
  "laravel-rust",
  "qrcode",
  "reqwest",
@@ -6644,6 +6656,7 @@ dependencies = [
  "tilo-domain",
  "tilo-enrolement",
  "tilo-essais-pg",
+ "tilo-facturation",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-store-pg",
@@ -6828,6 +6841,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tilo-domain",
  "tilo-essais-pg",
+ "tilo-facturation",
  "tilo-fiscal",
  "tilo-referentiel",
  "tilo-verify",
