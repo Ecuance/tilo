@@ -3,8 +3,10 @@ import type { AutorisationDto } from "./AutorisationDto";
 import type { ComptageDto } from "./ComptageDto";
 import type { FiltreTicketsDto } from "./FiltreTicketsDto";
 import type { LigneRetourDto } from "./LigneRetourDto";
+import type { ModePartageDto } from "./ModePartageDto";
 import type { MotifTiroirDto } from "./MotifTiroirDto";
 import type { NatureMouvementDto } from "./NatureMouvementDto";
+import type { PartScissionDto } from "./PartScissionDto";
 import type { ReglementDto } from "./ReglementDto";
 import type { RemiseDto } from "./RemiseDto";
 
@@ -274,4 +276,44 @@ motif: string, } | { "type": "SOLDE_AVOIR",
 /**
  * Numéro du ticket de retour qui a émis le bon.
  */
-numero: string, };
+numero: string, } | { "type": "PLAN_SALLE" } | { "type": "OUVRIR_TABLE", 
+/**
+ * Code de la table.
+ */
+table: string, 
+/**
+ * Couverts (à l'ouverture ou pour corriger).
+ */
+couverts: number | null, } | { "type": "POSER_TABLE" } | { "type": "ENVOYER_PREPARATION" } | { "type": "TRANSFERER_TABLE", 
+/**
+ * Table d'origine.
+ */
+de: string, 
+/**
+ * Table de destination (libre).
+ */
+vers: string, } | { "type": "FUSIONNER_TABLES", 
+/**
+ * Table fusionnée (libérée).
+ */
+source: string, 
+/**
+ * Table qui reçoit les lignes.
+ */
+cible: string, } | { "type": "AFFECTER_COUVERT", 
+/**
+ * Numéro de ligne.
+ */
+num: number, 
+/**
+ * Couvert.
+ */
+couvert: number | null, } | { "type": "SCINDER_TABLE", 
+/**
+ * Lignes et quantités prises.
+ */
+lignes: Array<PartScissionDto>, } | { "type": "CALCULER_PARTAGE", 
+/**
+ * Mode de partage.
+ */
+partage: ModePartageDto, };

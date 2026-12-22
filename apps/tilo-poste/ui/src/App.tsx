@@ -14,6 +14,7 @@ import {OuvertureSession} from './ecrans/OuvertureSession';
 import {Paiement} from './ecrans/Paiement';
 import {Rapports} from './ecrans/Rapports';
 import {RefusDemarrage} from './ecrans/RefusDemarrage';
+import {Salle} from './ecrans/Salle';
 import {Tables} from './ecrans/Tables';
 import {TicketRemis} from './ecrans/TicketRemis';
 import {Tickets} from './ecrans/Tickets';
@@ -32,7 +33,7 @@ import {
   type VueTicket,
 } from './ipc/contrat';
 
-type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'tables' | 'especes' | 'fermeture' | 'rapports' | 'z';
+type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'salle' | 'tables' | 'especes' | 'fermeture' | 'rapports' | 'z';
 
 /** Racine du poste de caisse : l'état affiché est toujours celui renvoyé par Rust. */
 export function App({horsTauriAutorise = false}: {horsTauriAutorise?: boolean}) {
@@ -193,6 +194,19 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
     );
   } else if (ecran === 'tickets') {
     contenu = <Tickets etablissement={etablissement} moyens={moyens} sessionSeq={session?.seq ?? null} />;
+  } else if (ecran === 'salle') {
+    contenu = (
+      <Salle
+        moyens={moyens}
+        onPanier={setPanier}
+        onAjouter={() => setEcran('vente')}
+        onEncaisser={() => setEcran('paiement')}
+        onTicket={(t) => {
+          setTicket(t);
+          aller('ticket');
+        }}
+      />
+    );
   } else if (ecran === 'tables') {
     contenu = <Tables onPanier={setPanier} onEncaisser={() => setEcran('vente')} />;
   } else if (ecran === 'especes') {
@@ -236,7 +250,8 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
           <nav aria-label="Navigation du poste">
             {onglet('vente', 'Vente', session !== null)}
             {onglet('tickets', 'Tickets', session !== null)}
-            {onglet('tables', 'Tables', session !== null)}
+            {onglet('salle', 'Salle', session !== null)}
+            {onglet('tables', 'Bornes', session !== null)}
             {onglet('especes', 'Espèces', session !== null)}
             {onglet('fermeture', 'Fermeture', session !== null)}
             {onglet('rapports', 'Rapports')}

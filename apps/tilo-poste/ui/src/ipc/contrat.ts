@@ -54,6 +54,19 @@ export type {VueEvaluationRetour} from './genere/VueEvaluationRetour';
 export type {VueLigneRetournable} from './genere/VueLigneRetournable';
 export type {VueResumeTicket} from './genere/VueResumeTicket';
 export type {VueTiroir} from './genere/VueTiroir';
+export type {ModePartageDto} from './genere/ModePartageDto';
+export type {PartScissionDto} from './genere/PartScissionDto';
+export type {VueBon} from './genere/VueBon';
+export type {VueCouvertLigne} from './genere/VueCouvertLigne';
+export type {VueEnvoi} from './genere/VueEnvoi';
+export type {VueEvenementService} from './genere/VueEvenementService';
+export type {VueLigneBon} from './genere/VueLigneBon';
+export type {VuePartage} from './genere/VuePartage';
+export type {VuePlanSalle} from './genere/VuePlanSalle';
+export type {VueTable} from './genere/VueTable';
+export type {VueTableOuverte} from './genere/VueTableOuverte';
+export type {VueTableSalle} from './genere/VueTableSalle';
+export type {VueZone} from './genere/VueZone';
 
 export const VERSION_CONTRAT = 2;
 

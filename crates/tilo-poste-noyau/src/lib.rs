@@ -30,6 +30,7 @@ mod operations;
 mod peripheriques;
 mod reconstruction;
 pub mod referentiel;
+mod salle;
 pub mod services;
 mod sync;
 mod vues;

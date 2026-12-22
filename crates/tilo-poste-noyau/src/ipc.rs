@@ -414,6 +414,52 @@ pub enum Requete {
         /// Numéro du ticket de retour qui a émis le bon.
         numero: String,
     },
+    /// Plan de salle et occupation des tables (F-RES-01).
+    PlanSalle,
+    /// Ouvre une table dans le panier (nouvelle commande ou reprise de la commande ouverte).
+    OuvrirTable {
+        /// Code de la table.
+        table: String,
+        /// Couverts (à l'ouverture ou pour corriger).
+        #[serde(default)]
+        couverts: Option<u16>,
+    },
+    /// Pose la table (le panier retourne sur la table) ; pendant un partage, l'annule.
+    PoserTable,
+    /// Envoie en préparation les lignes nouvelles ou modifiées de la table (F-RES-02).
+    EnvoyerPreparation,
+    /// Transfère une commande vers une table libre (F-RES-05).
+    TransfererTable {
+        /// Table d'origine.
+        de: String,
+        /// Table de destination (libre).
+        vers: String,
+    },
+    /// Fusionne la commande d'une table dans celle d'une autre (F-RES-05).
+    FusionnerTables {
+        /// Table fusionnée (libérée).
+        source: String,
+        /// Table qui reçoit les lignes.
+        cible: String,
+    },
+    /// Affecte une ligne à un couvert (partage par couvert) ; `None` : ligne commune.
+    AffecterCouvert {
+        /// Numéro de ligne.
+        num: u32,
+        /// Couvert.
+        #[serde(default)]
+        couvert: Option<u16>,
+    },
+    /// Partage par article : les lignes choisies forment une part encaissée seule (un ticket).
+    ScinderTable {
+        /// Lignes et quantités prises.
+        lignes: Vec<PartScissionDto>,
+    },
+    /// Calcule les parts d'une addition (un ticket, N règlements).
+    CalculerPartage {
+        /// Mode de partage.
+        partage: ModePartageDto,
+    },
 }
 
 /// Opérateur connecté.
@@ -733,6 +779,14 @@ pub enum Reponse {
     PaniersAttente(Vec<VuePanierAttente>),
     /// Solde d'un bon d'avoir.
     SoldeAvoir(VueSoldeAvoir),
+    /// Plan de salle (F-RES-01).
+    PlanSalle(VuePlanSalle),
+    /// Table ouverte dans le panier.
+    Table(Box<VueTable>),
+    /// Bons de préparation émis (F-RES-02).
+    Envoi(VueEnvoi),
+    /// Parts d'une addition partagée (F-RES-04).
+    Partage(VuePartage),
     /// File des commandes à table (F-RES-12).
     CommandesTable(VueCommandesTable),
 }
@@ -1120,4 +1174,216 @@ pub struct VueRapportX {
     pub erreur_impression: Option<String>,
     /// Aperçu texte du rapport.
     pub apercu: Vec<String>,
+}
+
+/// Table du plan de salle et son occupation (F-RES-01).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueTableSalle {
+    /// Code de la table.
+    pub code: String,
+    /// Zone (vide : table hors plan).
+    pub zone: String,
+    /// Couverts habituels.
+    pub couverts_max: u16,
+    /// Position (grille 0 à 1000).
+    pub x: u16,
+    /// Position (grille 0 à 1000).
+    pub y: u16,
+    /// Forme (`CARREE`, `RONDE`, `RECTANGULAIRE`).
+    pub forme: String,
+    /// Commande ouverte sur la table.
+    pub ouverte: Option<VueTableOuverte>,
+}
+
+/// Commande ouverte sur une table (non fiscale).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueTableOuverte {
+    /// Identifiant de la commande (identifiant du panier).
+    pub commande: String,
+    /// Couverts.
+    pub couverts: u16,
+    /// Ouverture (RFC 3339).
+    pub ouverte_le: String,
+    /// Serveur (identifiant de l'opérateur).
+    pub serveur: String,
+    /// Nombre de lignes.
+    pub nb_lignes: u32,
+    /// Total TTC indicatif (calculé par `tilo-domain`), centimes.
+    pub ttc: i64,
+    /// Lignes nouvelles ou modifiées non encore envoyées en préparation.
+    pub a_envoyer: bool,
+    /// Table chargée dans le panier en cours.
+    pub active: bool,
+}
+
+/// Zone du plan de salle et ses tables.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueZone {
+    /// Code.
+    pub code: String,
+    /// Libellé.
+    pub libelle: String,
+    /// Tables.
+    pub tables: Vec<VueTableSalle>,
+}
+
+/// Entrée du journal de service (non fiscal, D-RES-03).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueEvenementService {
+    /// Instant (RFC 3339).
+    pub le: String,
+    /// Opérateur.
+    pub operateur: String,
+    /// Nature.
+    pub nature: String,
+    /// Détail.
+    pub detail: String,
+}
+
+/// Plan de salle et occupation des tables (F-RES-01).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VuePlanSalle {
+    /// Version du plan reçu du serveur (absent : aucun plan, codes de table libres).
+    pub version: Option<u32>,
+    /// Zones et tables du plan.
+    pub zones: Vec<VueZone>,
+    /// Tables ouvertes absentes du plan.
+    pub hors_plan: Vec<VueTableSalle>,
+    /// Table chargée dans le panier en cours.
+    pub active: Option<String>,
+    /// Bons de préparation en attente d'envoi à l'écran de cuisine.
+    pub bons_en_attente: u32,
+    /// Dernières entrées du journal de service, de la plus récente à la plus ancienne.
+    pub journal: Vec<VueEvenementService>,
+}
+
+/// Affectation d'une ligne à un couvert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueCouvertLigne {
+    /// Numéro de ligne.
+    pub num: u32,
+    /// Couvert (1 à n).
+    pub couvert: u16,
+}
+
+/// Table ouverte dans le panier en cours.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueTable {
+    /// Table.
+    pub table: String,
+    /// Identifiant de la commande de la table.
+    pub commande: String,
+    /// Couverts.
+    pub couverts: u16,
+    /// Ouverture (RFC 3339).
+    pub ouverte_le: String,
+    /// Serveur.
+    pub serveur: String,
+    /// Panier en cours (la table, ou la part en cours de partage).
+    pub panier: VuePanier,
+    /// Affectation des lignes aux couverts.
+    pub couverts_lignes: Vec<VueCouvertLigne>,
+    /// Lignes nouvelles ou modifiées non encore envoyées en préparation.
+    pub non_envoyees: Vec<u32>,
+    /// Bons déjà émis pour la commande.
+    pub rang_bons: u32,
+    /// Partage par article en cours : le panier est une part, le reste demeure sur la table.
+    pub partage_en_cours: bool,
+}
+
+/// Ligne d'un bon de préparation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueLigneBon {
+    /// Numéro de ligne.
+    pub num: u32,
+    /// Libellé.
+    pub libelle: String,
+    /// Quantité (millièmes, positive ; le sens est la nature du bon).
+    pub quantite_milli: i64,
+}
+
+/// Bon de préparation émis (non fiscal, sans prix).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueBon {
+    /// Identifiant stable.
+    pub bon_id: String,
+    /// Poste de préparation (code).
+    pub poste: String,
+    /// Libellé du poste.
+    pub libelle_poste: String,
+    /// `ENVOI` ou `ANNULATION`.
+    pub nature: String,
+    /// Rang dans la commande.
+    pub rang: u32,
+    /// Sortie (`ECRAN`, `IMPRIMANTE_POSTE`, `IMPRIMANTE_RESEAU`).
+    pub sortie: String,
+    /// Imprimé avec succès.
+    pub imprime: bool,
+    /// Erreur d'impression, en français.
+    pub erreur_impression: Option<String>,
+    /// Lignes.
+    pub lignes: Vec<VueLigneBon>,
+}
+
+/// Résultat d'un envoi en préparation (F-RES-02).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueEnvoi {
+    /// Table.
+    pub table: String,
+    /// Bons émis.
+    pub bons: Vec<VueBon>,
+    /// Bons en attente d'envoi à l'écran de cuisine.
+    pub bons_en_attente: u32,
+}
+
+/// Mode de partage de l'addition en montants (F-RES-04, un ticket et N règlements).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ModePartageDto {
+    /// Parts égales.
+    PartsEgales {
+        /// Nombre de parts.
+        parts: u16,
+    },
+    /// Montants annoncés par les convives ; le reste forme une dernière part.
+    Montants {
+        /// Montants, centimes.
+        montants: Vec<i64>,
+    },
+    /// Par couvert, d'après l'affectation des lignes.
+    ParCouvert,
+}
+
+/// Ligne prise dans une part (partage par article, N tickets).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PartScissionDto {
+    /// Numéro de ligne.
+    pub num: u32,
+    /// Quantité prise, millièmes.
+    pub quantite_milli: i64,
+}
+
+/// Parts calculées par `tilo-domain` (somme exacte du total, D-RES-02) : montants des règlements
+/// à saisir pour le ticket unique.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VuePartage {
+    /// Mode (`PARTS_EGALES`, `MONTANTS`, `PAR_COUVERT`).
+    pub mode: String,
+    /// Total à partager, centimes.
+    pub total: i64,
+    /// Parts, centimes (`Σ parts == total`).
+    pub parts: Vec<i64>,
 }
