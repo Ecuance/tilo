@@ -39,13 +39,19 @@ fn main() -> Resultat<()> {
         }
         for sous in SOUS_REPERTOIRES {
             let d = dossier.join(sous);
-            println!("cargo:rerun-if-changed={}", d.display());
+            // Seulement les chemins qui existent : cargo tient un chemin absent pour toujours
+            // modifié et relancerait ce script (et recompilerait ses dépendants) à chaque
+            // commande. Un nouveau sous-répertoire est rattrapé au premier changement de src/.
             if d.is_dir() {
+                println!("cargo:rerun-if-changed={}", d.display());
                 parcourir(&racine, &d, &mut fichiers)?;
             }
         }
         for nom in FICHIERS_CRATE {
-            println!("cargo:rerun-if-changed={}", dossier.join(nom).display());
+            let f = dossier.join(nom);
+            if f.is_file() {
+                println!("cargo:rerun-if-changed={}", f.display());
+            }
         }
     }
     for nom in FICHIERS_RACINE {

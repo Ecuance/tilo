@@ -33,14 +33,9 @@ filter = 'package(tilo-backoffice)'
 test-group = 'backoffice'
 
 [[profile.default.overrides]]
-filter = '''
-    binary_id(tilo-store-pg::ingestion) | binary_id(tilo-store-pg::export)
-    | binary_id(tilo-store-pg::catalogue) | binary_id(tilo-archivage::archivage)
-    | binary_id(tilo-mcp::outils) | binary_id(tilo-serveur::api) | binary_id(tilo-borne::api_pg)
-    | binary_id(tilo-sync::bout_en_bout_pg) | binary_id(tilo-simulateur::journee_pg)
-    | binary_id(tilo-poste-noyau::borne_table_pg) | binary_id(tilo-poste-noyau::referentiel_pg)
-    | binary_id(tilo-poste-noyau::synchronisation_pg) | package(tilo-essais-pg)
-'''
+# Tout binaire qui dépend de tilo-essais-pg teste sur PostgreSQL : le filtre suit les
+# déplacements de tests (un binary_id disparu fait refuser la configuration par nextest).
+filter = 'rdeps(tilo-essais-pg)'
 test-group = 'postgres'
 
 [profile.ci]

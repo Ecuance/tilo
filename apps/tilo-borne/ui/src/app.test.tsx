@@ -119,7 +119,7 @@ describe('borne de commande à table (F-RES-12)', () => {
     expect(await screen.findByText(/L'addition est demandée/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', {name: 'Plats'}));
-    expect(screen.getByText('Pizza')).toBeInTheDocument();
+    expect(await screen.findByText('Pizza')).toBeInTheDocument();
   });
 
   it('affiche le refus d’une borne révoquée', async () => {

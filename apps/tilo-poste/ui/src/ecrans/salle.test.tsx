@@ -145,10 +145,10 @@ describe('Service à table (F-RES-01 à F-RES-05)', () => {
       </ClientContext.Provider>,
     );
     await userEvent.click(await screen.findByRole('button', {name: 'T1 · libre'}));
-    const champ = screen.getByLabelText('Couverts de la table T1');
+    const champ = await screen.findByLabelText('Couverts de la table T1');
     await userEvent.clear(champ);
     await userEvent.type(champ, '3');
-    await userEvent.click(screen.getByRole('button', {name: 'Ouvrir la table'}));
+    await userEvent.click(await screen.findByRole('button', {name: 'Ouvrir la table'}));
     await waitFor(() => expect(tilo).toHaveBeenCalledWith({type: 'OUVRIR_TABLE', table: 'T1', couverts: 3}));
   });
 });

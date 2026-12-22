@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `261b535729d3393dbfe8d6df0c1804e73f542de119479d0d570e9357b551e35d945c98023a1724c823b2457770e31b3ff6f562db7bcb0ed84184a509aceb4aa2`
+Empreinte du périmètre (SHA-512) : `58a005acd481549e3ad5976c1bf808eb14c492b7492ad3e511d662308586ddd470dc0947e08f8d0de50d3a13caed13b88f2c3448ad40c4e0fbb268a2fba9cb0f`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -53,6 +53,8 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   serveur (JET `RESTAURATION`), `HEURE_CORRIGEE`, vérification d'intégrité périodique,
   ancrage externe des têtes de chaîne (RFC 3161, WORM) et `tilo-verify export --ancrage`,
   heure d'été UE pour la coupure journalière. Critères touchés : **inaltérabilité** et **archivage**.
+- Détection de changement du périmètre (`tilo-version/build.rs`) : `rerun-if-changed` limité aux
+  chemins existants ; calcul de l'empreinte inchangé. Aucun critère touché.
 - Chronologie des chaînes (TECH-HORO-01, INV-INALT-09) : toute écriture antidatée au-delà de la
   tolérance de la politique est refusée au poste (`HORLOGE_RECULEE`, JET `HORLOGE_ANOMALIE`,
   blocage jusqu'au retour de l'horloge, aucune date corrigée), rejetée et mise en quarantaine à

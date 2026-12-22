@@ -1,5 +1,7 @@
 # Productivité des agents et des tests
 
+> Suite : [audit de productivité du 22/12/2026](audit-productivite-2026-12-22.md) (tests, couverture, organisation, compilation ; plan d'action priorisé).
+
 Audit du 2026-12-21 (lot F), à refaire quand la machine ou le workspace change. Les mesures
 viennent d'un poste Windows 11 (6 cœurs, MSVC, toolchain 1.100.1) **pendant que 4 autres agents
 compilaient** : elles sont bruitées (±30 %) et ne valent que par ordre de grandeur. Les comparaisons
