@@ -455,6 +455,20 @@ pub(crate) async fn commande_verrouillee(
         .transpose()
 }
 
+/// Vrai si un débit de la commande est accepté (phase scellée dans la chaîne du site).
+async fn debit_accepte(
+    tx: &mut Transaction<'_, Postgres>,
+    commande_id: &str,
+) -> Result<bool, ErreurDepot> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM web.paiement WHERE commande_id = $1::uuid \
+         AND phase = 'ACCEPTEE' AND sens = 'DEBIT')",
+    )
+    .bind(commande_id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// Ajoute l'état `suivant` à une commande verrouillée par [`commande_verrouillee`].
 pub(crate) async fn ajouter_etat(
     tx: &mut Transaction<'_, Postgres>,
@@ -495,6 +509,9 @@ pub(crate) async fn ajouter_etat(
 /// Créneaux ouverts du site le jour local `jour` : règles de la version courante, délai minimal
 /// écoulé, places restantes. Les réservations des commandes expirées ou annulées ne comptent pas ;
 /// la capacité est celle de l'établissement, tous sites confondus.
+///
+/// `v.debut > c.debut - 5 heures` borne la lecture par l'index : un créneau dure au plus 240 min de
+/// l'horloge locale, soit 300 min réelles la nuit du passage à l'heure d'hiver.
 const CRENEAUX: &str = concat!(
     "WITH s AS (SELECT site, version, etablissement, fuseau, actif FROM web.site \
                 WHERE site = $1 ORDER BY version DESC LIMIT 1), \
@@ -506,6 +523,7 @@ const CRENEAUX: &str = concat!(
            WHERE s.actif AND r.jour_semaine = extract(isodow FROM $2::date)), \
      o AS (SELECT c.debut, c.fin, c.capacite - (SELECT count(*) FROM web.creneau_reservation v \
              WHERE v.etablissement = c.etablissement AND v.debut < c.fin AND v.fin > c.debut \
+               AND v.debut > c.debut - interval '5 hours' \
                AND (SELECT e.etat FROM web.commande_etat e WHERE e.commande_id = v.commande_id \
                     ORDER BY e.rang DESC LIMIT 1) NOT IN ('EXPIREE','ANNULEE')) AS places \
            FROM c WHERE c.debut >= $3::timestamptz + make_interval(mins => c.delai_min)) \
@@ -617,6 +635,20 @@ impl DepotPg {
         auteur: &AuteurAction,
         maintenant: Horodatage,
     ) -> Result<SiteWeb, ErreurDepot> {
+        self.definir_site_depuis(serveur, definition, None, auteur, maintenant)
+            .await
+    }
+
+    /// Comme [`DepotPg::definir_site`], seulement si la version courante est `attendue` (0 : site
+    /// absent) ; sinon [`ErreurDepot::VersionPerimee`]. `None` : aucun contrôle.
+    pub async fn definir_site_depuis(
+        &self,
+        serveur: &ChaineServeur,
+        definition: &DefinitionSite,
+        attendue: Option<u32>,
+        auteur: &AuteurAction,
+        maintenant: Horodatage,
+    ) -> Result<SiteWeb, ErreurDepot> {
         controler_definition(definition)?;
         let libelle = definition.libelle.trim();
         let regles: Vec<serde_json::Value> = definition
@@ -657,9 +689,13 @@ impl DepotPg {
                 definition.site
             )));
         }
-        let version = precedente
-            .as_ref()
-            .map_or(0, |(v, _)| *v)
+        let courante = precedente.as_ref().map_or(0, |(v, _)| *v);
+        crate::exiger_version(
+            || format!("site {}", definition.site),
+            attendue,
+            u32::try_from(courante).map_err(donnee)?,
+        )?;
+        let version = courante
             .checked_add(1)
             .ok_or_else(|| donnee("version de site hors plage"))?;
         let operation = if precedente.is_some() {
@@ -931,6 +967,7 @@ impl DepotPg {
              FROM web.commande c JOIN web.creneau_reservation r ON r.commande_id = c.commande_id \
              LEFT JOIN web.commande_client k ON k.commande_id = c.commande_id \
              WHERE c.site = $1 AND r.fin > $4::timestamptz \
+               AND r.debut > $4::timestamptz - interval '5 hours' \
                AND NOT EXISTS (SELECT 1 FROM web.commande_etat e \
                      WHERE e.commande_id = c.commande_id \
                        AND e.etat IN ('PAYEE','RETIREE','EXPIREE','ANNULEE'))",
@@ -1027,6 +1064,13 @@ impl DepotPg {
                 crate::retrait_web::exiger_non_reservee(&mut tx, &commande).await?;
             }
         }
+        // Débit accepté, vente pas encore scellée : la commande est payée, sa place reste prise.
+        if suivant == EtatCommandeWeb::Expiree && debit_accepte(&mut tx, commande_id).await? {
+            return Err(refus(format!(
+                "commande n° {} payée : sa vente reste à sceller",
+                commande.numero
+            )));
+        }
         ajouter_etat(&mut tx, &commande, suivant, acteur, motif, None, maintenant).await?;
         tx.commit().await?;
         self.commande_web(site, commande_id).await
@@ -1034,7 +1078,8 @@ impl DepotPg {
 
     /// Commandes `EN_PAIEMENT` dont le dernier paiement a été ouvert (à défaut, la commande reçue)
     /// depuis [`EXPIRATION_PAIEMENT_MS`] : couples (site, commande), des plus anciennes aux plus
-    /// récentes. L'appelant interroge le prestataire avant d'inscrire `EXPIREE`.
+    /// récentes. L'appelant interroge le prestataire avant d'inscrire `EXPIREE`. Une commande dont
+    /// un débit est accepté n'expire pas : elle est payée, sa vente reste à sceller.
     pub async fn commandes_web_a_expirer(
         &self,
         maintenant: Horodatage,
@@ -1044,10 +1089,16 @@ impl DepotPg {
             .checked_sub(EXPIRATION_PAIEMENT_MS)
             .and_then(|ms| Horodatage::depuis_ms_unix(ms).ok())
             .ok_or_else(|| donnee("instant hors plage"))?;
+        // `EN_PAIEMENT` est toujours le premier état, jamais un suivant ; les rangs se suivent.
         Ok(sqlx::query_as(
-            "SELECT c.site, c.commande_id::text FROM web.commande c \
-             WHERE (SELECT e.etat FROM web.commande_etat e WHERE e.commande_id = c.commande_id \
-                    ORDER BY e.rang DESC LIMIT 1) = 'EN_PAIEMENT' \
+            "WITH ouvertes AS MATERIALIZED (SELECT c.* FROM web.commande c \
+               WHERE c.mode_paiement = 'EN_LIGNE' \
+                 AND NOT EXISTS (SELECT 1 FROM web.commande_etat e \
+                       WHERE e.commande_id = c.commande_id AND e.rang = 2)) \
+             SELECT c.site, c.commande_id::text FROM ouvertes c \
+             WHERE NOT EXISTS (SELECT 1 FROM web.paiement a \
+                     WHERE a.commande_id = c.commande_id AND a.phase = 'ACCEPTEE' \
+                       AND a.sens = 'DEBIT') \
                AND coalesce((SELECT max(p.horodatage) FROM web.paiement p \
                              WHERE p.commande_id = c.commande_id AND p.phase = 'INITIEE' \
                                AND p.sens = 'DEBIT'), \
@@ -1069,6 +1120,7 @@ impl DepotPg {
         maintenant: Horodatage,
     ) -> Result<Vec<CommandeWeb>, ErreurDepot> {
         self.lire_commandes(
+            "r.debut > $2::timestamptz - interval '17 hours'",
             "s.etat IN ('EN_PAIEMENT','PAYEE','PAYEE_A_RETIRER','EN_PREPARATION') \
              AND s.creneau_fin::timestamptz > $2::timestamptz - interval '12 hours' \
              ORDER BY s.creneau_debut, s.numero LIMIT 500",
@@ -1084,7 +1136,9 @@ impl DepotPg {
         etablissement: &str,
         depuis: Horodatage,
     ) -> Result<Vec<CommandeWeb>, ErreurDepot> {
+        // Un créneau ne commence jamais avant la réception de sa commande.
         self.lire_commandes(
+            "r.debut >= $2::timestamptz",
             "s.etat NOT IN ('EN_PAIEMENT','EXPIREE','ANNULEE') \
              AND s.recue_le::timestamptz >= $2::timestamptz \
              ORDER BY s.recue_le DESC, s.numero DESC LIMIT 50",
@@ -1094,14 +1148,18 @@ impl DepotPg {
         .await
     }
 
+    /// `creneaux` borne la lecture par l'index des créneaux ; `filtre` porte sur l'état calculé.
     async fn lire_commandes(
         &self,
+        creneaux: &'static str,
         filtre: &'static str,
         etablissement: &str,
         instant: Horodatage,
     ) -> Result<Vec<CommandeWeb>, ErreurDepot> {
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT * FROM ({SELECTION_COMMANDE} WHERE c.etablissement = $1) s WHERE {filtre}"
+            "SELECT * FROM ({SELECTION_COMMANDE} \
+               WHERE c.etablissement = $1 AND r.etablissement = $1 AND {creneaux}) s \
+             WHERE {filtre}"
         )))
         .bind(etablissement)
         .bind(instant.en_rfc3339())

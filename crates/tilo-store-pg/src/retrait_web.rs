@@ -32,6 +32,15 @@ pub struct Retrait {
     pub reservee_par: Option<String>,
 }
 
+/// Page de commandes à remettre.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileRetraits {
+    /// Commandes.
+    pub commandes: Vec<Retrait>,
+    /// Vrai si d'autres commandes ne sont pas rendues : à signaler à l'écran.
+    pub tronquee: bool,
+}
+
 /// Issue d'un encaissement au retrait.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IssueEncaissement {
@@ -97,21 +106,65 @@ fn exiger_a_encaisser(c: &CommandeWeb) -> Result<(), ErreurDepot> {
 }
 
 impl DepotPg {
-    /// Commandes du site à remettre dans l'établissement (payées en ligne ou à encaisser), par
-    /// créneau.
-    pub async fn file_retraits(&self, etablissement: &str) -> Result<Vec<Retrait>, ErreurDepot> {
+    /// Commandes du site à remettre dans l'établissement (payées en ligne ou à encaisser), dont le
+    /// créneau a commencé il y a moins de 24 heures ou est à venir, par créneau. Les plus anciennes
+    /// sont rendues par [`DepotPg::retraits_anciens`] : elles ne chassent jamais celles du jour.
+    pub async fn file_retraits(
+        &self,
+        etablissement: &str,
+        maintenant: Horodatage,
+    ) -> Result<FileRetraits, ErreurDepot> {
+        self.lire_retraits(
+            etablissement,
+            maintenant,
+            "r.debut > $2::timestamptz - interval '24 hours'",
+            "s.creneau_debut, s.numero",
+        )
+        .await
+    }
+
+    /// Commandes du site jamais remises, dont le créneau a commencé il y a 24 heures ou plus, de la
+    /// plus récente à la plus ancienne. Rien ne les clôt d'office : une commande payée en ligne
+    /// reste due au client, le personnel la remet ou l'annule.
+    pub async fn retraits_anciens(
+        &self,
+        etablissement: &str,
+        maintenant: Horodatage,
+    ) -> Result<FileRetraits, ErreurDepot> {
+        self.lire_retraits(
+            etablissement,
+            maintenant,
+            "r.debut <= $2::timestamptz - interval '24 hours' \
+             AND c.commande_id = ANY (ARRAY(SELECT o.commande_id FROM web.commande o \
+                   WHERE o.etablissement = $1 AND NOT EXISTS (SELECT 1 FROM web.commande_etat f \
+                     WHERE f.commande_id = o.commande_id AND f.etat IN ('RETIREE','ANNULEE'))))",
+            "s.creneau_debut DESC, s.numero DESC",
+        )
+        .await
+    }
+
+    async fn lire_retraits(
+        &self,
+        etablissement: &str,
+        maintenant: Horodatage,
+        creneaux: &'static str,
+        ordre: &'static str,
+    ) -> Result<FileRetraits, ErreurDepot> {
+        // Une ligne de plus que la page : elle dit que la file est tronquée.
         let lignes = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT s.*, (SELECT CASE WHEN v.nature = 'RESERVEE' THEN v.poste END \
                FROM web.retrait_reservation v WHERE v.commande_id = s.commande_id::uuid \
                ORDER BY v.rang DESC LIMIT 1) AS reservee_par \
-             FROM ({SELECTION_COMMANDE} WHERE c.etablissement = $1) s \
+             FROM ({SELECTION_COMMANDE} \
+               WHERE c.etablissement = $1 AND r.etablissement = $1 AND {creneaux}) s \
              WHERE s.etat IN ('PAYEE','PAYEE_A_RETIRER','EN_PREPARATION','PRETE') \
-             ORDER BY s.creneau_debut, s.numero LIMIT {FILE_MAX}"
+             ORDER BY {ordre} LIMIT {FILE_MAX} + 1"
         )))
         .bind(etablissement)
+        .bind(maintenant.en_rfc3339())
         .fetch_all(&self.pool)
         .await?;
-        lignes
+        let mut commandes = lignes
             .iter()
             .map(|l| {
                 Ok(Retrait {
@@ -119,7 +172,14 @@ impl DepotPg {
                     reservee_par: sqlx::Row::try_get(l, "reservee_par")?,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, ErreurDepot>>()?;
+        let max = usize::try_from(FILE_MAX).map_err(crate::donnee)?;
+        let tronquee = commandes.len() > max;
+        commandes.truncate(max);
+        Ok(FileRetraits {
+            commandes,
+            tronquee,
+        })
     }
 
     /// Réserve l'encaissement d'une commande à un poste, et à lui seul ; renvoi du même poste

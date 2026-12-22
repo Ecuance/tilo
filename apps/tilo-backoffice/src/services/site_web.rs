@@ -399,6 +399,10 @@ fn vue_alerte(a: AlerteWeb) -> VueAlerte {
             "Ticket d'un poste pour une commande close ou payée en ligne",
             "Si le client a payé et reçu sa commande, le ticket est juste. Sinon, l'annuler sur le poste.",
         ),
+        NatureAlerte::PaiementSansIssue => (
+            "Paiement sans réponse du prestataire",
+            "Vérifier ce paiement chez le prestataire. S'il est accepté et que la commande n'est pas payée ici, rembourser le client.",
+        ),
     };
     let a_rembourser = matches!(
         a.nature,

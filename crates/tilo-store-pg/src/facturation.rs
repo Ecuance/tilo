@@ -33,7 +33,8 @@ use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::ticket::{TicketCanonV1, numero_document};
 
 use crate::{
-    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, donnee, operateur, vers_i64,
+    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, dernier_horodatage, donnee,
+    operateur, vers_i64,
 };
 
 /// Nombre maximal de tickets sur une facture.
@@ -225,15 +226,9 @@ async fn controler_chronologie(
     serveur: &ChaineServeur,
     maintenant: Horodatage,
 ) -> Result<(), ErreurDepot> {
-    let dernier: Option<String> = sqlx::query_scalar(
-        "SELECT to_char(max(horodatage) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-         FROM fiscal.enregistrement WHERE source_id = $1",
-    )
-    .bind(serveur.source_id().as_str())
-    .fetch_one(&mut **tx)
-    .await?;
-    if let Some(d) = dernier
-        && let Ok(d) = Horodatage::depuis_rfc3339(&d)
+    // Le dernier enregistrement horodaté, sous le verrou de tête : la chronologie de la chaîne est
+    // contrôlée à chaque ajout, inutile de la relire en entier.
+    if let Some(d) = dernier_horodatage(tx, serveur.source_id(), i64::MAX.unsigned_abs()).await?
         && maintenant < d
     {
         return Err(refus(format!(

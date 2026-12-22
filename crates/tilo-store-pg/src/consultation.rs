@@ -9,19 +9,53 @@
 //! Les montants restent dans les canons ; leur interprétation est faite en Rust par
 //! `tilo-fiscal` (TECH-JET-01), jamais par SQL ni par l'IHM.
 
+use std::collections::BTreeMap;
+
 use sqlx::Row;
 use tilo_fiscal::chaine::{EnregistrementScelle, hash_enregistrement};
+use tilo_fiscal::cloture::Agregats;
+use tilo_fiscal::domaine::Mode;
+use tilo_fiscal::impression::ImpressionCanonV1;
+use tilo_fiscal::jet::{CodeJet, EvenementJet};
+use tilo_fiscal::numerotation::TypeEnr;
 use tilo_fiscal::temps::DateMetier;
+use tilo_fiscal::ticket::TicketCanonV1;
 use tilo_referentiel::VersionScellee;
 
 use crate::catalogue::lire_version;
-use crate::{DepotPg, ErreurDepot, charger_enregistrement, donnee, vers_i64};
+use crate::{DepotPg, ErreurDepot, charger_enregistrement, donnee, vers_i64, vers_u64};
 
 /// Nombre maximal de lignes renvoyées par une page de liste.
 pub const LIMITE_MAX: u32 = 500;
 
 /// Nombre maximal de canons relus par [`DepotPg::lister_canons`] (filtrage fait en Rust).
 pub const LIMITE_BALAYAGE: u32 = 5_000;
+
+/// Durée maximale d'une période agrégée par [`DepotPg::agreger_tickets`] (une année, bissextile
+/// comprise). Au-delà, les clôtures signées font foi.
+pub const JOURS_AGREGES_MAX: i32 = 366;
+
+/// Tickets relus par page lors d'une agrégation.
+const PAGE_TICKETS: i64 = 200;
+
+/// Événements du JET de l'un des codes `$1`, source `$2`, journées `$3` à `$4`.
+const FILTRE_CODES: &str = "type_enr = 'JET' AND fiscal.code_jet(canon) = ANY($1) \
+     AND ($2::text IS NULL OR source_id = $2) \
+     AND ($3::date IS NULL OR date_metier >= $3::date) \
+     AND ($4::date IS NULL OR date_metier <= $4::date)";
+
+fn noms(codes: &[CodeJet]) -> Vec<&'static str> {
+    codes.iter().map(|c| c.nom()).collect()
+}
+
+/// Agrégats des tickets d'une période, par journée commerciale.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgregatsPeriode {
+    /// Journées qui ont des tickets réels.
+    pub jours: BTreeMap<DateMetier, Agregats>,
+    /// Tickets de formation écartés (CLAUDE.md règle 4).
+    pub nb_formation: u64,
+}
 
 /// Format SQL d'un instant UTC en RFC 3339 (millisecondes).
 const FORMAT_INSTANT: &str = "YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"";
@@ -242,6 +276,199 @@ impl DepotPg {
         .fetch_one(&self.pool)
         .await?;
         u64::try_from(n).map_err(|_| donnee("compte négatif"))
+    }
+
+    /// Événements du JET de l'un des `codes`, du plus récent au plus ancien, selon `selection`
+    /// (F-BO-07, F-FIS-08). La base présélectionne par l'index `fiscal.code_jet` ; chaque canon est
+    /// redécodé ici et son code comparé (TECH-JET-01). `limite` est bornée à [`LIMITE_BALAYAGE`] :
+    /// comparer à [`DepotPg::compter_jets_par_code`] pour signaler une troncature.
+    pub async fn lister_jets_par_code(
+        &self,
+        codes: &[CodeJet],
+        selection: &Selection<'_>,
+        limite: u32,
+        decalage: u32,
+    ) -> Result<Vec<LigneCanon>, ErreurDepot> {
+        let lignes = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT source_id, seq, type_enr, num_doc, date_metier::text AS date_metier, \
+             to_char(horodatage AT TIME ZONE 'UTC', '{FORMAT_INSTANT}') AS horodatage, hash, canon \
+             FROM fiscal.enregistrement WHERE {FILTRE_CODES} \
+             ORDER BY recu_le DESC, source_id, seq DESC LIMIT $5 OFFSET $6"
+        )))
+        .bind(noms(codes))
+        .bind(selection.source)
+        .bind(selection.du.map(DateMetier::en_texte))
+        .bind(selection.au.map(DateMetier::en_texte))
+        .bind(i64::from(limite.min(LIMITE_BALAYAGE)))
+        .bind(i64::from(decalage))
+        .fetch_all(&self.pool)
+        .await?;
+        lignes
+            .iter()
+            .map(|l| {
+                let ligne = LigneCanon {
+                    resume: resume(l)?,
+                    canon: l.try_get("canon")?,
+                };
+                let code = EvenementJet::depuis_canon(&ligne.canon)
+                    .map_err(donnee)?
+                    .code;
+                if codes.contains(&code) {
+                    Ok(ligne)
+                } else {
+                    Err(donnee(format!(
+                        "{} seq {} : code JET {} hors sélection (index à contrôler)",
+                        ligne.resume.source_id,
+                        ligne.resume.seq,
+                        code.nom()
+                    )))
+                }
+            })
+            .collect()
+    }
+
+    /// Nombre d'événements du JET de l'un des `codes` selon `selection`.
+    pub async fn compter_jets_par_code(
+        &self,
+        codes: &[CodeJet],
+        selection: &Selection<'_>,
+    ) -> Result<u64, ErreurDepot> {
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM fiscal.enregistrement WHERE {FILTRE_CODES}"
+        )))
+        .bind(noms(codes))
+        .bind(selection.source)
+        .bind(selection.du.map(DateMetier::en_texte))
+        .bind(selection.au.map(DateMetier::en_texte))
+        .fetch_one(&self.pool)
+        .await?;
+        vers_u64(n)
+    }
+
+    /// Dernière clôture de chaque source (ou de `source` seule), triée par source : son grand total
+    /// perpétuel est le courant, quel que soit son âge (LEG-CLOT-04). Une source sans clôture est
+    /// absente.
+    pub async fn dernieres_clotures(
+        &self,
+        source: Option<&str>,
+    ) -> Result<Vec<LigneCanon>, ErreurDepot> {
+        let lignes = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT e.source_id, e.seq, e.type_enr, e.num_doc, e.date_metier::text AS date_metier, \
+             to_char(e.horodatage AT TIME ZONE 'UTC', '{FORMAT_INSTANT}') AS horodatage, e.hash, \
+             e.canon FROM fiscal.tete_compteur t \
+             JOIN fiscal.chaine_index c ON c.source_id = t.source_id AND c.type_enr = t.type_enr \
+              AND c.num_doc = t.dernier_num_doc \
+             JOIN fiscal.enregistrement e ON e.source_id = c.source_id AND e.seq = c.seq \
+             WHERE t.type_enr = 'CLOTURE' AND ($1::text IS NULL OR t.source_id = $1) \
+             ORDER BY e.source_id"
+        )))
+        .bind(source)
+        .fetch_all(&self.pool)
+        .await?;
+        lignes
+            .iter()
+            .map(|l| {
+                Ok(LigneCanon {
+                    resume: resume(l)?,
+                    canon: l.try_get("canon")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Tickets réels agrégés par journée commerciale, de `du` à `au` inclus
+    /// ([`JOURS_AGREGES_MAX`] au plus), lus par pages : la mémoire ne dépend pas du nombre de
+    /// tickets. Un ticket illisible est une erreur, jamais une omission.
+    pub async fn agreger_tickets(
+        &self,
+        du: DateMetier,
+        au: DateMetier,
+    ) -> Result<AgregatsPeriode, ErreurDepot> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let jours: i32 = sqlx::query_scalar("SELECT $2::date - $1::date + 1")
+            .bind(du.en_texte())
+            .bind(au.en_texte())
+            .fetch_one(&mut *tx)
+            .await?;
+        if !(1..=JOURS_AGREGES_MAX).contains(&jours) {
+            return Err(ErreurDepot::PeriodeRefusee(jours));
+        }
+        let mut periode = AgregatsPeriode::default();
+        let mut jour = du;
+        loop {
+            let mut apres = (String::new(), 0_i64);
+            loop {
+                let page: Vec<(String, i64, Vec<u8>)> = sqlx::query_as(
+                    "SELECT source_id, seq, canon FROM fiscal.enregistrement \
+                     WHERE type_enr = 'TICKET' AND date_metier = $1::date \
+                       AND (source_id, seq) > ($2, $3) ORDER BY source_id, seq LIMIT $4",
+                )
+                .bind(jour.en_texte())
+                .bind(&apres.0)
+                .bind(apres.1)
+                .bind(PAGE_TICKETS)
+                .fetch_all(&mut *tx)
+                .await?;
+                for (source, seq, canon) in &page {
+                    let t = TicketCanonV1::depuis_canon(canon).map_err(|e| {
+                        donnee(format!("{source} seq {seq} : ticket illisible : {e}"))
+                    })?;
+                    if t.mode == Mode::Formation {
+                        periode.nb_formation = periode.nb_formation.saturating_add(1);
+                        continue;
+                    }
+                    periode
+                        .jours
+                        .entry(t.date_metier)
+                        .or_default()
+                        .ajouter_ticket(&t)
+                        .map_err(donnee)?;
+                }
+                let complete = i64::try_from(page.len()).map_err(donnee)? == PAGE_TICKETS;
+                match page.into_iter().next_back() {
+                    Some((source, seq, _)) if complete => apres = (source, seq),
+                    _ => break,
+                }
+            }
+            if jour >= au {
+                break;
+            }
+            jour = jour.lendemain().map_err(donnee)?;
+        }
+        tx.commit().await?;
+        Ok(periode)
+    }
+
+    /// Remises réussies (original et duplicatas, INA § 8) du ticket `seq` de `source`, comptées
+    /// sans verrou de tête : une remise concurrente peut manquer. L'écriture d'une remise recompte
+    /// sous verrou.
+    pub async fn nombre_remises_ticket(&self, source: &str, seq: u64) -> Result<u32, ErreurDepot> {
+        // Une remise suit toujours son ticket dans la chaîne.
+        let canons: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT e.canon FROM fiscal.chaine_index c \
+             JOIN fiscal.enregistrement e ON e.source_id = c.source_id AND e.seq = c.seq \
+             WHERE c.source_id = $1 AND c.type_enr = 'IMPRESSION' AND c.seq > $2 \
+               AND position(convert_to('\"seq\":' || $2, 'UTF8') IN e.canon) > 0 \
+             ORDER BY c.seq",
+        )
+        .bind(source)
+        .bind(vers_i64(seq)?)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut remises = 0_u32;
+        for canon in &canons {
+            let i = ImpressionCanonV1::depuis_canon(canon).map_err(donnee)?;
+            if i.nature.est_remise()
+                && i.type_document == TypeEnr::TICKET.as_str()
+                && i.document.seq.get() == seq
+            {
+                remises = remises.saturating_add(1);
+            }
+        }
+        Ok(remises)
     }
 
     /// État de synchronisation de toutes les sources enrôlées, triées par identifiant.

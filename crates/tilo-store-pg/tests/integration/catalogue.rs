@@ -14,7 +14,7 @@ use crate::commun;
 
 use std::collections::BTreeMap;
 
-use commun::base_neuve;
+use commun::{base_neuve, proprietaire};
 use tilo_fiscal::chaine::ContexteVerification;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
@@ -51,9 +51,10 @@ fn validateurs() -> Vec<String> {
 
 #[tokio::test]
 async fn import_publication_et_lecture_pg() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let srv = serveur();
     depot.enroler_serveur(&srv).await.unwrap();
     let versions = catalogue_test().unwrap().versions_scellees().unwrap();
@@ -207,10 +208,7 @@ async fn import_publication_et_lecture_pg() {
         "DELETE FROM referentiel.jeu",
         "UPDATE referentiel.article_version SET libelle = 'x'",
     ] {
-        assert!(
-            sqlx::query(sql).execute(depot.pool()).await.is_err(),
-            "{sql}"
-        );
+        assert!(sqlx::query(sql).execute(&proprio).await.is_err(), "{sql}");
     }
 }
 
@@ -287,9 +285,10 @@ fn serveur_de(source: &str) -> ChaineServeur {
 /// ni l'article ni ses prix, celui de l'établissement visé le contient.
 #[tokio::test]
 async fn portee_d_etablissements_publiee_pg() {
-    let Some((depot, _)) = base_neuve().await else {
+    let Some((depot, url)) = base_neuve().await else {
         return;
     };
+    let proprio = proprietaire(&url).await;
     let (e01, e02) = (serveur_de("SRV-E01"), serveur_de("SRV-E02"));
     depot.enroler_serveur(&e01).await.unwrap();
     depot.enroler_serveur(&e02).await.unwrap();
@@ -327,10 +326,7 @@ async fn portee_d_etablissements_publiee_pg() {
         "DELETE FROM referentiel.article_etablissement",
         "TRUNCATE referentiel.article_etablissement",
     ] {
-        assert!(
-            sqlx::query(sql).execute(depot.pool()).await.is_err(),
-            "{sql}"
-        );
+        assert!(sqlx::query(sql).execute(&proprio).await.is_err(), "{sql}");
     }
     // Ligne fille hors de la transaction de sa version : refusée (I-CAT-02).
     assert!(
@@ -339,7 +335,7 @@ async fn portee_d_etablissements_publiee_pg() {
              VALUES ($1::uuid, 2, 'E03')",
         )
         .bind(&cafe.version.id)
-        .execute(depot.pool())
+        .execute(&proprio)
         .await
         .is_err()
     );

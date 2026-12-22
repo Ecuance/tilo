@@ -23,7 +23,10 @@ base pgrust du homelab.
 - Modules : `catalogue` (édition et publication du référentiel), `organisation`
   (établissements, caisses), `borne`, `consultation`, `export` (export de contrôle vérifié par
   `tilo-verify`, TECH-ACCES-01), `archivage` (registre des archives, LEG-ARCH-*),
-  `administration`.
+  `administration`, `demarrage` (contrôle de la base au démarrage, INA § 3.2 et § 3.8), `trousseau`
+  (seules les clés liées par la genèse d'une source sont admises, TECH-STO-03).
+- **Verrous** : chaque connexion attend un verrou cinq secondes au plus ; au-delà,
+  `ErreurDepot::VerrouOccupe`, rien n'est écrit et l'opération peut être recommencée.
 
 Aucune fonction de modification ni de suppression n'existe, par construction : le blocage d'une
 source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout.
@@ -31,7 +34,12 @@ source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout.
 ## Tests
 
 Les tests d'intégration exigent une base PostgreSQL désignée par `TILO_TEST_DATABASE_URL`
-(jamais d'URL ni de secret dans le dépôt) ; sans elle, ils sont ignorés.
+(jamais d'URL ni de secret dans le dépôt). Sans elle ils sont ignorés, sauf si `CI` est définie ou si
+`TILO_EXIGER_PG=1` : ils échouent alors (`TILO_EXIGER_PG=0` en dispense). Le dépôt des tests travaille
+sous les droits réels du service (`caisse_app`) ; les falsifications passent par le propriétaire.
+
+Une migration qui touche `fiscal` ou `referentiel` change l'empreinte du schéma : le test
+`demarrage::schema_attendu` donne la nouvelle valeur de `EMPREINTE_SCHEMA`.
 
 ```sh
 cargo test -p tilo-store-pg

@@ -20,7 +20,7 @@
 //! enregistrements, en attendant les clôtures d'exercice par source (CL D-CLO-08). Aucune
 //! fonction de suppression ni de modification (CLAUDE.md règle 1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::Row;
 use tilo_fiscal::archive::{ArchiveCanonV1, ArchivePrecedente};
@@ -32,13 +32,12 @@ use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::{CodeJet, RoleRef};
 use tilo_fiscal::numerotation::{NatureSource, NumDoc, PolitiqueId, Seq, SourceId, TypeEnr};
 use tilo_fiscal::referentiel::decoder_manifeste;
-use tilo_fiscal::signature::AlgId;
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::trousseau::CleVerification;
 
 use super::{
-    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, donnee, empreinte, scellement,
-    vers_i64, vers_u64,
+    ChaineServeur, DepotPg, ErreurDepot, charger_enregistrement, charger_page, donnee, empreinte,
+    scellement, trousseau, vers_i64, vers_u64,
 };
 
 /// Codes JET que [`DepotPg::jet_archive`] accepte (chaîne `SRV-A`, AR § 11.3).
@@ -429,24 +428,13 @@ impl DepotPg {
                     })
                 }
             };
-            let mut enregistrements = Vec::new();
-            let positions: Vec<i64> = sqlx::query_scalar(
-                "SELECT seq FROM fiscal.enregistrement WHERE source_id = $1 AND seq BETWEEN $2 AND $3 \
-                 ORDER BY seq",
-            )
-            .bind(id)
-            .bind(vers_i64(de.get())?)
-            .bind(vers_i64(a.get())?)
-            .fetch_all(&mut *tx)
-            .await?;
+            let enregistrements =
+                charger_intervalle(&mut tx, id, vers_i64(de.get())?, vers_i64(a.get())?).await?;
             let attendus = a.get().checked_sub(de.get()).and_then(|n| n.checked_add(1));
-            if u64::try_from(positions.len()).ok() != attendus {
+            if u64::try_from(enregistrements.len()).ok() != attendus {
                 return Err(archive(format!(
                     "{id} : intervalle [{de}, {a}] incomplet en base (purge ?) : archive refusée"
                 )));
-            }
-            for seq in positions {
-                enregistrements.push(charger_enregistrement(&mut tx, id, seq).await?);
             }
             let contexte = if reprise.is_some() {
                 lire_contexte(&mut tx, id, de.get()).await?
@@ -462,27 +450,28 @@ impl DepotPg {
                 contexte,
             });
         }
-        for l in
-            sqlx::query("SELECT alg_id, spki_der, source_id FROM fiscal.cle_source ORDER BY key_id")
-                .fetch_all(&mut *tx)
-                .await?
-        {
-            let alg: i32 = l.try_get("alg_id")?;
-            let spki: Vec<u8> = l.try_get("spki_der")?;
-            let source: String = l.try_get("source_id")?;
-            let source = SourceId::nouveau(&source).map_err(donnee)?;
-            let utile = source.nature() == NatureSource::ServeurAssujetti
-                || intervalles.iter().any(|(s, _, _)| *s == source);
-            if utile {
-                donnees.cles.push(CleVerification::nouvelle(
-                    AlgId::depuis_code(
-                        u16::try_from(alg).map_err(|_| donnee("alg_id hors plage"))?,
-                    ),
-                    spki,
-                    Some(source),
-                ));
-            }
+        // Clés de SRV-A et des sources archivées, liées par leur genèse (TECH-STO-03).
+        let signataires: Vec<String> = sqlx::query_scalar(
+            "SELECT source_id FROM fiscal.source WHERE nature = 'SRV_ASSUJETTI'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut concernees: BTreeSet<SourceId> =
+            intervalles.iter().map(|(s, _, _)| s.clone()).collect();
+        for s in &signataires {
+            concernees.insert(SourceId::nouveau(s).map_err(donnee)?);
         }
+        for source in &concernees {
+            let Some((_, cles)) = trousseau::cles_source(&mut tx, source).await?.liees else {
+                return Err(archive(format!(
+                    "{source} : aucune paire de clés ne reproduit sa genèse : archive refusée"
+                )));
+            };
+            donnees.cles.extend(cles);
+        }
+        donnees
+            .cles
+            .sort_by(|a, b| a.key_id().octets().cmp(b.key_id().octets()));
         for l in sqlx::query(
             "SELECT DISTINCT ON (jeu_hash) jeu_hash, manifeste FROM referentiel.jeu ORDER BY jeu_hash, jet_seq",
         )
@@ -629,6 +618,25 @@ pub fn signataires_serveur(
     serveur.signataires()
 }
 
+/// Enregistrements complets `[de, a]` présents en base, lus par pages.
+async fn charger_intervalle(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    de: i64,
+    a: i64,
+) -> Result<Vec<EnregistrementScelle>, ErreurDepot> {
+    let mut liste = Vec::new();
+    let mut apres = de.saturating_sub(1);
+    loop {
+        let page = charger_page(tx, id, apres, a).await?;
+        let Some(dernier) = page.last() else {
+            return Ok(liste);
+        };
+        apres = vers_i64(dernier.en_tete.seq.get())?;
+        liste.extend(page);
+    }
+}
+
 /// Pièces de contexte d'une couverture reprise à `de` (voir [`SourceArchivee::contexte`]) :
 /// parcours des clôtures antérieures de la plus récente à la plus ancienne, arrêté dès qu'une
 /// clôture de chaque niveau a été vue ; puis enregistrements postérieurs au dernier Z (période
@@ -696,19 +704,9 @@ async fn lire_contexte(
         }
     };
     if let Some(apres) = debut_ouvert {
-        let ouverts: Vec<i64> = sqlx::query_scalar(
-            "SELECT seq FROM fiscal.enregistrement WHERE source_id = $1 AND seq > $2 AND seq < $3 \
-             ORDER BY seq",
-        )
-        .bind(id)
-        .bind(vers_i64(apres)?)
-        .bind(de_i)
-        .fetch_all(&mut **tx)
-        .await?;
-        for seq in ouverts {
-            if let Some(s) = vers_u64(seq).ok().filter(|s| !retenus.contains_key(s)) {
-                retenus.insert(s, charger_enregistrement(tx, id, seq).await?);
-            }
+        let debut = vers_i64(apres.saturating_add(1))?;
+        for e in charger_intervalle(tx, id, debut, de_i.saturating_sub(1)).await? {
+            retenus.entry(e.en_tete.seq.get()).or_insert(e);
         }
     }
     Ok(retenus.into_values().collect())

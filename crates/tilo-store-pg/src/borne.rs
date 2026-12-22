@@ -727,9 +727,10 @@ impl DepotPg {
         etablissement: &str,
     ) -> Result<FileCommandesTableDto, ErreurDepot> {
         let sql = format!(
-            "SELECT * FROM (SELECT {COLONNES_COMMANDE} FROM borne.commande c \
-               WHERE c.etablissement = $1) s \
-             WHERE s.etat NOT IN ('ENCAISSEE','ANNULEE') ORDER BY s.numero DESC LIMIT {FILE_MAX}"
+            "SELECT {COLONNES_COMMANDE} FROM borne.commande c \
+             WHERE c.etablissement = $1 AND NOT EXISTS (SELECT 1 FROM borne.commande_etat f \
+               WHERE f.commande_id = c.commande_id AND f.etat IN ('ENCAISSEE','ANNULEE')) \
+             ORDER BY c.numero DESC LIMIT {FILE_MAX}"
         );
         let mut commandes = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(etablissement)
@@ -869,6 +870,10 @@ impl DepotPg {
         if !borne.active() {
             return Err(refus("borne révoquée"));
         }
+        let mut tx = self.pool.begin().await?;
+        // Deux appuis simultanés : le second attend, puis lit la demande du premier.
+        let cle = format!("{}:{}", borne.borne_id, nature.code());
+        verrouiller(&mut tx, "demande", &cle).await?;
         let existante = sqlx::query(
             "SELECT d.demande_id, d.etablissement, d.table_code, d.nature, \
              to_char(d.emise_le AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS emise_le \
@@ -879,7 +884,7 @@ impl DepotPg {
         )
         .bind(&borne.borne_id)
         .bind(nature.code())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some(l) = existante {
             return demande_depuis(&l);
@@ -895,8 +900,9 @@ impl DepotPg {
         .bind(&borne.table)
         .bind(nature.code())
         .bind(maintenant.en_rfc3339())
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await?;
+        tx.commit().await?;
         demande_depuis(&ligne)
     }
 
