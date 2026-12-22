@@ -35,8 +35,15 @@ référentiel d'opérateurs (F-SEC-02) et les clés matérielles (F-SEC-07).
 
 **Après une restauration** : si des tickets ont pu être perdus, la source est figée et consultable
 (`SOURCE_FIGEE`). Un poste local ouvre sa source successeur (`P01` → `P01B`, `tilo-poste.json`
-réécrit, clés propres `cles-developpement/reel-P01B-*`) sur accord d'un responsable ; un poste
-synchronisé affiche la marche à suivre pour l'administrateur (ADR 0002, D-INA-10).
+réécrit, clés propres `cles-developpement/reel-P01B-*`) sur accord d'un responsable (ADR 0002,
+D-INA-10). Poste synchronisé, dans l'ordre :
+
+1. « Transmettre au serveur » : envoie les enregistrements de la source figée qu'il n'a pas reçus ;
+   il les refuse une fois la source remplacée ;
+2. l'administrateur enrôle le successeur (outil MCP `poste_remplacer`) ;
+3. le dossier `P-<etab>-P01B` est copié tel quel **dans** le répertoire de données ;
+4. « Ouvrir la nouvelle numérotation » (responsable) : clés du dossier reprises, réglages de la
+   caisse conservés. Sur une machine neuve, l'application s'ouvre directement sur ce dossier.
 
 ### Ouvrir un dossier de poste enrôlé (développement)
 

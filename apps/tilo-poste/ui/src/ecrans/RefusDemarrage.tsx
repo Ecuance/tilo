@@ -19,6 +19,8 @@ type Levee = 'heure' | 'restauration' | 'sans_plancher' | 'successeur' | null;
  *   serveur est inconnu, Rust refuse et un second accord explicite est demandé (TECH-NUM-01) ;
  * - source figée après une restauration, ou base perdue sans sauvegarde : ouverture d'une source
  *   successeur (ADR 0002). Aucun numéro n'est réutilisé et l'ancienne source reste consultable.
+ *   Poste relié au serveur : ce qu'il n'a pas reçu est d'abord transmis, puis l'administration
+ *   enrôle le successeur, dont le dossier est déposé sur la machine.
  */
 export function RefusDemarrage({
   refus,
@@ -39,11 +41,25 @@ export function RefusDemarrage({
 }) {
   const client = useClient();
   const [levee, setLevee] = useState<Levee>(null);
+  const [envoi, setEnvoi] = useState<{enCours: boolean; erreur: string | null}>({enCours: false, erreur: null});
   const altere = refus.code === 'BASE_ALTEREE' || refus.code === 'STOCKAGE';
   // INV-INALT-09, TECH-HORO-01 : aucune écriture antérieure au dernier enregistrement fiscal.
   const figee = refus.code === 'SOURCE_FIGEE';
   const horlogeReculee = refus.code === 'HORLOGE_RECULEE';
   const restaurable = altere && sauvegardeDisponible !== null;
+
+  const aTransmettre = figee && synchronise ? (sourcesFigees[0]?.non_transmis ?? 0) : 0;
+
+  const transmettre = async () => {
+    setEnvoi({enCours: true, erreur: null});
+    try {
+      await client.relancerSynchronisation();
+      onRedemarre?.(await client.demarrage());
+      setEnvoi({enCours: false, erreur: null});
+    } catch (e) {
+      setEnvoi({enCours: false, erreur: estErreurIpc(e) ? e.message : String(e)});
+    }
+  };
 
   const lever = async (f: () => Promise<VueDemarrage>) => {
     const d = await f();
@@ -106,19 +122,41 @@ export function RefusDemarrage({
               onClick={() => setLevee('successeur')}
             />
           )}
-          {synchronise && (figee || (altere && !restaurable)) && (
+          {synchronise && !successeurLocal && (figee || (altere && !restaurable)) && (
             <div>
               <Text weight="bold">Marche à suivre (poste relié au serveur)</Text>
               <ol>
                 <li>Encaissez sur un autre poste en attendant.</li>
+                {aTransmettre > 0 && (
+                  <li>
+                    Transmettez au serveur les enregistrements qu'il n'a pas reçus ({aTransmettre}) : il n'en
+                    acceptera plus une fois le poste remplacé.
+                  </li>
+                )}
                 <li>
-                  Demandez à l'administrateur d'enrôler un nouveau poste, avec un nouvel identifiant (par exemple P01B
-                  pour P01). Indiquez-lui l'ancien poste et son dernier enregistrement connu
-                  {sourcesFigees[0] ? ` : ${sourcesFigees[0].source}, n° ${sourcesFigees[0].seq}` : ''}.
+                  Demandez à l'administrateur de remplacer ce poste (par exemple P01B pour P01). Indiquez-lui l'ancien
+                  poste et son dernier enregistrement connu
+                  {sourcesFigees[0] ? ` : ${sourcesFigees[0].source}, n° ${sourcesFigees[0].seq}` : ''}, et si des
+                  tickets émis ensuite manquent.
                 </li>
-                <li>Installez le dossier du nouveau poste sur cette machine, à côté de l'ancien.</li>
-                <li>Conservez l'ancien dossier sans le modifier : il reste nécessaire en cas de contrôle.</li>
+                <li>
+                  Copiez le dossier du nouveau poste dans le répertoire de données indiqué ci-dessous, puis relancez
+                  l'application : l'ouverture de la nouvelle numérotation sera proposée.
+                </li>
+                <li>Ne supprimez rien dans ce répertoire : l'ancienne base reste nécessaire en cas de contrôle.</li>
               </ol>
+              {aTransmettre > 0 && (
+                <Button
+                  label="Transmettre au serveur"
+                  variant="primary"
+                  className="tactile"
+                  isDisabled={envoi.enCours}
+                  onClick={() => void transmettre()}
+                />
+              )}
+              {envoi.erreur !== null && (
+                <Banner status="error" title={titreErreur('SYNCHRONISATION')} description={envoi.erreur} />
+              )}
             </div>
           )}
           <SourcesFigees sources={sourcesFigees} etablissement="" moyens={[]} />

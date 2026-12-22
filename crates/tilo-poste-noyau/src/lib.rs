@@ -48,8 +48,9 @@ pub use noyau::{
     base_intacte, derniere_sauvegarde, restaurer_poste,
 };
 pub use noyau::{
-    DemandeSuccesseur, SourceFigee, designer_successeur, lire_ticket_fige, source_figee,
-    source_remplacee, tickets_figes,
+    DemandeSuccesseur, DernierZ, PredecesseurEnrole, SourceFigee, SuccesseurEnrole,
+    adopter_successeur, designer_successeur, lire_ticket_fige, source_figee, source_remplacee,
+    tickets_figes,
 };
 pub use peripheriques::Peripheriques;
 pub use referentiel::CatalogueReferentiel;
@@ -58,7 +59,7 @@ pub use services::{
     HorlogeFuseau, HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur,
     RegleHeureEte, RoleOperateur, Services, SignatairesLogiciels,
 };
-pub use sync::{FileOutbox, TacheSync};
+pub use sync::{FileOutbox, TacheSync, transmettre_source_figee};
 /// Pilotes des périphériques (configuration, transports, rendu ESC/POS).
 pub use tilo_peripheriques as pilotes;
 /// Écriture durable d'un fichier (temporaire, synchronisation, renommage).

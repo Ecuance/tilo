@@ -19,4 +19,8 @@ motif: string,
 /**
  * Source qui la remplace, si elle est désignée.
  */
-successeur: string | null, };
+successeur: string | null, 
+/**
+ * Enregistrements jamais acquittés par le serveur, à transmettre avant son remplacement.
+ */
+non_transmis: number, };

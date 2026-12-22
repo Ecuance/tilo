@@ -193,6 +193,7 @@ mod tiroir;
 mod vente;
 
 pub use automatique::{OrigineClotureAuto, TacheClotureAuto};
+pub(crate) use consultation::ouvrir_figee;
 pub use consultation::{lire_ticket_fige, tickets_figes};
 pub(crate) use exploitation::retenir_dernier_accuse;
 pub use exploitation::{
@@ -202,7 +203,8 @@ pub use exploitation::{
 pub(crate) use paiement_carte::tentative_citee;
 pub use paiement_carte::{MOYEN_CB, reference_reglement};
 pub use succession::{
-    DemandeSuccesseur, SourceFigee, designer_successeur, source_figee, source_remplacee,
+    DemandeSuccesseur, DernierZ, PredecesseurEnrole, SourceFigee, SuccesseurEnrole,
+    adopter_successeur, designer_successeur, source_figee, source_remplacee,
 };
 pub use tiroir::{CommandeTiroir, PermisTiroir, SEUIL_TIROIR_SESSION};
 

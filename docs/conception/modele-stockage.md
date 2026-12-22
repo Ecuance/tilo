@@ -1933,6 +1933,8 @@ Le `LOT_INGESTION` prouve qu'à `recu_le` (heure serveur, NTP) le serveur déten
 
 Si un poste a perdu des enregistrements non synchronisés (disque détruit) : JET serveur `PERTE_DONNEES {source, dernier_seq_acquitte, estimation (Z imprimé, relevés TPE)}`, signé par un responsable ; création d'une nouvelle source (**source successeur**) dont la genèse engage la tête connue de l'ancienne (§ 5.5). Jamais de reconstitution « inventée » d'enregistrements. Même règle pour une source serveur ou web dont la tête a reculé après une restauration (§ 6.5) : une source dont la tête a reculé n'est **jamais** réutilisée en écriture, ce qui interdit par construction d'émettre deux enregistrements différents sous le même numéro.
 
+**Mise en œuvre** (poste synchronisé, `DepotPg::remplacer_poste`, outil MCP `poste_remplacer`) : la source figée transmet d'abord ce que le serveur n'a pas reçu (sa chaîne est intègre jusqu'à sa tête restaurée ; § 7.3 s'applique sans changement). Puis, dans **une** transaction et sous le verrou de tête de l'ancienne source : enrôlement du successeur (genèse = tête connue du serveur), JET `CLE_ENROLEMENT`, `PARAM_FISCAL_MODIFIE`, `SOURCE_REMPLACEE` et, si le responsable constate une perte, `PERTE_DONNEES`. Ensuite l'ancienne source n'accepte plus d'enregistrement nouveau (423) ; un renvoi à l'identique reste acquitté. Le poste engage la tête du serveur reçue dans son dossier, jamais la sienne.
+
 ### 7.6 Postes virtuels web (e-commerce, back-office encaissant)
 
 *Révisé le 2026-12-22 sur les routes réelles ([ADR 0006](../adr/0006-site-poste-virtuel.md), proposé).*

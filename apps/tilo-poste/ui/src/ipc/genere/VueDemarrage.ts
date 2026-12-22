@@ -36,6 +36,7 @@ sauvegarde_disponible: string | null,
  */
 sources_figees: Array<VueSourceFigee>, 
 /**
- * Démarrage refusé, et ce poste peut ouvrir lui-même une source successeur.
+ * Démarrage refusé, et la source successeur peut être ouverte : poste local, ou dossier du
+ * successeur enrôlé présent.
  */
 successeur_local: boolean, };

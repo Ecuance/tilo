@@ -158,17 +158,33 @@ async fn source_successeur_reconnue_avec_ou_sans_tete_conservee() {
     demande.source_precedente = Some((ancien.source.clone(), lot[2].hash));
     let genese = depot.enroler(&demande).await.unwrap();
     let mut etat = EtatChaine::depuis_genese(nouveau.source.clone(), genese);
-    // L'ancienne chaîne avance encore : la tête liée n'est plus la dernière.
+    // Registre antérieur au refus des lots d'une source remplacée : l'ancienne chaîne a pu avancer
+    // encore, la tête liée n'est alors plus la dernière.
+    let lien = async |valeur: &str| {
+        let sql = format!(
+            "SET session_replication_role = replica; UPDATE fiscal.source \
+             SET source_precedente = {valeur} WHERE source_id = 'P-E01-P04'; \
+             SET session_replication_role = origin;"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&proprietaire(&url).await)
+            .await
+            .unwrap();
+    };
     let mut ancien_etat =
         EtatChaine::depuis_genese(ancien.source.clone(), lot[0].en_tete.prev_hash);
     for e in &lot {
         ancien_etat.avancer(e, &ancien.politique).unwrap();
     }
     let suite = ancien.tickets(&mut ancien_etat, 4, 4);
-    depot
+    lien("NULL, tete_precedente = NULL").await;
+    let r = depot
         .ingerer_lot(&ancien.source, &suite, b"{}")
         .await
         .unwrap();
+    assert!(matches!(r, ResultatLot::Accepte { .. }), "{r:?}");
+    let hash = lot[2].hash.en_hex();
+    lien(&format!("'P-E01-P03', tete_precedente = '\\x{hash}'")).await;
 
     let ingerer = async |lot: Vec<_>| {
         let r = depot

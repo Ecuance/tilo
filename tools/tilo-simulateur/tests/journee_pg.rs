@@ -99,6 +99,7 @@ async fn enroler(serveur: &ServeurSimule, racine: &Path, code: &str, profil: Pro
                 serveur_id: SERVEUR.to_owned(),
                 spki_serveur_pq: spki_pq,
                 spki_serveur_cl: spki_cl,
+                source_precedente: None,
             },
         )
         .unwrap();

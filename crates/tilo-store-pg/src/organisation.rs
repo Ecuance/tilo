@@ -9,6 +9,9 @@
 //! - [`DepotPg::enroler_poste`] : enrôlement d'une source de poste `P-<etab>-<poste>` (genèse,
 //!   clés publiques ML-DSA-87 + ECDSA P-384, tête) et fiche du poste dans **une** transaction,
 //!   avec les JET `CLE_ENROLEMENT` puis `PARAM_FISCAL_MODIFIE` (domaine `POSTE`).
+//! - [`DepotPg::remplacer_poste`] : le même enrôlement pour la source **successeur** d'un poste
+//!   (`P01` → `P01B`, ADR 0002, D-INA-10), avec en plus `SOURCE_REMPLACEE` et, si une perte est
+//!   constatée, `PERTE_DONNEES` (MS § 5.5, § 7.5). L'ancienne source n'accepte alors plus rien.
 //!
 //! Validation : double validation (deux validateurs distincts, REF § 1.5) ou mandat d'un agent
 //! (D-MCP-02, politique `AGENT_MANDATE`) : le JET porte alors le champ `validation` (mode
@@ -24,12 +27,15 @@ use tilo_fiscal::auteur::AuteurAction;
 use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::EtatChaine;
 use tilo_fiscal::hachage::{Empreinte512, sha512};
-use tilo_fiscal::jet::CodeJet;
+use tilo_fiscal::jet::{CodeJet, EvenementJet};
 use tilo_fiscal::numerotation::{NatureSource, SourceId};
 use tilo_fiscal::temps::Horodatage;
 
 use crate::catalogue::MENTION_MANDAT;
-use crate::{ChaineServeur, DepotPg, Enrolement, ErreurDepot, donnee, vers_i64};
+use crate::{
+    ChaineServeur, DepotPg, Enrolement, ErreurDepot, donnee, entier_canon, lire_tete,
+    source_remplacee, vers_i64,
+};
 
 /// Territoires de TVA admis (CAT, REF § 4.1).
 pub const TERRITOIRES: [&str; 4] = ["METROPOLE", "CORSE", "DOM_GMR", "DOM_GM"];
@@ -165,6 +171,28 @@ pub struct PosteEnregistre {
     pub jet: (String, u64),
     /// JET `CLE_ENROLEMENT` (seq dans la même chaîne).
     pub jet_enrolement_seq: u64,
+    /// Source successeur qui l'a remplacé (ADR 0002).
+    pub remplace_par: Option<String>,
+}
+
+/// Perte d'enregistrements constatée par un responsable (MS § 7.5). Rien n'est reconstitué.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PerteConstatee {
+    /// Dernier `seq` que l'ancienne source a émis, s'il est connu.
+    pub jusqu_a_seq: Option<u64>,
+    /// Estimations (Z imprimés, relevés du TPE).
+    pub estimations: String,
+}
+
+/// Remplacement d'une source par son successeur (ADR 0002, MS § 5.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remplacement {
+    /// Motif (vol, base perdue, sauvegarde ancienne restaurée…).
+    pub motif: String,
+    /// Responsable qui déclare le remplacement et, le cas échéant, la perte.
+    pub responsable: String,
+    /// Perte constatée ; `None` si le responsable déclare que rien ne manque.
+    pub perte: Option<PerteConstatee>,
 }
 
 /// Validation d'une version d'organisation (REF § 1.5, D-MCP-02).
@@ -316,6 +344,30 @@ impl FichePoste {
         })
     }
 
+    /// Comme [`Self::valider`], pour le successeur de `ancienne` : même établissement et même
+    /// poste physique, suffixe de génération postérieur (`P01` → `P01B` → `P01C`, D-INA-10).
+    pub fn valider_successeur(&self, ancienne: &SourceId) -> Result<FichePoste, ErreurDepot> {
+        let code = self.code.trim().to_ascii_uppercase();
+        let (base, generation) = generation(&code);
+        let mut fiche = FichePoste {
+            code: base.to_owned(),
+            ..self.clone()
+        }
+        .valider()?;
+        let prefixe = format!("P-{}-", fiche.etablissement);
+        let remplace = ancienne
+            .as_str()
+            .strip_prefix(&prefixe)
+            .map(self::generation);
+        if !remplace.is_some_and(|(b, g)| b == base && g < generation) {
+            return Err(refus(format!(
+                "{code} n'est pas un successeur de {ancienne} (suffixe de génération : P01 → P01B)"
+            )));
+        }
+        fiche.code = code;
+        Ok(fiche)
+    }
+
     fn canon(
         &self,
         version: u32,
@@ -350,6 +402,14 @@ impl FichePoste {
             ),
         ]))
         .map_err(donnee)
+    }
+}
+
+/// Code de poste et suffixe de génération (`P01B` → `P01`, `B`) ; `A` pour la première source.
+fn generation(code: &str) -> (&str, char) {
+    match code.char_indices().next_back() {
+        Some((i, l @ 'B'..='Z')) if i > 0 => (code.get(..i).unwrap_or(code), l),
+        _ => (code, 'A'),
     }
 }
 
@@ -578,7 +638,146 @@ impl DepotPg {
         auteur
             .valider()
             .map_err(|e| refus(format!("auteur : {e}")))?;
+        if demande.source_precedente.is_some() {
+            return Err(refus(
+                "remplacement d'un poste : motif et constat de perte exigés (MS § 7.5)",
+            ));
+        }
         let fiche = fiche.valider()?;
+        self.inscrire_poste(
+            serveur, fiche, demande, None, auteur, validation, maintenant,
+        )
+        .await
+    }
+
+    /// Enrôle la source successeur d'un poste (ADR 0002, D-INA-10, TECH-NUM-01) : même
+    /// transaction que [`Self::enroler_poste`], plus les JET `SOURCE_REMPLACEE` et, si une perte
+    /// est constatée, `PERTE_DONNEES`. `demande.source_precedente` porte l'ancienne source et sa
+    /// tête, contrôlée sous verrou : la genèse engage exactement ce que le serveur a reçu, et
+    /// l'ancienne source n'accepte ensuite plus aucun enregistrement nouveau. Refusé si elle est
+    /// déjà remplacée. Aucune écriture existante n'est touchée.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn remplacer_poste(
+        &self,
+        serveur: &ChaineServeur,
+        fiche: &FichePoste,
+        demande: &Enrolement,
+        remplacement: &Remplacement,
+        auteur: &AuteurAction,
+        validation: ValidationOrganisation<'_>,
+        maintenant: Horodatage,
+    ) -> Result<PosteEnregistre, ErreurDepot> {
+        auteur
+            .valider()
+            .map_err(|e| refus(format!("auteur : {e}")))?;
+        let Some((ancienne, _)) = &demande.source_precedente else {
+            return Err(refus("remplacement : source remplacée et sa tête exigées"));
+        };
+        let fiche = fiche.valider_successeur(ancienne)?;
+        let remplacement = Remplacement {
+            motif: texte(&remplacement.motif, "motif du remplacement", 200)?,
+            responsable: texte(&remplacement.responsable, "responsable", 80)?,
+            perte: match &remplacement.perte {
+                Some(p) => Some(PerteConstatee {
+                    jusqu_a_seq: p.jusqu_a_seq,
+                    estimations: texte(&p.estimations, "estimations de la perte", 500)?,
+                }),
+                None => None,
+            },
+        };
+        let r = Some(&remplacement);
+        self.inscrire_poste(serveur, fiche, demande, r, auteur, validation, maintenant)
+            .await
+    }
+
+    /// Premier code de successeur libre du poste `code` (`P01` → `P01B`).
+    pub async fn code_successeur(
+        &self,
+        etablissement: &str,
+        code: &str,
+    ) -> Result<String, ErreurDepot> {
+        let (base, courante) = generation(code);
+        for lettre in ('B'..='Z').filter(|l| *l > courante) {
+            let candidat = format!("{base}{lettre}");
+            let source = SourceId::nouveau(&format!("P-{etablissement}-{candidat}"))
+                .map_err(|e| refus(e.to_string()))?;
+            if self.tete(&source).await?.is_none() {
+                return Ok(candidat);
+            }
+        }
+        Err(refus(format!(
+            "aucun code de successeur libre après {code}"
+        )))
+    }
+
+    /// JET de la chaîne serveur qui constatent un remplacement (INA § 6.4.8).
+    fn jets_remplacement(
+        serveur: &ChaineServeur,
+        r: &Remplacement,
+        nouvelle: &SourceId,
+        (ancienne, seq, hash): (&SourceId, u64, Empreinte512),
+        auteur: &AuteurAction,
+        maintenant: Horodatage,
+    ) -> Result<Vec<EvenementJet>, ErreurDepot> {
+        let mut evs = vec![serveur.evenement(
+            CodeJet::SourceRemplacee,
+            maintenant,
+            vec![
+                ("ancienne", ValeurCanonique::chaine(ancienne.as_str())),
+                ("nouvelle", ValeurCanonique::chaine(nouvelle.as_str())),
+                (
+                    "tete_ancienne",
+                    ValeurCanonique::objet([
+                        ("seq", entier_canon(seq)?),
+                        ("hash", ValeurCanonique::chaine(&hash.en_hex())),
+                    ]),
+                ),
+                ("motif", ValeurCanonique::chaine(&r.motif)),
+            ],
+        )?];
+        if let Some(p) = &r.perte {
+            let de = seq.saturating_add(1);
+            if p.jusqu_a_seq.is_some_and(|a| a < de) {
+                return Err(refus(format!(
+                    "perte : le serveur a déjà reçu {ancienne} jusqu'au n° {seq}"
+                )));
+            }
+            let a = match p.jusqu_a_seq {
+                Some(a) => entier_canon(a)?,
+                None => ValeurCanonique::chaine("INCONNU"),
+            };
+            evs.push(serveur.evenement(
+                CodeJet::PerteDonnees,
+                maintenant,
+                vec![
+                    ("source", ValeurCanonique::chaine(ancienne.as_str())),
+                    ("dernier_seq_connu", entier_canon(seq)?),
+                    (
+                        "intervalle_perdu",
+                        ValeurCanonique::objet([("de", entier_canon(de)?), ("a", a)]),
+                    ),
+                    ("estimations", ValeurCanonique::chaine(&p.estimations)),
+                    ("responsable", ValeurCanonique::chaine(&r.responsable)),
+                ],
+            )?);
+        }
+        for ev in &mut evs {
+            ev.operateur = Some(crate::operateur(auteur));
+        }
+        Ok(evs)
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn inscrire_poste(
+        &self,
+        serveur: &ChaineServeur,
+        fiche: FichePoste,
+        demande: &Enrolement,
+        remplacement: Option<&Remplacement>,
+        auteur: &AuteurAction,
+        validation: ValidationOrganisation<'_>,
+        maintenant: Horodatage,
+    ) -> Result<PosteEnregistre, ErreurDepot> {
         let source = fiche.source()?;
         let formation = fiche.source_formation()?;
         if demande.source_id != source || source.nature() != NatureSource::Poste {
@@ -616,6 +815,18 @@ impl DepotPg {
             validation,
         )?;
         let mut tx = self.pool.begin().await?;
+        // Ordre des verrous : poste → SRV (MS § 7.2). Aucun lot de l'ancienne source ne peut
+        // s'intercaler entre la tête engagée dans la genèse et l'enrôlement.
+        let mut suite = Vec::new();
+        if let (Some(r), Some((ancienne, tete))) = (remplacement, &demande.source_precedente) {
+            let connue = lire_tete(&mut tx, ancienne.as_str(), true).await?;
+            if source_remplacee(&mut tx, ancienne).await? {
+                return Err(refus(format!("{ancienne} a déjà une source successeur")));
+            }
+            let seq = connue.map_or(0, |(seq, _, _)| seq);
+            let ancienne = (ancienne, seq, *tete);
+            suite = Self::jets_remplacement(serveur, r, &source, ancienne, auteur, maintenant)?;
+        }
         let mut etat: EtatChaine = self.etat_serveur(&mut tx, serveur).await?;
         Self::enroler_dans(&mut tx, demande, &pq, &cl, genese).await?;
         let mut enrolement = serveur.evenement(
@@ -641,6 +852,9 @@ impl DepotPg {
             .await?;
         let ev = serveur.evenement(CodeJet::ParamFiscalModifie, maintenant, details)?;
         let jet = self.jet_serveur(&mut tx, serveur, &mut etat, &ev).await?;
+        for ev in &suite {
+            self.jet_serveur(&mut tx, serveur, &mut etat, ev).await?;
+        }
         sqlx::query(
             "INSERT INTO referentiel.poste_version (id, version, valide_depuis, effet_au, \
              etablissement, code, libelle, profil, source_formation, hash_contenu, canon, \
@@ -678,6 +892,7 @@ impl DepotPg {
                 jet.en_tete.seq.get(),
             ),
             jet_enrolement_seq: jet_enrolement.en_tete.seq.get(),
+            remplace_par: None,
         })
     }
 
@@ -689,7 +904,9 @@ impl DepotPg {
         let lignes = sqlx::query(
             "SELECT DISTINCT ON (id) id, version, valide_depuis::text AS valide_depuis, \
              etablissement, code, libelle, profil, source_formation, jet_source_id, jet_seq, \
-             jet_enrolement_seq FROM referentiel.poste_version \
+             jet_enrolement_seq, (SELECT s.source_id FROM fiscal.source s \
+               WHERE s.source_precedente = poste_version.id LIMIT 1) AS remplace_par \
+             FROM referentiel.poste_version \
              WHERE $1::text IS NULL OR etablissement = $1 ORDER BY id, version DESC",
         )
         .bind(etablissement)
@@ -712,6 +929,7 @@ impl DepotPg {
                         vers_u64(l.try_get("jet_seq")?)?,
                     ),
                     jet_enrolement_seq: vers_u64(l.try_get("jet_enrolement_seq")?)?,
+                    remplace_par: l.try_get("remplace_par")?,
                 })
             })
             .collect()
@@ -769,6 +987,16 @@ mod tests {
         let mut mauvais = p.clone();
         mauvais.code = "X1".to_owned();
         assert!(mauvais.valider().is_err());
+        // Successeur (D-INA-10) : même poste, génération suivante ; jamais par l'enrôlement simple.
+        let ancienne = |s: &str| SourceId::nouveau(s).unwrap_or_else(|e| panic!("{e}"));
+        let mut b = p.clone();
+        b.code = "p01b".to_owned();
+        assert!(b.valider().is_err());
+        assert!(b.valider_successeur(&ancienne("P-PIZZ-P01")).is_ok());
+        assert!(p.valider_successeur(&ancienne("P-PIZZ-P01")).is_err());
+        for autre in ["P-PIZZ-P02", "P-AUTRE-P01", "P-PIZZ-P01B", "P-PIZZ-P01C"] {
+            assert!(b.valider_successeur(&ancienne(autre)).is_err(), "{autre}");
+        }
         assert_eq!(ProfilPoste::depuis_code("bar"), Some(ProfilPoste::Bar));
         assert_eq!(ProfilPoste::Comptoir.regime_defaut(), "A_EMPORTER");
     }

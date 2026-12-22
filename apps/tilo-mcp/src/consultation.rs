@@ -342,7 +342,7 @@ pub async fn referentiel(ctx: Contexte) -> Result<Value, ErreurOutil> {
         "roles": roles(),
         "moyens_paiement": non_tenu("moyens de paiement"),
         "parametres": non_tenu("paramètres"),
-        "gestion_postes": "etablissement_creer, poste_enroler (clés, certificat mTLS, configuration), postes_lister ; aucun outil de déblocage n'est exposé",
+        "gestion_postes": "etablissement_creer, poste_enroler (clés, certificat mTLS, configuration), poste_remplacer (source successeur), postes_lister ; aucun outil de déblocage n'est exposé",
     }))
 }
 

@@ -26,8 +26,8 @@ use crate::parametres::{
     EnrolementPoste, EtablissementFacultatif, EtatCompte, FiltresClotures, FiltresJet,
     FiltresListe, IdArticle, ModificationArticle, ModificationCategorie, Periode,
     ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
-    Publication, RefusPropositions, ReservationCategorie, Seuil, SourceFacultative,
-    ValidationPropositions, VerificationArchive,
+    Publication, RefusPropositions, RemplacementPoste, ReservationCategorie, Seuil,
+    SourceFacultative, ValidationPropositions, VerificationArchive,
 };
 use crate::{consultation, diagnostic, gestion, justification, organisation};
 
@@ -40,7 +40,8 @@ groupée en lot (paramètre lot), puis une seule décision par lot : par un huma
 (politique HUMAIN, défaut) ou par propositions_valider (politique AGENT_MANDATE, voir identite). Publication et archivage : confirmer=true après relecture \
 (catalogue_apercu). Montants saisis en euros (« 1,80 »), jamais de flottant. Magasins : etablissement_creer puis \
 poste_enroler (clés, certificat mTLS et configuration du poste préparés sans manipulation), catalogue_publier \
-publie un jeu par établissement.";
+publie un jeu par établissement. Caisse figée ou perdue : poste_remplacer (confirmer=true ; motif, responsable et \
+constat de perte déclarés par un responsable, jamais supposés).";
 
 /// Erreur de démarrage.
 #[derive(Debug, thiserror::Error)]
@@ -1097,6 +1098,30 @@ impl ServeurMcp {
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("poste_enroler", move |c| organisation::poste_enroler(c, p))
             .await
+    }
+
+    /// Remplace une caisse dont la source est figée (sauvegarde ancienne restaurée) ou perdue :
+    /// source successeur (P01 → P01B), clés, certificat mTLS et dossier de caisse ; JET
+    /// SOURCE_REMPLACEE et, si des enregistrements manquent, PERTE_DONNEES (mandat, confirmer).
+    /// L'ancienne source n'accepte ensuite plus aucun enregistrement : la faire transmettre avant.
+    #[tool(
+        name = "poste_remplacer",
+        annotations(
+            title = "Remplacer une caisse",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn poste_remplacer(
+        &self,
+        Parameters(p): Parameters<RemplacementPoste>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("poste_remplacer", move |c| {
+            organisation::poste_remplacer(c, p)
+        })
+        .await
     }
 
     /// Caisses enrôlées (toutes ou d'un établissement) et état de leur synchronisation.

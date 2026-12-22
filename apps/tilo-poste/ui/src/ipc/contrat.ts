@@ -133,6 +133,7 @@ export const TITRES_ERREURS: Record<string, string> = {
   SOURCE_FIGEE: 'Numérotation figée après une restauration',
   COMPOSANTS_DEVELOPPEMENT: "Poste non prêt pour l'exploitation",
   SAUVEGARDE: 'Sauvegarde ou restauration refusée',
+  SYNCHRONISATION: 'Envoi au serveur en échec',
   PLANCHER_INCONNU: 'Dernier numéro transmis au serveur inconnu',
   SAUVEGARDE_ABSENTE: 'Aucune sauvegarde disponible',
   REPONSE_INATTENDUE: 'Réponse inattendue',

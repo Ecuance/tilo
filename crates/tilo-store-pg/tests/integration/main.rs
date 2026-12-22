@@ -18,6 +18,7 @@ mod lectures;
 mod paiements_web;
 mod preparation;
 mod site_et_retrait;
+mod succession;
 mod trousseau;
 mod vente_en_ligne;
 mod version;

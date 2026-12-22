@@ -1749,6 +1749,76 @@ async fn etablissements_et_caisses_par_mandat(app: Application) {
     assert!(!err, "{v}");
     assert_eq!(v["nombre"], 1);
 
+    // Remplacement de la caisse : confirmation, puis déclaration du responsable exigées ; des
+    // enregistrements encore à transmettre le refusent. Rien n'est inscrit ni préparé.
+    let demande = |plus: Value| {
+        let mut d = json!({
+            "source": source,
+            "motif": "Sauvegarde ancienne restaurée",
+            "responsable": "Mme Martin",
+            "confirmer": true,
+        });
+        for (k, v) in plus.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        d
+    };
+    for refusee in [
+        json!({ "confirmer": false, "aucune_perte": true, "dernier_seq_poste": 0 }),
+        json!({}),
+        json!({ "aucune_perte": true }),
+        json!({ "aucune_perte": true, "dernier_seq_poste": 4 }),
+        json!({ "aucune_perte": true, "dernier_seq_poste": 0, "perte": { "estimations": "x" } }),
+        json!({ "dernier_seq_poste": 4, "perte": { "jusqu_a_seq": 3, "estimations": "x" } }),
+        json!({ "dernier_seq_poste": 4, "perte": { "estimations": "fin de la perte inconnue" } }),
+        json!({ "dernier_seq_poste": 4, "perte": { "jusqu_a_seq": 9, "estimations": "x" } }),
+    ] {
+        let (err, v) = appeler(&client, "poste_remplacer", demande(refusee.clone())).await;
+        assert!(err, "{refusee} : {v}");
+    }
+    let successeur = format!("P-{code}-P01B");
+    assert!(!postes.path().join(&successeur).exists());
+    // Refus de la base (motif trop long) après préparation : dossier mis de côté, outil relançable.
+    let perte = json!({ "perte": { "jusqu_a_seq": 7, "estimations": "Z imprimé n° 3" } });
+    let mut longue = demande(perte.clone());
+    longue["motif"] = json!("m".repeat(300));
+    let (err, _) = appeler(&client, "poste_remplacer", longue).await;
+    assert!(err);
+    assert!(!postes.path().join(&successeur).exists());
+
+    let (err, v) = appeler(&client, "poste_remplacer", demande(perte.clone())).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["poste"]["source"], successeur.as_str());
+    assert_eq!(v["source_precedente"]["dernier_seq"], 0);
+    let dossier = postes.path().join(&successeur);
+    let config: Value =
+        serde_json::from_slice(&std::fs::read(dossier.join("tilo-poste.json")).unwrap()).unwrap();
+    assert_eq!(config["poste"], "P01B");
+    assert_eq!(config["source_precedente"]["source_id"], source.as_str());
+    // Dossier autonome : chemins relatifs, autorité comprise, clés au nom de la source.
+    let ca = config["synchronisation"]["ca_serveur"].as_str().unwrap();
+    assert!(std::path::Path::new(ca).is_relative() && dossier.join(ca).exists());
+    assert!(
+        dossier
+            .join("cles-developpement/reel-P01B-ml-dsa-87.graine")
+            .exists()
+    );
+    let premier = v["poste"]["jet"]["seq"].as_u64().unwrap();
+    for (rang, attendu) in [(1, "SOURCE_REMPLACEE"), (2, "PERTE_DONNEES")] {
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": premier + rang }),
+        )
+        .await;
+        assert!(d.to_string().contains(attendu), "{d}");
+        assert!(d.to_string().contains(&source), "{d}");
+    }
+    let (err, _) = appeler(&client, "poste_remplacer", demande(perte)).await;
+    assert!(err, "déjà remplacée");
+    let (_, v) = appeler(&client, "postes_lister", json!({ "etablissement": code })).await;
+    assert_eq!(v["postes"][0]["remplace_par"], successeur.as_str(), "{v}");
+
     // Liste de prix d'établissement : établissement connu exigé.
     let (err, v) = appeler(
         &client,
