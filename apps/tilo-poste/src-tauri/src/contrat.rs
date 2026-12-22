@@ -101,8 +101,9 @@ pub enum RequetePoste {
         accepte_plancher_inconnu: bool,
     },
     /// Démarrage refusé, source figée ou base perdue sans sauvegarde : ouvre la source
-    /// successeur (`P01` → `P01B`, ADR 0002) sur accord d'un responsable, puis redémarre. Refusé
-    /// si le poste est synchronisé : le successeur est alors enrôlé par l'administration.
+    /// successeur (`P01` → `P01B`, ADR 0002) sur accord d'un responsable, puis redémarre. Un
+    /// poste synchronisé exige le dossier du successeur enrôlé par l'administration, déposé dans
+    /// le répertoire de données.
     OuvrirSourceSuccesseur {
         /// Responsable.
         responsable_id: String,
@@ -124,7 +125,8 @@ pub enum RequetePoste {
         /// Numéro.
         numero: String,
     },
-    /// Reprend l'envoi au serveur, suspendu après un refus définitif (F-SYN-02).
+    /// Reprend l'envoi au serveur, suspendu après un refus définitif (F-SYN-02). Démarrage refusé
+    /// pour une source figée : envoie au serveur ce qu'il n'a pas reçu d'elle (ADR 0002).
     RelancerSynchronisation,
 }
 
@@ -192,6 +194,9 @@ pub struct VueSourceFigee {
     pub motif: String,
     /// Source qui la remplace, si elle est désignée.
     pub successeur: Option<String>,
+    /// Enregistrements jamais acquittés par le serveur, à transmettre avant son remplacement.
+    #[serde(default)]
+    pub non_transmis: u64,
 }
 
 /// État de démarrage de l'application.
@@ -214,7 +219,8 @@ pub struct VueDemarrage {
     /// Sources figées du poste, de la plus récente à la plus ancienne.
     #[serde(default)]
     pub sources_figees: Vec<VueSourceFigee>,
-    /// Démarrage refusé, et ce poste peut ouvrir lui-même une source successeur.
+    /// Démarrage refusé, et la source successeur peut être ouverte : poste local, ou dossier du
+    /// successeur enrôlé présent.
     #[serde(default)]
     pub successeur_local: bool,
 }

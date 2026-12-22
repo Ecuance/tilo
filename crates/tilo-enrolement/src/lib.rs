@@ -384,6 +384,42 @@ pub struct VenteFichier {
     pub regimes_proposes: Vec<String>,
 }
 
+/// Dernier Z d'une source remplacée, tel que le serveur l'a reçu (CL § 4.6 ; centimes TTC).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DernierZFichier {
+    /// Numéro du Z.
+    pub numero: u64,
+    /// Date métier (`AAAA-MM-JJ`).
+    pub date: String,
+    /// Hash du Z (hexadécimal).
+    pub hash: String,
+    /// Grand total perpétuel.
+    pub perpetuel_ttc: i64,
+    /// Grand total perpétuel en valeur absolue.
+    pub perpetuel_abs_ttc: i64,
+    /// Tickets depuis l'origine.
+    pub nb_tickets: i64,
+}
+
+/// Source remplacée par celle du dossier (ADR 0002, MS § 5.5) : sa tête connue du serveur, que le
+/// poste engage dans la genèse de sa chaîne, à l'identique du serveur.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePrecedenteFichier {
+    /// Source remplacée.
+    pub source_id: String,
+    /// Numéro de la tête (0 : aucun enregistrement reçu).
+    pub seq: u64,
+    /// Hash de la tête (hexadécimal ; genèse si `seq` vaut 0).
+    pub hash: String,
+    /// Motif du remplacement.
+    pub motif: String,
+    /// Responsable qui l'a déclaré.
+    pub responsable: String,
+    /// Dernier Z reçu par le serveur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dernier_z: Option<DernierZFichier>,
+}
+
 /// `tilo-poste.json` d'un poste enrôlé : champs du format du poste Tauri (`ConfigFichier`),
 /// sans les champs facultatifs (périphériques simulés par défaut). Les champs inconnus du poste
 /// Tauri (périphériques…) sont ignorés à la relecture.
@@ -423,6 +459,9 @@ pub struct ConfigPosteFichier {
     /// Catalogue statique de développement (faux : référentiel publié par le serveur).
     #[serde(default)]
     pub catalogue_developpement: Option<bool>,
+    /// Source remplacée, pour une source successeur seulement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_precedente: Option<SourcePrecedenteFichier>,
     /// Paramètres de vente.
     pub vente: VenteFichier,
 }
@@ -752,6 +791,8 @@ pub struct PreparationPoste {
     pub spki_serveur_pq: Vec<u8>,
     /// Clé publique ECDSA P-384 du serveur (SPKI DER).
     pub spki_serveur_cl: Vec<u8>,
+    /// Source remplacée, si le poste est le successeur d'un autre (ADR 0002).
+    pub source_precedente: Option<SourcePrecedenteFichier>,
 }
 
 /// Nombre d'exercices civils suivants écrits dans la configuration d'un poste.
@@ -771,12 +812,20 @@ impl DossierPoste {
     /// serveur et `tilo-poste.json` (synchronisation active, référentiel du serveur). Refuse un
     /// dossier qui contient déjà des clés ou une configuration (aucune clé n'est écrasée).
     /// Renvoie les signataires de la chaîne réelle (clés publiques à enrôler).
+    ///
+    /// Le dossier d'un successeur est à déposer dans le répertoire du poste remplacé : ses jeux de
+    /// clés portent le code du poste (`reel-P01B`, une clé ne signe qu'une source) et ses chemins
+    /// sont relatifs au dossier, autorité du serveur comprise.
     pub fn preparer(
         &self,
         autorite: &AutoriteEnrolement,
         p: &PreparationPoste,
     ) -> Result<(SignataireMlDsa87, SignataireEcdsaP384), ErreurPki> {
-        if self.cles_presentes("reel") || self.config().exists() {
+        let jeu = |mode: &str| match p.source_precedente {
+            Some(_) => format!("{mode}-{}", p.poste),
+            None => mode.to_owned(),
+        };
+        if self.cles_presentes(&jeu("reel")) || self.config().exists() {
             return Err(ErreurPki::Dossier(format!(
                 "le dossier {} existe déjà : le déplacer avant de réenrôler (aucune clé n'est \
                  écrasée)",
@@ -791,11 +840,24 @@ impl DossierPoste {
                 ErreurPki::Dossier(format!("mise en service illisible : {}", p.mise_en_service))
             })?;
         let source = format!("P-{}-{}", p.etab_id, p.poste);
-        let cles = self.generer_cles("reel")?;
-        self.generer_cles("formation")?;
+        let cles = self.generer_cles(&jeu("reel"))?;
+        self.generer_cles(&jeu("formation"))?;
         self.ecrire_certificat(autorite, &source)?;
         self.ecrire_cles_serveur(&p.spki_serveur_pq, &p.spki_serveur_cl)?;
         let (cle_pq, cle_cl) = self.cles_serveur();
+        let mut ca_serveur = autorite.chemin_autorite_serveur();
+        if p.source_precedente.is_some() {
+            let copie = self.repertoire.join("serveur").join("ca-serveur.pem");
+            ecrire_nouveau(&copie, &lire(&ca_serveur)?)?;
+            ca_serveur = copie;
+        }
+        let chemin = |c: &Path| {
+            let relatif = p
+                .source_precedente
+                .as_ref()
+                .and_then(|_| c.strip_prefix(&self.repertoire).ok());
+            relatif.unwrap_or(c).display().to_string()
+        };
         let config = ConfigPosteFichier {
             developpement: true,
             etab_id: p.etab_id.clone(),
@@ -818,13 +880,14 @@ impl DossierPoste {
                 url_serveur: p.url_serveur.clone(),
                 serveur_id: p.serveur_id.clone(),
                 periode_secondes: 30,
-                ca_serveur: autorite.chemin_autorite_serveur().display().to_string(),
-                certificat_poste: self.certificat().display().to_string(),
-                cle_poste: self.cle_certificat().display().to_string(),
-                cle_serveur_ml_dsa_87: cle_pq.display().to_string(),
-                cle_serveur_ecdsa_p384: cle_cl.display().to_string(),
+                ca_serveur: chemin(&ca_serveur),
+                certificat_poste: chemin(&self.certificat()),
+                cle_poste: chemin(&self.cle_certificat()),
+                cle_serveur_ml_dsa_87: chemin(&cle_pq),
+                cle_serveur_ecdsa_p384: chemin(&cle_cl),
             },
             catalogue_developpement: Some(false),
+            source_precedente: p.source_precedente.clone(),
             vente: VenteFichier {
                 territoire: p.territoire.clone(),
                 regime_defaut: p.regime_defaut.clone(),

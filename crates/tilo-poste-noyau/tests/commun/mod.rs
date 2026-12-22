@@ -261,6 +261,7 @@ impl Banc {
                 repertoire: self.dir.path(),
                 source: &SourceId::nouveau(POSTE).unwrap(),
                 maintenant_ms: 50,
+                enrole: None,
             },
             self.services().authentificateur.as_ref(),
             "RESP-1",

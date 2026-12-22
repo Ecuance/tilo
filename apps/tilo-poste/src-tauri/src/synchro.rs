@@ -26,6 +26,22 @@ fn lire(repertoire: &Path, chemin: &str, role: &str) -> Result<Vec<u8>, String> 
 /// Client de synchronisation prêt à l'emploi, ou message d'erreur de configuration (en
 /// français). Une erreur ici n'empêche pas le poste de vendre hors ligne (TECH-NUM-01).
 pub fn construire_client(repertoire: &Path, cfg: &ConfigSyncFichier) -> Result<ClientSync, String> {
+    client(repertoire, cfg, None)
+}
+
+/// Client d'un envoi demandé et attendu par l'opérateur : une seule tentative, qu'il relance.
+pub fn construire_client_direct(
+    repertoire: &Path,
+    cfg: &ConfigSyncFichier,
+) -> Result<ClientSync, String> {
+    client(repertoire, cfg, Some(1))
+}
+
+fn client(
+    repertoire: &Path,
+    cfg: &ConfigSyncFichier,
+    tentatives: Option<u32>,
+) -> Result<ClientSync, String> {
     if !cfg.url_serveur.starts_with("https://") {
         return Err("url_serveur : https:// exigé (TLS 1.3 + mTLS)".to_owned());
     }
@@ -70,11 +86,11 @@ pub fn construire_client(repertoire: &Path, cfg: &ConfigSyncFichier) -> Result<C
             ))
             .map_err(|e| format!("{role} : {e}"))?;
     }
-    ClientSync::nouveau(
-        ConfigSync::nouvelle(&cfg.url_serveur, serveur_id, trousseau),
-        tls,
-    )
-    .map_err(|e| e.to_string())
+    let mut config = ConfigSync::nouvelle(&cfg.url_serveur, serveur_id, trousseau);
+    if let Some(n) = tentatives {
+        config.tentatives_max = n;
+    }
+    ClientSync::nouveau(config, tls).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

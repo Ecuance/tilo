@@ -12,8 +12,10 @@
 //! L'état est porté par `source-figee-<source>.json` (écriture durable), à côté des bases : une
 //! coupure à toute étape laisse la source figée, jamais une source en service deux fois.
 //!
-//! Limite : seul un poste **local** (sans synchronisation) ouvre lui-même sa source successeur.
-//! Un poste synchronisé doit être enrôlé au serveur (`SOURCE_REMPLACEE`, `PERTE_DONNEES`).
+//! Un poste **local** (sans synchronisation) choisit lui-même l'identifiant du successeur. Un
+//! poste synchronisé ouvre celui que l'administration a enrôlé (`SOURCE_REMPLACEE`,
+//! `PERTE_DONNEES` au JET du serveur) : [`SuccesseurEnrole`] impose alors l'identifiant et la
+//! tête connue du serveur, qui doit être la même des deux côtés de la genèse.
 
 use std::path::{Path, PathBuf};
 
@@ -45,15 +47,50 @@ const PREFIXE: &str = "source-figee-";
 /// Tête connue d'une source : numéro et empreinte (hexadécimal).
 type Tete = (u64, String);
 
-/// Dernier Z connu d'une source figée.
+/// Dernier Z connu d'une source figée (CL § 4.6 ; centimes TTC).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct DernierZ {
-    numero: u64,
-    date: String,
-    hash: String,
-    perpetuel_ttc: i64,
-    perpetuel_abs_ttc: i64,
-    nb_tickets: i64,
+#[serde(deny_unknown_fields)]
+pub struct DernierZ {
+    /// Numéro du Z.
+    pub numero: u64,
+    /// Date métier (`AAAA-MM-JJ`).
+    pub date: String,
+    /// Hash du Z (hexadécimal).
+    pub hash: String,
+    /// Grand total perpétuel.
+    pub perpetuel_ttc: i64,
+    /// Grand total perpétuel en valeur absolue.
+    pub perpetuel_abs_ttc: i64,
+    /// Tickets depuis l'origine.
+    pub nb_tickets: i64,
+}
+
+/// Source remplacée, telle que le serveur la connaît (`source_precedente` du dossier de poste).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PredecesseurEnrole {
+    /// Source remplacée.
+    pub source_id: String,
+    /// Numéro de sa tête au serveur (0 : aucun enregistrement reçu).
+    pub seq: u64,
+    /// Hash de cette tête, engagé dans la genèse du successeur (hexadécimal).
+    pub hash: String,
+    /// Motif du remplacement.
+    pub motif: String,
+    /// Responsable qui l'a déclaré.
+    pub responsable: String,
+    /// Dernier Z reçu par le serveur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dernier_z: Option<DernierZ>,
+}
+
+/// Source successeur enrôlée au serveur par l'administration.
+#[derive(Clone, Copy, Debug)]
+pub struct SuccesseurEnrole<'a> {
+    /// Source successeur.
+    pub source: &'a SourceId,
+    /// Source qu'elle remplace.
+    pub predecesseur: &'a PredecesseurEnrole,
 }
 
 /// Source figée : plus aucune écriture, remplacée ou à remplacer par une source successeur.
@@ -110,6 +147,53 @@ impl SourceFigee {
                 None => self.motif.clone(),
             },
         }
+    }
+
+    /// Reprend la tête connue du serveur, engagée dans la genèse qu'il a enregistrée, et le plus
+    /// récent des derniers Z connus. Refusé si la base locale porte un autre enregistrement à ce
+    /// numéro : les deux chaînes auraient divergé.
+    fn reprendre_serveur(
+        &mut self,
+        repertoire: &Path,
+        source: &SourceId,
+        p: &PredecesseurEnrole,
+    ) -> Result<(), ErreurNoyau> {
+        if p.source_id != self.source_id {
+            return Err(ErreurNoyau::Interdit(format!(
+                "le dossier installé remplace {}, pas {}",
+                p.source_id, self.source_id
+            )));
+        }
+        Empreinte512::depuis_hex(&p.hash).map_err(donnee)?;
+        if p.seq > 0
+            && let Some(hash) = hash_local(repertoire, source, p.seq)
+            && hash != p.hash
+        {
+            return Err(donnee(format!(
+                "l'enregistrement n° {} de {source} diffère de celui du serveur : prévenir \
+                 l'administration",
+                p.seq
+            )));
+        }
+        self.tete = Some((p.seq, p.hash.clone()));
+        let numero = |z: &Option<DernierZ>| z.as_ref().map_or(0, |z| z.numero);
+        if numero(&p.dernier_z) > numero(&self.dernier_z) {
+            self.dernier_z.clone_from(&p.dernier_z);
+        }
+        Ok(())
+    }
+
+    /// Enregistrements de la source que le serveur n'a pas acquittés (0 si elle est remplacée).
+    #[must_use]
+    pub fn non_transmis(&self, repertoire: &Path) -> u64 {
+        if self.successeur.is_some() {
+            return 0;
+        }
+        let acquitte = SourceId::nouveau(&self.source_id)
+            .ok()
+            .and_then(|s| DernierAccuse::lire(repertoire, &s).ok().flatten())
+            .map_or(0, |a| a.seq);
+        self.seq().saturating_sub(acquitte)
     }
 
     /// Prédécesseur à engager dans la genèse du successeur.
@@ -313,6 +397,56 @@ fn base_utilisable(repertoire: &Path, source: &SourceId) -> Result<bool, ErreurN
         .is_some_and(|e| e.en_tete.seq == seq && e.hash.en_hex() == a.hash))
 }
 
+/// Hash (hexadécimal) de l'enregistrement `seq` de la base locale, si elle est lisible et le porte.
+fn hash_local(repertoire: &Path, source: &SourceId, seq: u64) -> Option<String> {
+    if !super::base_intacte(repertoire, source) {
+        return None;
+    }
+    let base = repertoire.join(nom_fichier(source));
+    let store = StoreLocal::ouvrir(&base, source.mode(), OptionsOuverture::default()).ok()?;
+    let seq = Seq::depuis_lecture(seq).ok()?;
+    let lu = store.lire_chaine(source, seq, 1).ok()?;
+    lu.first()
+        .filter(|e| e.en_tete.seq == seq)
+        .map(|e| e.hash.en_hex())
+}
+
+/// Machine neuve : le dossier d'un successeur est ouvert directement, sans la base de l'ancienne
+/// source. Retient ce qu'il remplace, d'après le serveur, pour que la genèse et le JET
+/// `COMPTEURS_REPORT` soient les mêmes que sur l'ancienne machine. Sans effet si c'est déjà connu.
+pub fn adopter_successeur(
+    repertoire: &Path,
+    enrole: &SuccesseurEnrole<'_>,
+    maintenant_ms: i64,
+) -> Result<(), ErreurNoyau> {
+    if source_remplacee(repertoire, enrole.source)?.is_some() {
+        return Ok(());
+    }
+    let p = enrole.predecesseur;
+    let ancienne = SourceId::nouveau(&p.source_id).map_err(donnee)?;
+    if source_figee(repertoire, &ancienne)?.is_some()
+        || repertoire.join(nom_fichier(&ancienne)).exists()
+    {
+        return Err(ErreurNoyau::Interdit(format!(
+            "{ancienne} est encore présente dans ce répertoire : la remplacer par « Ouvrir la \
+             nouvelle numérotation »"
+        )));
+    }
+    let mut f = SourceFigee {
+        source_id: p.source_id.clone(),
+        motif: p.motif.clone(),
+        successeur: Some(enrole.source.as_str().to_owned()),
+        tete: None,
+        dernier_z: None,
+        restauration: None,
+        responsable_id: p.responsable.clone(),
+        responsable_nom: p.responsable.clone(),
+        figee_le_ms: maintenant_ms,
+    };
+    f.reprendre_serveur(repertoire, &ancienne, p)?;
+    f.ecrire(repertoire)
+}
+
 /// Avant toute ouverture : refuse une source figée, et fige celle qui vient d'être restaurée
 /// sans preuve que sa tête est bien la dernière émise. Rien n'est écrit dans sa chaîne.
 pub(super) fn controler_source_figee(
@@ -360,6 +494,8 @@ pub struct DemandeSuccesseur<'a> {
     pub source: &'a SourceId,
     /// Instant de la demande (ms Unix).
     pub maintenant_ms: i64,
+    /// Successeur enrôlé au serveur (poste synchronisé) ; `None` : le poste local en choisit un.
+    pub enrole: Option<SuccesseurEnrole<'a>>,
 }
 
 /// Désigne la source successeur d'une source figée, ou d'une source dont la base est perdue ou
@@ -375,6 +511,7 @@ pub fn designer_successeur(
         repertoire,
         source,
         maintenant_ms,
+        enrole,
     } = *demande;
     let r = RegistreAcces::ouvrir(repertoire, source.as_str()).authentifier(
         authentificateur,
@@ -408,9 +545,19 @@ pub fn designer_successeur(
     };
     r.id.clone_into(&mut f.responsable_id);
     r.nom_affiche.clone_into(&mut f.responsable_nom);
-    let successeur = match &f.successeur {
-        Some(s) => SourceId::nouveau(s).map_err(donnee)?,
-        None => {
+    let successeur = match (&f.successeur, enrole) {
+        (Some(s), Some(e)) if s != e.source.as_str() => {
+            return Err(ErreurNoyau::Interdit(format!(
+                "{source} est déjà remplacée par {s}"
+            )));
+        }
+        (_, Some(e)) => {
+            f.reprendre_serveur(repertoire, source, e.predecesseur)?;
+            f.successeur = Some(e.source.as_str().to_owned());
+            e.source.clone()
+        }
+        (Some(s), None) => SourceId::nouveau(s).map_err(donnee)?,
+        (None, None) => {
             let s = identifiant_successeur(repertoire, source)?;
             f.successeur = Some(s.as_str().to_owned());
             s

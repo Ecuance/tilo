@@ -499,6 +499,37 @@ pub struct EnrolementPoste {
     pub role: String,
 }
 
+/// Perte d'enregistrements constatée par un responsable.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PerteDeclaree {
+    /// Dernier numéro d'enregistrement émis par la caisse, s'il est connu.
+    pub jusqu_a_seq: Option<u64>,
+    /// Estimations du responsable (Z imprimés, relevés du TPE), jamais rédigées par l'agent.
+    pub estimations: String,
+}
+
+/// Remplacement d'une caisse dont la source est figée ou perdue.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemplacementPoste {
+    /// Doit valoir `true` : l'action est inscrite en ajout seul et ne peut pas être annulée.
+    pub confirmer: Option<bool>,
+    /// Source à remplacer (`P-E01-P01`).
+    pub source: String,
+    /// Libellé de la nouvelle source ; absent : celui de l'ancienne.
+    pub libelle: Option<String>,
+    /// Motif (sauvegarde ancienne restaurée, base perdue, vol…).
+    pub motif: String,
+    /// Nom du responsable qui déclare le remplacement et, le cas échéant, la perte.
+    pub responsable: String,
+    /// Dernier numéro d'enregistrement affiché par la caisse figée ; absent seulement si elle est
+    /// perdue ou ne peut plus rien transmettre.
+    pub dernier_seq_poste: Option<u64>,
+    /// `true` : le responsable déclare qu'aucun enregistrement ne manque (sinon : `perte`).
+    pub aucune_perte: Option<bool>,
+    /// Perte constatée (JET PERTE_DONNEES) ; exclusif de `aucune_perte`.
+    pub perte: Option<PerteDeclaree>,
+}
+
 /// Publication du catalogue.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct Publication {

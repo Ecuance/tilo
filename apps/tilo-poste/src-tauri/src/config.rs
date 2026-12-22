@@ -12,7 +12,7 @@ use tilo_fiscal::cloture::{Exercice, ParametresCloture};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::temps::DateMetier;
 use tilo_fiscal::ticket::Etablissement;
-use tilo_poste_noyau::{HorlogeFuseau, RegleHeureEte, ecrire_durable};
+use tilo_poste_noyau::{HorlogeFuseau, PredecesseurEnrole, RegleHeureEte, ecrire_durable};
 
 use crate::erreurs::ErreurDemarrage;
 
@@ -215,6 +215,10 @@ pub struct ConfigFichier {
     /// TPE intégré (F-PAI-04) ; absent : TPE autonome (D-TPE-01).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tpe: Option<ConfigTpeFichier>,
+    /// Source remplacée, telle que le serveur la connaît : source successeur enrôlée par
+    /// l'administration (ADR 0002).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_precedente: Option<PredecesseurEnrole>,
 }
 
 fn z_automatique_par_defaut() -> bool {
@@ -290,6 +294,7 @@ impl ConfigFichier {
                 ..ConfigVenteFichier::default()
             },
             tpe: None,
+            source_precedente: None,
         })
     }
 
@@ -400,8 +405,68 @@ impl ConfigFichier {
             mise_en_service: jour.en_texte(),
             exercice: courant,
             exercices_suivants: exercices.cloned().collect(),
+            source_precedente: None,
             ..self.clone()
         })
+    }
+
+    /// Dossier du successeur de `source` déposé dans le répertoire de données (sous-répertoire au
+    /// nom de la nouvelle source, outil MCP `poste_remplacer`), avec sa configuration.
+    pub fn dossier_successeur(
+        repertoire: &Path,
+        source: &SourceId,
+    ) -> Result<Option<(SourceId, Self)>, String> {
+        let Ok(entrees) = std::fs::read_dir(repertoire) else {
+            return Ok(None);
+        };
+        for e in entrees.flatten() {
+            let nom = e.file_name();
+            let Some(id) = nom.to_str().and_then(|n| SourceId::nouveau(n).ok()) else {
+                continue;
+            };
+            let Ok(octets) = std::fs::read(e.path().join(NOM_FICHIER)) else {
+                continue;
+            };
+            let c: ConfigFichier =
+                serde_json::from_slice(&octets).map_err(|e| format!("dossier {id} : {e}"))?;
+            if c.source_precedente
+                .as_ref()
+                .is_some_and(|p| p.source_id == source.as_str())
+                && c.source()? == id
+            {
+                return Ok(Some((id, c)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Configuration du successeur enrôlé : réglages de la caisse conservés (périphériques, TPE,
+    /// exercices), identité et accès au serveur du dossier `dossier`, dont les fichiers restent
+    /// en place.
+    pub fn pour_successeur_enrole(
+        &self,
+        successeur: &SourceId,
+        dossier: &Self,
+        jour: DateMetier,
+    ) -> Result<Self, String> {
+        let mut c = self.pour_successeur(successeur, jour)?;
+        c.libelle_poste.clone_from(&dossier.libelle_poste);
+        c.etablissement = dossier.etablissement.clone();
+        c.source_precedente.clone_from(&dossier.source_precedente);
+        c.synchronisation = dossier.synchronisation.clone();
+        let s = &mut c.synchronisation;
+        for chemin in [
+            &mut s.ca_serveur,
+            &mut s.certificat_poste,
+            &mut s.cle_poste,
+            &mut s.cle_serveur_ml_dsa_87,
+            &mut s.cle_serveur_ecdsa_p384,
+        ] {
+            if Path::new(chemin.as_str()).is_relative() {
+                *chemin = format!("{successeur}/{chemin}");
+            }
+        }
+        Ok(c)
     }
 
     /// Remplace `tilo-poste.json` (écriture durable).

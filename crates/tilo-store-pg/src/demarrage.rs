@@ -21,7 +21,7 @@ use crate::{ChaineServeur, DepotPg, ErreurDepot, donnee};
 /// Empreinte SHA-512 du schéma `fiscal` et `referentiel` que produisent les migrations de cette
 /// version, sur PostgreSQL 18. À recalculer avec chaque migration qui les touche : le test
 /// `demarrage::schema_attendu` donne la valeur.
-pub const EMPREINTE_SCHEMA: &str = "ae50b2d628f21db117064d71d6b7ce11f6559425f61bc49214cb52ce947a5e8f06d7531bc56e263e41175e3d10fc63ed8124a31c1bf0693405b52c308b5af04f";
+pub const EMPREINTE_SCHEMA: &str = "57b66b74bb47205b3b2f268e1afbb65fea9b92d398100ece4fe9f795656d2ac5cfc5a9f0cb0eef14f1f0b7c79e3c8808f126557684a9cacf900d5b9939383a05";
 
 /// Paramètres dont dépend la durabilité, et valeurs admises (la première est l'attendue).
 const PARAMETRES: [(&str, &[&str]); 4] = [

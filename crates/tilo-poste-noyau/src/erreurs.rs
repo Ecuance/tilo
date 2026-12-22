@@ -103,6 +103,9 @@ pub enum ErreurNoyau {
     /// concerne une remise (INA § 8.3).
     #[error("périphérique : {0}")]
     Peripherique(String),
+    /// Envoi au serveur d'une source figée en échec ; rien n'est perdu, il peut être relancé.
+    #[error("envoi au serveur : {0}")]
+    Synchronisation(String),
 }
 
 impl From<tilo_scellement::Erreur> for ErreurNoyau {
@@ -156,6 +159,7 @@ impl ErreurNoyau {
             ErreurNoyau::Bloque(_) => "BLOQUE",
             ErreurNoyau::Verrou => "VERROU",
             ErreurNoyau::Peripherique(_) => "PERIPHERIQUE",
+            ErreurNoyau::Synchronisation(_) => "SYNCHRONISATION",
         }
     }
 }

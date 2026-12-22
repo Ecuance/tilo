@@ -143,7 +143,10 @@ fn lire(store: &StoreLocal, source: &SourceId, numero: &str) -> Result<VueTicket
 }
 
 /// Ouvre la base d'une source figée, **vérifiée**, pour la seule lecture.
-fn ouvrir_figee(repertoire: &Path, source: &SourceId) -> Result<StoreLocal, ErreurNoyau> {
+pub(crate) fn ouvrir_figee(
+    repertoire: &Path,
+    source: &SourceId,
+) -> Result<StoreLocal, ErreurNoyau> {
     let base = repertoire.join(nom_fichier(source));
     if source_figee(repertoire, source)?.is_none() || !base.exists() {
         return Err(ErreurNoyau::DocumentInconnu(format!(

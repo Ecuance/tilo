@@ -242,7 +242,7 @@ async fn poste_virtuel(
 }
 
 /// Verdict de tilo-verify sur `dir`, clés et têtes ancrées d'après l'export intact `reference`.
-fn verifier(racine: &Path, dir: &Path, reference: &Path) -> Rapport {
+pub(crate) fn verifier(racine: &Path, dir: &Path, reference: &Path) -> Rapport {
     let origine = Fichiers::depuis_repertoire(reference)
         .unwrap()
         .lire()

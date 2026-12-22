@@ -314,7 +314,7 @@ pub enum ResultatLot {
         /// Description.
         motif: String,
     },
-    /// Source bloquée : intervention humaine.
+    /// Source bloquée, ou remplacée par une source successeur : intervention humaine.
     SourceBloquee,
     /// Source non enrôlée.
     SourceInconnue,
@@ -832,6 +832,13 @@ impl DepotPg {
                 },
                 accuse,
             });
+        }
+
+        // Source remplacée (ADR 0002, TECH-NUM-01) : la genèse du successeur engage cette tête,
+        // la chaîne ne s'allonge plus. Un renvoi de ce qui est déjà reçu reste acquitté.
+        if source_remplacee(&mut tx, source).await? {
+            tracing::warn!(source = %source, de_seq, "lot d'une source remplacée : refusé");
+            return sans_accuse(ResultatLot::SourceBloquee);
         }
 
         // 3. Vérification complète par tilo-fiscal, chronologie et contenu.
@@ -1623,6 +1630,20 @@ async fn lire_tete(
     let hash: Vec<u8> = ligne.try_get("dernier_hash")?;
     let bloquee: bool = ligne.try_get("bloquee")?;
     Ok(Some((vers_u64(seq)?, empreinte(&hash)?, bloquee)))
+}
+
+/// Vrai si une source successeur a été enrôlée pour `source` (ADR 0002). À lire sous le verrou de
+/// sa tête.
+async fn source_remplacee(
+    tx: &mut Transaction<'_, Postgres>,
+    source: &SourceId,
+) -> Result<bool, ErreurDepot> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM fiscal.source WHERE source_precedente = $1)",
+    )
+    .bind(source.as_str())
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 /// Horodatage du dernier enregistrement horodaté de la source jusqu'à `jusqu_a` (projection du

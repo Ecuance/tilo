@@ -25,7 +25,8 @@ use tilo_poste_noyau::ipc_tpe::{ActionTpe, StatutPaiementCarte};
 use tilo_poste_noyau::tpe::{ReglagesReprise, Scenario, TpeSimule};
 use tilo_poste_noyau::{
     DemandeRestauration, DemandeSuccesseur, ErreurNoyau, OrigineClotureAuto, PosteNoyau,
-    derniere_sauvegarde, designer_successeur, lire_ticket_fige, restaurer_poste, tickets_figes,
+    PredecesseurEnrole, SuccesseurEnrole, derniere_sauvegarde, designer_successeur,
+    lire_ticket_fige, restaurer_poste, source_figee, tickets_figes,
 };
 use tilo_sync::FileEnvoi;
 
@@ -117,6 +118,7 @@ fn designer(b: &Banc, s: &SourceId) -> Result<SourceId, ErreurNoyau> {
             repertoire: b.dir.path(),
             source: s,
             maintenant_ms: 43,
+            enrole: None,
         },
         b.services().authentificateur.as_ref(),
         "RESP-1",
@@ -205,6 +207,86 @@ fn source_restauree_figee_consultable_et_remplacee_sans_reutiliser_un_numero() {
     // Le successeur perdu à son tour : la génération suivante.
     std::fs::write(b.chemin(s.as_str()), b"perdue").unwrap();
     assert_eq!(designer(&b, &s).unwrap().as_str(), "P-E01-P01C");
+}
+
+/// Poste synchronisé : la genèse du successeur engage la tête du serveur, pas la tête locale ; un
+/// dossier étranger ou une base divergente sont refusés sans rien désigner.
+#[test]
+fn successeur_enrole_engage_la_tete_du_serveur() {
+    let b = Banc::nouveau();
+    let p = pret(&b);
+    vendre(&p);
+    p.cloture_z(None).unwrap();
+    b.regler(d(2027, 1, 5), 9, 0);
+    p.ouvrir_session(fond()).unwrap();
+    vendre(&p);
+    drop(p);
+    std::fs::write(b.chemin(POSTE), b"perdue").unwrap();
+    restaurer(&b).unwrap();
+    let chaine = b.relire(POSTE);
+    let recu = &chaine[chaine.len() - 3]; // le serveur n'a pas tout reçu
+    let s = SourceId::nouveau("P-E01-P01B").unwrap();
+    let bon = PredecesseurEnrole {
+        source_id: POSTE.to_owned(),
+        seq: recu.en_tete.seq.get(),
+        hash: recu.hash.en_hex(),
+        motif: "essai".to_owned(),
+        responsable: "Mme Martin".to_owned(),
+        dernier_z: None,
+    };
+    let designer = |p: &PredecesseurEnrole| {
+        designer_successeur(
+            &DemandeSuccesseur {
+                repertoire: b.dir.path(),
+                source: &source(),
+                maintenant_ms: 43,
+                enrole: Some(SuccesseurEnrole {
+                    source: &s,
+                    predecesseur: p,
+                }),
+            },
+            b.services().authentificateur.as_ref(),
+            "RESP-1",
+            "9999",
+        )
+    };
+    let autre = PredecesseurEnrole {
+        source_id: "P-E01-P02".to_owned(),
+        ..bon.clone()
+    };
+    assert!(matches!(designer(&autre), Err(ErreurNoyau::Interdit(_))));
+    let divergent = PredecesseurEnrole {
+        hash: chaine[0].hash.en_hex(),
+        ..bon.clone()
+    };
+    assert!(matches!(designer(&divergent), Err(ErreurNoyau::Donnee(_))));
+    let figee = || source_figee(b.dir.path(), &source()).unwrap().unwrap();
+    assert_eq!(figee().successeur, None);
+    assert_eq!(figee().non_transmis(b.dir.path()), chaine.len() as u64);
+
+    assert_eq!(designer(&bon).unwrap(), s);
+    assert_eq!(designer(&bon).unwrap(), s, "rejouable après une coupure");
+    assert_eq!(figee().non_transmis(b.dir.path()), 0);
+    drop(PosteNoyau::demarrer(b.config_de(&s), b.services()).unwrap());
+    let enrs = b.relire(s.as_str());
+    assert_eq!(verifier_journal(&enrs, 120_000), vec![]);
+    let store = tilo_store_local::StoreLocal::ouvrir(
+        &b.chemin(s.as_str()),
+        s.mode(),
+        tilo_store_local::OptionsOuverture::default(),
+    )
+    .unwrap();
+    let engagee = store.source_precedente(&s).unwrap().unwrap().tete;
+    assert_eq!(engagee, recu.hash);
+    // Le Z local, plus récent que celui du serveur, reste celui reporté (CL § 4.6).
+    let report = jets(&enrs)
+        .into_iter()
+        .find(|e| e.code.nom() == "COMPTEURS_REPORT")
+        .unwrap();
+    assert!(matches!(
+        report.details.get("perpetuel_reporte"),
+        Some(ValeurCanonique::Objet(_))
+    ));
 }
 
 #[test]
