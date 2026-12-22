@@ -77,7 +77,8 @@ Valkey n'est pas déployé : le back-office n'en a pas besoin à ce stade (sessi
 en mémoire).
 
 Les ports ne sont publiés que sur la boucle locale (`TILO_PUBLICATION_HOTE=127.0.0.1`).
-Le second facteur WebAuthn est exigé pour les écritures fiscales (`TILO_SECOND_FACTEUR`) ;
+Le second facteur WebAuthn est exigé pour les écritures fiscales et l'export de contrôle
+(`TILO_SECOND_FACTEUR` ; `AUCUN` est ignoré tant que `APP_ENV` vaut `production`, le défaut) ;
 `http://localhost` est un contexte sécurisé pour les navigateurs.
 
 ### Vérifier
@@ -142,7 +143,9 @@ pour des données fiscales réelles (CLAUDE.md, règles 1 et 6).
 | Horodatage | aucun | TSA RFC 3161 (`TILO_ARCHIVE_TSA_URL`), ré-horodatage RFC 4998 |
 | Archives | aucune | archive annuelle scellée sur stockage objet WORM (S3 Object Lock, mode compliance), rétention ≥ 10 ans |
 | Sauvegardes | aucune | sauvegardes PostgreSQL chiffrées et testées ; aucune purge sans archive vérifiée |
-| Exposition | boucle locale, HTTP pour le back-office | TLS 1.3 (groupes ML-KEM-1024) devant le back-office, second facteur WebAuthn |
+| Exposition | boucle locale, HTTP pour le back-office | TLS 1.3 (groupes ML-KEM-1024) devant le back-office, adresses du mandataire déclarées dans `TILO_MANDATAIRES_CONFIANCE` (sinon tous les clients partagent la même limite d'essais), second facteur WebAuthn |
+| Accès au back-office | inscrits au JET de la chaîne `SRV-E01` | chaîne serveur `SRV-<etablissement>` obligatoire : sans elle, ou si le JET est indisponible, aucune connexion n'est ouverte (TECH-JET-01) |
+| Borne de commande | jetons de QR permanents | QR photographié : le nombre de commandes est borné (6 par minute, 20 ouvertes par borne), mais révoquer et réimprimer le QR en cas d'abus |
 | Images | étiquette `edge` | version figée (`X.Y.Z`) épinglée par empreinte ; tout changement d'image est un **changement de version logicielle** inscrit au JET |
 
 Signature des images : les images ne sont **pas signées** pour l'instant. La signature cosign
@@ -186,6 +189,7 @@ Celles de chaque application, documentées dans leur README :
 |---|---|---|
 | tilo-serveur | `TILO_ECOUTE` | `0.0.0.0:8443` (mTLS obligatoire hors boucle locale) |
 | tilo-backoffice | `APP_BASE_PATH`, `SERVER_HOST`, `SERVER_PORT`, `APP_ENV` | `/app`, `0.0.0.0`, `8000`, `production` |
+| tilo-borne | `TILO_BORNE_ECOUTE` | `0.0.0.0:8444` ; heure de Paris avec heure d'été par défaut, `TILO_BORNE_DECALAGE_MIN` impose un décalage fixe |
 | tilo-backoffice | `TILO_EXPORTS_REPERTOIRE` | `/var/lib/tilo/exports` (volume conseillé) |
 
 Le back-office lit `APP_KEY` dans l'environnement ou dans le fichier `.env` du répertoire

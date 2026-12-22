@@ -14,6 +14,16 @@
 /crates/tilo-archivage/     @jmorille
 /crates/tilo-poste-noyau/   @jmorille
 /crates/tilo-peripheriques/ @jmorille
+/crates/tilo-version/       @jmorille
+/crates/tilo-facturation/   @jmorille
+/crates/tilo-tpe/           @jmorille
+
+# Identité des postes et transport (ADR 0001)
+/crates/tilo-tls/           @jmorille
+/crates/tilo-enrolement/    @jmorille
+
+# Applications (authentification, droits, écritures dans la chaîne serveur)
+/apps/                      @jmorille
 
 # Vérificateur d'intégrité remis à l'administration (Apache-2.0 OR MIT)
 /tools/tilo-verify/         @jmorille
@@ -30,4 +40,12 @@
 /LICENSE                    @jmorille
 /LICENSING.md               @jmorille
 /deny.toml                  @jmorille
-/.github/CODEOWNERS         @jmorille
+
+# Dépendances, toolchain, intégration continue et images livrées
+/Cargo.toml                 @jmorille
+/Cargo.lock                 @jmorille
+/rust-toolchain.toml        @jmorille
+/.cargo/                    @jmorille
+/.github/                   @jmorille
+/docker/                    @jmorille
+/docker-compose.yml         @jmorille

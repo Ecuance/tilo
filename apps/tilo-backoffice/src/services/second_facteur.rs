@@ -42,6 +42,23 @@ pub enum Politique {
     Aucun,
 }
 
+impl Politique {
+    /// Lit `TILO_SECOND_FACTEUR` ; `AUCUN` n'a d'effet que hors production.
+    #[must_use]
+    pub fn depuis_texte(texte: &str, production: bool) -> Self {
+        if !texte.trim().eq_ignore_ascii_case("AUCUN") {
+            return Politique::DroitsFiscaux;
+        }
+        if production {
+            tracing::error!(
+                "TILO_SECOND_FACTEUR=AUCUN refusé en production : second facteur exigé (D-REF-06)"
+            );
+            return Politique::DroitsFiscaux;
+        }
+        Politique::Aucun
+    }
+}
+
 /// Service du second facteur (configuration).
 #[derive(Clone, Debug)]
 pub struct SecondFacteur {
@@ -74,16 +91,17 @@ pub enum ErreurSecondFacteur {
 
 impl SecondFacteur {
     /// Lit la configuration (`TILO_SECOND_FACTEUR`, `TILO_WEBAUTHN_*`).
+    ///
+    /// `AUCUN` est ignoré en production (`APP_ENV=production`, valeur par défaut) : le second
+    /// facteur reste exigé.
     #[must_use]
-    pub fn depuis_config(config: &TiloConfig) -> Self {
-        let politique = if config.second_facteur.eq_ignore_ascii_case("AUCUN") {
+    pub fn depuis_config(config: &TiloConfig, production: bool) -> Self {
+        let politique = Politique::depuis_texte(&config.second_facteur, production);
+        if politique == Politique::Aucun {
             tracing::warn!(
                 "second facteur désactivé (TILO_SECOND_FACTEUR=AUCUN) : développement seulement"
             );
-            Politique::Aucun
-        } else {
-            Politique::DroitsFiscaux
-        };
+        }
         SecondFacteur {
             rp: Rp {
                 id: config.webauthn_rp_id.clone(),
@@ -198,7 +216,7 @@ pub async fn verifier_assertion(
     let defi = consommer_defi(session, "authentification", compte.id)?;
     let reponse: webauthn::ReponseAuthentification = serde_json::from_str(reponse)
         .map_err(|e| ErreurSecondFacteur::from(ErreurWebauthn::Format(e.to_string())))?;
-    let mut enrolees = cles(compte).await?;
+    let enrolees = cles(compte).await?;
     // Une clé d'algorithme hors politique (D-REF-06) n'est jamais proposée à la vérification.
     let (positions, connues): (Vec<usize>, Vec<CleConnue>) = enrolees
         .iter()
@@ -219,9 +237,21 @@ pub async fn verifier_assertion(
     let (indice, compteur) = webauthn::verifier_authentification(&sf.rp, &defi, &reponse, &connues)
         .map_err(ErreurSecondFacteur::from)?;
     let position = positions.get(indice).copied();
-    if let Some(cle) = position.and_then(|p| enrolees.get_mut(p)) {
-        let compteur = i64::from(compteur);
-        laravel::model::update!(cle { compteur }).await?;
+    if let Some(cle) = position.and_then(|p| enrolees.get(p)) {
+        // Compteur avancé seulement s'il n'a pas bougé depuis sa lecture : une même assertion
+        // présentée deux fois en même temps n'est acceptée qu'une fois.
+        let avances = CleWebauthn::query()
+            .filter(CleWebauthn::id.eq(cle.id))
+            .filter(CleWebauthn::compteur.eq(cle.compteur))
+            .update()
+            .compteur(i64::from(compteur))
+            .await?;
+        if avances != 1 {
+            return Err(ErreurSecondFacteur::from(ErreurWebauthn::Ceremonie(
+                "clé utilisée au même moment".to_owned(),
+            ))
+            .into());
+        }
     }
     Ok(())
 }
@@ -312,10 +342,16 @@ pub async fn utiliser_code(compte: &Compte, saisie: &str) -> laravel::Result<boo
         let _ = mots_de_passe::verifier(&code, None).await;
         return Ok(false);
     }
-    for mut c in candidats {
+    for c in candidats {
         if mots_de_passe::verifier(&code, Some(&c.empreinte)).await {
-            laravel::model::update!(c { utilise: true }).await?;
-            return Ok(true);
+            // Usage unique garanti par la base : une seule requête fait passer le code à utilisé.
+            let consommes = CodeSecours::query()
+                .filter(CodeSecours::id.eq(c.id))
+                .filter(CodeSecours::utilise.eq(false))
+                .update()
+                .utilise(true)
+                .await?;
+            return Ok(consommes == 1);
         }
     }
     Ok(false)
@@ -333,6 +369,18 @@ pub async fn codes_restants(compte: &Compte) -> laravel::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn second_facteur_toujours_exige_en_production() {
+        assert_eq!(Politique::depuis_texte("AUCUN", false), Politique::Aucun);
+        for texte in ["AUCUN", "aucun", " AUCUN ", "DROITS_FISCAUX", "", "?"] {
+            assert_eq!(
+                Politique::depuis_texte(texte, true),
+                Politique::DroitsFiscaux
+            );
+        }
+        assert_eq!(Politique::depuis_texte("", false), Politique::DroitsFiscaux);
+    }
 
     #[test]
     fn codes_de_secours() {

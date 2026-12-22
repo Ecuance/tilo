@@ -37,6 +37,9 @@ x-env-backoffice: &env-backoffice
   CACHE_STORE: memory
   QUEUE_CONNECTION: sync
   INERTIA_SSR: "false"
+  # Production par défaut : TILO_SECOND_FACTEUR=AUCUN n'a d'effet qu'avec APP_ENV=local.
+  APP_ENV: "${APP_ENV:-production}"
+  TILO_MANDATAIRES_CONFIANCE: "${TILO_MANDATAIRES_CONFIANCE:-}"
   TILO_SECOND_FACTEUR: "${TILO_SECOND_FACTEUR:-DROITS_FISCAUX}"
   TILO_WEBAUTHN_RP_ID: "${TILO_WEBAUTHN_RP_ID:-localhost}"
   TILO_WEBAUTHN_ORIGINE: "${TILO_BACKOFFICE_URL:-http://localhost:8000}"

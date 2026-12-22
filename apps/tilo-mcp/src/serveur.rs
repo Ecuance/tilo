@@ -47,6 +47,9 @@ pub enum ErreurDemarrage {
     /// Jeton refusé.
     #[error("authentification du jeton de service : {0}")]
     Jeton(#[from] jetons::ErreurJeton),
+    /// La trace de la session est exigée et n'a pas pu être inscrite.
+    #[error("session refusée, JET CONNEXION impossible : {0}")]
+    Jet(String),
 }
 
 /// Serveur MCP d'administration.
@@ -62,8 +65,9 @@ pub struct ServeurMcp {
 
 impl ServeurMcp {
     /// Authentifie le jeton (Argon2id) dans l'application, inscrit le JET `CONNEXION` de la
-    /// session de service (méthode `JETON_SERVICE`, terminal `MCP`) si la chaîne serveur est
-    /// configurée, et prépare le routeur.
+    /// session de service (méthode `JETON_SERVICE`, terminal `MCP`) et prépare le routeur. Comme
+    /// au back-office, pas de session sans trace en production ou dès que la chaîne serveur est
+    /// configurée ; sinon (développement) l'absence de trace est seulement signalée.
     pub async fn demarrer(
         app: Application,
         jeton: &str,
@@ -96,10 +100,11 @@ impl ServeurMcp {
         serveur
             .app
             .scope(async move || {
-                journaliser_connexion(&ctx).await;
+                journaliser_connexion(&ctx).await?;
                 journaliser_politique(&ctx).await;
+                Ok::<_, ErreurDemarrage>(())
             })
-            .await;
+            .await?;
         Ok(serveur)
     }
 
@@ -150,8 +155,8 @@ impl ServeurMcp {
 }
 
 /// JET `CONNEXION` de la session de service (opérateur `MCP:<identifiant>`) ; sans chaîne
-/// serveur (lecture seule), la session n'est tracée qu'au journal technique.
-async fn journaliser_connexion(ctx: &Contexte) {
+/// serveur et hors production, la session n'est tracée qu'au journal technique.
+async fn journaliser_connexion(ctx: &Contexte) -> Result<(), ErreurDemarrage> {
     let resultat = async {
         let registre = registre().await?;
         let serveur = registre.serveur()?;
@@ -180,10 +185,14 @@ async fn journaliser_connexion(ctx: &Contexte) {
         Ok(seq) => {
             tracing::info!(compte = %ctx.identite.compte.identifiant, seq, "session MCP ouverte (JET CONNEXION)")
         }
+        Err(e) if app::services::journal_acces::exigee() => {
+            return Err(ErreurDemarrage::Jet(e.to_string()));
+        }
         Err(e) => {
             tracing::warn!(compte = %ctx.identite.compte.identifiant, motif = %e, "session MCP ouverte sans JET (chaîne serveur indisponible)")
         }
     }
+    Ok(())
 }
 
 /// Inscrit au JET (`PARAM_MODIFIE`) la politique de validation fiscale si elle a changé depuis

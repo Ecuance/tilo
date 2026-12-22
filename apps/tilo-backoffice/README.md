@@ -6,7 +6,8 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
 ## Périmètre (MVP)
 
 - Comptes back-office (schéma PostgreSQL `backoffice`, ORM Laravel) : mots de passe **Argon2id**
-  (64 Mio, 3 passes, 4 voies ; jamais le bcrypt par défaut de Laravel), 5 tentatives par minute,
+  (64 Mio, 3 passes, 4 voies ; jamais le bcrypt par défaut de Laravel ; 4 calculs simultanés au
+  plus), 5 essais par identifiant et adresse (un essai rendu toutes les 3 minutes), 20 par minute et par adresse,
   rôles `ADMIN` / `GESTIONNAIRE` / `COMPTABLE` / `CONTROLEUR` / `LECTEUR`, traduits en droits du
   référentiel (REF § 9 : `LECTURE_FISCALE`, `EXPORT_CONTROLE`, `CATALOGUE_GERER`, `PARAM_FISCAL_*`…) ;
   le contrôleur (F-SEC-05) n'a que la lecture et les exports de contrôle.
@@ -15,12 +16,14 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   valeur probante), EdDSA et RS256 refusés ; attestation `none`, compteur de signatures contrôlé, 10 codes de secours hachés en Argon2id
   (usage unique). Un compte qui a une clé la présente à la connexion. Politique
   `TILO_SECOND_FACTEUR` : `DROITS_FISCAUX` (défaut, toute écriture fiscale exige une vérification
-  dans la session) ou `AUCUN` (développement). Le premier enrôlement se fait avec le seul mot de
+  dans la session, export de contrôle compris) ou `AUCUN` (développement seulement : ignoré, avec une
+  erreur au journal technique, quand `APP_ENV=production`, valeur par défaut). Le premier enrôlement se fait avec le seul mot de
   passe (amorçage), les suivants après vérification. Écarts au protocole : [addendum 1 à l'ADR
   0001](../../docs/adr/0001-addendum-1-second-facteur-webauthn.md) (accepté le 2026-12-19).
 - Catalogue : articles et prix datés relus par `tilo-store-pg` ; import d'un fichier
-  (`importer_catalogue` : JET `PARAM_*`, double validation des données fiscales par un second
-  gestionnaire authentifié) ; publication d'un jeu (`publier_catalogue` : JET
+  (`importer_catalogue` : JET `PARAM_*`). Un fichier qui apporte une classe fiscale, un taux ou une
+  règle de TVA n'est pas écrit : il devient une proposition (`/catalogue/propositions`), acceptée
+  en bloc par un autre gestionnaire dans sa propre session, avec son second facteur ; publication d'un jeu (`publier_catalogue` : JET
   `REFERENTIEL_PUBLIE` doublement signé).
 - **Édition du catalogue** (`/catalogue/articles`, `/catalogue/promotions`) : chaque formulaire
   produit une nouvelle version (ajout seul) écrite par `importer_catalogue` ; montants saisis
@@ -81,6 +84,11 @@ valider une à une est un non-sens ergonomique. Règles pour toute page du back-
   chaîne serveur, en une transaction (INA § 11.3, ADR 0002). L'export N est attesté par
   l'enregistrement visible dans les exports suivants et l'archive. `backoffice.exports_controle` n'est
   qu'un index (colonne « Trace fiscale » : source et seq de l'enregistrement), pas une preuve.
+- **Accès au JET** (TECH-JET-01, `services::journal_acces`) : `CONNEXION`, `DECONNEXION`,
+  `ECHEC_CONNEXION`, `COMPTE_VERROUILLE`, `SECRET_UTILISATEUR_MODIFIE`, et `PARAM_MODIFIE` pour les
+  comptes et jetons créés en console. Jamais la saisie ni l'adresse IP ; un identifiant inconnu est
+  inscrit `INCONNU`. Échecs agrégés (D-INA-09) : 1 à 5, puis 10, 20, 40… par série de 24 heures. Le
+  verrou porte sur le couple identifiant et adresse : un tiers ne bloque pas le compte d'autrui.
 - **Auteur au JET** : imports, propositions, validations et publications du catalogue inscrivent
   l'auteur (`compte`, `role`, `origine`, `second_facteur`) dans le JET (`PARAM_*`,
   `REFERENTIEL_PUBLIE`).
@@ -120,6 +128,14 @@ export TILO_CLE_MLDSA87=/chemin/hors/depot/mldsa87.pk8 TILO_CLE_ECDSA_P384=/chem
 export TILO_WEBAUTHN_RP_ID=bo.exemple.fr TILO_WEBAUTHN_ORIGINE=https://bo.exemple.fr
 ```
 
-Sans ces variables, le back-office reste en lecture seule. Le test `tests/edition.rs` couvre la
+Sans ces variables, le back-office de **développement** (`APP_ENV=local`) reste en lecture seule et
+ses accès ne sont pas inscrits au JET. En **production**, ou dès que `TILO_SERVEUR_SOURCE` est
+renseignée, une connexion qui ne peut pas être inscrite est refusée (503), comme les commandes
+`compte:*` et `jeton:*`. La chaîne `SRV-A` n'accepte pas les accès : utiliser `SRV-<etablissement>`.
+
+Derrière un mandataire TLS, déclarer ses adresses dans `TILO_MANDATAIRES_CONFIANCE` (adresses ou
+réseaux CIDR séparés par des virgules). Vide (défaut) : l'adresse annoncée par `X-Forwarded-For` est
+ignorée et tous les clients partagent la limite d'essais du mandataire. `*` est refusé.
+Le test `tests/tilo-e2e/tests/backoffice_edition.rs` couvre la
 chaîne complète : clés exportées en PKCS#8, import avec double validation, édition, publication,
 puis téléchargement et revérification du jeu par un poste (`tilo-sync`, serveur réel en mTLS).

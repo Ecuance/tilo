@@ -8,6 +8,7 @@ pub mod edition;
 pub mod exports;
 pub mod format;
 pub mod jetons;
+pub mod journal_acces;
 pub mod mots_de_passe;
 pub mod politique_fiscale;
 pub mod registre;

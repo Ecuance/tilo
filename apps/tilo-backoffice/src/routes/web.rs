@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Routes web (sessions, cookies chiffrés, CSRF, Inertia). Le registre fiscal n'est exposé
 //! qu'en `GET` (accès selon les droits du référentiel, REF § 9.1) ; les seules routes d'écriture
-//! fiscale passent par les services communs (import, édition et publication du catalogue), après
-//! le second facteur (D-REF-06). `POST /exports` relit le registre sans l'écrire.
+//! fiscale passent par les services communs (import, édition et publication du catalogue, export
+//! de contrôle attesté par un enregistrement `EXPORT`), après le second facteur (D-REF-06).
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
@@ -84,7 +84,7 @@ pub fn routes(route: &mut Router) {
         route.get("/journal/{source}/{seq}", journal::show);
         route.get("/synchronisation", synchronisation::index);
         route.get("/archives", archives::index);
-        // Export de contrôle : lecture seule du registre (aucune écriture fiscale).
+        // Export de contrôle : relit le registre, puis y inscrit l'attestation EXPORT.
         route.get("/exports", exports::index);
         route.post("/exports", exports::store);
         route.get("/exports/{id}/{fichier}", exports::telecharger);

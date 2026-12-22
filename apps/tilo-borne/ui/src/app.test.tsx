@@ -122,6 +122,32 @@ describe('borne de commande à table (F-RES-12)', () => {
     expect(await screen.findByText('Pizza')).toBeInTheDocument();
   });
 
+  it('renvoie la même clé tant que la réponse manque, une nouvelle après un changement de panier', async () => {
+    const base = transport();
+    let coupures = 1;
+    const cles: unknown[] = [];
+    const f = vi.fn(async (chemin: string | URL | Request, init?: RequestInit) => {
+      if (String(chemin) === '/api/commandes' && init?.method === 'POST') {
+        cles.push((JSON.parse(String(init.body)) as {cle: unknown}).cle);
+        if (coupures-- > 0) throw new TypeError('réseau coupé');
+      }
+      return base(chemin, init);
+    });
+    render(<App client={creerClient('tilo_borne_abc', f)} />);
+    await userEvent.click(await screen.findByRole('button', {name: 'Ajouter Café'}));
+    await userEvent.click(await screen.findByRole('button', {name: 'Envoyer la commande'}));
+    expect(await screen.findByText(/Connexion perdue/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: 'Envoyer la commande'}));
+    expect(await screen.findByText(/Commande n° 42 envoyée/)).toBeInTheDocument();
+    expect(cles[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(cles[1]).toBe(cles[0]);
+
+    await userEvent.click(screen.getByRole('button', {name: 'Ajouter Café'}));
+    await userEvent.click(await screen.findByRole('button', {name: 'Envoyer la commande'}));
+    await waitFor(() => expect(cles).toHaveLength(3));
+    expect(cles[2]).not.toBe(cles[0]);
+  });
+
   it('affiche le refus d’une borne révoquée', async () => {
     const f = vi.fn(async () =>
       reponse(401, {code: 'JETON', message: 'borne non reconnue ou révoquée : scannez à nouveau le QR code de la table'}),

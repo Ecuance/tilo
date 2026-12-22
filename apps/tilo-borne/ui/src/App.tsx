@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Badge, Banner, Button, Card, Heading, HStack, Text, Theme, VStack} from '@astryxdesign/core';
 import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 
@@ -48,6 +48,9 @@ function Borne({client}: {client: ClientBorne}) {
   const [fatale, setFatale] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [envoi, setEnvoi] = useState(false);
+  // Clé d'envoi de chaque panier : gardée jusqu'à une réponse, pour qu'un renvoi après une
+  // coupure ne crée pas de seconde commande.
+  const cles = useRef(new Map<string, string>());
 
   useEffect(() => {
     let actif = true;
@@ -120,7 +123,11 @@ function Borne({client}: {client: ClientBorne}) {
     setErreur(null);
     setEnvoi(true);
     try {
-      const c = await client.commander(lignes);
+      const contenu = JSON.stringify(lignes);
+      const cle = cles.current.get(contenu) ?? crypto.randomUUID();
+      cles.current.set(contenu, cle);
+      const c = await client.commander(lignes, cle);
+      cles.current.clear();
       setQuantites({});
       setInfo(`Commande n° ${c.numero} envoyée : elle est transmise au personnel.`);
       await lireCommandes();

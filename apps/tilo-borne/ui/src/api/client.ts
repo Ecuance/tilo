@@ -32,7 +32,8 @@ export interface ClientBorne {
   borne: () => Promise<VueBorne>;
   carte: () => Promise<Carte>;
   calculer: (lignes: LigneDemandee[]) => Promise<PanierCalcule>;
-  commander: (lignes: LigneDemandee[]) => Promise<Commande>;
+  /** `cle` : UUID propre au panier ; un renvoi avec la même clé rend la commande déjà reçue. */
+  commander: (lignes: LigneDemandee[], cle: string) => Promise<Commande>;
   commandes: () => Promise<Commande[]>;
   demander: (nature: NatureDemande) => Promise<Demande>;
 }
@@ -73,7 +74,7 @@ export function creerClient(jeton: string | null, transport: typeof fetch = fetc
     borne: () => appel<VueBorne>('/api/borne'),
     carte: () => appel<Carte>('/api/carte'),
     calculer: (lignes) => appel<PanierCalcule>('/api/panier', {lignes}),
-    commander: (lignes) => appel<Commande>('/api/commandes', {lignes}),
+    commander: (lignes, cle) => appel<Commande>('/api/commandes', {lignes, cle}),
     commandes: () => appel<Commande[]>('/api/commandes'),
     demander: (nature) => appel<Demande>('/api/demandes', {nature}),
   };

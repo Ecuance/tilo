@@ -3,7 +3,8 @@
 //! `EXPORT_CONTROLE` exigé (REF § 9.1). L'export relit le registre dans un instantané
 //! (`REPEATABLE READ`, `READ ONLY`) et contient toutes les chaînes, JET compris ; il est
 //! vérifiable par `tilo-verify base --pg-export`. Il est ensuite attesté par un enregistrement
-//! fiscal `EXPORT` et son miroir JET (auteur : compte, rôle, `BACKOFFICE`, second facteur).
+//! fiscal `EXPORT` et son miroir JET (auteur : compte, rôle, `BACKOFFICE`, second facteur) : le
+//! second facteur est donc exigé (D-REF-06, ADR 0001 addendum 1).
 
 use laravel::http::File;
 use laravel::inertia::{self, Page, props};
@@ -14,7 +15,7 @@ use crate::http::handlers::exiger_droit;
 use crate::models::{Compte, Droit, ExportControle};
 use crate::services::exports::{self, Exports};
 use crate::services::registre::Registre;
-use crate::services::second_facteur;
+use crate::services::second_facteur::{self, SecondFacteur};
 
 /// Export affiché.
 #[derive(Clone, Debug, Serialize)]
@@ -82,10 +83,13 @@ pub async fn index(
 pub async fn store(
     registre: Inject<Registre>,
     service: Inject<Exports>,
+    facteur: Inject<SecondFacteur>,
     session: Session,
     Authenticated(compte): Authenticated<Compte>,
 ) -> laravel::Result<Redirect> {
     exiger_droit(&compte, Droit::ExportControle)?;
+    // L'export est attesté par un enregistrement fiscal : c'est une écriture (D-REF-06).
+    facteur.exiger(&session, &compte)?;
     let verifie = second_facteur::est_verifie(&session, &compte);
     match exports::exporter(&service, &registre, &compte, verifie).await? {
         Ok(e) => inertia::flash(

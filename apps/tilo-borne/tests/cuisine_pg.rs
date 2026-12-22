@@ -315,3 +315,83 @@ async fn restauration_plan_bons_et_ecran_de_cuisine_pg() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// F-RES-07 : un écran limité à un poste de préparation ne change pas l'état des bons d'un autre
+/// poste ; sans référentiel publié, les commandes de borne restent affichées sur tous les écrans,
+/// avec un avertissement, au lieu de disparaître de l'écran qui devait les recevoir.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ecran_limite_a_son_poste_et_routage_indisponible_signale_pg() {
+    let Some((depot, _)) = base_neuve(1).await else {
+        return;
+    };
+    let serveur = ChaineServeur::nouvelle(
+        SourceId::nouveau("SRV-E01").unwrap(),
+        "Serveur de test",
+        Siren::nouveau("123456789").unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap();
+    depot.enroler_serveur(&serveur).await.unwrap();
+    let maintenant = {
+        use tilo_borne::Horloge as _;
+        Horodatage::depuis_ms_unix(tilo_borne::HorlogeSysteme.ms_unix()).unwrap()
+    };
+    let ecran = depot
+        .enregistrer_ecran_cuisine(&serveur, "E01", Some("BAR"), "Bar", &auteur(), maintenant)
+        .await
+        .unwrap();
+    let mut b = bon(1, "CUISINE");
+    b.emis_le = maintenant.en_rfc3339();
+    depot
+        .enregistrer_bons_preparation("E01", "P-E01-P01", &[b.clone()], maintenant)
+        .await
+        .unwrap();
+    let demande = tilo_store_pg::borne::DemandeBorne {
+        etablissement: "E01".into(),
+        table: "T1".into(),
+        libelle: "Salle".into(),
+    };
+    let borne = depot
+        .enregistrer_borne(&serveur, &demande, &auteur(), maintenant)
+        .await
+        .unwrap()
+        .borne;
+    let ligne = tilo_api_types::commandes_table::LigneCommandeTableDto {
+        code_article: "BIERE".into(),
+        libelle: "Bière".into(),
+        quantite_milli: 1000,
+        pu_ttc: 500,
+        total_ttc: 500,
+        taux_bp: Some(2000),
+    };
+    depot
+        .enregistrer_commande_table(&borne, &[ligne], 500, &"ab".repeat(64), maintenant)
+        .await
+        .unwrap();
+    let depot = Arc::new(depot);
+    let app = routeur(
+        EtatBorne::nouveau(
+            depot.clone(),
+            ConfigBorne::default(),
+            Arc::new(HorlogeFixe::nouvelle(maintenant.ms_unix())),
+        ),
+        None,
+    );
+    let chemin = format!("/api/cuisine/bons/{}/etat", b.bon_id.replace(':', "%3A"));
+    let pret = Some(json!({"etat": "PRET"}));
+    let (s, _) = appel(&app, "POST", &chemin, Some(&ecran.jeton), pret).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "bon d'un autre poste");
+    let bons = depot.bons_cuisine("E01", None).await.unwrap();
+    assert_eq!(bons[0].etat.code(), "RECU");
+
+    let (s, vue) = appel(&app, "GET", "/api/cuisine/bons", Some(&ecran.jeton), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(vue["bons"].as_array().unwrap().len(), 1, "{vue}");
+    assert_eq!(vue["bons"][0]["origine"], "BORNE");
+    assert!(
+        vue["avertissement"].as_str().unwrap().contains("carte"),
+        "{vue}"
+    );
+}

@@ -35,6 +35,10 @@ pub struct TiloConfig {
     /// Origine exacte du back-office vue par le navigateur.
     #[env("TILO_WEBAUTHN_ORIGINE", default = "http://localhost:8000")]
     pub webauthn_origine: String,
+    /// Mandataires (reverse proxy) dont l'adresse client annoncée (`X-Forwarded-For`) est crue :
+    /// adresses ou réseaux CIDR séparés par des virgules. Vide : aucun. `*` est refusé.
+    #[env("TILO_MANDATAIRES_CONFIANCE")]
+    pub mandataires_confiance: Option<String>,
     /// Répertoire des exports de contrôle (hors dépôt ; jamais écrasés).
     #[env("TILO_EXPORTS_REPERTOIRE", default = "storage/exports")]
     pub exports_repertoire: String,

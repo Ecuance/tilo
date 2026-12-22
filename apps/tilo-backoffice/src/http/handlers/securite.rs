@@ -5,6 +5,7 @@
 //! Les réponses du navigateur (`PublicKeyCredential.toJSON()`) arrivent en chaîne JSON dans le
 //! champ `reponse` et sont vérifiées en Rust (`services::webauthn`). Les défis sont à usage
 //! unique, liés au compte et valables 5 minutes. Tentatives limitées à 5 par minute et par compte.
+//! Échecs, connexions, enrôlements et nouveaux codes sont inscrits au JET (`journal_acces`).
 
 use laravel::auth::Auth;
 use laravel::inertia::{self, Page, props};
@@ -14,7 +15,10 @@ use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
+use crate::http::handlers::connexion::signaler_verrou;
 use crate::models::{CleWebauthn, Compte};
+use crate::services::journal_acces::{self, Methode, SEUIL_ECHECS};
+use crate::services::registre::Registre;
 use crate::services::second_facteur::{
     self as sf, ErreurSecondFacteur, SESSION_ATTENTE, SecondFacteur,
 };
@@ -57,13 +61,22 @@ async fn compte_en_attente(session: &Session) -> laravel::Result<Option<Compte>>
     Ok(Compte::find(attente.compte).await?.filter(|c| c.actif))
 }
 
+fn cle_limite(compte: &Compte) -> String {
+    format!("second_facteur:{}", compte.id)
+}
+
+fn limite() -> Limit {
+    Limit::per_minute(SEUIL_ECHECS)
+}
+
 async fn limiter(compte: &Compte) -> laravel::Result<()> {
-    rate_limit::attempt(
-        &format!("second_facteur:{}", compte.id),
-        Limit::per_minute(5),
-    )
-    .await??;
+    rate_limit::attempt(&cle_limite(compte), limite()).await??;
     Ok(())
+}
+
+async fn refus(registre: &Registre, compte: &Compte, methode: Methode) -> laravel::Result<()> {
+    journal_acces::echec(registre, Some(compte), methode).await?;
+    signaler_verrou(registre, compte, &cle_limite(compte), limite()).await
 }
 
 /// Assertion WebAuthn.
@@ -102,6 +115,7 @@ pub async fn store(
     auth: Auth<Compte>,
     session: Session,
     service: Inject<SecondFacteur>,
+    registre: Inject<Registre>,
     Valid(form): Valid<Assertion>,
 ) -> laravel::Result<Redirect> {
     let Some(compte) = compte_en_attente(&session).await? else {
@@ -110,15 +124,17 @@ pub async fn store(
     limiter(&compte).await?;
     if let Err(e) = sf::verifier_assertion(&service, &session, &compte, &form.reponse).await {
         tracing::info!(erreur = %e, "second facteur refusé");
+        refus(&registre, &compte, Methode::Webauthn).await?;
         invalid!(reponse => "Clé de sécurité refusée. Réessayez.");
     }
-    terminer(auth, &session, &compte).await
+    terminer(auth, &session, &registre, &compte, Methode::Webauthn).await
 }
 
 /// Connexion par code de secours (usage unique).
 pub async fn secours(
     auth: Auth<Compte>,
     session: Session,
+    registre: Inject<Registre>,
     Valid(form): Valid<Secours>,
 ) -> laravel::Result<Redirect> {
     let Some(compte) = compte_en_attente(&session).await? else {
@@ -126,18 +142,23 @@ pub async fn secours(
     };
     limiter(&compte).await?;
     if !sf::utiliser_code(&compte, &form.code).await? {
+        refus(&registre, &compte, Methode::CodeSecours).await?;
         invalid!(code => "Code de secours invalide ou déjà utilisé.");
     }
     tracing::warn!(compte = compte.id, "connexion par code de secours");
-    terminer(auth, &session, &compte).await
+    terminer(auth, &session, &registre, &compte, Methode::CodeSecours).await
 }
 
 async fn terminer(
     auth: Auth<Compte>,
     session: &Session,
+    registre: &Registre,
     compte: &Compte,
+    methode: Methode,
 ) -> laravel::Result<Redirect> {
-    rate_limit::clear(&format!("second_facteur:{}", compte.id)).await?;
+    rate_limit::clear(&cle_limite(compte)).await?;
+    // Trace d'abord : pas de session si le JET n'a pas pu l'inscrire.
+    journal_acces::connexion(registre, compte, methode).await?;
     session.forget(SESSION_ATTENTE);
     auth.login(compte).await?;
     sf::marquer_verifie(session, compte);
@@ -225,6 +246,7 @@ pub struct Enrolement {
 pub async fn enroler(
     session: Session,
     service: Inject<SecondFacteur>,
+    registre: Inject<Registre>,
     Authenticated(compte): Authenticated<Compte>,
     Valid(form): Valid<Enrolement>,
 ) -> laravel::Result<Redirect> {
@@ -249,6 +271,7 @@ pub async fn enroler(
         invalid!(reponse => "Cette clé est déjà enrôlée.");
     }
     let poignee = sf::poignee(&cles)?;
+    journal_acces::secret_modifie(&registre, &compte, "CLE_WEBAUTHN", None).await?;
     create!(CleWebauthn {
         compte_id: compte.id,
         poignee: &poignee,
@@ -270,6 +293,7 @@ pub async fn enroler(
     }
     sf::marquer_verifie(&session, &compte);
     if sf::codes_restants(&compte).await? == 0 {
+        journal_acces::secret_modifie(&registre, &compte, "CODES_SECOURS", None).await?;
         let codes = sf::regenerer_codes(&compte).await?;
         session.put(SESSION_CODES, codes);
     }
@@ -280,6 +304,7 @@ pub async fn enroler(
 /// Régénère les codes de secours (les anciens deviennent inutilisables).
 pub async fn regenerer_codes(
     session: Session,
+    registre: Inject<Registre>,
     Authenticated(compte): Authenticated<Compte>,
 ) -> laravel::Result<Redirect> {
     let cles = sf::cles(&compte).await?;
@@ -290,6 +315,7 @@ pub async fn regenerer_codes(
     if !sf::est_verifie(&session, &compte) {
         return Err(ErreurSecondFacteur::Requis.into());
     }
+    journal_acces::secret_modifie(&registre, &compte, "CODES_SECOURS", None).await?;
     let codes = sf::regenerer_codes(&compte).await?;
     session.put(SESSION_CODES, codes);
     inertia::flash(
@@ -303,12 +329,14 @@ pub async fn regenerer_codes(
 pub async fn verifier(
     session: Session,
     service: Inject<SecondFacteur>,
+    registre: Inject<Registre>,
     Authenticated(compte): Authenticated<Compte>,
     Valid(form): Valid<Assertion>,
 ) -> laravel::Result<Redirect> {
     limiter(&compte).await?;
     if let Err(e) = sf::verifier_assertion(&service, &session, &compte, &form.reponse).await {
         tracing::info!(erreur = %e, "second facteur refusé");
+        refus(&registre, &compte, Methode::Webauthn).await?;
         invalid!(reponse => "Clé de sécurité refusée. Réessayez.");
     }
     sf::marquer_verifie(&session, &compte);

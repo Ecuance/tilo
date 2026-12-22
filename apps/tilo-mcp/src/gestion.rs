@@ -465,7 +465,7 @@ pub async fn regle_tva_proposer(
 }
 
 /// Propositions en attente de l'agent visées par `s` (au moins un critère) ; les propositions
-/// d'autres comptes citées par identifiant sont écartées avec leur motif.
+/// d'autres auteurs (y compris celles que la même personne a saisies au back-office) citées par identifiant sont écartées avec leur motif.
 async fn propositions_visees(
     ctx: &Contexte,
     s: &SelectionPropositions,
@@ -479,10 +479,12 @@ async fn propositions_visees(
         ));
     }
     let compte_id = ctx.identite.compte.id;
+    let agent = ctx.auteur();
     let candidats = if ids.is_empty() {
         let mut liste = Vec::new();
         for p in Proposition::query()
             .filter(Proposition::compte_id.eq(compte_id))
+            .filter(Proposition::auteur.eq(agent.as_str()))
             .order_by(Proposition::id.asc())
             .get()
             .await?
@@ -510,12 +512,12 @@ async fn propositions_visees(
         {
             continue;
         }
-        if p.compte_id == compte_id {
+        if p.compte_id == compte_id && p.auteur == agent {
             retenues.push(p);
         } else {
             ecartees.push(json!({
                 "proposition": p.id,
-                "motif": "proposition d'un autre compte : décision humaine au back-office",
+                "motif": "proposition d'un autre auteur : décision humaine au back-office",
             }));
         }
     }

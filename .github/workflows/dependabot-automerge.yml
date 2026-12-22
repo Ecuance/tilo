@@ -1,7 +1,12 @@
 # Fusion automatique des PR Dependabot vertes : correctifs et versions mineures uniquement.
 # La fusion n'a lieu qu'une fois les checks requis de la protection de main (ci.yml) au vert
-# (« auto-merge » du dépôt). Les versions majeures et laravel-rust (bêta épinglée, ADR 0004)
-# restent à revue humaine. Aucun code de la PR n'est extrait ni exécuté ici.
+# (« auto-merge » du dépôt). Aucun code de la PR n'est extrait ni exécuté ici.
+#
+# Liste positive : seuls les types « minor » et « patch » sont fusionnés ; un type vide, inconnu ou
+# majeur reste à revue humaine. Restent aussi à revue humaine, quelle que soit la version (CLAUDE.md
+# règle 10, une nouvelle justification fiscale peut être exigée) : la cryptographie (ADR 0001), le
+# TLS, les certificats, l'horodatage, les bases de données et laravel-rust (bêta épinglée,
+# ADR 0004). Garder cette liste identique au groupe « rust-sensibles » de dependabot.yml.
 name: Fusion auto Dependabot
 
 on:
@@ -26,16 +31,46 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Décider
+        id: decision
+        # Valeurs de la PR passées par l'environnement, jamais interpolées dans le script.
+        env:
+          TYPE: ${{ steps.meta.outputs.update-type }}
+          NOMS: ${{ steps.meta.outputs.dependency-names }}
+        run: |
+          set -euo pipefail
+          sensibles='aws-lc*|ml-dsa*|ml-kem*|p384|ecdsa*|sha2|hkdf|aes-gcm|argon2|blake2|getrandom|rand|rand_core|rustls*|tokio-rustls|hyper-rustls|webpki*|rcgen|x509-*|cms|der|spki|pkcs8|coset|sqlx*|rusqlite|libsqlite3-sys|postgres*|tokio-postgres|laravel-rust*'
+          fusion=oui
+          case "$TYPE" in
+            version-update:semver-minor|version-update:semver-patch) ;;
+            *) fusion=non; echo "::notice::Type de mise à jour « ${TYPE:-inconnu} » : revue humaine." ;;
+          esac
+          if [ -z "${NOMS//[[:space:]]/}" ]; then
+            fusion=non; echo "::notice::Dépendances inconnues : revue humaine."
+          fi
+          shopt -s extglob
+          IFS=',' read -ra liste <<< "$NOMS"
+          for nom in "${liste[@]}"; do
+            nom="${nom//[[:space:]]/}"
+            # shellcheck disable=SC2053 # motif voulu
+            if [[ "$nom" == @($sensibles) ]]; then
+              fusion=non; echo "::notice::Dépendance sensible « $nom » : revue humaine."
+            fi
+          done
+          echo "fusion=$fusion" >> "$GITHUB_OUTPUT"
       - name: Activer la fusion automatique (squash)
-        if: >-
-          steps.meta.outputs.update-type != 'version-update:semver-major'
-          && !contains(steps.meta.outputs.dependency-names, 'laravel-rust')
+        if: steps.decision.outputs.fusion == 'oui'
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: "Version majeure ou dépendance sensible : revue humaine"
-        if: >-
-          steps.meta.outputs.update-type == 'version-update:semver-major'
-          || contains(steps.meta.outputs.dependency-names, 'laravel-rust')
-        run: echo "::notice::Mise à jour ${{ steps.meta.outputs.update-type }} de ${{ steps.meta.outputs.dependency-names }} laissée à revue humaine."
+      # Une PR déjà en fusion automatique peut changer de contenu (« synchronize »).
+      - name: Désactiver la fusion automatique
+        if: steps.decision.outputs.fusion != 'oui'
+        run: |
+          if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            gh pr merge --disable-auto "$PR_URL"
+          fi
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
