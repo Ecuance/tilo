@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use app::models::{Compte, Proposition, Role};
+use app::models::{Compte, Droit, Proposition, Role};
 use app::services::jetons;
 use laravel::testing::prelude::*;
 use rmcp::model::CallToolRequestParams;
@@ -148,6 +148,108 @@ fn app_signee() -> Application {
             b.exports.to_string_lossy().into_owned(),
         )
         .create()
+}
+
+/// F-WEB-01 : site réglé par l'agent, fermé tant que les textes de l'exploitant manquent ; aucune
+/// annulation ni levée de réservation n'est proposée.
+#[laravel::test(app = app_signee)]
+async fn le_site_se_regle_sans_texte_invente(app: Application) {
+    let (_, lecteur) = compte_et_jeton(Role::Lecteur, Role::Lecteur).await;
+    let refuse = connecter(&app, &lecteur).await;
+    for (outil, args) in [
+        ("site_lire", json!({ "site": "MCP1" })),
+        ("site_definir", json!({ "site": "MCP1" })),
+        (
+            "site_textes_definir",
+            json!({ "site": "MCP1", "confirmer": true }),
+        ),
+    ] {
+        let (err, v) = appeler(&refuse, outil, args).await;
+        assert!(err && erreur(&v) == "REFUS", "{outil} : {v}");
+    }
+    let noms: Vec<String> = refuse
+        .list_all_tools()
+        .await
+        .unwrap()
+        .iter()
+        .map(|t| t.name.to_string())
+        .filter(|n| n.starts_with("site_"))
+        .collect();
+    assert_eq!(noms.len(), 4, "{noms:?}");
+    assert!(
+        noms.iter()
+            .all(|n| !n.contains("annul") && !n.contains("liber"))
+    );
+
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    // Le gérant peut annuler une vente au back-office ; son agent, jamais.
+    let droits = jetons::authentifier(&jeton).await.unwrap().droits();
+    for d in [Droit::Correction, Droit::Responsable] {
+        assert!(compte.a_droit(d) && !droits.contains(&d), "{d:?}");
+    }
+    let creneaux = json!([{ "jour": 1, "debut": "11:00", "fin": "14:00", "duree_min": 15,
+        "capacite": 4, "delai_min": 30 }]);
+    for args in [
+        json!({ "site": "MCP1", "libelle": "Site" }),
+        json!({ "site": "MCP1", "etablissement": "E99", "libelle": "Site" }),
+        json!({ "site": "MCP1", "etablissement": "E01", "libelle": "Site",
+            "creneaux": [{ "jour": 1, "debut": "11h", "fin": "14:00", "duree_min": 15,
+                "capacite": 4, "delai_min": 30 }] }),
+    ] {
+        let (err, v) = appeler(&client, "site_definir", args.clone()).await;
+        assert!(err && erreur(&v) == "SAISIE_INVALIDE", "{args} : {v}");
+    }
+    let (err, v) = appeler(
+        &client,
+        "site_definir",
+        json!({ "site": "mcp1", "etablissement": "E01", "libelle": "Site", "actif": true,
+            "creneaux": creneaux }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!((&v["actif"], &v["ouvert"]), (&json!(true), &json!(false)));
+    assert_eq!(v["textes_manquants"].as_array().unwrap().len(), 3);
+    let (err, v) = appeler(
+        &client,
+        "site_definir",
+        json!({ "site": "MCP1", "libelle": "Autre" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["creneaux"], creneaux, "rubrique absente conservée");
+    assert_eq!((&v["version"], &v["actif"]), (&json!(2), &json!(true)));
+
+    let textes = |confirmer: bool, allergenes: &str| {
+        json!({ "site": "MCP1", "confirmer": confirmer, "mentions_legales": "Essai",
+            "conditions_vente": "Essai", "information_allergenes": allergenes })
+    };
+    for args in [
+        textes(false, "Essai"),
+        textes(true, " "),
+        json!({ "site": "MCP1", "confirmer": true, "mentions_legales": "Essai" }),
+    ] {
+        let (err, v) = appeler(&client, "site_textes_definir", args.clone()).await;
+        assert!(err, "{args} : {v}");
+    }
+    let (err, v) = appeler(&client, "site_textes_definir", textes(true, "Essai")).await;
+    assert!(!err, "{v}");
+    assert_eq!(
+        (&v["ouvert"], &v["version_textes"]),
+        (&json!(true), &json!(1))
+    );
+    let (err, v) = appeler(&refuse, "site_commandes_lister", json!({ "site": "MCP1" })).await;
+    assert!(!err, "{v}");
+    assert_eq!(v["commandes_en_cours"], json!([]));
+
+    let auteur = format!("MCP:{}", compte.identifiant);
+    let depot = DepotPg::connecter(&banc().url).await.unwrap();
+    let trace: String =
+        sqlx::query_scalar("SELECT auteur FROM web.site_mentions WHERE site = 'MCP1'")
+            .fetch_one(depot.pool())
+            .await
+            .unwrap();
+    assert_eq!(trace, auteur);
 }
 
 /// F-RES-07 : temps et capacités (rubriques absentes conservées), préparateurs et tâches d'avance,

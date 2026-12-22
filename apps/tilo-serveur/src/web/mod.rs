@@ -29,11 +29,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::de::DeserializeOwned;
-use tilo_api_types::commandes_table::MENTION_NON_JUSTIFICATIF;
 use tilo_api_types::web::{
     CarteSiteDto, CommandeCreeeDto, CommandeSuivieDto, CreneauDto, CreneauxDto, DemandePanierDto,
-    ENTETE_SUIVI, EtatCommandeDto, ModePaiementDto, NouvelleCommandeDto, PaiementAOuvrirDto,
-    SimulationPaiementDto, TextesSiteDto, TicketEnLigneDto, codes,
+    ENTETE_SUIVI, EtatCommandeDto, MENTION_AU_RETRAIT, MENTION_EN_LIGNE, MENTION_PANIER,
+    ModePaiementDto, NouvelleCommandeDto, PaiementAOuvrirDto, SimulationPaiementDto, TextesSiteDto,
+    TicketEnLigneDto, codes,
 };
 use tilo_carte::calcul::ErreurCalcul;
 use tilo_carte::{CatalogueVente, Fuseau, InstantVente};
@@ -87,6 +87,8 @@ pub struct SiteServi {
     /// Absente : seul le paiement au retrait est proposé.
     vente: Option<VenteEnLigne>,
     delai_issue_ms: i64,
+    /// Minutes après la journée du créneau avant de clore une commande jamais retirée.
+    cloture_retrait_min: u32,
     jeux: Mutex<VecDeque<Arc<CatalogueVente>>>,
     recentes: Mutex<VecDeque<(i64, Option<String>)>>,
 }
@@ -107,9 +109,18 @@ impl SiteServi {
             territoire,
             vente,
             delai_issue_ms,
+            cloture_retrait_min: 0,
             jeux: Mutex::default(),
             recentes: Mutex::default(),
         }
+    }
+
+    /// Clôt une commande à payer au retrait et jamais retirée `minutes` après la fin de la journée
+    /// de son créneau (défaut : aussitôt).
+    #[must_use]
+    pub fn avec_cloture_retrait(mut self, minutes: u32) -> Self {
+        self.cloture_retrait_min = minutes;
+        self
     }
 
     /// Admet une création de commande, dans la limite du site et de l'origine. Seules les demandes
@@ -402,10 +413,16 @@ async fn panier(
     let s = etat.site(&site, identite.as_deref()).await?;
     s.ouvert(&etat.depot).await?;
     let demande: DemandePanierDto = lire(&corps)?;
-    let calcule = s
+    let mut calcule = s
         .catalogue_courant(&etat.depot)
         .await?
         .calculer(&demande.lignes, instant(etat.maintenant()?))?;
+    let mention = if s.vente.is_some() {
+        MENTION_PANIER
+    } else {
+        MENTION_AU_RETRAIT
+    };
+    mention.clone_into(&mut calcule.mention);
     Ok(Json(calcule).into_response())
 }
 
@@ -474,8 +491,12 @@ pub(crate) const fn mode_dto(m: ModePaiementWeb) -> ModePaiementDto {
     }
 }
 
-fn commande_dto(c: &CommandeWeb) -> CommandeSuivieDto {
-    CommandeSuivieDto {
+async fn commande_dto(s: &SiteServi, c: &CommandeWeb) -> Result<CommandeSuivieDto, ErreurWeb> {
+    let ticket_disponible = match (c.mode, &c.ticket, &s.vente) {
+        (ModePaiementWeb::EnLigne, Some(t), Some(v)) => v.poste.ticket_remettable(t.seq).await?,
+        _ => false,
+    };
+    Ok(CommandeSuivieDto {
         commande_id: c.commande_id.clone(),
         numero: c.numero,
         etat: etat_dto(c.etat),
@@ -484,9 +505,13 @@ fn commande_dto(c: &CommandeWeb) -> CommandeSuivieDto {
         total_ttc: c.total_ttc,
         recue_le: c.recue_le.en_rfc3339(),
         creneau: creneau_dto(&c.creneau),
-        ticket_disponible: c.mode == ModePaiementWeb::EnLigne && c.ticket.is_some(),
-        mention: MENTION_NON_JUSTIFICATIF.to_owned(),
-    }
+        ticket_disponible,
+        mention: match c.mode {
+            ModePaiementWeb::EnLigne => MENTION_EN_LIGNE,
+            ModePaiementWeb::AuRetrait => MENTION_AU_RETRAIT,
+        }
+        .to_owned(),
+    })
 }
 
 async fn commander(
@@ -598,7 +623,7 @@ async fn commander(
     Ok((
         statut,
         Json(CommandeCreeeDto {
-            commande: commande_dto(&c),
+            commande: commande_dto(s, &c).await?,
             secret,
             paiement,
         }),
@@ -621,7 +646,8 @@ async fn suivre(
     entetes: HeaderMap,
 ) -> Result<Json<CommandeSuivieDto>, ErreurWeb> {
     let s = etat.site(&site, identite.as_deref()).await?;
-    Ok(Json(commande_dto(&etat.suivie(s, &id, &entetes).await?)))
+    let c = etat.suivie(s, &id, &entetes).await?;
+    Ok(Json(commande_dto(s, &c).await?))
 }
 
 async fn payer(

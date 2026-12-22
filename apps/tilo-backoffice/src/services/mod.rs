@@ -14,6 +14,7 @@ pub mod mots_de_passe;
 pub mod politique_fiscale;
 pub mod registre;
 pub mod second_facteur;
+pub mod site_web;
 pub mod tableau;
 pub mod vues;
 pub mod webauthn;

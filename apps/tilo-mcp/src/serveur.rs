@@ -95,6 +95,7 @@ impl ServeurMcp {
                 + Self::outils_borne()
                 + Self::outils_restauration()
                 + Self::outils_cuisine()
+                + Self::outils_site()
                 + Self::outils_facturation(),
         };
         let ctx = serveur.contexte(identite);

@@ -121,6 +121,40 @@ impl Document {
         lignes
     }
 
+    /// Texte à lire sur un écran : sans commande d'imprimante ni lettres espacées. Les données du
+    /// QR de vérification sont écrites en clair, coupées à la largeur du document.
+    #[must_use]
+    pub fn en_texte_ecran(&self) -> String {
+        let ligne = |texte: String, double, alignement| Element::Ligne {
+            texte,
+            gras: false,
+            double,
+            alignement,
+        };
+        let mut elements = Vec::with_capacity(self.elements.len());
+        for e in &self.elements {
+            match e {
+                Element::Ligne {
+                    texte, alignement, ..
+                } => elements.push(ligne(texte.clone(), false, *alignement)),
+                Element::Separateur => elements.push(Element::Separateur),
+                Element::Qr(d) => {
+                    let titre = "Données de vérification :".to_owned();
+                    elements.push(ligne(titre, false, Alignement::Gauche));
+                    for l in decouper(d, self.colonnes) {
+                        elements.push(ligne(l, false, Alignement::Gauche));
+                    }
+                }
+                Element::Coupe => {}
+            }
+        }
+        Document {
+            colonnes: self.colonnes,
+            elements,
+        }
+        .en_texte()
+    }
+
     /// Aperçu texte complet.
     #[must_use]
     pub fn en_texte(&self) -> String {

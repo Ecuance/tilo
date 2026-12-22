@@ -223,6 +223,10 @@ async fn commandes_non_payees_bornees() {
         return;
     };
     site(&depot, 100).await;
+    assert_eq!(
+        PAR_TELEPHONE_MAX, 3,
+        "trois commandes non payées par téléphone"
+    );
     let max = u32::try_from(PAR_TELEPHONE_MAX).unwrap();
     for n in 1..=max {
         creer(&depot, n, ModePaiementWeb::EnLigne).await;
@@ -395,12 +399,21 @@ async fn textes_versionnes_et_tables_en_ajout_seul() {
         )
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO web.annulation_demande VALUES \
+         ($1::uuid, 1, 'AUTRE', 'Essai', 'a', 'a', now())",
+    )
+    .bind(&c.commande_id)
+    .execute(depot.pool())
+    .await
+    .unwrap();
     for (table, colonne) in [
         ("site_mentions", "auteur"),
         ("commande_suivi", "cree_le"),
         ("alerte", "reference"),
         ("alerte_suivi", "acteur"),
         ("retrait_reservation", "poste"),
+        ("annulation_demande", "motif"),
     ] {
         for sql in [
             format!("UPDATE web.{table} SET {colonne} = {colonne}"),

@@ -8,12 +8,14 @@
 //!
 //! Montants en centimes, quantités en millièmes, taux en points de base (CLAUDE.md règle 9).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tilo_api_types::commandes_table::{
     LIGNES_MAX_COMMANDE, LigneCommandeTableDto, LigneDemandeeDto, MENTION_NON_JUSTIFICATIF,
 };
-pub use tilo_api_types::web::{ArticleCarteDto, CarteDto, CategorieCarteDto, PanierCalculeDto};
+pub use tilo_api_types::web::{
+    ArticleCarteDto, CarteDto, CategorieCarteDto, PanierCalculeDto, PrixQuantiteDto,
+};
 use tilo_domain::catalogue::{Canal, LigneResolue};
 use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement, ReglementSaisi};
 use tilo_domain::temps::InstantLigne;
@@ -110,6 +112,16 @@ fn alcoolise(calc: &InstantaneCalcule, code: &str) -> bool {
         })
 }
 
+/// Total TTC facturé d'une ligne : panier d'une seule ligne, même calcul que le ticket.
+fn total_ligne(ligne: &LigneResolue) -> Result<i64, ErreurCalcul> {
+    let mut seule = Panier::nouveau(BasePrix::Ttc);
+    seule
+        .ajouter(ligne.clone())
+        .map_err(|e| saisie(e.to_string()))?;
+    let totaux = seule.totaux().map_err(|e| saisie(e.to_string()))?;
+    Ok(totaux.ttc.centimes())
+}
+
 /// Catalogue de vente : jeu publié vérifié et paramètres de vente (canal, régime, établissement).
 #[derive(Clone, Debug)]
 pub struct CatalogueVente {
@@ -181,11 +193,14 @@ impl CatalogueVente {
         let mut articles = Vec::with_capacity(calc.par_code.len());
         for code in calc.par_code.keys() {
             if let Ok(l) = self.resoudre(&calc, ligne, code, Quantite::UNE) {
+                let pu_ttc = total_ligne(&l)?;
+                let prix_par_quantite = self.prix_par_quantite(&calc, ligne, code, pu_ttc)?;
                 articles.push(ArticleCarteDto {
                     code: l.code_article.as_str().to_owned(),
                     libelle: l.libelle.as_str().to_owned(),
                     categorie: l.categorie.as_str().to_owned(),
-                    pu_ttc: l.prix.pu.centimes(),
+                    pu_ttc,
+                    prix_par_quantite,
                     prix_barre: l.prix_barre.map(|m| m.centimes()),
                     taux_bp: l.taux.as_ref().map(|t| t.taux.points_de_base()),
                 });
@@ -234,6 +249,54 @@ impl CatalogueVente {
         })
     }
 
+    /// Prix qui baissent à partir d'une quantité (minimum d'une promotion ou palier de prix),
+    /// calculés comme une ligne de cette quantité.
+    fn prix_par_quantite(
+        &self,
+        calc: &InstantaneCalcule,
+        ligne: InstantLigne,
+        code: &str,
+        pu_ttc: i64,
+    ) -> Result<Vec<PrixQuantiteDto>, ErreurCalcul> {
+        let Some(article) = calc.par_code.get(code) else {
+            return Ok(Vec::new());
+        };
+        let i = &calc.instantane;
+        let paliers = i
+            .listes()
+            .filter_map(|l| i.serie_prix(l.id, *article))
+            .flat_map(|s| &s.versions)
+            .flat_map(|v| &v.contenu.periodes)
+            .map(|p| p.palier);
+        let seuils: BTreeSet<i64> = i
+            .regles_prix()
+            .map(|r| r.quantite_min)
+            .chain(paliers)
+            .map(Quantite::milliemes)
+            .filter(|q| *q > Quantite::UNE.milliemes() && *q <= QUANTITE_MAX_MILLI)
+            .collect();
+        let mut prix = Vec::new();
+        // Meilleur prix déjà annoncé : (total, quantité).
+        let mut meilleur = (i128::from(pu_ttc), i128::from(Quantite::UNE.milliemes()));
+        for q in seuils {
+            let quantite = Quantite::depuis_milliemes(q).map_err(catalogue)?;
+            // Quantité refusée pour cet article (pièces entières) : seuil d'un autre article.
+            let Ok(l) = self.resoudre(calc, ligne, code, quantite) else {
+                continue;
+            };
+            let total_ttc = total_ligne(&l)?;
+            let (total, quantite) = (i128::from(total_ttc), i128::from(q));
+            if total.saturating_mul(meilleur.1) < meilleur.0.saturating_mul(quantite) {
+                meilleur = (total, quantite);
+                prix.push(PrixQuantiteDto {
+                    quantite_min_milli: q,
+                    total_ttc,
+                });
+            }
+        }
+        Ok(prix)
+    }
+
     /// Panier de `tilo-domain` et lignes affichées.
     fn panier(
         &self,
@@ -258,18 +321,13 @@ impl CatalogueVente {
             let quantite =
                 Quantite::depuis_milliemes(d.quantite_milli).map_err(|e| saisie(e.to_string()))?;
             let resolue = self.resoudre(&calc, ligne, &d.code_article, quantite)?;
-            // Total de la ligne : panier d'une seule ligne, même calcul que le ticket.
-            let mut seule = Panier::nouveau(BasePrix::Ttc);
-            seule
-                .ajouter(resolue.clone())
-                .map_err(|e| saisie(e.to_string()))?;
-            let total_ligne = seule.totaux().map_err(|e| saisie(e.to_string()))?;
+            let total_ttc = total_ligne(&resolue)?;
             lignes.push(LigneCommandeTableDto {
                 code_article: resolue.code_article.as_str().to_owned(),
                 libelle: resolue.libelle.as_str().to_owned(),
                 quantite_milli: resolue.quantite.milliemes(),
                 pu_ttc: resolue.prix.pu.centimes(),
-                total_ttc: total_ligne.ttc.centimes(),
+                total_ttc,
                 taux_bp: resolue.taux.as_ref().map(|t| t.taux.points_de_base()),
             });
             panier.ajouter(resolue).map_err(|e| saisie(e.to_string()))?;
@@ -584,6 +642,74 @@ mod tests {
             );
         }
         assert!(web.ticket(&demandes, &[], midi()).is_err());
+    }
+
+    /// Catalogue Web de test (0,20 € de promotion par croissant), 2,00 € de remise
+    /// par mug dès 3 et palier de prix du café à 1,50 € dès 6.
+    fn catalogue_promotions() -> CatalogueVente {
+        let mut v: serde_json::Value = serde_json::from_str(CATALOGUE_TEST_JSON).unwrap();
+        let promotion = |code: &str, montant: i64, article: &str, minimum: i64| {
+            serde_json::json!({"regle_prix": {"code": code, "libelle": code,
+                "valeur": {"remise_montant": montant}, "debut": "2026-12-01T00:00:00.000Z",
+                "cibles": [{"article": format!("00000000-0000-4000-8000-000000000{article}")}],
+                "quantite_min_milli": minimum, "cumulable": false, "priorite": 0, "actif": true}})
+        };
+        let versions = v["versions"].as_array_mut().unwrap();
+        for c in versions.iter_mut() {
+            let Some(p) = c["contenu"].get_mut("prix") else {
+                continue;
+            };
+            if p["article"] == "00000000-0000-4000-8000-000000000401" {
+                p["periodes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({"palier_milli": 6000,
+                        "debut": "2026-12-01T00:00:00.000Z", "montant": 150}));
+            }
+        }
+        versions.push(version("801", promotion("P-MUG", 200, "404", 3000)));
+        let fichier = FichierCatalogue::depuis_json(v.to_string().as_bytes()).unwrap();
+        CatalogueVente::nouveau(
+            JeuCatalogue::construire(fichier.versions_scellees().unwrap()).unwrap(),
+            ParametresVente {
+                etablissement: "E01".to_owned(),
+                territoire: TerritoireTva::Metropole,
+                regime_defaut: RegimeConsommation::AEmporter,
+                canal: Canal::Web,
+            },
+        )
+    }
+
+    /// Le prix de la carte est celui qu'on paie pour une unité ; un prix qui dépend de la
+    /// quantité est annoncé à part, au total réellement facturé.
+    #[test]
+    fn prix_affiche_egal_au_prix_facture() {
+        let cat = catalogue_promotions();
+        let carte = cat.carte(midi()).unwrap();
+        let total = |code: &str, q: i64| cat.calculer(&[ligne(code, q)], midi()).unwrap().total_ttc;
+        for a in &carte.articles {
+            assert_eq!(a.pu_ttc, total(&a.code, 1000), "{}", a.code);
+            for p in &a.prix_par_quantite {
+                assert_eq!(
+                    p.total_ttc,
+                    total(&a.code, p.quantite_min_milli),
+                    "{}",
+                    a.code
+                );
+            }
+        }
+        let vu = |code: &str| {
+            let a = carte.articles.iter().find(|a| a.code == code).unwrap();
+            let lots: Vec<_> = a
+                .prix_par_quantite
+                .iter()
+                .map(|p| (p.quantite_min_milli, p.total_ttc))
+                .collect();
+            (a.pu_ttc, lots)
+        };
+        assert_eq!(vu("CROISSANT"), (100, vec![]));
+        assert_eq!(vu("MUG"), (1000, vec![(3000, 2400)]));
+        assert_eq!(vu("CAFE"), (180, vec![(6000, 900)]));
     }
 
     /// Vente d'alcool en ligne hors périmètre : ni sur la carte, ni au panier, ni au ticket.

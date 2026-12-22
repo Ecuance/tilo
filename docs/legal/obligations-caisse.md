@@ -255,6 +255,7 @@ Convention : **LEG-<AXE>-<n°>**. Chaque exigence cite sa source. « Doit » sig
 | LEG-CHAMP-06 | Les logiciels libres et les développements internes sont concernés. L'entité qui modifie le périmètre fiscal devient « éditeur ». | BOI §45, §310, §315 |
 | LEG-CHAMP-07 | Les sociétés mandatées pour gérer les règlements sont concernées. | BOI §10 |
 | LEG-CHAMP-08 | Obligations adaptées pour les discothèques et la billetterie de spectacles (ancien CGI 290 quater). | CIBS L. 216-40 al. 3 (2027) |
+| LEG-CHAMP-09 | Un logiciel ou système de caisse accessible en ligne est dans le champ. Un site n'acceptant que la carte ou le virement est dispensé par tempérament, y compris par un prestataire de services de paiement si celui-ci remplit les conditions du § 35 ; il ne l'est plus si l'entreprise accepte d'autres modes (espèces, cartes cadeaux). Tilo scelle les ventes en ligne dans tous les cas. | BOI §30, §35, §37 (ex. 1 à 3), version du 25/03/2026 |
 
 ### 5.2 Données (LEG-DATA)
 
@@ -390,6 +391,17 @@ Convention : **LEG-<AXE>-<n°>**. Chaque exigence cite sa source. « Doit » sig
 | LEG-CAT-17 | Les 14 allergènes de l'annexe II INCO sont communiqués pour toutes les denrées, y compris non préemballées, en restauration et avant la conclusion d'une vente à distance. | Règl. (UE) 1169/2011 ; décret n° 2015-447 | candidate |
 | LEG-CAT-18 | En restauration, l'origine ou la provenance des viandes bovines, porcines, ovines et de volailles est indiquée avant la commande, y compris à emporter et en livraison. | Décrets n° 2002-1465 mod., 2022-65, 2024-171, 2024-760, 2025-141 | candidate |
 | LEG-CAT-19 | E-reporting B2C : agrégats journaliers par catégorie de transaction (TLB1, TPS1, TNT1, TMA1) et par taux ; factures électroniques avec unité Rec. 20, catégorie UNTDID 5305 et motif VATEX. | CGI art. 290, 290 A ; spécifications externes DGFiP v3.2 ; EN 16931 | candidate |
+
+### 5.12 Vente à distance au consommateur (LEG-WEB)
+
+*Ajouté le 2026-12-22* pour le site de vente (F-WEB-01 à F-WEB-04, [ADR 0006](../adr/0006-site-poste-virtuel.md)). Ces règles relèvent du droit de la consommation, pas des 4 conditions de l'art. 286 I 3° bis. Textes européens et fiches officielles lus le 22/12/2026 ; les articles nationaux cités le sont **d'après ces fiches**, Légifrance n'ayant pas pu être consulté.
+
+| ID | Exigence | Source |
+|---|---|---|
+| LEG-WEB-01 | Le bouton qui valide une commande payante porte la seule mention « commande avec obligation de paiement » ou une formule analogue dénuée d'ambiguïté ; à défaut, le consommateur n'est pas lié. Les moyens de paiement acceptés sont indiqués au plus tard au début de la commande. | Directive 2011/83/UE, art. 8 § 2 et § 3 ; Entreprendre.Service-Public F23455 |
+| LEG-WEB-02 | Conditions générales de vente et mentions légales accessibles sur le site ; confirmation du contrat sur un support durable, au plus tard à la livraison. | Directive 2011/83/UE, art. 8 § 7 ; Entreprendre.Service-Public F23455 |
+| LEG-WEB-03 | Denrées vendues à distance : les informations obligatoires, dont les allergènes et y compris pour les denrées non préemballées, sont fournies avant la conclusion de l'achat, sans frais, et de nouveau à la livraison. | Règlement (UE) n° 1169/2011, art. 9 § 1 c), art. 14 § 1 et § 2, art. 44 § 1 a) ; Entreprendre.Service-Public F32192 |
+| LEG-WEB-04 | Pas de droit de rétractation pour les biens susceptibles de se détériorer ou de se périmer rapidement. L'exploitant l'indique dans ses conditions de vente. Le cas des produits à date de durabilité minimale reste à vérifier (V-40). | Directive 2011/83/UE, art. 16 c) et d) ; Service-Public F10485 |
 
 ---
 
@@ -614,6 +626,11 @@ Pour un **logiciel édité par le projet et vendu à des tiers**, l'attestation 
 | Fiche DGFiP « Données de paiement à transmettre » (art. 290 A CGI, 242 nonies P ann. II) | MAJ août 2026 | https://www.impots.gouv.fr/sites/default/files/media/1_metier/2_professionnel/EV/2_gestion/290_facturation_electronique/japprof_donnees-de-paiement-a-transmettre_vf.pdf |
 | BOI-TVA-DECLA-20-30-50 (e-reporting de transaction, § 1 à § 40) | 30/09/2026 | https://bofip.impots.gouv.fr/bofip/13897-PGP.html/identifiant=BOI-TVA-DECLA-20-30-50-20260930 |
 | Spécifications externes de la facturation électronique (page de téléchargement ; paquet non lu) | v3.3 du 18/12/2026 | https://www.impots.gouv.fr/specifications-externes-b2b |
+| Directive 2011/83/UE (droits des consommateurs), art. 8 et 16, texte initial du JO | lue le 22/12/2026 | https://publications.europa.eu/resource/celex/32011L0083 |
+| Règlement (UE) n° 1169/2011 (information sur les denrées), art. 9, 14 et 44 | lu le 22/12/2026 | https://publications.europa.eu/resource/celex/32011R1169 |
+| Service-Public F10485 (rétractation) | vérifiée par l'administration le 01/01/2026, lue le 22/12/2026 | https://www.service-public.gouv.fr/particuliers/vosdroits/F10485 |
+| Entreprendre.Service-Public F23455 (vente à distance) | vérifiée le 19/06/2026, lue le 22/12/2026 | https://entreprendre.service-public.gouv.fr/vosdroits/F23455 |
+| Entreprendre.Service-Public F32192 (allergènes) | vérifiée le 23/10/2025, lue le 22/12/2026 | https://entreprendre.service-public.gouv.fr/vosdroits/F32192 |
 
 ### Sources officielles identifiées mais non lues directement (Légifrance bloqué) **[à vérifier]**
 
@@ -650,6 +667,7 @@ Pour un **logiciel édité par le projet et vendu à des tiers**, l'attestation 
 | 21/12/2026 | 1.4 | § 7 : exigence technique TECH-HORO-01 (pas d'écriture antérieure au dernier enregistrement de la chaîne : refus au poste, rejet à l'ingestion, anomalie de `tilo-verify`), déduite de LEG-DATA-01, LEG-CLOT-05 et LEG-INALT-03 et des exig. 3, 6 et 8 du référentiel LNE déjà citées. Aucune exigence LEG-* ni source modifiée |
 | 21/12/2026 | 1.5 | § 7 : exigence technique TECH-PAI-01 (paiement par carte : jamais de numéro de carte complet, tentatives scellées avant l'envoi au TPE, reprise sans double débit), déduite de LEG-DATA-01 et LEG-INALT-03 ; sources : RGPD art. 5.1 c), CNIL délibération n° 2018-303, PCI DSS v4.0.1 (référentiel privé), CMF L. 133-18 et L. 133-24 [à vérifier]. Aucune exigence LEG-* ni source existante modifiée |
 | 21/12/2026 | 1.6 | § 5.10 révisé (état du droit au 21/12/2026) : LEG-EINV-01 à 03 sourcés sur BOI-TVA-DECLA-20-30-50 et les fiches DGFiP (MAJ août 2026) ; nouvelles exigences LEG-EINV-04 à 10 (émission par PA et formats du socle, mentions de facture, avoir, e-reporting de transaction et de paiement, fréquences, « TVA déjà collectée ») ; § 2 : chronologie complétée (LF 2026 art. 123, décret n° 2026-677, BOFiP du 30/09/2026, spécifications externes v3.3) ; § 7 : TECH-EINV-02 à 04 ; § 10.2 et § 11 (points 9 et 10) mis à jour ; § 12 : sources ajoutées |
+| 22/12/2026 | 1.7 | § 5.1 : LEG-CHAMP-09 (caisse en ligne et tempérament des sites, BOI § 30, § 35 et § 37 relus) ; nouveau § 5.12 : LEG-WEB-01 à 04 (vente à distance) ; § 12 : cinq sources ajoutées. Aucune exigence existante modifiée |
 | 19/12/2026 | 1.2 | § 5.11 : exigences candidates LEG-CAT-01 à 19 ; § 7.1 : exigences techniques candidates TECH-CAT-01 à 22 (reprises de l'étude contraintes-catalogue-prix § 10, sources de son § 12 ; marquées « candidate (à vérifier) » quand l'étude les marque †). Aucune exigence existante modifiée |
 
 ### Révision 1.1 du 2026-12-18 — reports intégrés

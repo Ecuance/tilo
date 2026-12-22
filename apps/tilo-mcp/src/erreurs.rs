@@ -112,6 +112,16 @@ impl From<app::services::cuisine::ErreurCuisine> for ErreurOutil {
     }
 }
 
+impl From<app::services::site_web::ErreurSite> for ErreurOutil {
+    fn from(e: app::services::site_web::ErreurSite) -> Self {
+        use app::services::site_web::ErreurSite;
+        match e {
+            ErreurSite::Registre(r) => r.into(),
+            autre => ErreurOutil::Saisie(autre.to_string()),
+        }
+    }
+}
+
 impl From<app::services::edition::ErreurSaisie> for ErreurOutil {
     fn from(e: app::services::edition::ErreurSaisie) -> Self {
         ErreurOutil::Saisie(e.0)

@@ -63,6 +63,10 @@ pub enum Droit {
     FactureEmettre,
     /// `FACTURE_AVOIR` (F) : émettre l'avoir d'une facture (F-DOC-02, REF § 9.2 : GER, CPT).
     FactureAvoir,
+    /// `CORRECTION` (F, S) : annuler une vente, ici une vente en ligne (REF § 9.2 : GER).
+    Correction,
+    /// `RESPONSABLE` (F) : lever la réservation d'un poste, traiter une alerte (REF § 9.2 : GER).
+    Responsable,
 }
 
 impl Droit {
@@ -82,11 +86,20 @@ impl Droit {
             Droit::DroitsGerer => "DROITS_GERER",
             Droit::FactureEmettre => "FACTURE_EMETTRE",
             Droit::FactureAvoir => "FACTURE_AVOIR",
+            Droit::Correction => "CORRECTION",
+            Droit::Responsable => "RESPONSABLE",
         }
     }
 
+    /// Droit exercé par une personne au back-office seulement, jamais porté par un jeton d'agent :
+    /// il engage un remboursement ou une vérification sur place.
+    #[must_use]
+    pub const fn reserve_a_une_personne(self) -> bool {
+        matches!(self, Droit::Correction | Droit::Responsable)
+    }
+
     /// Tous les droits du back-office.
-    pub const TOUS: [Droit; 12] = [
+    pub const TOUS: [Droit; 14] = [
         Droit::BackofficeAcces,
         Droit::LectureFiscale,
         Droit::ExportControle,
@@ -99,6 +112,8 @@ impl Droit {
         Droit::DroitsGerer,
         Droit::FactureEmettre,
         Droit::FactureAvoir,
+        Droit::Correction,
+        Droit::Responsable,
     ];
 }
 
@@ -151,9 +166,9 @@ impl Role {
     #[must_use]
     pub const fn droits(self) -> &'static [Droit] {
         use Droit::{
-            ArchiveGerer, BackofficeAcces, CatalogueGerer, DroitsGerer, ExportControle,
+            ArchiveGerer, BackofficeAcces, CatalogueGerer, Correction, DroitsGerer, ExportControle,
             FactureAvoir, FactureEmettre, LectureFiscale, ParamFiscalProposer, ParamFiscalValider,
-            PrixGerer, UtilisateurGerer,
+            PrixGerer, Responsable, UtilisateurGerer,
         };
         match self {
             Role::Admin => &[
@@ -180,6 +195,8 @@ impl Role {
                 ParamFiscalValider,
                 FactureEmettre,
                 FactureAvoir,
+                Correction,
+                Responsable,
             ],
             Role::Comptable => &[
                 BackofficeAcces,
@@ -247,6 +264,11 @@ impl CompteFactory {
     /// Compte gestionnaire du catalogue.
     pub fn gestionnaire(self) -> Self {
         self.state(|compte, _| compte.role(Role::Gestionnaire.code()))
+    }
+
+    /// Compte administrateur.
+    pub fn administrateur(self) -> Self {
+        self.state(|compte, _| compte.role(Role::Admin.code()))
     }
 
     /// Compte contrôleur de l'administration (lecture seule et exports de contrôle).

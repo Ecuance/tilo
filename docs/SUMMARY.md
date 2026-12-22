@@ -11,6 +11,7 @@
   - [ADR 0003 — Diffusion, justification fiscale, licences](adr/0003-diffusion-justification-licences.md)
   - [ADR 0004 — Stack IHM et accès aux données](adr/0004-stack-ihm-et-acces-donnees.md)
   - [ADR 0005 — Borne de commande à table](adr/0005-borne-commande-table.md)
+  - [ADR 0006 — Site de vente en ligne (proposé)](adr/0006-site-poste-virtuel.md)
 - [Registre des décisions ouvertes](decisions-ouvertes.md)
 
 # Spécifications et conception

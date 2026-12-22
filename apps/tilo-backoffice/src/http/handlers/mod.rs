@@ -13,6 +13,7 @@ pub mod imports_catalogue;
 pub mod journal;
 pub mod publications_catalogue;
 pub mod securite;
+pub mod site_web;
 pub mod synchronisation;
 pub mod tableau;
 pub mod tickets;

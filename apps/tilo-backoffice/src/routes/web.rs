@@ -9,8 +9,8 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     archives, catalogue, clotures, connexion, cuisine, edition_catalogue, exports, factures,
-    imports_catalogue, journal, publications_catalogue, securite, synchronisation, tableau,
-    tickets,
+    imports_catalogue, journal, publications_catalogue, securite, site_web, synchronisation,
+    tableau, tickets,
 };
 
 /// Déclare les routes.
@@ -75,6 +75,16 @@ pub fn routes(route: &mut Router) {
             "/cuisine/preparateurs/{id}/effacement",
             cuisine::effacer_preparateur,
         );
+        // Site de vente (F-WEB-01 à 04) : une vente en ligne s'annule par une demande que le
+        // serveur exécute ; aucun ticket n'est modifié (LEG-INALT-02).
+        route.get("/site/commandes", site_web::commandes);
+        route.get("/site/commandes/{id}", site_web::commande);
+        route.post("/site/commandes/{id}/annulation", site_web::annuler);
+        route.post("/site/commandes/{id}/liberation", site_web::liberer);
+        route.post("/site/alertes/{id}/traitement", site_web::traiter_alerte);
+        route.get("/site/reglages", site_web::reglages);
+        route.post("/site/reglages", site_web::definir);
+        route.post("/site/textes", site_web::definir_textes);
         route.get("/compte/securite", securite::edit);
         route.post("/compte/securite/cles", securite::enroler);
         route.post("/compte/securite/codes", securite::regenerer_codes);

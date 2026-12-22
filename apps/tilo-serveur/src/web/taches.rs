@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
-//! Travaux périodiques des sites : issues des paiements, expirations, remboursements, clôtures,
-//! effacement des coordonnées. Chaque passe reprend tout ce qu'une coupure a laissé en suspens ;
+//! Travaux périodiques des sites : issues des paiements, expirations, remboursements, annulations
+//! demandées au back-office, commandes jamais retirées, clôtures, effacement des coordonnées. Chaque passe reprend tout ce qu'une coupure a laissé en suspens ;
 //! elle peut être rejouée ou menée par plusieurs processus.
 
 use std::time::Duration;
@@ -38,6 +38,10 @@ pub async fn passer(etat: &EtatWeb, maintenant: Horodatage) {
             site.passer_paiements(etat, v, maintenant).await;
         }
         site.signaler("expiration", site.expirer(etat, maintenant).await);
+        site.signaler(
+            "commandes jamais retirées",
+            site.clore_oubliees(etat, maintenant).await,
+        );
         if let Some(v) = &site.vente {
             site.signaler(
                 "clôtures",
@@ -97,6 +101,15 @@ impl SiteServi {
                 }
             }
             Err(e) => self.signaler("alertes", Err(e.into())),
+        }
+        match etat.depot.annulations_web_a_executer(&self.site).await {
+            Ok(demandes) => {
+                for a in demandes.iter().take_while(|_| joignable) {
+                    let r = self.executer_annulation(v, a, maintenant).await;
+                    self.signaler("annulation", r);
+                }
+            }
+            Err(e) => self.signaler("annulations", Err(e.into())),
         }
         let r = self.liberer_cloture(v, maintenant).await;
         self.signaler("paiements sans issue", r);
@@ -172,6 +185,22 @@ impl SiteServi {
             {
                 tracing::info!(site, commande = %id, motif = %e, "expiration non inscrite");
             }
+        }
+        Ok(())
+    }
+
+    /// Commandes à payer au retrait que personne n'est venu chercher : aucun effet fiscal.
+    async fn clore_oubliees(
+        &self,
+        etat: &EtatWeb,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurWeb> {
+        let n = etat
+            .depot
+            .clore_retraits_oublies(&self.site, self.cloture_retrait_min, maintenant)
+            .await?;
+        if n > 0 {
+            tracing::info!(site = %self.site, closes = n, "commandes jamais retirées closes");
         }
         Ok(())
     }

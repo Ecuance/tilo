@@ -4,6 +4,7 @@ import {Badge, Banner, Button, Card, Heading, HStack, Text, TextInput, VStack} f
 
 import {Gabarit} from '../../composants/Gabarit';
 import {ChampChoix, type Choix} from '../../composants/Champs';
+import {useEnvoi} from '../../composants/envoi';
 
 interface Temps {
   code: string;
@@ -39,24 +40,6 @@ interface Props {
   etablissements: string[];
   cuisine: Cuisine | null;
   ecriture_possible: boolean;
-}
-
-/** Envoi vers Rust : une requête à la fois, motif du refus affiché près du formulaire. */
-function useEnvoi() {
-  const [enCours, setEnCours] = useState(false);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const envoyer = (route: string, corps: Record<string, unknown>, onSuccess?: () => void) => {
-    if (enCours) return;
-    setEnCours(true);
-    setErreur(null);
-    router.post(route, corps as Parameters<typeof router.post>[1], {
-      preserveScroll: true,
-      onError: (e) => setErreur(Object.values(e)[0] ?? 'Saisie refusée'),
-      onFinish: () => setEnCours(false),
-      ...(onSuccess && {onSuccess}),
-    });
-  };
-  return {enCours, erreur, envoyer};
 }
 
 function Duree({libelle, valeur, onChange, fige}: {libelle: string; valeur: string; onChange: (v: string) => void; fige: boolean}) {

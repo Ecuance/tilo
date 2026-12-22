@@ -16,6 +16,8 @@
 //!   du poste Tauri (`tilo-poste.json`, `cles-developpement/`) : clés logicielles de signature
 //!   ML-DSA-87 (graine) et ECDSA P-384 (PKCS#8) de la chaîne réelle et de la chaîne de formation
 //!   (clés distinctes, CLAUDE.md règle 4), certificat client, clés publiques du serveur.
+//! - [`DossierSite`] : certificat client `WEB-<site>` d'un site de vente en ligne (binaire
+//!   `tilo-certificat-site`).
 //!
 //! Une clé qui a signé n'est jamais régénérée : les fichiers sont créés en `create_new`. Les clés
 //! privées sont créées en `0600` et refusées à la lecture si d'autres comptes peuvent les lire
@@ -40,6 +42,7 @@ use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::{Deserialize, Serialize};
+use tilo_fiscal::numerotation::{NatureSource, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 
 /// Sous-répertoire des clés de signature (format du poste Tauri).
@@ -133,8 +136,8 @@ pub(crate) fn parametres(cn: &str, sans: &[String]) -> Result<CertificateParams,
 /// Usage d'un certificat feuille.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Usage {
-    /// Certificat client d'un poste.
-    Poste,
+    /// Certificat client d'un poste ou d'un site.
+    Client,
     /// Certificat du serveur (PKI de démonstration seulement).
     #[cfg_attr(not(feature = "pki-dev"), allow(dead_code))]
     Serveur,
@@ -237,10 +240,10 @@ impl AutoriteEnrolement {
         Ok(racines)
     }
 
-    /// Émet le certificat client d'un poste (ECDSA P-384, CN = `cn`), réservé à
+    /// Émet le certificat client de `source` (ECDSA P-384, CN = source), réservé à
     /// l'authentification d'un client TLS : PEM du certificat et de sa clé PKCS#8.
-    pub fn emettre_pem(&self, cn: &str) -> Result<(String, String), ErreurPki> {
-        self.emettre(cn, &[], Usage::Poste)
+    fn emettre_client(&self, source: &SourceId) -> Result<(String, String), ErreurPki> {
+        self.emettre(source.as_str(), &[], Usage::Client)
     }
 
     pub(crate) fn emettre(
@@ -261,7 +264,7 @@ impl AutoriteEnrolement {
         p.not_after = epoque + maintenant.saturating_add(duree);
         p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         p.extended_key_usages = vec![match usage {
-            Usage::Poste => ExtendedKeyUsagePurpose::ClientAuth,
+            Usage::Client => ExtendedKeyUsagePurpose::ClientAuth,
             Usage::Serveur => ExtendedKeyUsagePurpose::ServerAuth,
         }];
         let certificat = p.signed_by(&paire, &emetteur).map_err(crypto)?;
@@ -383,6 +386,133 @@ pub struct ConfigPosteFichier {
     pub vente: VenteFichier,
 }
 
+/// Source de la nature attendue : un certificat de site n'est jamais émis pour un poste, ni
+/// l'inverse. Le serveur ouvre ses routes d'après cette nature, lue dans le certificat.
+fn source_de_nature(source: &str, nature: NatureSource) -> Result<SourceId, ErreurPki> {
+    let s = SourceId::nouveau(source).map_err(|e| ErreurPki::Dossier(e.to_string()))?;
+    if s.nature() == nature {
+        Ok(s)
+    } else {
+        Err(ErreurPki::Dossier(format!(
+            "{source} : source {} attendue pour ce certificat",
+            match nature {
+                NatureSource::Web => "WEB-<site>",
+                _ => "P-<établissement>-<poste>",
+            }
+        )))
+    }
+}
+
+/// Certificat client et sa clé, dans `tls/` : `<nom>.pem` et `<nom>.cle.pem`.
+struct CoupleTls {
+    repertoire: PathBuf,
+    nom: &'static str,
+}
+
+impl CoupleTls {
+    fn certificat(&self) -> PathBuf {
+        self.repertoire.join(format!("{}.pem", self.nom))
+    }
+
+    fn cle(&self) -> PathBuf {
+        self.repertoire.join(format!("{}.cle.pem", self.nom))
+    }
+
+    fn ecrire(&self, autorite: &AutoriteEnrolement, source: &SourceId) -> Result<(), ErreurPki> {
+        if self.certificat().exists() && self.cle().exists() {
+            return Ok(());
+        }
+        let (cert, cle) = autorite.emettre_client(source)?;
+        ecrire_secret(&self.cle(), cle.as_bytes())?;
+        ecrire_nouveau(&self.certificat(), cert.as_bytes())
+    }
+
+    fn renouveler(
+        &self,
+        autorite: &AutoriteEnrolement,
+        source: &SourceId,
+    ) -> Result<PathBuf, ErreurPki> {
+        let (cert, cle) = (self.certificat(), self.cle());
+        if !cert.exists() || !cle.exists() {
+            return Err(ErreurPki::Dossier(format!(
+                "aucun certificat à renouveler dans {}",
+                self.repertoire.display()
+            )));
+        }
+        let instant = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(crypto)?
+            .as_millis();
+        let archive = self.repertoire.join(format!("remplace-{instant}"));
+        let ancien = |fin: &str| archive.join(format!("{}.{fin}", self.nom));
+        // Copie de l'ancien couple, même si ses droits étaient trop larges, puis bascule.
+        ecrire_secret(&ancien("cle.pem"), &lire(&cle)?)?;
+        ecrire_nouveau(&ancien("pem"), &lire(&cert)?)?;
+        let (cert_pem, cle_pem) = autorite.emettre_client(source)?;
+        let (cert_neuf, cle_neuve) = (archive.join("nouveau.pem"), archive.join("nouveau.cle.pem"));
+        ecrire_secret(&cle_neuve, cle_pem.as_bytes())?;
+        ecrire_nouveau(&cert_neuf, cert_pem.as_bytes())?;
+        std::fs::rename(&cle_neuve, &cle).map_err(|e| fichier(&cle, e))?;
+        std::fs::rename(&cert_neuf, &cert).map_err(|e| fichier(&cert, e))?;
+        Ok(archive)
+    }
+}
+
+/// Certificat client d'un site de vente (`<racine>/WEB-<site>/tls/site.pem` et `site.cle.pem`) :
+/// mêmes algorithmes, durée et droits de fichiers que ceux d'un poste, mêmes règles de
+/// renouvellement. Il n'ouvre que les routes de ce site.
+pub struct DossierSite {
+    source: SourceId,
+    couple: CoupleTls,
+}
+
+impl DossierSite {
+    /// Dossier du site `site` (code, sans `WEB-`) sous `racine`.
+    pub fn nouveau(racine: &Path, site: &str) -> Result<Self, ErreurPki> {
+        let source = source_de_nature(&format!("WEB-{site}"), NatureSource::Web)?;
+        let couple = CoupleTls {
+            repertoire: racine.join(source.as_str()).join("tls"),
+            nom: "site",
+        };
+        Ok(DossierSite { source, couple })
+    }
+
+    /// Source `WEB-<site>`, nom commun du certificat.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        self.source.as_str()
+    }
+
+    /// Chemin du certificat.
+    #[must_use]
+    pub fn certificat(&self) -> PathBuf {
+        self.couple.certificat()
+    }
+
+    /// Chemin de la clé du certificat.
+    #[must_use]
+    pub fn cle_certificat(&self) -> PathBuf {
+        self.couple.cle()
+    }
+
+    /// Émet le premier certificat ; refusé s'il existe déjà ([`DossierSite::renouveler`]).
+    pub fn emettre(&self, autorite: &AutoriteEnrolement) -> Result<(), ErreurPki> {
+        if self.certificat().exists() || self.cle_certificat().exists() {
+            return Err(ErreurPki::Dossier(format!(
+                "certificat déjà émis dans {} : le renouveler",
+                self.couple.repertoire.display()
+            )));
+        }
+        self.couple.ecrire(autorite, &self.source)
+    }
+
+    /// Remplace le certificat (nouvelle clé TLS) ; l'ancien couple est conservé dans le dossier
+    /// rendu.
+    pub fn renouveler(&self, autorite: &AutoriteEnrolement) -> Result<PathBuf, ErreurPki> {
+        self.couple.renouveler(autorite, &self.source)
+    }
+}
+
 /// Dossier d'un poste de démonstration (`<racine>/<source>/`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DossierPoste {
@@ -414,13 +544,13 @@ impl DossierPoste {
     /// Chemin du certificat client.
     #[must_use]
     pub fn certificat(&self) -> PathBuf {
-        self.repertoire.join("tls").join("poste.pem")
+        self.couple().certificat()
     }
 
     /// Chemin de la clé du certificat client.
     #[must_use]
     pub fn cle_certificat(&self) -> PathBuf {
-        self.repertoire.join("tls").join("poste.cle.pem")
+        self.couple().cle()
     }
 
     /// Chemins des clés publiques du serveur (ML-DSA-87, ECDSA P-384), SPKI DER.
@@ -479,54 +609,34 @@ impl DossierPoste {
         Ok((pq, cl))
     }
 
-    /// Écrit le certificat client signé par `autorite` (CN = `source`) s'il est absent.
+    /// Écrit le certificat client signé par `autorite` (CN = `source`) s'il est absent. Refusé si
+    /// `source` n'est pas celle d'un poste.
     pub fn ecrire_certificat(
         &self,
         autorite: &AutoriteEnrolement,
         source: &str,
     ) -> Result<(), ErreurPki> {
-        if self.certificat().exists() && self.cle_certificat().exists() {
-            return Ok(());
-        }
-        let (cert, cle) = autorite.emettre_pem(source)?;
-        ecrire_secret(&self.cle_certificat(), cle.as_bytes())?;
-        ecrire_nouveau(&self.certificat(), cert.as_bytes())
+        let source = source_de_nature(source, NatureSource::Poste)?;
+        self.couple().ecrire(autorite, &source)
     }
 
     /// Remplace le certificat client du poste (nouvelle clé TLS, CN = `source`). L'ancien couple
-    /// est conservé dans `tls/remplace-<secondes>/` (numéro de série utile à sa révocation) ; les
+    /// est conservé dans `tls/remplace-<ms>/` (numéro de série utile à sa révocation) ; les
     /// clés de **signature** ne changent pas. Renvoie ce dossier. Interrompu, il se relance.
     pub fn renouveler_certificat(
         &self,
         autorite: &AutoriteEnrolement,
         source: &str,
     ) -> Result<PathBuf, ErreurPki> {
-        let (cert, cle) = (self.certificat(), self.cle_certificat());
-        if !cert.exists() || !cle.exists() {
-            return Err(ErreurPki::Dossier(format!(
-                "aucun certificat à renouveler dans {}",
-                self.repertoire.display()
-            )));
+        let source = source_de_nature(source, NatureSource::Poste)?;
+        self.couple().renouveler(autorite, &source)
+    }
+
+    fn couple(&self) -> CoupleTls {
+        CoupleTls {
+            repertoire: self.repertoire.join("tls"),
+            nom: "poste",
         }
-        let instant = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_err(crypto)?
-            .as_millis();
-        let archive = self
-            .repertoire
-            .join("tls")
-            .join(format!("remplace-{instant}"));
-        let ancien = |nom: &str| archive.join(nom);
-        // Copie de l'ancien couple, même si ses droits étaient trop larges, puis bascule.
-        ecrire_secret(&ancien("poste.cle.pem"), &lire(&cle)?)?;
-        ecrire_nouveau(&ancien("poste.pem"), &lire(&cert)?)?;
-        let (cert_pem, cle_pem) = autorite.emettre_pem(source)?;
-        let (cert_neuf, cle_neuve) = (ancien("nouveau.pem"), ancien("nouveau.cle.pem"));
-        ecrire_secret(&cle_neuve, cle_pem.as_bytes())?;
-        ecrire_nouveau(&cert_neuf, cert_pem.as_bytes())?;
-        std::fs::rename(&cle_neuve, &cle).map_err(|e| fichier(&cle, e))?;
-        std::fs::rename(&cert_neuf, &cert).map_err(|e| fichier(&cert, e))?;
-        Ok(archive)
     }
 
     /// Écrit les clés publiques du serveur (SPKI DER) si elles sont absentes.
@@ -811,6 +921,43 @@ mod tests {
         assert_eq!(validite_et_usages(&archive.join("poste.pem")).3, serie);
         let (chaine, cle) = charger_certificat(&d.certificat(), &d.cle_certificat()).unwrap();
         assert!(tilo_tls::config_client(a.racines().unwrap(), chaine, cle).is_ok());
+    }
+
+    /// Certificat de site : mêmes exigences qu'un poste, et jamais l'un pour l'autre.
+    #[test]
+    fn certificat_de_site_distinct_de_celui_d_un_poste() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = autorite_fournie(dir.path());
+        let s = DossierSite::nouveau(dir.path(), "SHOP1").unwrap();
+        assert!(s.renouveler(&a).is_err(), "rien à renouveler");
+        s.emettre(&a).unwrap();
+        assert!(s.emettre(&a).is_err(), "jamais d'écrasement");
+        let (jours, client, serveur, serie) = validite_et_usages(&s.certificat());
+        assert_eq!(
+            (jours, client, serveur),
+            (i64::from(VALIDITE_DEFAUT_JOURS), true, false)
+        );
+        let der = CertificateDer::from_pem_slice(&lire(&s.certificat()).unwrap()).unwrap();
+        let (_, c) = x509_parser::parse_x509_certificate(&der).unwrap();
+        let cn = c.subject().iter_common_name().next().unwrap();
+        assert_eq!(cn.as_str().unwrap(), "WEB-SHOP1");
+        let archive = s.renouveler(&a).unwrap();
+        assert_ne!(validite_et_usages(&s.certificat()).3, serie);
+        assert_eq!(validite_et_usages(&archive.join("site.pem")).3, serie);
+        let (chaine, cle) = charger_certificat(&s.certificat(), &s.cle_certificat()).unwrap();
+        assert!(tilo_tls::config_client(a.racines().unwrap(), chaine, cle).is_ok());
+
+        // Un dossier de poste ne reçoit pas de certificat de site, ni d'une autre source.
+        for source in ["WEB-SHOP1", "SRV-E01", "F-E01-P01", "SHOP1"] {
+            let d = DossierPoste::nouveau(dir.path(), source);
+            assert!(d.ecrire_certificat(&a, source).is_err(), "{source}");
+            assert!(d.renouveler_certificat(&a, source).is_err(), "{source}");
+        }
+        assert!(!dir.path().join("SRV-E01").exists());
+        // Un code de site ne sort ni de sa forme ni de son dossier.
+        for code in ["", "shop", "../P-E01-P01", "P/E"] {
+            assert!(DossierSite::nouveau(dir.path(), code).is_err(), "{code}");
+        }
     }
 
     #[cfg(unix)]

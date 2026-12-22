@@ -186,7 +186,8 @@ impl Avertis {
         if deja.insert(c.raw_serial().to_vec()) {
             tracing::warn!(sujet = %c.subject(), serie = %c.raw_serial_as_string(),
                 jours_restants = restants, duree_jours = duree,
-                "certificat de poste à renouveler (tilo-renouveler-certificat)");
+                "certificat client à renouveler (poste : tilo-renouveler-certificat ; site : \
+                 tilo-certificat-site --renouveler)");
         }
     }
 }

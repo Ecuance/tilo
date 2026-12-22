@@ -13,6 +13,7 @@ sont tenues au [registre des décisions ouvertes](../decisions-ouvertes.md).
 | [0003](0003-diffusion-justification-licences.md) | Diffusion du logiciel, justification fiscale et licences | accepté | 2026-12-18 | logiciel édité et vendu, certificat LNE visé, `tilo-fiscal` et `tilo-verify` sous Apache-2.0 OR MIT, reste propriétaire | D-CERT-01 à 04, D-STO-13 |
 | [0004](0004-stack-ihm-et-acces-donnees.md) | Stack des interfaces (IHM) et accès aux données | accepté | 2026-12-19 | Laravel Rust + Inertia + React 19 + Astryx, poste Tauri 2, SQL explicite pour le fiscal, PostgreSQL 18, Valkey | D-IHM-01 à 04 |
 | [0005](0005-borne-commande-table.md) | Borne de commande à table | accepté (délégation) | 2026-12-21 | PWA `apps/tilo-borne`, commande non fiscale encaissée par un poste, TECH-RES-01 à 03 | D-BOR-01 à 07 |
+| [0006](0006-site-poste-virtuel.md) | Site de vente en ligne : poste virtuel tenu par le serveur | **proposé** | 2026-12-22 | chaîne `WEB-<site>` signée par le serveur, site sans clé ni accès à la base, annulation demandée au back-office et exécutée par le serveur, planning non fiscal | D-FON-03, D-FON-09, D-FON-16 à 21 |
 
 ## Rédiger un ADR
 

@@ -20,6 +20,7 @@
 //! source passe par `fiscal.bloquer_source`, qui inscrit le blocage par ajout).
 
 pub mod administration;
+pub mod administration_web;
 pub mod archivage;
 pub mod borne;
 pub mod catalogue;

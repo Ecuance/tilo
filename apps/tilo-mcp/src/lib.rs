@@ -36,5 +36,6 @@ pub mod parametres;
 pub mod qr;
 pub mod restauration;
 pub mod serveur;
+pub mod site_web;
 
 pub use serveur::ServeurMcp;

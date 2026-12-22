@@ -22,7 +22,10 @@ export interface ArticleCarte {
   code: string;
   libelle: string;
   categorie: string;
+  /** Prix facturé pour une unité, promotions comprises. */
   pu_ttc: number;
+  /** Prix plus avantageux à partir d'une quantité ; absent s'il n'y en a pas. */
+  prix_par_quantite?: {quantite_min_milli: number; total_ttc: number}[];
   prix_barre: number | null;
   taux_bp: number | null;
 }
