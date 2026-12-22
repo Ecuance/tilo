@@ -20,12 +20,17 @@ Construites par [`.github/workflows/docker.yml`](../../.github/workflows/docker.
 | `ghcr.io/ecuance/tilo-borne` | borne de commande à table (`tilo-borne`, F-RES-12) et sa PWA, écran du planning de préparation (F-RES-07, `/cuisine/planning`), construits par bun | `LicenseRef-Tilo-Proprietaire` | 8444 (HTTPS, TLS 1.3 + ML-KEM-1024) ; profil compose `borne` |
 | `ghcr.io/ecuance/tilo-site` | site de vente en ligne (`tilo-site`, F-WEB-01 à 04) et son front (construit par bun), sans base ni clé fiscale | `LicenseRef-Tilo-Proprietaire` | 8000 (HTTP) ; `GET /up` ; hors compose, démonstration par `scripts/demo-site.sh` |
 | `ghcr.io/ecuance/tilo-verify` | vérificateur d'intégrité pour les contrôleurs | **Apache-2.0 OR MIT** | — |
+| `ghcr.io/ecuance/tilo-outils` | outils d'exploitation lancés à la demande : `tilo-certificat-site`, `tilo-renouveler-certificat`, `tilo-archivage` (voir « Outils d'exploitation ») | `LicenseRef-Tilo-Proprietaire` | — |
 | `ghcr.io/ecuance/tilo-demo-amorcage` | **démonstration uniquement** : clés, certificats et `APP_KEY` jetables | `LicenseRef-Tilo-Proprietaire` | — |
 
 Étiquettes : `edge` et `sha-<commit>` pour chaque commit de `main` ; `X.Y.Z` et `X.Y` pour
 chaque tag `vX.Y.Z` (le tag doit égaler la version du workspace). Les images sont construites
 une seule fois, poussées par empreinte, essayées (compose de bout en bout), puis ce sont ces
-mêmes empreintes qui reçoivent les étiquettes (aucune reconstruction). Plateforme : `linux/amd64`
+mêmes empreintes qui reçoivent les étiquettes (aucune reconstruction). Aucune étiquette n'est posée
+si la CI complète n'a pas réussi **sur le même commit**, ou si l'empreinte du périmètre fiscal n'est
+pas publiée dans [CHANGELOG-FISCAL.md](../../CHANGELOG-FISCAL.md) (TECH-VERS-01,
+[`controles-livraison.yml`](../../.github/workflows/controles-livraison.yml)) ; après une CI relancée
+avec succès, relancer les jobs en échec du workflow Docker. Plateforme : `linux/amd64`
 (arm64 à venir, avec des exécuteurs natifs). Chaque image publiée porte une **attestation de
 provenance** (SLSA, `mode=max`) et un **SBOM** produits par BuildKit, consultables par
 `docker buildx imagetools inspect <image> --format '{{json .Provenance}}'` (ou `.SBOM`).
@@ -38,8 +43,11 @@ Caractéristiques communes :
   utilisateur **non root** 65532 ; l'image d'amorçage de démonstration est une Debian slim
   (openssl, curl) ;
 - labels OCI : source, révision (commit), version, licence ;
-- **version logicielle** (CLAUDE.md, règle 10) : chaque binaire calcule et inscrit au JET
-  `<semver>+<SHA-512 du binaire>` ; la même valeur est écrite dans `/usr/share/tilo/VERSION` ;
+- **version logicielle** (CLAUDE.md, règle 10) : les chaînes du serveur portent la version de
+  livraison `<semver>+<empreinte du périmètre fiscal>`, commune à tous les binaires serveur
+  (D-STO-18, [perimetre-fiscal.md](../certification/perimetre-fiscal.md) § 5) ;
+  `/usr/share/tilo/VERSION` contient `<semver>+<SHA-512 du binaire>`, qui identifie le fichier livré
+  (`/usr/share/tilo/<outil>.version` dans `tilo-outils`) ;
 - **aucun secret dans les images** : clés PKCS#8, certificats mTLS, URL de base et `APP_KEY` sont
   fournis à l'exécution (variables, volumes, secrets Docker). Aucune clé de production n'est
   générée au démarrage.
@@ -124,6 +132,26 @@ docker run --rm -v "$PWD/exports:/donnees:ro" ghcr.io/ecuance/tilo-verify:edge e
 
 L'outil ne demande ni réseau (`--network none` possible) ni secret.
 
+### Outils d'exploitation (tilo-outils)
+
+Image sans service ni port : le premier argument est le nom de l'outil (`--help` pour ses options).
+Elle ne contient ni clé ni autorité, et la PKI de démonstration (`pki-dev`) en est exclue, ce que la
+construction contrôle. À lancer sur la machine qui détient les fichiers, sous le compte qui les
+possède : les clés privées sont en `0600`.
+
+```sh
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD/dossiers:/donnees" \
+  ghcr.io/ecuance/tilo-outils:X.Y.Z tilo-certificat-site --racine /donnees --site SHOP1
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD/dossiers:/donnees" \
+  ghcr.io/ecuance/tilo-outils:X.Y.Z tilo-renouveler-certificat --racine /donnees --source P-E01-P03
+docker run --rm ghcr.io/ecuance/tilo-outils:X.Y.Z tilo-archivage --help
+```
+
+`/donnees` contient `autorite/` et les dossiers des postes et des sites. `tilo-archivage` lit sa
+configuration dans l'environnement (base, clés de `SRV-A`, TSA, S3 : en-tête de
+[tilo-archivage.rs](../../crates/tilo-archivage/src/bin/tilo-archivage.rs)) ; `--env-file` évite de
+laisser des secrets dans l'historique du terminal.
+
 ### Arrêter, réinitialiser
 
 ```sh
@@ -191,7 +219,7 @@ production, un site ne peut proposer que le paiement au retrait (sans la clé `v
 1. **Clés de signature du site** : une paire par site, distincte de celles du serveur et des postes
    (`tilo-backoffice cles:generer <dossier>`), fichiers privés en `0600`.
 2. **Certificat mTLS du site** : sur la machine qui détient l'autorité,
-   `tilo-certificat-site --racine <dossiers> --site SHOP1` écrit `WEB-SHOP1/tls/site.pem` et
+   `tilo-certificat-site --racine <dossiers> --site SHOP1` (image `tilo-outils`) écrit `WEB-SHOP1/tls/site.pem` et
    `site.cle.pem`, à remettre au site. 13 mois par défaut ; `--renouveler` avant l'échéance, puis
    redémarrer le site. L'ancien certificat se révoque par `TILO_TLS_LCR_POSTES`.
 3. **Réglages** : au back-office (`/site/reglages`) ou par le serveur MCP (`site_definir`,

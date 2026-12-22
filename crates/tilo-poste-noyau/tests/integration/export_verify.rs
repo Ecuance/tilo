@@ -330,6 +330,7 @@ fn suite_originale(chaine: &[EnregistrementScelle]) -> Vec<(TypeEnr, Vec<u8>)> {
         .collect()
 }
 
+// LEG-DATA-04, TECH-ACCES-01 : export intégral contrôlé par le vérificateur autonome.
 #[test]
 fn export_du_poste_verifie_puis_falsifications_detectees() {
     let b = Banc::nouveau();

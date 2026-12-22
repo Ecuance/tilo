@@ -223,6 +223,8 @@ async fn client_tsa_http() {
     assert!(absent.horodater(&h).await.is_err());
 }
 
+// LEG-ARCH-02 : altération du ZIP ou d'un enregistrement détectée. LEG-ARCH-06, TECH-ARCH-02 :
+// dépôt WORM.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
@@ -436,6 +438,7 @@ fn copier(de: &std::path::Path, vers: &std::path::Path, prefixe: &str) {
     }
 }
 
+// LEG-ARCH-03 : CSV, notices en français et sources de l'outil présentes dans l'archive.
 /// Deux exercices successifs (AR-8.3, AR-10 ; CLAUDE.md règle 7) : un poste réel (tickets et Z
 /// scellés par `tilo-scellement`, ingérés par `ingerer_lot`) vend en 2027 puis en 2028 ; chaque
 /// archive vérifie à 0, ses totaux de contrôle reprennent les Z et le grand total perpétuel, la
@@ -930,6 +933,8 @@ async fn jets(depot: &DepotPg, dossier: &std::path::Path, code: &str) -> Vec<Str
         .collect()
 }
 
+// TECH-ARCH-02 : verrou COMPLIANCE exigé. TECH-CONS-01 : rétention trop courte refusée. LEG-ARCH-05
+// : dépôt tracé.
 /// Archivage.md § 11.2 : un dépôt interrompu se reprend (objets identiques et verrouillés
 /// constatés, manquants déposés) ; un objet différent n'est jamais écrasé ni accepté.
 #[tokio::test]

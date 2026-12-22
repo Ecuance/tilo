@@ -5,8 +5,10 @@
 # publié.
 #
 # Filtres de chemins (dorny/paths-filter) : sur une PR, seuls les jobs concernés par les fichiers
-# modifiés tournent (aucun job lourd pour docs/** seul). Sur main et en lancement manuel, tout
-# tourne. Le job agrégé « CI OK » est toujours présent : c'est le seul check à exiger dans la
+# modifiés tournent (aucun job lourd pour docs/** seul, sauf les documents compilés dans les
+# binaires). Sur main, sur un tag de livraison et en lancement manuel, tout tourne : c'est cette
+# exécution complète qu'exigent les livraisons (controles-livraison.yml, scripts/ci-reussie.sh).
+# Le job agrégé « CI OK » est toujours présent : c'est le seul check à exiger dans la
 # protection de branche (un job ignoré par filtre compte comme réussi, un échec ou une
 # annulation le fait échouer).
 name: CI
@@ -14,6 +16,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Tags de livraison (docker.yml, poste-release.yml) : la livraison attend cette CI.
+    tags: ["v*", "poste-v*"]
   pull_request:
   workflow_dispatch:
 
@@ -44,8 +48,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      # Hors PR (push sur main, lancement manuel) : tout est considéré comme modifié.
-      rust: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.rust == 'true' }}
+      # Hors PR (push sur main ou tag, lancement manuel) : tout est considéré comme modifié.
+      rust: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.rust == 'true' || steps.filtre.outputs.rust_docs == 'true' }}
       front: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.front == 'true' || steps.filtre.outputs.front_bo == 'true' || steps.filtre.outputs.front_racine == 'true' }}
       verify: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.verify == 'true' || steps.filtre.outputs.verify_racine == 'true' }}
       docs: ${{ github.event_name != 'pull_request' || steps.filtre.outputs.docs == 'true' }}
@@ -78,9 +82,15 @@ jobs:
               - '!.github/dependabot.yml'
               - '!.github/workflows/docker.yml'
               - '!.github/workflows/poste-release.yml'
+              - '!.github/workflows/controles-livraison.yml'
+              - '!.github/workflows/avis-securite.yml'
               - '!.github/workflows/dependabot-automerge.yml'
               - '!.github/CODEOWNERS'
               - '!.github/pull_request_template.md'
+            # Documents compilés malgré les exclusions ci-dessus : CHANGELOG-FISCAL.md (build.rs de
+            # tilo-version, tilo-mcp) et docs/certification (dossier de justification de tilo-mcp).
+            rust_docs:
+              - '{CHANGELOG-FISCAL.md,docs/certification/**}'
             front:
               - '{apps/tilo-poste/ui,apps/tilo-borne/ui,apps/tilo-borne/ui-cuisine,packages}/**'
               - '!**/*.md'
@@ -94,7 +104,7 @@ jobs:
             verify_racine:
               - '{Cargo.toml,Cargo.lock,rust-toolchain.toml,scripts/verify-autonome.sh,scripts/garde-licences.mjs,.github/workflows/ci.yml}'
             docs:
-              - '{docs/**,**/*.md,scripts/verifier-docs.mjs,.github/workflows/ci.yml}'
+              - '{docs/**,**/*.md,scripts/*.mjs,.github/workflows/ci.yml}'
 
   fmt:
     name: Formatage
@@ -207,7 +217,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Dépendances système (Tauri 2)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS_LINUX
+        run: |
+          # shellcheck disable=SC2086 # liste de paquets découpée en mots, voulu
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS_LINUX
       - name: Toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -246,12 +258,17 @@ jobs:
       # (CREATE DATABASE) et les rôles de cluster caisse_app / caisse_lecture (migrations) ; le
       # back-office (Laravel Rust) crée ses bases tilo_backoffice_test*.
       TILO_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # Une base absente ou une variable mal nommée est un échec, jamais un test « ignoré »
+      # (garde de tilo-essais-pg). À 0 sur Windows, où il n'y a pas de PostgreSQL.
+      TILO_EXIGER_PG: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Dépendances système (Tauri 2)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS_LINUX
+        run: |
+          # shellcheck disable=SC2086 # liste de paquets découpée en mots, voulu
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS_LINUX
       - name: Toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -354,11 +371,12 @@ jobs:
 
   # Build reproductible de tilo-verify (outil remis à l'administration, vérifiable par des tiers) :
   # deux constructions autonomes dans deux dossiers différents, empreintes SHA-512 comparées.
-  # Sur main seulement (et lancement manuel) : deux compilations release complètes, sans cache.
+  # Sur main et les tags de livraison (et lancement manuel) : deux compilations release
+  # complètes, sans cache.
   verify-reproductible:
     name: tilo-verify reproductible (SHA-512)
     needs: changements
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -398,7 +416,9 @@ jobs:
   docs:
     name: Cohérence documentaire
     needs: changements
-    if: needs.changements.outputs.docs == 'true'
+    # Les citations d'exigences du code et des tests alimentent la matrice de traçabilité : une PR
+    # sans documentation peut donc la périmer.
+    if: needs.changements.outputs.docs == 'true' || needs.changements.outputs.rust == 'true' || needs.changements.outputs.front == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -417,8 +437,8 @@ jobs:
           fi
 
   # Poste de caisse sous Windows (cible principale du poste) : seulement les paquets du poste et
-  # tilo-verify ; pas de PostgreSQL sur le runner (les tests PostgreSQL s'ignorent sans
-  # TILO_TEST_DATABASE_URL).
+  # tilo-verify ; pas de PostgreSQL sur le runner (TILO_EXIGER_PG=0 : les tests PostgreSQL
+  # s'y ignorent, alors que la garde de tilo-essais-pg les ferait échouer partout ailleurs en CI).
   windows:
     name: Windows (poste, build et tests)
     needs: [changements, front-poste]
@@ -426,6 +446,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     env:
+      TILO_EXIGER_PG: "0"
       PAQUETS_POSTE: -p tilo-poste -p tilo-poste-noyau -p tilo-store-local -p tilo-peripheriques -p tilo-verify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

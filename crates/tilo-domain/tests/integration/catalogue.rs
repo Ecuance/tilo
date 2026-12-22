@@ -177,6 +177,7 @@ fn promotion_annoncee_avec_prix_barre() {
     insta::assert_json_snapshot!("ligne_pommes_promo", l);
 }
 
+// LEG-CAT-06, TECH-CAT-06 : ventilation du menu par composant.
 #[test]
 fn menu_ventile_au_prorata() {
     let cat = catalogue();
@@ -213,6 +214,7 @@ fn menu_ventile_au_prorata() {
     assert!(matches!(r, Err(ErreurResolution::CompositionInvalide(_))));
 }
 
+// LEG-CAT-01, TECH-CAT-03 : taux versionnés par date d'effet.
 #[test]
 fn taux_programme_et_annule_avant_effet() {
     // Exemple du catalogue § 2.3 (valeurs fictives) : hausse programmée puis annulée.
@@ -268,6 +270,7 @@ fn taux_programme_et_annule_avant_effet() {
     assert_eq!((t.taux, t.version_taux), (taux(2000), 3));
 }
 
+// TECH-CAT-02 : matrice de TVA incomplète refusée.
 #[test]
 fn instantane_refuse_les_jeux_invalides() {
     // Retroactivité (I-CAT-06).

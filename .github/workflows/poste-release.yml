@@ -1,7 +1,8 @@
 # Livraison du poste de caisse Windows (apps/tilo-poste, Tauri 2 + React 19, ADR 0004) sur un
 # tag « poste-v<semver> » : contrôle des versions, front construit par bun (workspace de la
 # racine), MSI construit par la CLI Tauri, empreinte SHA-512 publiée (résumé, fichier .sha512 et
-# brouillon de release GitHub).
+# brouillon de release GitHub). Rien n'est construit tant que la CI du même commit n'a pas réussi
+# ou que l'empreinte du périmètre fiscal n'est pas publiée (controles-livraison.yml).
 #
 # La version logicielle inscrite au JET (CLAUDE.md, règle 10) reste calculée par le binaire
 # (<semver>+<SHA-512 du binaire>) ; l'empreinte publiée ici est celle de l'installeur MSI.
@@ -30,8 +31,16 @@ env:
   BUN_VERSION: "1.4.3"
 
 jobs:
+  controles:
+    name: Contrôles de livraison
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/controles-livraison.yml
+
   msi:
     name: MSI Windows (poste)
+    needs: controles
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:

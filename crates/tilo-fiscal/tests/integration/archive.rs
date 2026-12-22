@@ -152,6 +152,7 @@ fn manifeste_vecteur_fige_et_aller_retour() {
     assert_eq!(ManifesteArchiveV1::depuis_canon(&octets).unwrap(), m);
 }
 
+// TECH-CONS-01 : une rétention inférieure à dix ans est refusée.
 /// LEG-CONS-01 : dix ans révolus, au jour près (29 février ramené au 28).
 #[test]
 fn retention_de_dix_ans_au_jour_pres() {

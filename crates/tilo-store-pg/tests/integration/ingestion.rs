@@ -182,6 +182,7 @@ async fn fork_et_falsification_en_quarantaine() {
     );
 }
 
+// TECH-MULTI-01 : clés propres à chaque source.
 #[tokio::test]
 async fn cle_d_une_autre_source_refusee() {
     let Some((depot, _)) = base_neuve().await else {
@@ -266,6 +267,7 @@ async fn ingestions_concurrentes_du_meme_lot() {
     );
 }
 
+// TECH-STO-01 : ajout seul imposé par la base du serveur.
 #[tokio::test]
 async fn base_refuse_modification_suppression_et_trou() {
     let Some((depot, _)) = base_neuve().await else {
@@ -305,6 +307,7 @@ async fn base_refuse_modification_suppression_et_trou() {
     assert_eq!(tete.dernier_hash, lot[1].hash);
 }
 
+// TECH-STO-01 : le rôle applicatif ne peut ni modifier, ni supprimer, ni retirer un trigger.
 #[tokio::test]
 async fn role_applicatif_moindre_privilege() {
     let Some((depot, url)) = base_neuve().await else {

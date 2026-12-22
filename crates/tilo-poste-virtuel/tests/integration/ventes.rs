@@ -14,6 +14,7 @@ use crate::banc::*;
 const T1: &str = "2027-01-04T09:00:00.000Z";
 const T2: &str = "2027-01-04T09:05:00.000Z";
 
+// LEG-CHAMP-04, LEG-CHAMP-09 : vente en ligne scellée dans la chaîne du site.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vente_en_ligne_scellee_dans_la_chaine_web() {
     let Some(b) = Banc::nouveau().await else {

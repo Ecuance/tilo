@@ -124,6 +124,7 @@ fn encaissement_unique_dans_la_transaction_du_ticket() {
     );
 }
 
+// TECH-CLOT-02 : la migration du schéma du poste conserve les têtes de chaîne.
 #[test]
 fn base_de_version_1_migree_sans_toucher_aux_enregistrements() {
     let banc = Banc::nouveau(SOURCE);

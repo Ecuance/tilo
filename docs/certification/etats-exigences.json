@@ -1,0 +1,126 @@
+{
+  "LEG-ARCH-05": {
+    "etat": "partiel",
+    "motif": "génération et dépôt des archives tracés et testés ; traçage des purges sans objet tant qu'aucune purge n'est livrée"
+  },
+  "LEG-ARCH-07": {
+    "etat": "non applicable",
+    "motif": "aucune fonction de purge n'est livrée ; à réévaluer avant d'en ajouter une"
+  },
+  "LEG-ARCH-08": {
+    "etat": "à faire",
+    "motif": "normes de restitution non encore fixées par l'administration (veille, obligations-caisse.md § 11)"
+  },
+  "LEG-CLOT-03": {
+    "etat": "partiel",
+    "motif": "perpétuel conservé d'un exercice à l'autre et au redémarrage ; remise à zéro lors d'un changement de système, avec archivage des compteurs, non testée"
+  },
+  "LEG-CLOT-04": {
+    "etat": "partiel",
+    "motif": "clôtures en ajout seul (TECH-STO-01) et aucune purge livrée ; pas d'essai dédié"
+  },
+  "LEG-CONS-02": {
+    "etat": "partiel",
+    "motif": "rétention de dix ans testée pour les archives (TECH-CONS-01) ; pas d'essai propre aux pièces comptables, texte à vérifier"
+  },
+  "LEG-CONS-05": {
+    "etat": "partiel",
+    "motif": "données conservées et archivées sous forme informatique (LEG-ARCH-03) ; pas d'essai dédié"
+  },
+  "LEG-DATA-02": {
+    "etat": "partiel",
+    "motif": "traçabilité, intégrité, archivage et mode école testés séparément (TECH-JET-01, TECH-ARCH-01, TECH-ECOLE-01) ; pas d'essai d'ensemble"
+  },
+  "LEG-DATA-03": {
+    "etat": "partiel",
+    "motif": "persistance durable testée (TECH-STO-06) ; pas d'essai dédié de l'ordre « écriture, puis justificatif »"
+  },
+  "LEG-SANC-01": {
+    "etat": "non applicable",
+    "motif": "sanction encourue, sans exigence logicielle"
+  },
+  "LEG-SANC-02": {
+    "etat": "non applicable",
+    "motif": "procédure de contrôle, sans exigence logicielle"
+  },
+  "LEG-SANC-03": {
+    "etat": "non applicable",
+    "motif": "sanction encourue, sans exigence logicielle"
+  },
+  "LEG-SANC-04": {
+    "etat": "non applicable",
+    "motif": "sanction encourue, sans exigence logicielle"
+  },
+  "LEG-SANC-05": {
+    "etat": "non applicable",
+    "motif": "sanction encourue, sans exigence logicielle"
+  },
+  "LEG-TICKET-01": {
+    "etat": "partiel",
+    "motif": "absence d'impression systématique et remise à la demande testées ; l'affichage près du lieu de paiement incombe à l'exploitant"
+  },
+  "LEG-TICKET-02": {
+    "etat": "à faire",
+    "motif": "note de prestation d'au moins 25 € TTC : aucun essai cité, liste des mentions à vérifier"
+  },
+  "LEG-TICKET-03": {
+    "etat": "à faire",
+    "motif": "note de restaurant et d'hôtel : aucun essai cité, texte de référence à vérifier"
+  },
+  "LEG-VERS-02": {
+    "etat": "partiel",
+    "motif": "version du noyau et empreinte de la version majeure inscrites au JET (TECH-VERS-01) ; modèle d'attestation non établi"
+  },
+  "LEG-WEB-01": {
+    "etat": "partiel",
+    "motif": "libellé du bouton testé ; annonce des moyens de paiement au début de la commande non testée"
+  },
+  "LEG-WEB-02": {
+    "etat": "partiel",
+    "motif": "textes exigés et accessibles ; confirmation sur support durable non testée"
+  },
+  "LEG-WEB-03": {
+    "etat": "partiel",
+    "motif": "allergènes affichés avant l'achat ; information à la remise non testée"
+  },
+  "TECH-ACCES-01": {
+    "etat": "partiel",
+    "motif": "export intégral et vérificateur testés ; compte en lecture seule et manuel sans essai cité"
+  },
+  "TECH-ARCH-02": {
+    "etat": "partiel",
+    "motif": "archive vérifiée et dépôt WORM testés ; aucune purge livrée"
+  },
+  "TECH-ARCH-03": {
+    "etat": "à faire",
+    "motif": "dépend des normes de restitution (LEG-ARCH-08)"
+  },
+  "TECH-CLOT-02": {
+    "etat": "partiel",
+    "motif": "perpétuel et têtes de chaîne conservés (exercice, migration du poste) ; migration d'un serveur peuplé et changement de système non testés"
+  },
+  "TECH-CONS-02": {
+    "etat": "partiel",
+    "motif": "reconstruction du vérificateur testée ; rotation et révocation des clés sans essai cité"
+  },
+  "TECH-EINV-01": {
+    "etat": "partiel",
+    "motif": "agrégats préparés et testés ; aucun connecteur vers une plateforme agréée"
+  },
+  "TECH-MULTI-01": {
+    "etat": "partiel",
+    "motif": "clés et chaînes propres à chaque source testées ; isolation entre assujettis sans essai cité"
+  },
+  "TECH-STO-04": {
+    "etat": "partiel",
+    "motif": "détection par l'ancrage testée ; ancrage à chaque clôture non démontré"
+  },
+  "TECH-STO-06": {
+    "etat": "partiel",
+    "motif": "poste et synchronisation testés ; réglages de durabilité du serveur PostgreSQL non contrôlés par un essai cité"
+  },
+  "TECH-VERS-02": {
+    "etat": "partiel",
+    "motif": "paramètres fiscaux versionnés, doublement validés et inscrits au JET (TECH-CAT-04) ; pas d'essai dédié du gel en production"
+  }
+}

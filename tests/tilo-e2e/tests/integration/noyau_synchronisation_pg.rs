@@ -119,6 +119,7 @@ async fn attendre(
     }
 }
 
+// TECH-STO-06 : ventes hors ligne, puis synchronisation complète et sans trou.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     let Some((depot, url_test)) = base_neuve().await else {

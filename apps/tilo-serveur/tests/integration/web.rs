@@ -666,6 +666,7 @@ async fn configuration_des_sites() {
     assert!(ouvrir(false).await.is_err());
 }
 
+// LEG-WEB-02 : pas de vente tant que les textes obligatoires manquent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn site_sans_mentions_ferme() {
     let Some(b) = Banc::nouveau().await else {

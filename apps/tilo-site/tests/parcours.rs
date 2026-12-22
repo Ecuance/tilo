@@ -481,6 +481,7 @@ async fn etat_relu_a_chaque_affichage(app: Application) {
     assert_eq!(v.page(&suivi).await["commande"]["actualiser"], false);
 }
 
+// LEG-WEB-02 : textes accessibles. LEG-WEB-03 : allergènes affichés avant la conclusion de l'achat.
 #[laravel::test(app = app)]
 async fn textes_obligatoires_accessibles(app: Application) {
     let mut v = Visiteur::nouveau(&app);

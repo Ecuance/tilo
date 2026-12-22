@@ -8,12 +8,13 @@
 #   tilo-borne          borne de commande à table (F-RES-12) : backend axum + PWA et écran du planning construits par bun
 #   tilo-site           site de vente en ligne (F-WEB-01, Laravel Rust) + front construit par bun
 #   tilo-verify         vérificateur d'intégrité remis aux contrôleurs (Apache-2.0 OR MIT)
+#   tilo-outils         outils d'exploitation : certificats mTLS (postes, sites) et archivage fiscal
 #   tilo-demo-amorcage  DÉMONSTRATION UNIQUEMENT : clés et certificats jetables dans un volume
 #
 # Aucune clé, aucun certificat, aucun secret n'est copié dans une image : tout est monté à
-# l'exécution (volumes, secrets Docker). La version logicielle inscrite au JET (CLAUDE.md
-# règle 10) est calculée par chaque binaire : <semver>+<SHA-512 du binaire> ; elle est aussi
-# écrite dans /usr/share/tilo/VERSION de chaque image.
+# l'exécution (volumes, secrets Docker). /usr/share/tilo/VERSION identifie le binaire livré :
+# <semver>+<SHA-512 du binaire>. Les chaînes du serveur portent, elles, l'empreinte du périmètre
+# fiscal (D-STO-18, docs/certification/perimetre-fiscal.md § 5).
 #
 # Construction locale (racine du dépôt) :
 #   docker buildx build -f docker/Dockerfile --target tilo-serveur -t tilo-serveur .
@@ -43,7 +44,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 # --- Compilation (release, Cargo.lock figé) ---------------------------------------------------
 FROM chef AS builder
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-borne -p tilo-site -p tilo-verify"
+ARG PAQUETS="-p tilo-serveur -p tilo-backoffice -p tilo-mcp -p tilo-borne -p tilo-site -p tilo-verify -p tilo-enrolement -p tilo-archivage"
 # tilo-mcp : transport HTTP et production d'archives compilés (activés à l'exécution seulement).
 ARG FONCTIONNALITES="tilo-mcp/http,tilo-mcp/archivage"
 COPY --from=planner /src/recipe.json recipe.json
@@ -51,13 +52,19 @@ COPY --from=planner /src/recipe.json recipe.json
 # hadolint ignore=SC2086
 RUN cargo chef cook --release --locked --recipe-path recipe.json $PAQUETS --features "$FONCTIONNALITES"
 COPY . .
-# Binaires copiés dans /out avec leur version « <semver>+<SHA-512> » (celle que le binaire
-# inscrit au JET), puis target/ supprimé pour garder la couche légère.
+# La PKI de démonstration (tilo-enrolement/pki-dev) n'entre dans aucun binaire livré : graphe des
+# fonctionnalités de cette compilation contrôlé avant de compiler.
+# hadolint ignore=SC2086
+RUN cargo tree --locked $PAQUETS --features "$FONCTIONNALITES" -e features,no-dev -i tilo-enrolement > /tmp/fonctionnalites \
+ && grep -q '^tilo-enrolement ' /tmp/fonctionnalites \
+ && ! grep 'pki-dev' /tmp/fonctionnalites
+# Binaires copiés dans /out avec leur version « <semver>+<SHA-512 du binaire> », puis target/ supprimé pour garder la couche légère.
 # hadolint ignore=SC2086
 RUN cargo build --release --locked $PAQUETS --features "$FONCTIONNALITES" --bins \
  && semver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" \
  && mkdir -p /out \
- && for b in tilo-serveur tilo-catalogue tilo-backoffice tilo-mcp tilo-borne tilo-site tilo-verify; do \
+ && for b in tilo-serveur tilo-catalogue tilo-backoffice tilo-mcp tilo-borne tilo-site tilo-verify \
+             tilo-certificat-site tilo-renouveler-certificat tilo-archivage; do \
       cp "target/release/$b" /out/ \
       && printf '%s+%s\n' "$semver" "$(sha512sum "/out/$b" | cut -d' ' -f1)" > "/out/$b.version"; \
     done \
@@ -202,6 +209,18 @@ COPY crates/tilo-fiscal/LICENSE-APACHE crates/tilo-fiscal/LICENSE-MIT tools/tilo
 WORKDIR /donnees
 ENTRYPOINT ["/usr/local/bin/tilo-verify"]
 CMD ["--help"]
+
+# --- tilo-outils : outils d'exploitation --------------------------------------------------------
+# Lancés à la demande sur la machine qui détient l'autorité des postes ou les clés d'archivage,
+# jamais en service permanent. Aucun ENTRYPOINT : le nom de l'outil est le premier argument.
+FROM execution AS tilo-outils
+LABEL org.opencontainers.image.title="tilo-outils" \
+      org.opencontainers.image.description="Outils d'exploitation Tilo : certificats mTLS des postes et des sites, archivage fiscal" \
+      org.opencontainers.image.licenses="LicenseRef-Tilo-Proprietaire"
+COPY --from=builder /out/tilo-certificat-site /out/tilo-renouveler-certificat /out/tilo-archivage /usr/local/bin/
+COPY --from=builder /out/tilo-certificat-site.version /out/tilo-renouveler-certificat.version /out/tilo-archivage.version /usr/share/tilo/
+WORKDIR /donnees
+CMD ["/usr/local/bin/tilo-archivage", "--help"]
 
 # --- tilo-demo-amorcage : DÉMONSTRATION UNIQUEMENT ---------------------------------------------
 # Clés de signature et certificats mTLS jetables, générés au premier lancement dans un volume.
