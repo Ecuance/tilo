@@ -35,14 +35,14 @@ valent par ordre de grandeur. Point de départ : [productivite.md](productivite.
 | P0 | `rerun-if-changed` sur chemins existants (tilo-version) | 1 à 4 min par commande | fait |
 | P0 | Filtre nextest robuste | nextest utilisable | fait |
 | P0 | Test borne instable (`findByText`), délais vitest du poste | fin des échecs sous charge | fait |
-| P0 | Délai des hooks `PreToolUse` à 20-30 s | fin des refus d'appels | utilisateur |
+| P0 | Délai des hooks `PreToolUse` à 20-30 s | fin des refus d'appels | fait (30 s, réglage local) |
 | P0 | Tests PostgreSQL : échec si la base manque en CI (`TILO_EXIGER_PG`), helper unique | plus de faux « ok » | à faire |
 | P0 | Scénarios de falsification manquants dans `tilo-fiscal` et `tilo-verify` | preuve de détection (LNE) | à faire |
 | P1 | Bases PostgreSQL modèles (`CREATE DATABASE … TEMPLATE`, si pgrust l'accepte) | part PG ÷ 2 à 4 | à faire |
 | P1 | Séparer tilo-version (types / empreinte feuille dépendue par les seuls binaires) | une modification du périmètre ne recompile plus 10 paquets | à faire |
 | P1 | Crate workspace-hack (`cargo hakari`, hors tilo-fiscal et tilo-verify) | 35 à 350 s par changement de forme de commande | à faire |
 | P1 | `.gitattributes` (fichiers générés), journal des décisions éclaté par lot | conflits réglés par régénération | à faire |
-| P1 | sccache partagé, exclusion Defender / Dev Drive | worktree neuf 18 → 4-6 min (estimé) | utilisateur |
+| P1 | sccache partagé, exclusion Defender / Dev Drive | mesuré à vide : `-p tilo-fiscal` 119 → 27 s, workspace ~540 → 330 s ([productivite.md § 6](productivite.md#6-réglages-du-poste-de-développement)) | sccache fait ; Defender : script administrateur à lancer ; Dev Drive : option |
 | P1 | Variantes d'erreur précises, citations d'exigences dans les tests, couverture hebdomadaire en CI avec planchers | refus prouvés, traçabilité | à faire |
 | P2 | Un binaire d'intégration par crate, `test = false` sur les cibles sans test | −30 binaires, −1 à 2 min | à faire |
 | P2 | Découper l'IPC du poste par domaine, `store-pg/lib.rs`, `mcp/tests/outils.rs` | moins de conflits | à faire |
