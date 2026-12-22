@@ -74,11 +74,14 @@ conservation RFC 4998.
 
 Pour une série d'archives (plusieurs exercices) placées dans un même répertoire :
 
-    tilo-verify dossier <répertoire> --ancre ancre.json --tsa-certificat <SHA-512>
+    tilo-verify dossier <répertoire> --ancre ancre.json --tsa-certificat <SHA-512> \
+        --derniere-archive <rang>
 
 L'outil vérifie chaque archive puis la série : numérotation sans trou, chaînage des archives,
 exercices successifs, continuité de chaque chaîne et du grand total perpétuel d'une archive à
-l'autre.
+l'autre. Le rang de la dernière archive produite est remis au contrôleur hors des archives : sans
+l'option --derniere-archive, le retrait des dernières archives ne peut pas être exclu et l'outil
+rend un avertissement (code 3).
 
 Codes de sortie : 0 conforme ; 1 atteinte à l'intégrité ; 2 archive incomplète ; 3 conforme avec
 avertissements ; 4 format non pris en charge ; 64 erreur d'usage ; 70 erreur interne.

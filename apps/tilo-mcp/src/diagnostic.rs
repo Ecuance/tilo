@@ -57,7 +57,12 @@ pub async fn integrite(ctx: Contexte) -> Result<Value, ErreurOutil> {
     let repertoire = tmp.0.clone();
     let rapport = tokio::task::spawn_blocking(move || {
         let export = Fichiers::depuis_repertoire(&repertoire)?.lire()?;
-        verifier_export(&export, &Options::default())
+        // L'export vient d'être produit depuis le registre : ses têtes sont celles du registre.
+        let options = Options {
+            tetes: export.tetes_declarees(),
+            ..Options::default()
+        };
+        verifier_export(&export, &options)
     })
     .await
     .map_err(|e| ErreurOutil::Technique(e.to_string()))?

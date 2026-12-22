@@ -502,7 +502,7 @@ rust-toolchain.toml), et sur https://github.com/Ecuance/tilo (répertoire tools/
 Construction : cd outils/sources puis cargo build --release -p tilo-verify (Rust de\r\n\
 rust-toolchain.toml ; dépendances crates.io épinglées par Cargo.lock, non vendorisées)\r\n\
 Binaires : outils/tilo-verify-<version>-<cible>, empreintes dans outils/SHA512SUMS (s'ils sont fournis)\r\n\
-Série d'archives : tilo-verify dossier <répertoire> [--ancre <fichier>] [--tsa-certificat <sha512>]\r\n\
+Série d'archives : tilo-verify dossier <répertoire> [--ancre <fichier>] [--tsa-certificat <sha512>] [--derniere-archive <rang>]\r\n\
 Usage : tilo-verify archive <archive.zip> [--ancre <fichier>] [--tsa-certificat <sha512>] [--json]\r\n\
 Codes de sortie : 0 conforme, 1 atteinte à l'intégrité, 2 incomplet, 3 avertissements,\r\n\
 4 format non pris en charge, 64 usage, 70 erreur interne.\r\n";

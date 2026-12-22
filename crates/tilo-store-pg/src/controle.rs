@@ -14,23 +14,18 @@
 //! Le serveur ne corrige jamais rien (CL § 9).
 
 use sqlx::{Postgres, Row, Transaction};
-use tilo_fiscal::attestation_export::ExportCanonV1;
+use tilo_fiscal::accuse::TYPE_ACCUSE;
 use tilo_fiscal::canon::CANON_V;
 use tilo_fiscal::chaine::{Anomalie, NatureAnomalie};
 use tilo_fiscal::chaine::{EnregistrementScelle, hash_enregistrement};
 use tilo_fiscal::cloture::{
     ClotureScellee, MOTEURS_PRIS_EN_CHARGE, Niveau, verifier_cloture_superieure, verifier_z,
 };
+use tilo_fiscal::controle::GraviteControle;
 use tilo_fiscal::hachage::{Empreinte512, sha512};
-use tilo_fiscal::impression::ImpressionCanonV1;
 use tilo_fiscal::jet::{ErreurJet, EvenementJet};
 use tilo_fiscal::numerotation::{SourceId, TypeEnr};
-use tilo_fiscal::paiement::PaiementTentativeCanonV1;
-use tilo_fiscal::session::{
-    ComptageCanonV1, MouvementEspecesCanonV1, SessionFermetureCanonV1, SessionOuvertureCanonV1,
-};
 use tilo_fiscal::signature::{AlgId, RoleSignature};
-use tilo_fiscal::ticket::TicketCanonV1;
 
 use crate::{ErreurDepot, donnee, enregistrement_sans_signatures, vers_i64};
 
@@ -111,94 +106,50 @@ fn est_nouveaute(a: &Anomalie, enr: &EnregistrementScelle) -> bool {
     }
 }
 
-/// Décode et valide un enregistrement selon son type.
+/// Décode et valide un enregistrement selon son type, par le contrôle strict de `tilo-fiscal`.
 fn controler_type(enr: &EnregistrementScelle) -> Result<(), RefusContenu> {
-    fn lu<E: core::fmt::Display>(
-        enr: &EnregistrementScelle,
-        invariant: &'static str,
-        resultat: Result<(), E>,
-    ) -> Result<(), RefusContenu> {
-        resultat.map_err(|e| {
-            let motif = format!("{} invalide : {e}", enr.en_tete.type_enr);
-            RefusContenu::de(enr, Suite::Invalide, invariant, motif)
-        })
-    }
     let t = &enr.en_tete.type_enr;
-    if *t == TypeEnr::JET {
-        Ok(()) // Catalogue déjà contrôlé par la vérification de chaîne (INV-INALT-08).
-    } else if *t == TypeEnr::TICKET {
-        lu(
-            enr,
-            "INV-04",
-            TicketCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::SESSION_OUVERTURE {
-        lu(
-            enr,
-            "INV-CLO-14",
-            SessionOuvertureCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::SESSION_FERMETURE {
-        lu(
-            enr,
-            "INV-CLO-14",
-            SessionFermetureCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::COMPTAGE {
-        lu(
-            enr,
-            "INV-CLO-14",
-            ComptageCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::MOUVEMENT_ESPECES {
-        lu(
-            enr,
-            "INV-CLO-14",
-            MouvementEspecesCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::IMPRESSION {
-        lu(
-            enr,
-            "I-INA-08",
-            ImpressionCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::PAIEMENT_TENTATIVE {
-        lu(
-            enr,
-            "TECH-PAI-01",
-            PaiementTentativeCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::EXPORT {
-        lu(
-            enr,
-            "F-FIS-13",
-            ExportCanonV1::depuis_enregistrement(enr).and_then(|x| x.valider()),
-        )
-    } else if *t == TypeEnr::CLOTURE {
-        let c = ClotureScellee::depuis_enregistrement(enr);
-        if let Ok(c) = &c
-            && !MOTEURS_PRIS_EN_CHARGE.contains(&c.cloture.moteur_v)
-        {
+    if *t == TypeEnr::CLOTURE {
+        // Seule la lecture est contrôlée ici ; la cohérence l'est par le recalcul complet, dont un
+        // écart bloque la source (voir `controler_contenu`).
+        let c = ClotureScellee::depuis_enregistrement(enr).map_err(|e| {
+            let motif = format!("{t} invalide : {e}");
+            RefusContenu::de(enr, Suite::Invalide, "CL-8.2", motif)
+        })?;
+        let moteur = c.cloture.moteur_v;
+        if !MOTEURS_PRIS_EN_CHARGE.contains(&moteur) {
+            let motif = format!("moteur de totaux v{moteur} non pris en charge");
             return Err(RefusContenu::de(
                 enr,
                 Suite::NonPrisEnCharge,
                 "INV-CLO-01",
-                format!(
-                    "moteur de totaux v{} non pris en charge",
-                    c.cloture.moteur_v
-                ),
+                motif,
             ));
         }
-        // Cohérence : recalcul complet, voir `controler_clotures`.
-        lu(enr, "CL-8.2", c.map(|_| ()))
-    } else {
-        Err(RefusContenu::de(
+        return Ok(());
+    }
+    // Types écrits par les seules chaînes de serveur, jamais reçus d'un poste.
+    if *t == TypeEnr::ARCHIVE || t.as_str() == TYPE_ACCUSE {
+        return Err(RefusContenu::de(
             enr,
             Suite::NonPrisEnCharge,
             "MS § 7.2",
             format!("type {t} non pris en charge à l'ingestion par cette version du serveur"),
-        ))
+        ));
     }
+    tilo_fiscal::controle::controler_contenu(enr).map_err(|i| {
+        // Type ou moteur de calcul inconnu de cette version : jamais qualifié d'altération.
+        let suite = match i.gravite {
+            GraviteControle::Integrite => Suite::Invalide,
+            GraviteControle::Incomplet => Suite::NonPrisEnCharge,
+        };
+        RefusContenu::de(
+            enr,
+            suite,
+            i.invariant,
+            format!("{t} invalide : {}", i.detail),
+        )
+    })
 }
 
 /// Contrôle tout le contenu des enregistrements `nouveaux` (contigus, à la suite de

@@ -81,7 +81,7 @@ reconnu → code 1 ; dépôt sur un S3 factice (suppression refusée, dépôt in
 objet différent, mal verrouillé ou trop peu retenu refusé) ; export de
 contrôle de `SRV-A` vérifié = 0. Client RFC 3161 HTTP testé contre la TSA simulée servie en local.
 Deux exercices successifs (poste réel : tickets et Z de `tilo-scellement`, ingérés) : deux archives
-à 0, totaux et grand total perpétuel recoupés, série `tilo-verify dossier` = 0, ré-horodatage
+à 0, totaux et grand total perpétuel recoupés, série `tilo-verify dossier --derniere-archive` = 0, ré-horodatage
 forcé (`.ers.2`) vérifié puis déposé ; preuve altérée (1), preuve initiale retirée (2), archive
 retirée de la série et archive précédente substituée (1) détectées.
 

@@ -126,7 +126,7 @@ enum Commande {
     Verifier {
         /// Fichier ZIP.
         zip: PathBuf,
-        /// Ancre de confiance externe (`TILO-VERIFY-ANCRE/1`).
+        /// Ancre de confiance externe (`TILO-VERIFY-ANCRE/2`).
         #[arg(long)]
         ancre: Option<PathBuf>,
         /// SHA-512 d'un certificat de TSA reconnu, répétable.
