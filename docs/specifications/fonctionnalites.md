@@ -1688,6 +1688,7 @@ Périmètre : MS § 7, INA § 5.8-5.10 ; TECH-STO-06.
 - **Dépendances** : F-SYN-03
 - **Critères d'acceptation** :
   - La restauration d'une ancienne base de poste est détectée par le serveur.
+- **État** : une source restaurée sans preuve de sa dernière tête est figée au poste, puis remplacée par une source successeur (`P01` → `P01B`) ; poste synchronisé : outil MCP `poste_remplacer`, dossier déposé sur la caisse, ouverture par un responsable. Restent ouverts D-EXP-11 à 14 ; `ROLLBACK_DETECTE` n'est pas inscrit.
 
 #### F-SYN-09 — Rétention locale et réserve disque
 
