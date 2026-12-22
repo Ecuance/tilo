@@ -8,7 +8,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    archives, catalogue, clotures, connexion, edition_catalogue, exports, factures,
+    archives, catalogue, clotures, connexion, cuisine, edition_catalogue, exports, factures,
     imports_catalogue, journal, publications_catalogue, securite, synchronisation, tableau,
     tickets,
 };
@@ -39,6 +39,8 @@ pub fn routes(route: &mut Router) {
             "/catalogue/articles/{id}/prix",
             edition_catalogue::changer_prix,
         );
+        route.get("/catalogue/listes", edition_catalogue::listes);
+        route.post("/catalogue/listes", edition_catalogue::creer_liste);
         route.get("/catalogue/promotions", edition_catalogue::promotions);
         route.post("/catalogue/promotions", edition_catalogue::creer_promotion);
         route.get("/catalogue/propositions", edition_catalogue::propositions);
@@ -64,6 +66,15 @@ pub fn routes(route: &mut Router) {
             edition_catalogue::accepter_lot,
         );
         route.post("/catalogue/lots/refus", edition_catalogue::refuser_lot);
+        // Cuisine (F-RES-07) : paramètres non fiscaux, JET PARAM_MODIFIE.
+        route.get("/cuisine", cuisine::index);
+        route.post("/cuisine/temps", cuisine::definir_temps);
+        route.post("/cuisine/preparateurs", cuisine::creer_preparateur);
+        route.post("/cuisine/preparateurs/{id}", cuisine::modifier_preparateur);
+        route.post(
+            "/cuisine/preparateurs/{id}/effacement",
+            cuisine::effacer_preparateur,
+        );
         route.get("/compte/securite", securite::edit);
         route.post("/compte/securite/cles", securite::enroler);
         route.post("/compte/securite/codes", securite::regenerer_codes);

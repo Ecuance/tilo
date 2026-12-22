@@ -9,6 +9,7 @@ import type {Partage} from '../types';
 const LIENS: {href: string; libelle: string; droit?: string}[] = [
   {href: '/', libelle: 'Tableau de bord', droit: 'LECTURE_FISCALE'},
   {href: '/catalogue', libelle: 'Catalogue'},
+  {href: '/cuisine', libelle: 'Cuisine', droit: 'CATALOGUE_GERER'},
   {href: '/tickets', libelle: 'Tickets', droit: 'LECTURE_FISCALE'},
   {href: '/factures', libelle: 'Factures', droit: 'LECTURE_FISCALE'},
   {href: '/clotures', libelle: 'Clôtures', droit: 'LECTURE_FISCALE'},

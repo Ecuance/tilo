@@ -31,11 +31,17 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   contrôlés (écart provisoire à D-CAT-27 : portés par la version d'article) ; promotions annoncées
   avec **prix de référence 30 jours** calculé et figé en Rust (LEG-CAT-11 ; chaînes de réductions
   et périssables non calculées). **Aperçu** du jeu avant publication (`/catalogue/apercu`).
-  Catégories (code, libellé, parent, ordre), listes de prix (`BASE` TTC unique, établissement)
+  **Listes de prix** (`/catalogue/listes`) : création de la liste de la vente en ligne (type
+  `CANAL`, code `WEB` ou `WEB-<site>`, F-WEB-01).
+  Catégories (code, libellé, parent, ordre), autres listes de prix (`BASE` TTC unique, établissement)
   et matrice de TVA : services `version_categorie`, `version_liste` et `version_regle_tva`
   (proposition, double validation) exposés par le serveur MCP ; **pas encore de formulaire** au
   back-office (écart provisoire : créer par `tilo-mcp` ou par import de fichier). Une proposition
   de matrice (`REGLE_TVA`) se décide sur `/catalogue/propositions` comme une classe ou un taux.
+- **Cuisine** (`/cuisine`, F-RES-07, droit `CATALOGUE_GERER`) : temps et capacités des postes, temps
+  propres à un article, préparateurs (ajout, renommage, désactivation, effacement confirmé), tâches
+  d'avance en lecture. Paramètres non fiscaux, inscrits au JET (`PARAM_MODIFIE`, sans prénom) après
+  second facteur ; une saisie faite sur une version dépassée est refusée.
 - **Paramètres fiscaux pilotés par l'IA** (`/catalogue/propositions`, D-MCP-02) : les versions
   figées (empreinte SHA-512) ne sont écrites qu'à la décision, en une transaction par lot, avec leur
   JET `PARAM_FISCAL_MODIFIE`. La page affiche la **politique en vigueur** (dernière trace JET de

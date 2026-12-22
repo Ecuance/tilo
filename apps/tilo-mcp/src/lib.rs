@@ -23,6 +23,7 @@ pub mod borne;
 pub mod config;
 pub mod consultation;
 pub mod contexte;
+pub mod cuisine;
 pub mod diagnostic;
 pub mod erreurs;
 pub mod facturation;

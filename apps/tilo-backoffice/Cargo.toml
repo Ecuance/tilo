@@ -32,6 +32,9 @@ tilo-version.workspace = true
 tilo-tls.workspace = true
 tilo-referentiel.workspace = true
 tilo-store-pg.workspace = true
+# Temps, capacités et préparateurs de la cuisine (F-RES-07) : types et contrôles sans I/O.
+tilo-preparation.workspace = true
+tilo-domain.workspace = true
 # Factures : XML CII EN 16931 et PDF générés depuis le canon scellé (lot N).
 tilo-facturation.workspace = true
 serde.workspace = true

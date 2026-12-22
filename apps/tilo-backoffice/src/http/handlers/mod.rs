@@ -5,6 +5,7 @@ pub mod archives;
 pub mod catalogue;
 pub mod clotures;
 pub mod connexion;
+pub mod cuisine;
 pub mod edition_catalogue;
 pub mod exports;
 pub mod factures;

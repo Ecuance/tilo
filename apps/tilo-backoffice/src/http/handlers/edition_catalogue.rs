@@ -15,11 +15,14 @@ use laravel::validation::invalid;
 use tilo_referentiel::edition::derniere_version;
 use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
 
+use crate::http::handlers::exiger_droit;
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
-use crate::models::{Compte, Proposition};
+use crate::models::{Compte, Droit, Proposition};
 use crate::services::auteur::auteur_session;
 use crate::services::catalogue::{self, FicheArticle};
-use crate::services::edition::{self, DonneesArticle, DonneesPrix, DonneesPromotion, DonneesTaux};
+use crate::services::edition::{
+    self, DonneesArticle, DonneesListe, DonneesPrix, DonneesPromotion, DonneesTaux,
+};
 use crate::services::format;
 use crate::services::politique_fiscale::{self, PolitiqueValidation};
 use crate::services::registre::{Registre, maintenant};
@@ -320,6 +323,79 @@ pub async fn changer_prix(
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
         }
         Err(motif) => invalid!(montant => motif),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Listes de prix
+// ---------------------------------------------------------------------------------------------
+
+/// Listes de prix et création de celle du site.
+pub async fn listes(
+    registre: Inject<Registre>,
+    Authenticated(compte): Authenticated<Compte>,
+) -> laravel::Result<Page> {
+    exiger_gestionnaire(&compte)?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let references = edition::references(&versions, registre.etablissement().as_deref());
+    let etablissements = registre.etablissements().await?;
+    Ok(inertia::render(
+        "Catalogue/Listes",
+        props! { listes => references.listes, etablissements },
+    ))
+}
+
+/// Liste de prix de la vente en ligne.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct FormListe {
+    /// `WEB` ou `WEB-<site>`.
+    #[validate(required, max_length(20))]
+    code: String,
+    /// Libellé.
+    #[validate(required, max_length(80))]
+    libelle: String,
+    /// Établissements visés (vide : tous, pour `WEB` seulement).
+    etablissements: Option<Vec<String>>,
+}
+
+/// Crée la liste de prix du site (type `CANAL`, TTC, F-WEB-01) ; ses prix se saisissent ensuite
+/// article par article, et s'appliquent après publication.
+pub async fn creer_liste(
+    registre: Inject<Registre>,
+    service: Inject<SecondFacteur>,
+    session: Session,
+    Authenticated(compte): Authenticated<Compte>,
+    Valid(form): Valid<FormListe>,
+) -> laravel::Result<Redirect> {
+    exiger_droit(&compte, Droit::PrixGerer)?;
+    exiger_ecriture(&registre, &service, &session, &compte)?;
+    let etablissements = form.etablissements.clone().unwrap_or_default();
+    let connus = registre.etablissements().await?;
+    if let Some(inconnu) = etablissements.iter().find(|e| !connus.contains(e)) {
+        invalid!(formulaire => format!("établissement {inconnu} inconnu"));
+    }
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let donnees = DonneesListe {
+        code: form.code.clone(),
+        libelle: form.libelle.clone(),
+        type_liste: "CANAL".to_owned(),
+        base_prix: "TTC".to_owned(),
+        priorite: 10,
+        etablissements,
+        devise: "EUR".to_owned(),
+    };
+    let version = match edition::version_liste(&versions, &donnees, maintenant()?.ms_unix()) {
+        Ok(v) => v,
+        Err(e) => invalid!(formulaire => e.0),
+    };
+    let auteur = auteur_session(&session, &compte)?;
+    match catalogue::ecrire(&registre, &[version], &auteur, &[]).await? {
+        Ok(_) => {
+            inertia::flash("succes", "Liste de prix créée (à publier).")?;
+            Ok(Redirect::to("/catalogue/listes"))
+        }
+        Err(motif) => invalid!(formulaire => motif),
     }
 }
 

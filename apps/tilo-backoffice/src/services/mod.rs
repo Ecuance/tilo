@@ -4,6 +4,7 @@
 pub mod auteur;
 pub mod catalogue;
 pub mod consultation;
+pub mod cuisine;
 pub mod edition;
 pub mod exports;
 pub mod format;

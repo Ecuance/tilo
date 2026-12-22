@@ -81,6 +81,17 @@ impl Registre {
             .filter(|e| *e != "A")
             .map(str::to_owned)
     }
+
+    /// Établissements connus : celui de la chaîne serveur, puis les établissements créés.
+    pub async fn etablissements(&self) -> Result<Vec<String>, ErreurRegistre> {
+        let mut codes: Vec<String> = self.etablissement().into_iter().collect();
+        for e in self.depot.etablissements().await? {
+            if !codes.contains(&e.fiche.code) {
+                codes.push(e.fiche.code);
+            }
+        }
+        Ok(codes)
+    }
 }
 
 /// Instant présent (horloge système, millisecondes) pour les écritures fiscales.

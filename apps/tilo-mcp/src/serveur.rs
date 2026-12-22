@@ -94,6 +94,7 @@ impl ServeurMcp {
             tool_router: Self::tool_router()
                 + Self::outils_borne()
                 + Self::outils_restauration()
+                + Self::outils_cuisine()
                 + Self::outils_facturation(),
         };
         let ctx = serveur.contexte(identite);
@@ -609,7 +610,7 @@ impl ServeurMcp {
         .await
     }
 
-    /// Crée une liste de prix (BASE unique en TTC, ou liste d'établissement ; EUR) ; à publier.
+    /// Crée une liste de prix (BASE unique en TTC, liste d'établissement, ou CANAL de code WEB / WEB-<site> pour la vente en ligne ; EUR) ; à publier.
     #[tool(
         name = "liste_prix_creer",
         annotations(
