@@ -142,14 +142,14 @@ qui lance un processus par test) : échecs reproduits.
 
 Configuration de Claude Code et du poste (non modifiées par l'agent) :
 
-1. **sccache partagé** entre worktrees (`RUSTC_WRAPPER=sccache`, `SCCACHE_DIR` commun,
+1. **sccache partagé** entre worktrees (**appliqué le 2026-12-22**, voir § 7) (`RUSTC_WRAPPER=sccache`, `SCCACHE_DIR` commun,
    `env` de `.claude/settings.local.json`) : chaque nouveau worktree recompile aujourd'hui
    861 unités (13 min sous charge) ; les dépendances (non incrémentales) viendraient du cache. À
    installer à la main (`cargo install sccache --locked` ou winget).
-2. **Délai des hooks `PreToolUse`** (`.claude/settings.json`, `graft-hooks.cjs pre-edit` et
+2. **Délai des hooks `PreToolUse`** (**porté à 30 s le 2026-12-22**, voir § 7) (`.claude/settings.json`, `graft-hooks.cjs pre-edit` et
    `pre-bash`) : `timeout` 5 s, trop court quand 4 agents compilent (démarrage de node sous
    charge). Proposé : 20 s (le hook se termine déjà par `|| exit 0`).
-3. **Antivirus** : exclure `C:\project\caisse-enregistreuse` (et `%USERPROFILE%\.cargo`) de
+3. **Antivirus** (script administrateur au § 7) : exclure `C:\project\caisse-enregistreuse` (et `%USERPROFILE%\.cargo`) de
    l'analyse en temps réel de Defender, ou passer les sources sur un **Dev Drive** (ReFS, mode
    performance) : coût fixe de 1,3 à 6 s par binaire de test, et compilation C d'AWS-LC.
 4. **`CARGO_BUILD_JOBS=3`** pour les agents quand plusieurs tournent en parallèle sur 6 cœurs
@@ -246,3 +246,71 @@ publie `junit.xml` et `cargo-timing.html`. PostgreSQL de service, jetable, en `f
 - Fichiers temporaires dans `/dev/shm` : aucun gain net sur la suite.
 - Unification des fonctionnalités par workspace (`resolver.feature-unification`) : encore instable
   dans cargo 1.100.1, option ignorée.
+
+## 7. Réglages du poste de développement
+
+Réglages **locaux** (hors dépôt, rien n'est versionné ; la CI a ses propres caches). Mesures du
+2026-12-22 sur le poste Windows 11 (6 cœurs) **sans autre compilation en cours**, sccache 0.22.0.
+
+### Hooks Claude Code
+
+`.claude/settings.json` (local, ignoré par git) : `timeout` des hooks `PreToolUse` graft
+`pre-edit` et `pre-bash` porté de 5 à **30 s** (commandes inchangées, toujours `|| exit 0`).
+Les mêmes hooks peuvent être déclarés aussi dans `%USERPROFILE%\.claude\settings.json` : y
+porter le délai de la même façon, sinon le délai court s'y applique encore. Redémarrer Claude Code
+pour que le réglage soit pris en compte.
+
+### sccache partagé entre worktrees
+
+- Installation : `winget install Mozilla.sccache` (ou `cargo install sccache --locked`), binaire
+  copié dans `%USERPROFILE%\.cargo\bin` (déjà dans le `PATH` de cargo).
+- `%USERPROFILE%\.cargo\config.toml` : `[build]` `rustc-wrapper = "sccache"`.
+- Cache commun à tous les worktrees : variables utilisateur `SCCACHE_DIR=%LOCALAPPDATA%\sccache`
+  et `SCCACHE_CACHE_SIZE=30G`, reprises dans `%APPDATA%\Mozilla\sccache\config\config`
+  (`[cache.disk]`) pour que le serveur sccache les voie sans redémarrage de session.
+- cc-rs détecte sccache dans `RUSTC_WRAPPER` : les **compilations C d'AWS-LC** (`aws-lc-sys`,
+  257 fichiers) passent par le cache sans réglage de `CC` / `CXX` (100 % de succès au second
+  worktree).
+- Limites : les membres du workspace (profil dev incrémental), les `proc-macro`, les binaires et
+  l'édition de liens ne sont pas mis en cache. Les crates dont la compilation lit `OUT_DIR` (chemin
+  du worktree) manquent le cache d'un worktree à l'autre ; `basedirs` de sccache le corrigerait,
+  mais exige la liste des racines, alors que les worktrees des agents ont des noms variables.
+
+| Mesure (worktree neuf, `target/` vide) | Cache vide | Cache rempli par un autre worktree |
+|---|---|---|
+| `cargo build -p tilo-fiscal` | 119 s | **27 s** (310 succès sur 318, C 100 %, Rust 87 %) |
+| `cargo test --workspace --no-run` | ~540 s (442 s après le build précédent) | **330 s** (681 succès sur 839, C 100 %, Rust 73 %) |
+
+Sous la charge habituelle (plusieurs agents), le build froid d'un worktree était de 1 110 à
+1 226 s ; le gain relatif attendu est du même ordre (−40 % sur le workspace, −75 % sur
+`tilo-fiscal` seul). Le reste du temps tient aux membres du workspace, aux macros procédurales et
+aux éditions de liens. `sccache --show-stats` donne le taux de succès, `sccache --zero-stats` le
+remet à zéro.
+
+### Exclusions Windows Defender
+
+À lancer une fois dans un PowerShell **administrateur** (l'agent n'a pas les droits) :
+
+```powershell
+foreach ($c in 'C:\project\caisse-enregistreuse', "$env:LOCALAPPDATA\sccache",
+               "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup") {
+  Add-MpPreference -ExclusionPath $c
+}
+foreach ($p in 'cargo.exe', 'rustc.exe', 'link.exe', 'sccache.exe') {
+  Add-MpPreference -ExclusionProcess $p
+}
+$m = Get-MpPreference; $m.ExclusionPath; $m.ExclusionProcess
+```
+
+Gain attendu (non mesuré, faute de droits) : le coût fixe de 1,3 à 6 s au lancement de chaque
+binaire de test neuf, et une part de la compilation C et des éditions de liens.
+
+### Dev Drive (option)
+
+Les volumes Dev Drive sont activés sur le poste (`fsutil devdrv query`). Marche à suivre :
+Paramètres > Système > Stockage > Paramètres de stockage avancés > Disques et volumes > Créer un
+Dev Drive (VHDX dynamique ou partition, 50 Go minimum ; prévoir 150 Go pour les `target/` des
+worktrees), y cloner le dépôt, y placer `SCCACHE_DIR` (et éventuellement `CARGO_HOME`).
+Defender y analyse en **mode performance** (asynchrone) : l'exclusion de dossier n'est plus
+nécessaire pour ce volume. Gain annoncé par Microsoft : jusqu'à 30 % sur les builds ; non mesuré
+ici. Il faut une élévation et un redémarrage des outils qui pointent vers l'ancien chemin.
