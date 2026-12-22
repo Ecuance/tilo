@@ -20,6 +20,7 @@ pub const CRATES_PERIMETRE: &[&str] = &[
     "crates/tilo-store-pg",
     "crates/tilo-sync",
     "crates/tilo-tls",
+    "crates/tilo-tpe",
     "crates/tilo-version",
     "tools/tilo-verify",
 ];

@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {Button, Card, Heading, HStack, Text, TextInput, VStack} from '@astryxdesign/core';
 
 import {Erreur} from '../composants/Erreur';
+import {PaiementCarte} from './PaiementCarte';
 import {analyserCentiemes, formaterCentimes} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
 import {
@@ -39,7 +40,9 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
   const [evaluation, setEvaluation] = useState<VueEvaluationReglements | null>(null);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
   const especes = moyens.find((m) => m.rendu_autorise)?.code;
-  const boutons = moyensPaiement(moyens);
+  // TPE intégré : la carte passe par le terminal (F-PAI-04), pas par une saisie manuelle.
+  const [tpeIntegre, setTpeIntegre] = useState(false);
+  const boutons = moyensPaiement(moyens).filter((m) => !(tpeIntegre && m.code === 'CB'));
   const bonsAcceptes = moyens.some((m) => m.code === MOYEN_AVOIR_UTILISE);
   const [numeroBon, setNumeroBon] = useState('');
   const [soldeBon, setSoldeBon] = useState<VueSoldeAvoir | null>(null);
@@ -157,6 +160,12 @@ export function Paiement({panier, moyens, onTicket, onRetour}: Props) {
           )}
         </VStack>
       </Card>
+
+      <PaiementCarte
+        montant={saisie === '' ? (evaluation?.reste_du ?? null) : montantSaisi}
+        onAccepte={(r) => ajouter(r.moyen, r.montant, r.ref_externe)}
+        onIntegre={setTpeIntegre}
+      />
 
       <Card padding={4}>
         <VStack gap={2}>

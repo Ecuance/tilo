@@ -27,6 +27,7 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 | `crates/tilo-store-local` | persistance du poste (SQLite, triggers d'ajout seul, file d'envoi) |
 | `crates/tilo-sync` | synchronisation poste → serveur (ajout seul, accusés signés) |
 | `crates/tilo-api-types` | types d'échange signés entre poste et serveur |
+| `crates/tilo-tpe` | terminal de paiement : interface commune, reprise sans double débit, simulateur ; résultat inscrit au règlement fiscal (TECH-PAI-01) |
 | `crates/tilo-tls` | transport TLS 1.3 / mTLS (ML-KEM-1024, AES-256-GCM ; ADR 0001), extrait de `tilo-api-types` |
 | `crates/tilo-enrolement` | enrôlement des postes : autorité, clés ML-DSA-87 + ECDSA P-384, certificats (la PKI de démonstration `pki-dev` n'est jamais livrée) |
 | `crates/tilo-archivage` | archive annuelle scellée, RFC 3161, dépôt WORM |

@@ -103,6 +103,59 @@ impl Default for ConfigVenteFichier {
     }
 }
 
+/// TPE intégré (F-PAI-04, D-INT-01). Absent : TPE autonome (D-TPE-01), le règlement CB est
+/// saisi avec sa référence facultative.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigTpeFichier {
+    /// Protocole : `TILO_SIM` (protocole de démonstration du simulateur). `CAISSE_AP` sera
+    /// disponible après achat de la spécification (D-INT-01).
+    #[serde(default = "protocole_tpe_defaut")]
+    pub protocole: String,
+    /// `SIMULE` (TPE simulé dans le processus, démonstration) ou `hôte:port` du TPE (simulateur
+    /// réseau : `tilo-simulateur --tpe 127.0.0.1:8890`).
+    pub adresse: String,
+    /// Code du terminal (référentiel `terminal_paiement_version`).
+    #[serde(default = "code_tpe_defaut")]
+    pub code: String,
+    /// Attente maximale de la carte, en secondes.
+    #[serde(default = "delai_tpe_defaut")]
+    pub delai_reponse_secondes: u64,
+}
+
+fn protocole_tpe_defaut() -> String {
+    "TILO_SIM".to_owned()
+}
+
+fn code_tpe_defaut() -> String {
+    "TPE-1".to_owned()
+}
+
+fn delai_tpe_defaut() -> u64 {
+    120
+}
+
+impl ConfigTpeFichier {
+    /// Terminal décrit par la configuration (aucun SDK : implémentations internes, D-INT-01).
+    pub fn terminal(
+        &self,
+    ) -> Result<std::sync::Arc<dyn tilo_poste_noyau::tpe::TerminalPaiement>, String> {
+        use tilo_poste_noyau::tpe;
+        match (self.protocole.as_str(), self.adresse.as_str()) {
+            (_, "SIMULE") => Ok(std::sync::Arc::new(tpe::TpeSimule::nouveau(&self.code))),
+            ("TILO_SIM", adresse) => Ok(std::sync::Arc::new(tpe::protocole::TpeReseau::nouveau(
+                adresse,
+                &self.code,
+                std::time::Duration::from_secs(self.delai_reponse_secondes.clamp(10, 600)),
+            ))),
+            (autre, _) => Err(format!(
+                "tpe.protocole {autre} non disponible : seul TILO_SIM est implémenté \
+                 (Caisse-AP après achat de la spécification, D-INT-01)"
+            )),
+        }
+    }
+}
+
 /// Contenu de `tilo-poste.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -152,6 +205,9 @@ pub struct ConfigFichier {
     /// Paramètres de vente (territoire, régimes) ; absents : métropole, sur place, sans choix.
     #[serde(default)]
     pub vente: ConfigVenteFichier,
+    /// TPE intégré (F-PAI-04) ; absent : TPE autonome (D-TPE-01).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tpe: Option<ConfigTpeFichier>,
 }
 
 fn z_automatique_par_defaut() -> bool {
@@ -226,6 +282,7 @@ impl ConfigFichier {
                 regimes_proposes: vec!["SUR_PLACE".to_owned(), "A_EMPORTER".to_owned()],
                 ..ConfigVenteFichier::default()
             },
+            tpe: None,
         })
     }
 

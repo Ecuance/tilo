@@ -323,15 +323,20 @@ Périmètre : règlements du ticket (`reglements[]`), tentatives de paiement él
 
 #### F-PAI-04 — TPE intégré (protocole caisse-TPE maison)
 
-- **Description** : Envoi du montant au TPE et retour du résultat par un protocole documenté implémenté en interne (`tpe-caisse-ap`) `[défaut D-TPE-02 : Caisse-AP après vérification de nexo]` ; tentatives scellées (`INITIEE`, `REFUSEE`, `ANNULEE`, `INCONNUE`) et réconciliation obligatoire au redémarrage.
-- **Persona** : P-COM, P-RES, P-MUL · **Priorité** : **V1** · **Exigences** : LEG-DATA-01, TECH-JET-01
+- **Description** : Envoi du montant au TPE et retour du résultat par un protocole documenté, implémenté en interne derrière l'abstraction `TerminalPaiement` (`crates/tilo-tpe`, D-INT-01) `[défaut D-TPE-02 : Caisse-AP après achat de la spécification]`. Tentatives scellées (`INITIEE`, `ACCEPTEE`, `REFUSEE`, `ANNULEE`, `ABANDONNEE`, `INCONNUE`), reprise par interrogation sans double débit, réconciliation tracée au JET, ticket carte non sensible (TECH-PAI-01).
+- **Persona** : P-COM, P-RES, P-MUL · **Priorité** : **V1** · **Exigences** : LEG-DATA-01, TECH-JET-01, TECH-PAI-01
 - **Référence** : Dolibarr partiel (SDK tiers) · Pastèque partiel · TiBillet partiel · Odoo oui · Autres non
 - **Différenciation** : Aucun SDK constructeur ; toute tentative laisse une trace, y compris en cas de panne.
-- **Dépendances** : F-PER-06, D-TPE-02, V-16
+- **Dépendances** : F-PER-06, D-TPE-02, D-INT-01, V-16
+- **État au 2026-12-21** : abstraction, simulateur (`TpeSimule`, `tilo-simulateur --tpe`, protocole de démonstration `TILO-TPE-SIM/1`), canon `PAIEMENT_TENTATIVE`, branchement du poste (IPC `TPE`, écran attente / refus / reprise) **faits** ; adaptateur Caisse-AP en attente de l'achat de la spécification ([étude](../etudes/etude-protocoles-tpe.md)).
 - **Critères d'acceptation** :
-  - Une tentative `INITIEE` sans issue au redémarrage ouvre l'écran de réconciliation et produit `RECONCILIATION_PAIEMENT`.
-  - Le règlement accepté référence sa tentative.
-  - Un remboursement CB passe par une tentative comme un encaissement.
+  - Une tentative `INITIEE` sans issue au redémarrage ouvre l'écran de réconciliation et produit `RECONCILIATION_PAIEMENT`. *(fait : liste des tentatives en suspens, interrogation, clôture en `INCONNUE`)*
+  - Le règlement accepté référence sa tentative. *(fait : `ref_externe = "AUT:<autorisation> TENT:<numéro>"`, contrôlé à la validation)*
+  - Une coupure après débit ne provoque jamais un second débit. *(fait : proptest `jamais_de_double_debit`)*
+  - Le ticket carte ne contient jamais le numéro complet. *(fait : rejet `DonneeSensible`, contrôle `PAIEMENT_INCOHERENT`)*
+  - En mode formation, le TPE réel n'est jamais sollicité. *(fait)*
+  - Un remboursement CB passe par une tentative comme un encaissement. *(canon et abstraction prêts ; écran de correction à brancher)*
+  - Le Z est refusé tant qu'une tentative `INITIEE` est en suspens. *(à faire)*
 
 #### F-PAI-05 — Chèque
 

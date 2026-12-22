@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `f36b9efed681242f21e232dbaa7fae9e4586160fb20a6dd3d93e25e0240e60f8e911739317beeaace0f4dd503edb162eb243fcb44e6b10e071ff9e43d8604763`
+Empreinte du périmètre (SHA-512) : `f937f6b8b8b098fecfb0b66c245c0c1a266328cf71b941a64bd788093474645f88ef56abf178790a2740ea9cfb5d4e339c2355e83ecc08b7afe275b7d5c62afb`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -43,6 +43,10 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   (`TILO_JUSTIFICATION_REF`) ou de la configuration du poste ; code autorisé dans la chaîne `SRV-A`.
 - Version logicielle des chaînes serveur : version de livraison commune à tous les binaires serveur
   (D-STO-18), qui supprime l'alternance de `VERSION_LOGICIEL` entre serveur, back-office et MCP.
+- Paiement par carte intégré (D-INT-01, TECH-PAI-01) : type scellé `PAIEMENT_TENTATIVE` (tentative
+  scellée avant l'envoi au TPE, issue ensuite), reprise sans double débit, contrôle
+  `PAIEMENT_INCOHERENT` de `tilo-verify`, crate `tilo-tpe` au périmètre ; aucune donnée de carte
+  sensible conservée. Critères touchés : **inaltérabilité** et **sécurisation**.
 - Chronologie des chaînes (TECH-HORO-01, INV-INALT-09) : toute écriture antidatée au-delà de la
   tolérance de la politique est refusée au poste (`HORLOGE_RECULEE`, JET `HORLOGE_ANOMALIE`,
   blocage jusqu'au retour de l'horloge, aucune date corrigée), rejetée et mise en quarantaine à

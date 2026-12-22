@@ -91,6 +91,26 @@ struct Arguments {
     /// Adresse d'écoute du mode --servir (celle des dossiers de démonstration : url_serveur).
     #[arg(long, default_value = "127.0.0.1:8443", requires = "servir")]
     ecoute: SocketAddr,
+    /// TPE simulé en écoute sur cette adresse (protocole de démonstration TILO-TPE-SIM/1,
+    /// F-PAI-04) jusqu'à Ctrl-C, sans base ni serveur fiscal. Section `tpe` du poste :
+    /// `{"adresse": "127.0.0.1:8890"}`. Montants de démonstration : centimes 13 = refus, 66 =
+    /// coupure après débit, 99 = annulation par le client.
+    #[arg(long, conflicts_with_all = ["borne", "servir", "migrer_seulement"])]
+    tpe: Option<SocketAddr>,
+}
+
+/// Mode --tpe : TPE simulé servi en TILO-TPE-SIM/1 (aucun débit réel, aucune donnée de carte).
+fn servir_tpe(adresse: SocketAddr) -> Result<String, ErreurSimulation> {
+    let ecouteur =
+        std::net::TcpListener::bind(adresse).map_err(|e| conf(format!("{adresse} : {e}")))?;
+    let tpe = std::sync::Arc::new(tilo_tpe::TpeSimule::nouveau("TPE-DEMO"));
+    println!(
+        "TPE simulé (TILO-TPE-SIM/1) en écoute sur {adresse} : centimes 13 = refus, 66 = coupure \
+         après débit, 99 = annulation client ; Ctrl-C pour arrêter"
+    );
+    let arret = std::sync::atomic::AtomicBool::new(false);
+    tilo_tpe::protocole::servir(&ecouteur, tpe, &arret);
+    Ok(format!("TPE simulé {adresse} arrêté"))
 }
 
 fn variable(nom: &str) -> Result<String, ErreurSimulation> {
@@ -150,6 +170,11 @@ fn racine_par_defaut() -> Result<PathBuf, ErreurSimulation> {
 }
 
 async fn executer(a: Arguments) -> Result<String, ErreurSimulation> {
+    if let Some(adresse) = a.tpe {
+        return tokio::task::spawn_blocking(move || servir_tpe(adresse))
+            .await
+            .map_err(conf)?;
+    }
     let racine = match a.postes {
         Some(r) => r,
         None => racine_par_defaut()?,

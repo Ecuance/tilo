@@ -238,6 +238,10 @@ impl ServicePoste {
             tilo_poste_noyau::Peripheriques::depuis_config(fichier.peripheriques.clone())
                 .map_err(|e| e.to_string());
         noyau.brancher_peripheriques(cf(&chemin_cfg, peripheriques)?)?;
+        // TPE intégré (F-PAI-04) : sans section `tpe`, TPE autonome (D-TPE-01).
+        if let Some(t) = &fichier.tpe {
+            noyau.brancher_tpe(cf(&chemin_cfg, t.terminal())?)?;
+        }
         if let Some(cat) = &referentiel {
             crate::referentiel::brancher(
                 repertoire,

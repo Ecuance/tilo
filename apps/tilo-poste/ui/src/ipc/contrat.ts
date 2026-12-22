@@ -54,6 +54,12 @@ export type {VueEvaluationRetour} from './genere/VueEvaluationRetour';
 export type {VueLigneRetournable} from './genere/VueLigneRetournable';
 export type {VueResumeTicket} from './genere/VueResumeTicket';
 export type {VueTiroir} from './genere/VueTiroir';
+export type {ActionTpe} from './genere/ActionTpe';
+export type {StatutPaiementCarte} from './genere/StatutPaiementCarte';
+export type {VuePaiementCarte} from './genere/VuePaiementCarte';
+export type {VueTentativeCarte} from './genere/VueTentativeCarte';
+export type {VueTerminal} from './genere/VueTerminal';
+export type {VueTpe} from './genere/VueTpe';
 
 export const VERSION_CONTRAT = 2;
 

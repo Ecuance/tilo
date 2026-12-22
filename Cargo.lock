@@ -6711,6 +6711,7 @@ dependencies = [
  "tilo-scellement",
  "tilo-store-local",
  "tilo-sync",
+ "tilo-tpe",
  "tilo-verify",
  "tilo-version",
  "tokio",
@@ -6797,6 +6798,7 @@ dependencies = [
  "tilo-store-pg",
  "tilo-sync",
  "tilo-tls",
+ "tilo-tpe",
  "tilo-verify",
  "tilo-version",
  "tokio",
@@ -6855,6 +6857,18 @@ dependencies = [
  "rustls",
  "rustls-webpki",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tilo-tpe"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tilo-fiscal",
+ "tracing",
 ]
 
 [[package]]

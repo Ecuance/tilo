@@ -1,0 +1,23 @@
+[package]
+name = "tilo-tpe"
+description = "Terminal de paiement électronique (TPE) intégré au poste Tilo, implémenté en interne sans SDK : abstraction du terminal, pilote avec reprise (aucun double débit), simulateur complet et protocole de démonstration TILO-TPE-SIM/1 (F-PAI-04, D-INT-01)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+# Garde TECH-PAI-01 (détection d'un numéro de carte) et types du canon PAIEMENT_TENTATIVE.
+tilo-fiscal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

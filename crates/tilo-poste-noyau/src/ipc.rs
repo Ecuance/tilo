@@ -414,6 +414,12 @@ pub enum Requete {
         /// Numéro du ticket de retour qui a émis le bon.
         numero: String,
     },
+    /// Paiement par carte au TPE intégré : paiement, réconciliation, annulation, état
+    /// (F-PAI-04, MS § 6.4).
+    Tpe {
+        /// Action.
+        action: crate::ipc_tpe::ActionTpe,
+    },
 }
 
 /// Opérateur connecté.
@@ -735,6 +741,8 @@ pub enum Reponse {
     SoldeAvoir(VueSoldeAvoir),
     /// File des commandes à table (F-RES-12).
     CommandesTable(VueCommandesTable),
+    /// TPE intégré : terminal, résultat du paiement, tentatives à traiter (F-PAI-04).
+    Tpe(Box<crate::ipc_tpe::VueTpe>),
 }
 
 /// Ligne d'une commande à table (valeurs indicatives de la borne ; le poste rejoue la ligne).

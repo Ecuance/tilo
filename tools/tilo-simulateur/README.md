@@ -75,6 +75,7 @@ tilo-simulateur --courte --sans-coupure --json     # journée courte, rapport JS
 | `--etablissement` | `PIZZ` | Établissement simulé (ses postes enrôlés) |
 | `--jours` | 1 | Journées consécutives |
 | `--couverts` | 80 | Couverts par journée (45 % midi, 55 % soir) |
+| `--tpe` | — | Sert en plus un TPE simulé réseau (protocole de démonstration `TILO-TPE-SIM/1`, F-PAI-04, D-INT-01) sur l'adresse donnée, par exemple `127.0.0.1:8899` ; poste : section `[tpe]` avec `adresse = "127.0.0.1:8899"` |
 | `--graine` | 2027 | Graine de l'aléa : même graine, même service |
 | `--postes` | `TILO_SIM_POSTES_REPERTOIRE`, `TILO_MCP_POSTES_REPERTOIRE` ou `~/.local/mcp/tilo-postes` | Racine des dossiers de poste |
 | `--exports` | `<postes>/exports-simulation` | Exports de contrôle et ancres |
