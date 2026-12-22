@@ -10,6 +10,7 @@
 )]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -115,6 +116,7 @@ impl<'a> Visiteur<'a> {
             "mode": mode,
             "cle": p["cle"],
             "jeu_hash": p["panier"]["jeu_hash"],
+            "total_affiche": p["panier"]["total_affiche"],
         })
     }
 
@@ -346,7 +348,7 @@ async fn refus_clairs_et_panier_conserve(app: Application) {
     v.remplir().await;
     let mut vus = std::collections::BTreeSet::new();
     for (code, suite) in [
-        (codes::CARTE_CHANGEE, "/panier"),
+        (codes::CARTE_CHANGEE, "/coordonnees"),
         (codes::LIMITE, "/coordonnees"),
         (codes::SITE_FERME, "/coordonnees"),
         (codes::CRENEAU_INDISPONIBLE, "/retrait"),
@@ -370,10 +372,154 @@ async fn carte_changee_reellement(app: Application) {
     v.api.changer_carte();
     v.poster("/commandes", f)
         .await
-        .assert_redirect_to("/panier");
+        .assert_redirect_to("/coordonnees");
     let f = v.formulaire("AU_RETRAIT").await;
     v.poster("/commandes", f).await.assert_redirect();
     assert_eq!(v.api.commandes().len(), 1);
+}
+
+/// SB-01 : la bascule d'un prix programmé ne change pas la carte publiée. Le client voit l'ancien et
+/// le nouveau total avant de confirmer (F-WEB-02, TECH-RES-03).
+#[laravel::test(app = app)]
+async fn prix_bascule_entre_l_affichage_et_l_envoi(app: Application) {
+    let mut v = Visiteur::nouveau(&app);
+    v.remplir().await;
+    let f = v.formulaire("AU_RETRAIT").await;
+    assert_eq!(f["total_affiche"], 360);
+    v.api.changer_prix_du_cafe(680);
+    v.poster("/commandes", f)
+        .await
+        .assert_redirect_to("/coordonnees");
+    assert!(v.message().contains("prix"), "{}", v.message());
+    assert!(v.api.commandes().is_empty(), "rien n'est commandé");
+    let attendu = json!({"ancien": "3,60\u{a0}€", "nouveau": "13,60\u{a0}€"});
+    assert_eq!(v.page("/panier").await["changement"], attendu);
+    assert_eq!(v.page("/coordonnees").await["changement"], attendu);
+    let f = v.formulaire("AU_RETRAIT").await;
+    v.poster("/commandes", f)
+        .await
+        .assert_redirect_contains("/commandes/");
+    let c = v.api.commandes().remove(0);
+    assert_eq!(c.vue.total_ttc, 1360);
+    assert_eq!(c.demande.total_affiche, Some(1360));
+    // Panier suivant : plus rien à comparer.
+    v.remplir().await;
+    assert_eq!(v.page("/panier").await["changement"], Value::Null);
+}
+
+/// Un formulaire sans le total affiché est refusé : le client n'a pas vu ce qu'il paie.
+#[laravel::test(app = app)]
+async fn envoi_sans_total_affiche_refuse(app: Application) {
+    let mut v = Visiteur::nouveau(&app);
+    v.remplir().await;
+    let mut f = v.formulaire("AU_RETRAIT").await;
+    f.as_object_mut().unwrap().remove("total_affiche");
+    v.poster("/commandes", f)
+        .await
+        .assert_redirect_to("/coordonnees");
+    assert_eq!(v.api.appels("commander"), 0);
+}
+
+/// SB-04 : un onglet de suivi s'actualise lentement pendant qu'un autre confirme une commande.
+#[laravel::test(app = app)]
+async fn requetes_simultanees_d_une_session_sans_perte(app: Application) {
+    let mut v = Visiteur::nouveau(&app);
+    let premiere = v.commander("AU_RETRAIT").await;
+    v.remplir().await;
+    let f = v.formulaire("AU_RETRAIT").await;
+    let cookies = v.vu.take().unwrap();
+    v.api.ralentir("suivre", Duration::from_millis(150));
+    let suivi = async {
+        app.get(format!("/commandes/{premiere}"))
+            .with_cookies_from(&cookies)
+            .await
+    };
+    let envoi = async {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        app.post("/commandes")
+            .form(f)
+            .with_cookies_from(&cookies)
+            .await
+    };
+    let (suivi, envoi) = tokio::join!(suivi, envoi);
+    suivi.assert_ok();
+    envoi.assert_redirect();
+    let seconde = v.api.commandes()[1].vue.commande_id.clone();
+    v.vu = Some(suivi);
+    v.page(&format!("/commandes/{seconde}")).await;
+    assert_eq!(v.page("/panier").await["panier"], Value::Null);
+}
+
+/// SB-14 : le navigateur coupe la connexion avant la réponse ; la session retient la commande.
+#[laravel::test(app = app)]
+async fn envoi_abandonne_par_le_navigateur(app: Application) {
+    let mut v = Visiteur::nouveau(&app);
+    v.remplir().await;
+    let f = v.formulaire("AU_RETRAIT").await;
+    v.api.ralentir("commander", Duration::from_millis(100));
+    {
+        let envoi = app
+            .post("/commandes")
+            .form(f)
+            .with_cookies_from(v.vu.as_ref().unwrap());
+        let coupe = tokio::time::timeout(Duration::from_millis(40), async { envoi.await }).await;
+        assert!(coupe.is_err(), "réponse reçue avant la coupure");
+    }
+    let id = v.api.commandes()[0].vue.commande_id.clone();
+    // Page suivante, aussitôt : elle attend la fin de l'envoi.
+    let p = v.page("/panier").await;
+    assert_eq!(p["panier"], Value::Null);
+    assert_eq!(p["commandes"], json!([id]));
+}
+
+/// SB-02 : débit limité par adresse ; un autre client n'en souffre pas.
+#[laravel::test(app = app)]
+async fn debit_limite_par_adresse(app: Application) {
+    let mut v = Visiteur::nouveau(&app);
+    v.remplir().await;
+    let cookies = v.vu.take().unwrap();
+    let voir =
+        async |uri: &str, ip: [u8; 4]| app.get(uri).with_cookies_from(&cookies).with_ip(ip).await;
+    for _ in 0..120 {
+        voir("/retrait", [192, 0, 2, 1]).await.assert_ok();
+    }
+    let r = voir("/retrait", [192, 0, 2, 1]).await;
+    r.assert_status(429).assert_header_present("retry-after");
+    r.assert_inertia().component("Erreur");
+    voir("/panier", [192, 0, 2, 1]).await.assert_ok();
+    voir("/retrait", [192, 0, 2, 2]).await.assert_ok();
+}
+
+/// SB-02 : chaque visiteur sans session crée un fichier gardé plusieurs jours.
+#[laravel::test(app = app)]
+async fn nouvelles_sessions_limitees_par_adresse(app: Application) {
+    let v = Visiteur::nouveau(&app);
+    for _ in 0..120 {
+        app.get("/mentions-legales").await.assert_ok();
+    }
+    let r = app.get("/mentions-legales").await;
+    r.assert_status(429);
+    assert!(r.header("set-cookie").is_none(), "aucune session créée");
+    app.get("/mentions-legales")
+        .with_ip([192, 0, 2, 9])
+        .await
+        .assert_ok();
+    // Les notifications du prestataire ont leur propre compte.
+    app.post("/paiements/notification")
+        .body("x")
+        .header(ENTETE_SIGNATURE, "bonne")
+        .await
+        .assert_no_content();
+    assert_eq!(v.api.notifications().len(), 1);
+}
+
+/// SB-06 : le suivi d'une commande pour le septième jour reste ouvert sans le lien.
+#[laravel::test(app = app)]
+async fn session_gardee_huit_jours(app: Application) {
+    let mut v = Visiteur::nouveau(&app);
+    let r = v.voir("/").await;
+    let cookie = r.header("set-cookie").unwrap().to_ascii_lowercase();
+    assert!(cookie.contains("max-age=691200"), "{cookie}");
 }
 
 #[laravel::test(app = app)]

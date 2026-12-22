@@ -64,8 +64,18 @@ fn vue_panier(p: &PanierCalculeDto) -> Value {
         "total": affichage::montant(p.total_ttc),
         "tva": affichage::montant(p.total_tva),
         "jeu_hash": p.jeu_hash,
+        "total_affiche": p.total_ttc,
         "mention": p.mention,
     })
+}
+
+/// Total refusé à l'envoi et total d'aujourd'hui, à montrer avant une nouvelle confirmation.
+fn vue_changement(achat: &Achat, p: &PanierCalculeDto) -> Option<Value> {
+    let ancien = achat.total_refuse.filter(|t| *t != p.total_ttc)?;
+    Some(json!({
+        "ancien": affichage::montant(ancien),
+        "nouveau": affichage::montant(p.total_ttc),
+    }))
 }
 
 fn vue_creneau(c: &CommandeSuivieDto) -> String {
@@ -89,7 +99,7 @@ async fn calculer(
         Err(e) if e.code() == Some(codes::SAISIE) => e,
         Err(e) => return Err(e),
     };
-    let carte = api.carte().await?.carte;
+    let carte = api.carte_a_jour().await?.carte;
     let avant = achat.lignes.len();
     achat
         .lignes

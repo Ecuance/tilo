@@ -3,6 +3,9 @@ import type {Carte, Commande, Demande, ErreurApi, LigneDemandee, NatureDemande, 
 /** Clé de stockage local du jeton de la borne (une borne = une table, ADR 0005). */
 export const CLE_JETON = 'tilo-borne-jeton';
 
+/** Au-delà des 20 secondes que le serveur s'accorde : sans réponse, l'envoi est incertain. */
+const DELAI_MS = 25_000;
+
 /** Erreur renvoyée par l'API (code stable et message en français destiné au client). */
 export class ErreurBorne extends Error {
   readonly code: string;
@@ -10,6 +13,11 @@ export class ErreurBorne extends Error {
   constructor(code: string, message: string) {
     super(message);
     this.code = code;
+  }
+
+  /** La demande a pu être exécutée malgré tout. */
+  get incertaine(): boolean {
+    return this.code === 'RESEAU' || this.code === 'INDISPONIBLE';
   }
 }
 
@@ -32,8 +40,11 @@ export interface ClientBorne {
   borne: () => Promise<VueBorne>;
   carte: () => Promise<Carte>;
   calculer: (lignes: LigneDemandee[]) => Promise<PanierCalcule>;
-  /** `cle` : UUID propre au panier ; un renvoi avec la même clé rend la commande déjà reçue. */
-  commander: (lignes: LigneDemandee[], cle: string) => Promise<Commande>;
+  /**
+   * `cle` : UUID propre à l'envoi ; un renvoi avec la même clé rend la commande déjà reçue.
+   * `totalAffiche` (centimes) : le serveur refuse si le total a changé (`CARTE_CHANGEE`).
+   */
+  commander: (lignes: LigneDemandee[], cle: string, totalAffiche: number) => Promise<Commande>;
   commandes: () => Promise<Commande[]>;
   demander: (nature: NatureDemande) => Promise<Demande>;
 }
@@ -54,6 +65,7 @@ export function creerClient(jeton: string | null, transport: typeof fetch = fetc
         },
         body: corps === undefined ? undefined : JSON.stringify(corps),
         cache: 'no-store',
+        signal: AbortSignal.timeout(DELAI_MS),
       });
     } catch {
       throw new ErreurBorne('RESEAU', 'Connexion perdue : réessayez dans un instant.');
@@ -67,14 +79,18 @@ export function creerClient(jeton: string | null, transport: typeof fetch = fetc
       }
       throw new ErreurBorne(e.code, e.message);
     }
-    return (await reponse.json()) as T;
+    try {
+      return (await reponse.json()) as T;
+    } catch {
+      throw new ErreurBorne('RESEAU', 'Connexion perdue : réessayez dans un instant.');
+    }
   }
 
   return {
     borne: () => appel<VueBorne>('/api/borne'),
     carte: () => appel<Carte>('/api/carte'),
     calculer: (lignes) => appel<PanierCalcule>('/api/panier', {lignes}),
-    commander: (lignes, cle) => appel<Commande>('/api/commandes', {lignes, cle}),
+    commander: (lignes, cle, total_affiche) => appel<Commande>('/api/commandes', {lignes, cle, total_affiche}),
     commandes: () => appel<Commande[]>('/api/commandes'),
     demander: (nature) => appel<Demande>('/api/demandes', {nature}),
   };

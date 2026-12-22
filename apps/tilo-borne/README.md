@@ -19,7 +19,7 @@ ticket.
 | `src/api.rs` | API JSON (`/api/borne`, `/api/carte`, `/api/panier`, `/api/commandes`, `/api/demandes`), jeton en `Authorization: Bearer`, en-têtes de sécurité, `no-store` |
 | `apps/tilo-mcp/src/qr.rs` | URL `<base>/#jeton=…` et QR code SVG, produits par l'outil MCP `borne_enregistrer` (module du MCP depuis l'assainissement des frontières) |
 | `src/tls.rs` | HTTPS TLS 1.3, ML-KEM-1024 et AES-256-GCM seulement (ADR 0001) |
-| `src/cuisine.rs` | Écran des bons `/cuisine` (F-RES-07) |
+| `src/cuisine.rs` | Écran des bons `/cuisine` (F-RES-07) : bons des postes, commandes des bornes et du site |
 | `src/planning.rs` | Planning de préparation (F-RES-07, F-WEB-03) : `GET /api/cuisine/planning`, `POST /api/cuisine/taches/{tache}`, `POST /api/cuisine/taches-avance`, `POST /api/cuisine/taches-avance/{id}/retrait` |
 | `ui-cuisine/` | Écran du planning, servi sous `/cuisine/planning` : mêmes outils que `ui/`, **aucun calcul** |
 | `ui/` | PWA React 19 + Astryx (bun, Vite, Vitest) : **aucun calcul**, affichage des valeurs de Rust |
@@ -57,13 +57,17 @@ TILO_BORNE_TLS_CERT=cert.pem TILO_BORNE_TLS_CLE=cle.pem cargo run -p tilo-borne
 | `TILO_BORNE_UI_CUISINE` | — | Écran du planning construit (`ui-cuisine/dist`) ; absente : `/cuisine/planning` répond 404 |
 | `TILO_BORNE_TERRITOIRE` | `METROPOLE` | Territoire de TVA (`METROPOLE`, `CORSE`) |
 | `TILO_BORNE_DECALAGE_MIN` | — | Décalage local fixe en minutes. Absente : heure de Paris, passage à l'heure d'été compris (journée commerciale, D-BOR-05) |
-| `TILO_BORNE_TLS_CERT` / `TILO_BORNE_TLS_CLE` | — | Certificat (ECDSA P-384) et clé PKCS#8 |
+| `TILO_BORNE_TLS_CERT` / `TILO_BORNE_TLS_CLE` | — | Certificat (ECDSA P-384) et clé PKCS#8, refusée si d'autres comptes peuvent la lire (`chmod 600`) |
 | `TILO_BORNE_SANS_TLS` | — | `1` : HTTP clair, boucle locale seulement (développement, `bun run dev` relaie `/api`) |
 
 ## Planning de préparation
 
 Écran enregistré par l'outil MCP `ecran_cuisine_enregistrer` ; `role` vaut `PREPARATEUR` (défaut)
 ou `RESPONSABLE` (réaffectation et tâches d'avance). Adresse : `/cuisine/planning#jeton=…`.
+
+Le jeton est gardé dans la tablette (stockage local) : après un redémarrage, l'écran se rouvre seul.
+Une tablette perdue ou volée se révoque. Les tâches viennent de `tilo_preparation::travail`, partagé
+avec le choix des créneaux du site ; une commande du site est promise pour le début de son créneau.
 
 Essai en local sur une base neuve remplie de données fictives (affiche les adresses à ouvrir) :
 
@@ -74,9 +78,13 @@ TILO_TEST_DATABASE_URL=postgres://… cargo run -p tilo-borne --example planning
 
 - Une action porte le rang de l'état affiché : renvoyée, elle n'a pas d'effet double ; dépassée par
   un autre écran, elle est refusée (**409** `TACHE`) avec la raison. L'écran garde une action sans
-  réponse et la renvoie jusqu'à confirmation.
+  réponse et la renvoie jusqu'à confirmation, même après un redémarrage.
 - L'avancement est reporté sur le bon ou la commande du site après chaque action et à chaque
   lecture : une panne entre les deux se rattrape seule.
+- « Prêt » ou « Servi » depuis `/cuisine` : le bon est marqué d'abord, ses tâches terminées ensuite.
+  Un bon refusé laisse ses tâches à faire.
+- `/cuisine` montre l'heure du dernier relevé et un bandeau si le serveur ne répond plus. Les
+  commandes du site s'y affichent avec leur heure promise, sans bouton : elles se suivent au planning.
 - L'état d'une commande de borne reste suivi par la caisse, même si toutes ses tâches sont
   terminées.
 - Une annulation faite en caisse sur une commande de borne reprise est rapprochée par table et par
@@ -84,8 +92,11 @@ TILO_TEST_DATABASE_URL=postgres://… cargo run -p tilo-borne --example planning
 
 ## Envoi d'une commande et limites
 
-- `POST /api/commandes` accepte une `cle` (UUID tiré par la PWA pour le panier, gardé jusqu'à la
-  réponse). Renvoi du même panier : **200** et la commande déjà reçue. Même clé, autre panier :
+- `POST /api/commandes` accepte `total_affiche` (centimes) : s'il ne vaut plus le total recalculé
+  (prix programmé, happy hour), **409** `CARTE_CHANGEE` et rien n'est enregistré ; la PWA montre
+  l'ancien et le nouveau total. Ce montant ne sert qu'à comparer (TECH-RES-03).
+- `POST /api/commandes` accepte une `cle` (UUID tiré par la PWA, gardé dans l'appareil jusqu'à une
+  réponse certaine, même si le panier change ou si la page est rechargée). Renvoi du même panier : **200** et la commande déjà reçue. Même clé, autre panier :
   **409** `CLE_REUTILISEE`. Sans clé : chaque envoi crée une commande.
 - Par table : 6 commandes par minute et 20 commandes ouvertes sur 12 heures ; au-delà, **429**
   `LIMITE`. La file des postes rend au plus les 500 commandes ouvertes les plus récentes.
@@ -97,7 +108,7 @@ TILO_TEST_DATABASE_URL=postgres://… cargo run -p tilo-borne --example planning
   même), refus immédiat au-delà ; poignée de main TLS en 10 s, en-têtes en 60 s, requête en 20 s,
   durée de vie de 10 minutes (`tls::Limites`).
 - Écran de cuisine : un écran limité à un poste de préparation n'agit que sur ses bons. Si la carte
-  est indisponible, les commandes des bornes s'affichent sur tous les écrans, avec un
+  est indisponible, les commandes des bornes et du site s'affichent sur tous les écrans, avec un
   avertissement.
 
 ## Limites connues
@@ -110,10 +121,10 @@ TILO_TEST_DATABASE_URL=postgres://… cargo run -p tilo-borne --example planning
 
 ## Tests
 
-- `cargo test -p tilo-borne` : calculs (carte, panier, bascule de prix), chemins statiques, QR ;
+- `cargo test -p tilo-borne` : calculs (carte, panier, bascule de prix), chemins statiques, QR, droits de la clé TLS ;
   `tests/integration/api_pg.rs` et `tests/integration/cuisine_pg.rs` (avec `TILO_TEST_DATABASE_URL`) : API, refus, renvois,
   limites, ajout seul, révocation, écran de cuisine ; `tests/integration/tls.rs` : connexions muettes ou lentes.
 - `crates/tilo-poste-noyau/tests/borne_table_pg.rs` : commande → reprise au poste au même total →
   ticket fiscal cité par la commande → révocation.
 - `tests/integration/planning_pg.rs` : planning, rôles, annulations, écrans simultanés, renvois.
-- `cd ui && bun run test`, `cd ui-cuisine && bun run test` (Vitest).
+- `cd ui && bun run test`, `cd ui-cuisine && bun run test` (Vitest) ; ce dernier essaie aussi la page `/cuisine`.

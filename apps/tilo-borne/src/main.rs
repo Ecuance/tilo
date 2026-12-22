@@ -10,9 +10,10 @@
 //! - `TILO_BORNE_TERRITOIRE` (défaut `METROPOLE`), `TILO_BORNE_DECALAGE_MIN` (décalage
 //!   fixe en minutes ; absente : heure de Paris, été compris) ;
 //! - HTTPS (ADR 0001) : `TILO_BORNE_TLS_CERT` (chaîne PEM, ECDSA P-384), `TILO_BORNE_TLS_CLE`
-//!   (clé PEM PKCS#8) ;
+//!   (clé PEM PKCS#8, en `0600`) ;
 //! - `TILO_BORNE_SANS_TLS=1` : HTTP clair, **développement uniquement**, refusé hors boucle locale.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -79,6 +80,12 @@ async fn arret_demande() {
     }
 }
 
+/// Clé TLS, refusée si d'autres comptes peuvent la lire (F-SEC-08).
+fn lire_cle(chemin: &Path) -> Result<PrivateKeyDer<'static>, String> {
+    let pem = tilo_tls::fichiers::lire_secret(chemin).map_err(|e| e.to_string())?;
+    PrivateKeyDer::from_pem_slice(&pem).map_err(|e| e.to_string())
+}
+
 async fn demarrer() -> Result<(), String> {
     let url = variable("TILO_DATABASE_URL")?;
     let ecoute = std::env::var("TILO_BORNE_ECOUTE").unwrap_or_else(|_| "127.0.0.1:8444".to_owned());
@@ -122,12 +129,32 @@ async fn demarrer() -> Result<(), String> {
         .and_then(|i| i.collect::<Result<Vec<_>, _>>())
         .map_err(|e| format!("{cert} : {e}"))?;
     let cle_chemin = variable("TILO_BORNE_TLS_CLE")?;
-    let cle =
-        PrivateKeyDer::from_pem_file(&cle_chemin).map_err(|e| format!("{cle_chemin} : {e}"))?;
+    let cle = lire_cle(Path::new(&cle_chemin)).map_err(|e| format!("{cle_chemin} : {e}"))?;
     let config_tls =
         Arc::new(tilo_borne::tls::config_serveur(chaine, cle).map_err(|e| e.to_string())?);
     tracing::info!(%ecoute, version = env!("CARGO_PKG_VERSION"), "borne de table démarrée (HTTPS)");
     tilo_borne::tls::servir(ecouteur, config_tls, routeur, arret)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn cle_tls_lisible_par_d_autres_comptes_refusee() {
+        let chemin =
+            std::env::temp_dir().join(format!("tilo-borne-cle-{}.pem", std::process::id()));
+        let cle = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+        tilo_tls::fichiers::creer_secret(&chemin, cle.serialize_pem().as_bytes()).unwrap();
+        let lue = lire_cle(&chemin);
+        std::fs::set_permissions(&chemin, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let refus = lire_cle(&chemin);
+        std::fs::remove_file(&chemin).unwrap();
+        assert!(lue.is_ok(), "{lue:?}");
+        assert!(refus.unwrap_err().contains("chmod 600"));
+    }
 }

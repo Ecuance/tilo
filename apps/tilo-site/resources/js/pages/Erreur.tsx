@@ -6,6 +6,7 @@ import {Gabarit} from '../composants/Gabarit';
 const MESSAGES: Record<number, string> = {
   403: 'Cette page a expiré. Rechargez-la, puis recommencez.',
   404: "Cette page n'existe pas.",
+  429: 'Trop de demandes sont arrivées de votre connexion. Patientez une minute, puis recommencez. Votre panier est conservé.',
 };
 
 /** Page d'erreur. */

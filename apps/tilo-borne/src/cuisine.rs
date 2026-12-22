@@ -7,7 +7,12 @@
 //! - les **bons des postes** (envoi différentiel, F-RES-02) transmis par `tilo-sync` ;
 //! - les **commandes des bornes de table** (ADR 0005) non encore servies, routées par le plan de
 //!   salle (catégorie de l'article dans le référentiel publié) : elles partent en cuisine dès
-//!   leur réception, sans ressaisie (le poste qui les reprend ne les renvoie pas).
+//!   leur réception, sans ressaisie (le poste qui les reprend ne les renvoie pas) ;
+//! - les **commandes du site** payées ou à payer au retrait (F-WEB-03), avec leur heure promise,
+//!   jusqu'à ce qu'elles soient prêtes.
+//!
+//! Seuls les bons des postes se marquent ici ; les commandes des bornes se suivent en caisse,
+//! celles du site au planning (`/cuisine/planning`).
 //!
 //! Authentification : jeton d'écran `tilo_kds_…` (outil MCP `ecran_cuisine_enregistrer`, empreinte
 //! SHA-512 en base, révocable), remis dans le fragment d'URL (`/cuisine#jeton=…`, jamais envoyé
@@ -22,7 +27,11 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tilo_api_types::commandes_table::EtatCommandeTable;
 use tilo_api_types::restauration::{BonCuisineDto, EtatBon, LigneBon, NatureBon, PlanSalle};
+use tilo_fiscal::temps::Horodatage;
+use tilo_preparation::travail::Routage;
+use tilo_store_pg::planning::CommandeSitePlanning;
 use tilo_store_pg::restauration::EcranCuisine;
+use tilo_store_pg::vente_en_ligne::EtatCommandeWeb;
 
 use crate::api::{EtatBorne, erreur, indisponible};
 
@@ -86,6 +95,16 @@ pub(crate) async fn categories(
     }
 }
 
+/// Bon affiché.
+#[derive(Debug, Serialize)]
+pub struct BonAffiche {
+    /// Bon.
+    #[serde(flatten)]
+    pub bon: BonCuisineDto,
+    /// Heure promise au client du site (« 12:15 »).
+    pub pour: Option<String>,
+}
+
 /// Vue de l'écran de cuisine.
 #[derive(Debug, Serialize)]
 pub struct VueCuisine {
@@ -95,10 +114,38 @@ pub struct VueCuisine {
     pub libelle: String,
     /// Poste de préparation affiché (`None` : tous).
     pub poste_preparation: Option<String>,
-    /// Bons en cours, par ancienneté.
-    pub bons: Vec<BonCuisineDto>,
-    /// Routage des commandes de borne indisponible : elles sont affichées sur tous les écrans.
+    /// Bons en cours, par ancienneté ; une commande du site prend rang à son heure promise.
+    pub bons: Vec<BonAffiche>,
+    /// Routage des commandes des bornes et du site indisponible : elles sont affichées sur tous les écrans.
     pub avertissement: Option<&'static str>,
+}
+
+/// Lignes réparties par poste de préparation : (code, libellé, lignes).
+fn par_poste<'a>(
+    lignes: impl Iterator<Item = &'a LigneBon>,
+    plan: Option<&PlanSalle>,
+    categories: &BTreeMap<String, String>,
+) -> Vec<(String, String, Vec<LigneBon>)> {
+    let routage = Routage {
+        plan,
+        categories: Some(categories),
+    };
+    let mut postes: BTreeMap<String, Vec<LigneBon>> = BTreeMap::new();
+    for l in lignes {
+        postes
+            .entry(routage.poste(&l.code_article))
+            .or_default()
+            .push(l.clone());
+    }
+    postes
+        .into_iter()
+        .map(|(code, lignes)| {
+            let libelle = plan
+                .and_then(|p| p.postes_preparation.iter().find(|x| x.code == code))
+                .map_or_else(|| "Cuisine".to_owned(), |p| p.libelle.clone());
+            (code, libelle, lignes)
+        })
+        .collect()
 }
 
 /// Bons issus des commandes de borne non servies, routés par le plan de salle.
@@ -112,32 +159,16 @@ pub fn bons_de_borne(
         .iter()
         .filter(|c| c.etat < EtatCommandeTable::Servie)
     {
-        let mut par_poste: BTreeMap<String, (String, Vec<LigneBon>)> = BTreeMap::new();
-        for (i, l) in c.lignes.iter().enumerate() {
-            let categorie = categories.get(&l.code_article).map_or("", String::as_str);
-            let (code, libelle) = plan
-                .and_then(|p| p.poste_pour(categorie, &l.code_article))
-                .map_or_else(
-                    || {
-                        (
-                            tilo_api_types::restauration::POSTE_PAR_DEFAUT.to_owned(),
-                            "Cuisine".to_owned(),
-                        )
-                    },
-                    |p| (p.code.clone(), p.libelle.clone()),
-                );
-            par_poste
-                .entry(code)
-                .or_insert_with(|| (libelle, Vec::new()))
-                .1
-                .push(LigneBon {
-                    num: u32::try_from(i).unwrap_or(u32::MAX).saturating_add(1),
-                    code_article: l.code_article.clone(),
-                    libelle: l.libelle.clone(),
-                    quantite_milli: l.quantite_milli,
-                });
-        }
-        for (poste, (libelle_poste, lignes)) in par_poste {
+        let lignes: Vec<LigneBon> = (1..)
+            .zip(&c.lignes)
+            .map(|(num, l)| LigneBon {
+                num,
+                code_article: l.code_article.clone(),
+                libelle: l.libelle.clone(),
+                quantite_milli: l.quantite_milli,
+            })
+            .collect();
+        for (poste, libelle_poste, lignes) in par_poste(lignes.iter(), plan, categories) {
             sortie.push(BonCuisineDto {
                 bon_id: format!("BORNE:{}:{poste}", c.commande_id),
                 origine: "BORNE".to_owned(),
@@ -157,13 +188,56 @@ pub fn bons_de_borne(
     sortie
 }
 
+/// Bons issus des commandes du site à préparer, avec leur heure promise (ms Unix). `emis_le` est
+/// cette heure : c'est elle qui donne le rang à l'écran.
+fn bons_du_site(
+    commandes: &[CommandeSitePlanning],
+    plan: Option<&PlanSalle>,
+    categories: &BTreeMap<String, String>,
+) -> Result<Vec<(BonCuisineDto, i64)>, tilo_fiscal::temps::ErreurTemps> {
+    let mut sortie = Vec::new();
+    for c in commandes.iter().filter(|c| {
+        matches!(
+            c.etat,
+            EtatCommandeWeb::Payee
+                | EtatCommandeWeb::PayeeARetirer
+                | EtatCommandeWeb::EnPreparation
+        )
+    }) {
+        let promise = Horodatage::depuis_ms_unix(c.promise_ms)?.en_rfc3339();
+        for (poste, libelle_poste, lignes) in par_poste(c.lignes.iter(), plan, categories) {
+            let bon = BonCuisineDto {
+                bon_id: format!("WEB:{}:{poste}", c.commande_id),
+                origine: "SITE".to_owned(),
+                source: crate::planning::origine_site(c.numero),
+                table: None,
+                couverts: None,
+                poste_preparation: poste,
+                libelle_poste,
+                nature: NatureBon::Envoi,
+                rang: 1,
+                lignes,
+                emis_le: promise.clone(),
+                etat: EtatBon::Recu,
+            };
+            sortie.push((bon, c.promise_ms));
+        }
+    }
+    Ok(sortie)
+}
+
 async fn bons(State(etat): State<EtatBorne>, entetes: HeaderMap) -> Response {
     let e = match ecran(&etat, &entetes).await {
         Ok(e) => e,
         Err(r) => return r,
     };
     let poste = e.poste_preparation.as_deref();
-    let mut bons = match etat.depot.bons_cuisine(&e.etablissement, poste).await {
+    let maintenant = etat.horloge.ms_unix();
+    let instant = match Horodatage::depuis_ms_unix(maintenant) {
+        Ok(h) => h,
+        Err(x) => return indisponible(&x),
+    };
+    let bons = match etat.depot.bons_cuisine(&e.etablissement, poste).await {
         Ok(b) => b,
         Err(x) => return indisponible(&x),
     };
@@ -171,23 +245,41 @@ async fn bons(State(etat): State<EtatBorne>, entetes: HeaderMap) -> Response {
         Ok(f) => f,
         Err(x) => return indisponible(&x),
     };
+    let sources = match etat.depot.sources_planning(&e.etablissement, instant).await {
+        Ok(s) => s,
+        Err(x) => return indisponible(&x),
+    };
     let connues = categories(&etat, &e.etablissement).await;
     let routage = connues.is_some();
     let categories = connues.unwrap_or_default();
     let plan = file.plan_salle.as_ref().map(|p| &p.plan);
+    let site = match bons_du_site(&sources.site, plan, &categories) {
+        Ok(b) => b,
+        Err(x) => return indisponible(&x),
+    };
+    let fuseau = etat.config.fuseau;
+    let mut bons: Vec<BonAffiche> = bons
+        .into_iter()
+        .map(|bon| BonAffiche { bon, pour: None })
+        .collect();
     bons.extend(
         bons_de_borne(&file.commandes, plan, &categories)
             .into_iter()
-            .filter(|b| !routage || poste.is_none_or(|p| b.poste_preparation == p)),
+            .map(|bon| BonAffiche { bon, pour: None })
+            .chain(site.into_iter().map(|(bon, promise)| BonAffiche {
+                bon,
+                pour: Some(crate::planning::heure(promise, maintenant, fuseau)),
+            }))
+            .filter(|b| !routage || poste.is_none_or(|p| b.bon.poste_preparation == p)),
     );
-    bons.sort_by(|a, b| (&a.emis_le, &a.bon_id).cmp(&(&b.emis_le, &b.bon_id)));
+    bons.sort_by(|a, b| (&a.bon.emis_le, &a.bon.bon_id).cmp(&(&b.bon.emis_le, &b.bon.bon_id)));
     Json(VueCuisine {
         etablissement: e.etablissement,
         libelle: e.libelle,
         poste_preparation: e.poste_preparation,
         bons,
         avertissement: (!routage).then_some(
-            "carte indisponible : les commandes des bornes s'affichent sur tous les écrans",
+            "carte indisponible : les commandes des bornes et du site s'affichent sur tous les écrans",
         ),
     })
     .into_response()
@@ -225,41 +317,55 @@ async fn marquer(
             "commande de borne : son état est suivi par la caisse",
         );
     }
-    // Un écran limité à un poste de préparation n'agit que sur les bons qu'il affiche.
-    if let Some(poste) = e.poste_preparation.as_deref() {
-        match etat.depot.bons_cuisine(&e.etablissement, Some(poste)).await {
-            Ok(b) if b.iter().any(|x| x.bon_id == bon_id) => {}
-            Ok(_) => return erreur(StatusCode::NOT_FOUND, "SAISIE", "bon inconnu de cet écran"),
-            Err(x) => return indisponible(&x),
-        }
+    if bon_id.starts_with("WEB:") {
+        return erreur(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "SAISIE",
+            "commande du site : son état se suit au planning de préparation",
+        );
     }
-    let instant = match tilo_fiscal::temps::Horodatage::depuis_ms_unix(etat.horloge.ms_unix()) {
-        Ok(h) => h,
+    // Un écran limité à un poste de préparation n'agit que sur les bons qu'il affiche.
+    let affiches = match etat
+        .depot
+        .bons_cuisine(&e.etablissement, e.poste_preparation.as_deref())
+        .await
+    {
+        Ok(b) => b,
         Err(x) => return indisponible(&x),
     };
-    // Planning (F-RES-07) : les tâches restantes du bon sont terminées d'abord.
-    let avant = match crate::planning::terminer_bon(&etat, &e, &bon_id).await {
-        Ok(a) => a,
-        Err(r) => return r,
+    let avant = affiches.iter().find(|b| b.bon_id == bon_id).map(|b| b.etat);
+    if e.poste_preparation.is_some() && avant.is_none() {
+        return erreur(StatusCode::NOT_FOUND, "SAISIE", "bon inconnu de cet écran");
+    }
+    let instant = match Horodatage::depuis_ms_unix(etat.horloge.ms_unix()) {
+        Ok(h) => h,
+        Err(x) => return indisponible(&x),
     };
     match etat
         .depot
         .marquer_bon(&e.etablissement, &bon_id, nouvel, &acteur(&e), instant)
         .await
     {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => erreur(StatusCode::NOT_FOUND, "SAISIE", "bon inconnu"),
+        Ok(true) => {}
+        Ok(false) => return erreur(StatusCode::NOT_FOUND, "SAISIE", "bon inconnu"),
         // Bon reçu il y a un instant : un autre écran vient de le marquer « prêt » (planning).
         Err(tilo_store_pg::ErreurDepot::Restauration(_))
             if nouvel == EtatBon::Pret && avant == Some(EtatBon::Recu) =>
         {
-            StatusCode::NO_CONTENT.into_response()
+            return StatusCode::NO_CONTENT.into_response();
         }
         Err(tilo_store_pg::ErreurDepot::Restauration(m)) => {
-            erreur(StatusCode::CONFLICT, "SAISIE", m)
+            return erreur(StatusCode::CONFLICT, "SAISIE", m);
         }
-        Err(x) => indisponible(&x),
+        Err(x) => return indisponible(&x),
     }
+    // Le bon d'abord, ses tâches ensuite (F-RES-07) : un bon refusé laisse ses tâches à faire, et
+    // un bon clos retire les siennes de l'écran même si elles n'ont pas pu être terminées.
+    if let Err(x) = crate::planning::terminer_bon(&etat, &e, &bon_id).await {
+        tracing::warn!(etablissement = %e.etablissement, bon = %bon_id, erreur = %x,
+            "bon marqué, tâches non terminées");
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 fn texte(contenu: &'static str, mime: &'static str) -> Response {

@@ -1,6 +1,6 @@
 import type {DemandeAction, ErreurApi, Planning, SaisieTacheAvance} from './types';
 
-/** Jeton de l'écran : le même que celui de l'écran des bons (/cuisine), propre à l'onglet. */
+/** Jeton de l'écran : le même que celui de l'écran des bons (/cuisine). */
 export const CLE_JETON = 'tilo-kds-jeton';
 /** Au-delà, le serveur est considéré comme injoignable. */
 const DELAI_MS = 10_000;
@@ -20,19 +20,26 @@ export class ErreurPlanning extends Error {
   }
 }
 
-/** Lit le jeton du fragment `#jeton=` (jamais envoyé au serveur), puis l'efface de l'adresse. */
+/**
+ * Lit le jeton du fragment `#jeton=` (jamais envoyé au serveur), puis l'efface de l'adresse.
+ * L'onglet garde son écran ; le stockage local le retrouve après un redémarrage de la tablette, le
+ * jeton n'étant remis qu'une fois. Un écran perdu se révoque.
+ */
 export function lireJeton(fenetre: Window = window): string | null {
   const jeton = new URLSearchParams(fenetre.location.hash.replace(/^#/, '')).get('jeton');
   if (jeton) {
     fenetre.sessionStorage.setItem(CLE_JETON, jeton);
+    fenetre.localStorage.setItem(CLE_JETON, jeton);
     fenetre.history.replaceState(null, '', fenetre.location.pathname + fenetre.location.search);
     return jeton;
   }
-  return fenetre.sessionStorage.getItem(CLE_JETON);
+  return fenetre.sessionStorage.getItem(CLE_JETON) ?? fenetre.localStorage.getItem(CLE_JETON);
 }
 
 /** Toute action rend le planning à jour. */
 export interface ClientPlanning {
+  /** Partie publique du jeton : distingue les écrans ouverts sur une même tablette. */
+  ecran: string;
   lire: () => Promise<Planning>;
   agir: (tache: string, demande: DemandeAction) => Promise<Planning>;
   ajouterAvance: (saisie: SaisieTacheAvance) => Promise<Planning>;
@@ -72,6 +79,7 @@ export function creerClient(jeton: string | null, transport: typeof fetch = fetc
   }
 
   return {
+    ecran: jeton?.split('_').slice(0, 3).join('_') ?? '',
     lire: () => appel('GET', '/api/cuisine/planning'),
     agir: (tache, demande) => appel('POST', `/api/cuisine/taches/${encodeURIComponent(tache)}`, demande),
     ajouterAvance: (saisie) => appel('POST', '/api/cuisine/taches-avance', saisie),

@@ -14,12 +14,19 @@
   .bon h2 { margin: 0 0 .3rem; font-size: 1.2rem; }
   .bon ul { margin: .3rem 0; padding-left: 1.1rem; font-size: 1.15rem; }
   .bon small { color: #555; }
-  .bon button { font-size: 1rem; padding: .4rem .8rem; margin-top: .4rem; }
-  #message { padding: 1rem; }
+  .bon button { font-size: 1.1rem; min-height: 3rem; min-width: 7rem; padding: .4rem .8rem; margin-top: .4rem; }
+  .bon button:disabled { opacity: .45; }
+  .perimes { opacity: .55; }
+  #coupure { background: #b3261e; color: #fff; font-size: 1.25rem; font-weight: 700; padding: .8rem 1rem; }
+  #refus { background: #ffd9a0; color: #111; }
+  #message, #refus { padding: 1rem; }
+  #message:empty, #refus:empty { display: none; }
 </style>
 </head>
 <body>
-<header><strong id="titre">Écran de cuisine</strong><span id="heure"></span></header>
+<header><strong id="titre">Écran de cuisine</strong><span id="actualise"></span></header>
+<div id="coupure" role="alert" hidden></div>
+<div id="refus" role="status"></div>
 <div id="message"></div>
 <main id="bons" aria-live="polite"></main>
 <script src="/cuisine.js"></script>

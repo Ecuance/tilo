@@ -38,6 +38,9 @@ pub struct Achat {
     pub cle: Option<String>,
     /// Dernier envoi resté sans réponse avec cette clé.
     pub incertain: Option<EnvoiIncertain>,
+    /// Total affiché (centimes) d'un envoi refusé parce que le prix a changé.
+    #[serde(default)]
+    pub total_refuse: Option<i64>,
 }
 
 impl Achat {

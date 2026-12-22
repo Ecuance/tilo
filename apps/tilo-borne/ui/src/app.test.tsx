@@ -1,10 +1,10 @@
-import {render, screen, waitFor} from '@testing-library/react';
+import {act, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {App} from './App';
 import {CLE_JETON, creerClient, lireJeton} from './api/client';
-import type {Carte, Commande, PanierCalcule, VueBorne} from './api/types';
+import type {Carte, Commande, LigneDemandee, PanierCalcule, VueBorne} from './api/types';
 
 const MENTION = 'Récapitulatif de commande : NOTE NON VALANT TICKET (le justificatif est remis par la caisse)';
 
@@ -57,6 +57,43 @@ const commande: Commande = {
 function reponse(statut: number, corps: unknown): Response {
   return new Response(JSON.stringify(corps), {status: statut, headers: {'Content-Type': 'application/json'}});
 }
+
+/** Serveur dont chaque route se remplace en cours de test. */
+function serveur() {
+  const routes: Record<string, (corps: Record<string, unknown>) => Response | Promise<Response>> = {
+    'GET /api/borne': () => reponse(200, borne),
+    'GET /api/carte': () => reponse(200, carte),
+    'POST /api/panier': (c) => reponse(200, calcule(c.lignes as LigneDemandee[], 180)),
+    'GET /api/commandes': () => reponse(200, []),
+    'POST /api/commandes': () => reponse(201, commande),
+  };
+  const appels: {route: string; corps: Record<string, unknown>}[] = [];
+  const f = async (chemin: string | URL | Request, init?: RequestInit) => {
+    const route = `${init?.method ?? 'GET'} ${String(chemin)}`;
+    const corps = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    appels.push({route, corps});
+    return routes[route]!(corps);
+  };
+  const de = (route: string) => appels.filter((a) => a.route === route);
+  return {routes, client: creerClient('tilo_borne_abc', f as typeof fetch), de, envois: () => de('POST /api/commandes').map((a) => a.corps)};
+}
+
+function calcule(lignes: LigneDemandee[], pu: number): PanierCalcule {
+  const milli = lignes[0]?.quantite_milli ?? 0;
+  return {...panier, total_ttc: (pu * milli) / 1000, lignes: [{...panier.lignes[0]!, quantite_milli: milli}]};
+}
+
+const coupure = (): Response => {
+  throw new TypeError('réseau');
+};
+const envoyer = () => screen.getByRole('button', {name: 'Envoyer la commande'});
+// Un bouton Astryx inactif garde le focus : `aria-disabled`, pas `disabled`.
+const pretAEnvoyer = () => waitFor(() => expect(envoyer()).not.toHaveAttribute('aria-disabled'));
+const ajouter = async () => userEvent.click(await screen.findByRole('button', {name: 'Ajouter Café'}));
+const passer = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+beforeEach(() => window.localStorage.clear());
+afterEach(() => vi.useRealTimers());
 
 function transport() {
   const envoyees: Commande[] = [];
@@ -162,5 +199,132 @@ describe('borne de commande à table (F-RES-12)', () => {
     render(<App client={creerClient(null, f)} />);
     expect(await screen.findByText(/scannez le QR code/)).toBeInTheDocument();
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe('prix et panier affichés (SB-01, SB-10)', () => {
+  it('total changé à l’envoi : ancien et nouveau total, puis confirmation', async () => {
+    const s = serveur();
+    render(<App client={s.client} />);
+    await ajouter();
+    await ajouter();
+    expect(await screen.findByText(/Total TTC : 3,60/)).toBeInTheDocument();
+    s.routes['POST /api/commandes'] = () => reponse(409, {code: 'CARTE_CHANGEE', message: 'un prix a changé'});
+    s.routes['POST /api/panier'] = (c) => reponse(200, calcule(c.lignes as LigneDemandee[], 680));
+    await userEvent.click(envoyer());
+    const alerte = await screen.findByRole('alert');
+    expect(alerte).toHaveTextContent(/Ancien total : 3,60\s*€\s*Nouveau total : 13,60\s*€/);
+    expect(s.envois()[0]).toMatchObject({total_affiche: 360});
+    s.routes['POST /api/commandes'] = () => reponse(201, commande);
+    await pretAEnvoyer();
+    await userEvent.click(envoyer());
+    expect(await screen.findByText(/Commande n° 42 envoyée/)).toBeInTheDocument();
+    expect(s.envois()[1]).toMatchObject({total_affiche: 1360});
+  });
+
+  it('bouton inactif tant que le total affiché n’est pas celui des lignes', async () => {
+    const s = serveur();
+    render(<App client={s.client} />);
+    await ajouter();
+    await pretAEnvoyer();
+    let rendre: (r: Response) => void = () => {};
+    s.routes['POST /api/panier'] = () => new Promise<Response>((r) => (rendre = r));
+    await ajouter();
+    await waitFor(() => expect(envoyer()).toHaveAttribute('aria-disabled', 'true'));
+    expect(screen.queryByText(/Total TTC/)).not.toBeInTheDocument();
+    await userEvent.click(envoyer());
+    expect(s.envois()).toEqual([]);
+    await act(async () => rendre(reponse(200, calcule([{code_article: 'CAFE', quantite_milli: 2000}], 180))));
+    expect(await screen.findByText(/Total TTC : 3,60/)).toBeInTheDocument();
+    await pretAEnvoyer();
+  });
+
+  it('envoi sans réponse puis panier changé : même clé, et pas de seconde commande', async () => {
+    const s = serveur();
+    render(<App client={s.client} />);
+    await ajouter();
+    await pretAEnvoyer();
+    s.routes['POST /api/commandes'] = coupure;
+    await userEvent.click(envoyer());
+    expect(await screen.findByText(/L’envoi n’est pas confirmé/)).toBeInTheDocument();
+    s.routes['POST /api/commandes'] = () => reponse(409, {code: 'CLE_REUTILISEE', message: 'déjà envoyée'});
+    s.routes['GET /api/commandes'] = () => reponse(200, [commande]);
+    await ajouter();
+    await pretAEnvoyer();
+    await userEvent.click(envoyer());
+    expect(await screen.findByText(/envoi précédent avait bien été reçu/)).toBeInTheDocument();
+    expect(await screen.findByText('Commande n° 42')).toBeInTheDocument();
+    const [a, b] = s.envois();
+    expect(b?.cle).toBe(a?.cle);
+    // Une commande de plus, voulue : nouvelle clé.
+    s.routes['POST /api/commandes'] = () => reponse(201, commande);
+    await userEvent.click(envoyer());
+    await waitFor(() => expect(s.envois()).toHaveLength(3));
+    expect(s.envois()[2]?.cle).not.toBe(a?.cle);
+  });
+
+  it('page rechargée après un envoi sans réponse : panier et clé retrouvés', async () => {
+    const s = serveur();
+    s.routes['POST /api/commandes'] = coupure;
+    const {unmount} = render(<App client={s.client} />);
+    await ajouter();
+    await pretAEnvoyer();
+    await userEvent.click(envoyer());
+    await screen.findByText(/L’envoi n’est pas confirmé/);
+    unmount();
+    s.routes['POST /api/commandes'] = () => reponse(200, commande);
+    render(<App client={s.client} />);
+    expect(await screen.findByText(/L’envoi n’est pas confirmé/)).toBeInTheDocument();
+    await pretAEnvoyer();
+    await userEvent.click(envoyer());
+    expect(await screen.findByText(/Commande n° 42 envoyée/)).toBeInTheDocument();
+    expect(s.envois()[1]).toEqual(s.envois()[0]);
+    expect(window.localStorage.getItem('tilo-borne-envoi')).toBeNull();
+  });
+});
+
+describe('tablette ouverte pendant des jours (SB-09)', () => {
+  it('nouvel essai au démarrage, puis carte et prix relus', async () => {
+    vi.useFakeTimers();
+    const s = serveur();
+    s.routes['GET /api/carte'] = coupure;
+    render(<App client={s.client} />);
+    await passer(0);
+    expect(screen.getByText(/Nouvel essai automatique/)).toBeInTheDocument();
+    s.routes['GET /api/carte'] = () => reponse(200, carte);
+    await passer(5_000);
+    expect(screen.getByText('Café')).toBeInTheDocument();
+    const [cafe, pizza] = carte.articles;
+    s.routes['GET /api/carte'] = () => reponse(200, {...carte, articles: [{...cafe!, pu_ttc: 680}, pizza]});
+    await passer(60_000);
+    expect(screen.getByText(/6,80/)).toBeInTheDocument();
+  });
+
+  it('jeu du panier différent : carte relue sans attendre ; article retiré enlevé du panier', async () => {
+    const s = serveur();
+    render(<App client={s.client} />);
+    await screen.findByText('Café');
+    s.routes['POST /api/panier'] = () => reponse(200, {...panier, jeu_hash: 'cd'});
+    s.routes['GET /api/carte'] = () => reponse(200, {...carte, jeu_hash: 'cd', articles: [{...carte.articles[1], categorie: 'BOISSONS'}]});
+    await ajouter();
+    expect(await screen.findByText(/n’est plus proposé/)).toBeInTheDocument();
+    expect(screen.queryByText(/Total TTC/)).not.toBeInTheDocument();
+    expect(s.de('GET /api/carte')).toHaveLength(2);
+  });
+
+  it('suivi coupé : le dit ; borne révoquée : n’affiche plus rien', async () => {
+    vi.useFakeTimers();
+    const s = serveur();
+    s.routes['GET /api/commandes'] = () => reponse(200, [commande]);
+    render(<App client={s.client} />);
+    await passer(0);
+    expect(screen.getByText('Commande n° 42')).toBeInTheDocument();
+    s.routes['GET /api/commandes'] = coupure;
+    await passer(10_000);
+    expect(screen.getByText(/Suivi non actualisé depuis/)).toBeInTheDocument();
+    s.routes['GET /api/commandes'] = () => reponse(401, {code: 'JETON', message: 'borne révoquée'});
+    await passer(10_000);
+    expect(screen.getByText('borne révoquée')).toBeInTheDocument();
+    expect(screen.queryByText('Commande n° 42')).not.toBeInTheDocument();
   });
 });
