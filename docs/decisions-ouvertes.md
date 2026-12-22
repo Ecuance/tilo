@@ -52,7 +52,7 @@ Compteurs **générés** à partir des tables ci-dessous par `bun scripts/compte
 | Décideur des décisions tranchées | Nombre | Décisions |
 |---|---|---|
 | utilisateur | 22 | D-CERT-04, D-STO-06, D-STO-09, D-STO-13, D-INA-01, D-INA-10, D-CLO-05, D-CLO-06, D-CLO-10, D-IHM-01, D-IHM-02, D-IHM-03, D-IHM-04, D-MET-02, D-MET-04, D-MET-09, D-MET-14, D-MET-21, D-ARB-01, D-ARB-02, D-REF-06, D-MCP-02 |
-| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 18 | D-CERT-01, D-CERT-02, D-CERT-03, D-STO-18, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-CAT-31, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07 |
+| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 23 | D-CERT-01, D-CERT-02, D-CERT-03, D-STO-18, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-CAT-31, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07, D-RES-01, D-RES-02, D-RES-03, D-RES-04, D-RES-05 |
 
 <!-- compteurs:fin -->
 

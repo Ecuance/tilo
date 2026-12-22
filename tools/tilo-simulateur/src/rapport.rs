@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::borne::RapportBorne;
 use crate::controle::ControlePoste;
+use crate::salle::RapportSalle;
 
 /// Montants HT / TVA / TTC (centimes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -102,6 +103,9 @@ pub struct Rapport {
     /// Scénario « service à table » (commandes de la borne encaissées par la caisse).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub borne: Option<RapportBorne>,
+    /// Scénario « service à table au poste » (plan, envoi en cuisine, additions partagées).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub salle: Option<RapportSalle>,
 }
 
 fn euros(c: i64) -> String {
@@ -204,6 +208,9 @@ impl Rapport {
         if let Some(b) = &self.borne {
             b.en_texte(&mut s);
         }
+        if let Some(t) = &self.salle {
+            t.en_texte(&mut s);
+        }
         for t in &self.tetes {
             let _ = writeln!(
                 s,
@@ -267,6 +274,39 @@ impl RapportBorne {
             self.bornes.len(),
             self.revoquees
         );
+    }
+}
+
+impl RapportSalle {
+    /// Section « service à table au poste » du rapport texte.
+    pub fn en_texte(&self, s: &mut String) {
+        let _ = writeln!(
+            s,
+            "SALLE — caisse {} — plan de salle v{} (JET serveur {}) — {} bon(s) de préparation \
+             ({} imprimé(s), postes {}), {} relu(s) au registre pour la table S1",
+            self.poste,
+            self.plan_version,
+            self.plan_jet
+                .map_or_else(|| "inchangé".to_owned(), |j| format!("n° {j}")),
+            self.bons_emis,
+            self.bons_imprimes,
+            self.postes_preparation.join(", "),
+            self.bons_serveur
+        );
+        for e in &self.journal {
+            let _ = writeln!(s, "  journal de service : {e}");
+        }
+        for t in &self.tickets {
+            let _ = writeln!(
+                s,
+                "  table {:4} {:12} : ticket {} — {} TTC en {} règlement(s)",
+                t.table,
+                t.mode,
+                t.numero,
+                euros(t.ttc),
+                t.reglements
+            );
+        }
     }
 }
 

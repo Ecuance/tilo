@@ -26,6 +26,7 @@ pub mod controle;
 pub mod poste;
 pub mod rapport;
 pub mod relais;
+pub mod salle;
 pub mod scenario;
 pub mod serveur;
 pub mod servir;
@@ -36,6 +37,7 @@ use tilo_fiscal::temps::DateMetier;
 
 pub use borne::{ParametresBorne, simuler_borne};
 pub use rapport::Rapport;
+pub use salle::{ParametresSalle, simuler_salle};
 pub use scenario::simuler;
 pub use serveur::ServeurSimule;
 pub use servir::{Accueil, PosteConnu, servir};

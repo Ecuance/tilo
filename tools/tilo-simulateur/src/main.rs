@@ -22,7 +22,8 @@ use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::DateMetier;
 use tilo_simulateur::{
-    ErreurSimulation, Parametres, ParametresBorne, ServeurSimule, servir, simuler, simuler_borne,
+    ErreurSimulation, Parametres, ParametresBorne, ParametresSalle, ServeurSimule, servir, simuler,
+    simuler_borne, simuler_salle,
 };
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tracing_subscriber::EnvFilter;
@@ -78,7 +79,12 @@ struct Arguments {
     /// simulateur en boucle locale.
     #[arg(long, requires = "borne")]
     borne_url: Option<String>,
-    /// Caisse qui encaisse les commandes à table (scénario --borne).
+    /// Scénario « service à table au poste » : plan de salle défini au serveur, tables ouvertes à
+    /// la caisse --poste, envoi en cuisine, transfert et fusion, additions partagées (par article,
+    /// parts égales, par couvert), Z, export et tilo-verify.
+    #[arg(long, conflicts_with = "borne")]
+    salle: bool,
+    /// Caisse qui encaisse les commandes à table (scénarios --borne et --salle).
     #[arg(long, default_value = "P01")]
     poste: String,
     /// Nombre de tables équipées de bornes de démonstration (scénario --borne).
@@ -86,7 +92,7 @@ struct Arguments {
     tables: u32,
     /// Serveur de démonstration longue durée pour l'application de caisse : aucune simulation,
     /// le serveur fiscal réel (mTLS) reste en écoute sur --ecoute jusqu'à Ctrl-C.
-    #[arg(long, conflicts_with_all = ["borne", "migrer_seulement"])]
+    #[arg(long, conflicts_with_all = ["borne", "salle", "migrer_seulement"])]
     servir: bool,
     /// Adresse d'écoute du mode --servir (celle des dossiers de démonstration : url_serveur).
     #[arg(long, default_value = "127.0.0.1:8443", requires = "servir")]
@@ -195,6 +201,25 @@ async fn executer(a: Arguments) -> Result<String, ErreurSimulation> {
         return Ok(format!("serveur {} arrêté proprement", accueil.url));
     }
     let serveur = ServeurSimule::demarrer(depot, chaine, &racine).await?;
+    if a.salle {
+        let parametres = ParametresSalle {
+            racine_postes: racine,
+            etablissement,
+            poste: a.poste.trim().to_ascii_uppercase(),
+            graine: a.graine,
+            prefixe_categories: a.categories,
+            date_debut,
+            exports,
+        };
+        let resultat = simuler_salle(&serveur, &parametres).await;
+        serveur.arreter().await;
+        let rapport = resultat?;
+        return if a.json {
+            serde_json::to_string_pretty(&rapport).map_err(conf)
+        } else {
+            Ok(rapport.en_texte())
+        };
+    }
     if a.borne {
         let parametres = ParametresBorne {
             racine_postes: racine,

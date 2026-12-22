@@ -1059,7 +1059,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr oui · Pastèque oui · TiBillet oui · Odoo oui · Autres partiel (OSPOS)
 - **Différenciation** : —
 - **Dépendances** : F-SYN-10
-- **Réalisation (lot M)** : plan de salle d'établissement (zones, tables, couverts, positions, postes de préparation) = référentiel non fiscal versionné en ajout seul (`restauration.plan_salle`, JET `PARAM_MODIFIE` avec l'auteur), défini par l'IA (outils MCP `plan_salle_lire`, `plan_salle_definir`) et transmis aux postes avec la file des commandes à table ; calcul et contrôles dans `tilo_domain::restauration` (D-RES-04). Plan de salle au poste (tables libres ou occupées, montant, ancienneté), tables éphémères admises. Affichage sur **les autres** postes : reste à faire (D-RES-06, D-MET-18).
+- **Réalisation (lot M)** : plan de salle d'établissement (zones, tables, couverts, positions, postes de préparation) = référentiel non fiscal versionné en ajout seul (`restauration.plan_salle`, JET `PARAM_MODIFIE` avec l'auteur), défini par l'IA (outils MCP `plan_salle_lire`, `plan_salle_definir`) et transmis aux postes avec la file des commandes à table ; calcul et contrôles dans `tilo_domain::restauration` (D-RES-04). Plan de salle au poste (tables libres ou occupées, montant, ancienneté), tables éphémères admises. Au poste : écran React « Salle » (zones, tables libres ou occupées, couverts, montant, lignes à envoyer), commandes ouvertes conservées par Rust dans un fichier non fiscal par source (réel et formation séparés) et retrouvées après redémarrage ; scénario de bout en bout `tilo-simulateur --salle` (Z puis `tilo-verify` à 0). Affichage sur **les autres** postes : reste à faire (D-RES-06, D-MET-18).
 - **Critères d'acceptation** :
   - Une table ouverte affiche son montant et son ancienneté sur tous les postes.
 
@@ -1093,7 +1093,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr oui · Pastèque oui · TiBillet oui · Odoo oui · Autres non
 - **Différenciation** : Partage par montant = tickets à lignes proportionnelles, TVA exacte.
 - **Dépendances** : F-RES-03
-- **Réalisation (lot M)** : par article ou par couvert (lignes affectées) : **N tickets** par scission de la commande ; à parts égales, par montant ou par couvert en montants : **1 ticket, N règlements** (D-MET-17 a, D-RES-01) ; parts au centime par plus fort reste, centimes restants aux premières parts (D-RES-02, I-RES-01, tests de propriétés).
+- **Réalisation (lot M)** : par article ou par couvert (lignes affectées) : **N tickets** par scission de la commande ; à parts égales, par montant ou par couvert en montants : **1 ticket, N règlements** (D-MET-17 a, D-RES-01) ; parts au centime par plus fort reste, centimes restants aux premières parts (D-RES-02, I-RES-01, tests de propriétés). Au poste : requêtes `SCINDER_TABLE` (part détachée, encaissée seule ; abandon d'une part refusé, `POSER_TABLE` l'annule) et `CALCULER_PARTAGE` (parts égales, par montants, par couvert), écran de partage React qui saisit un règlement par part.
 - **Critères d'acceptation** :
   - La somme des tickets issus d'un partage égale l'addition au centime près.
 
