@@ -349,3 +349,25 @@ async fn le_drapeau_d_un_autre_compte_ne_vaut_rien(app: Application) -> laravel:
         .assert_forbidden();
     Ok(())
 }
+
+/// Usage unique même en concurrence : deux présentations simultanées du même code de secours
+/// n'ouvrent qu'une session (ADR 0001 addendum 1).
+#[laravel::test(app = commun::app)]
+async fn un_code_de_secours_ne_sert_qu_une_fois_en_concurrence(
+    app: Application,
+) -> laravel::Result<()> {
+    use app::services::second_facteur as sf;
+    let _ = &app;
+    let compte = Compte::factory().gestionnaire().create().await?;
+    let codes = sf::regenerer_codes(&compte).await?;
+    for code in &codes[..4] {
+        let (a, b, c) = tokio::join!(
+            sf::utiliser_code(&compte, code),
+            sf::utiliser_code(&compte, code),
+            sf::utiliser_code(&compte, code)
+        );
+        let acceptes = [a?, b?, c?].into_iter().filter(|x| *x).count();
+        assert_eq!(acceptes, 1);
+    }
+    Ok(())
+}

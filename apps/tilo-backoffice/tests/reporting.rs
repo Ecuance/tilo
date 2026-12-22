@@ -330,8 +330,21 @@ async fn un_controleur_exporte_avec_le_jet_et_l_export_est_atteste(
         .await
         .assert_forbidden();
 
+    // Sans second facteur, aucun export : il écrit au registre (EXPORT et son miroir JET,
+    // D-REF-06, ADR 0001 addendum 1).
     app.post("/exports")
         .acting_as(&compte)
+        .await
+        .assert_forbidden();
+    assert!(
+        !ExportControle::query()
+            .filter(ExportControle::compte_id.eq(compte.id))
+            .exists()
+            .await?
+    );
+    app.post("/exports")
+        .acting_as(&compte)
+        .with_session(commun::session_verifiee(&compte))
         .follow_redirects()
         .await
         .assert_ok()
@@ -403,7 +416,7 @@ async fn un_controleur_exporte_avec_le_jet_et_l_export_est_atteste(
         .unwrap();
     assert!(ligne_export.contains(&format!(r#""nom":"{}""#, export.nom)));
     assert!(ligne_export.contains(&format!(
-        r#""auteur":{{"compte":"{}","origine":"BACKOFFICE","role":"CONTROLEUR","second_facteur":false}}"#,
+        r#""auteur":{{"compte":"{}","origine":"BACKOFFICE","role":"CONTROLEUR","second_facteur":true}}"#,
         compte.identifiant
     )));
     assert!(contenu2.contains(r#""code":"EXPORT""#));

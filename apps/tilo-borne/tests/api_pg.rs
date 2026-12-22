@@ -446,3 +446,249 @@ async fn carte_filtree_par_etablissement_pg() {
     };
     assert_eq!((pu("PATES"), pu("HUILE"), pu("MUG")), (450, 990, 900));
 }
+
+/// Base prête : catalogue de test publié, une borne par table demandée.
+async fn salle(
+    rang: u8,
+    tables: &[&str],
+) -> Option<(Arc<DepotPg>, Arc<HorlogeFixe>, axum::Router, Vec<String>)> {
+    let depot = base_neuve(rang).await?;
+    let serveur = chaine("SRV-E01");
+    depot.enroler_serveur(&serveur).await.unwrap();
+    let t0 = Horodatage::depuis_rfc3339("2027-01-04T07:00:00.000Z").unwrap();
+    let versions = catalogue_test().unwrap().versions_scellees().unwrap();
+    let validateurs = ["RESP-1".to_owned(), "RESP-2".to_owned()];
+    depot
+        .importer_catalogue(&serveur, &versions, &auteur(), &validateurs, t0)
+        .await
+        .unwrap();
+    depot
+        .publier_catalogue(&serveur, "POSTE", t0, None, &auteur())
+        .await
+        .unwrap();
+    let mut jetons = Vec::new();
+    for t in tables {
+        let demande = DemandeBorne {
+            etablissement: "E01".to_owned(),
+            table: (*t).to_owned(),
+            libelle: "Salle".to_owned(),
+        };
+        let e = depot
+            .enregistrer_borne(&serveur, &demande, &auteur(), t0)
+            .await
+            .unwrap();
+        jetons.push(e.jeton);
+    }
+    let depot = Arc::new(depot);
+    let horloge = Arc::new(HorlogeFixe::nouvelle(
+        Horodatage::depuis_rfc3339("2027-01-04T08:00:00.000Z")
+            .unwrap()
+            .ms_unix(),
+    ));
+    let app = routeur(
+        EtatBorne::nouveau(depot.clone(), ConfigBorne::default(), horloge.clone()),
+        None,
+    );
+    Some((depot, horloge, app, jetons))
+}
+
+const CLE: &str = "3f0c1c52-8a55-4b52-9d3b-0a5b0e6d1f01";
+
+fn cafes(milli: i64, cle: Option<&str>) -> Value {
+    let mut v = json!({"lignes": [{"code_article": "CAFE", "quantite_milli": milli}]});
+    if let Some(c) = cle {
+        v["cle"] = json!(c);
+    }
+    v
+}
+
+/// Renvoi après une réponse perdue : la même clé et le même panier rendent la commande déjà
+/// reçue ; un autre panier sous la même clé est refusé ; une clé ne vaut que pour sa borne
+/// (F-RES-12, TECH-RES-01).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commande_renvoyee_une_seule_fois_pg() {
+    let Some((depot, _, app, jetons)) = salle(2, &["T1", "T2"]).await else {
+        return;
+    };
+    let envoyer = |jeton: usize, corps: Value| {
+        let (app, jeton) = (app.clone(), jetons[jeton].clone());
+        async move { appel(&app, "POST", "/api/commandes", Some(&jeton), Some(corps)).await }
+    };
+    let (s, c1) = envoyer(0, cafes(2000, Some(CLE))).await;
+    assert_eq!(s, StatusCode::CREATED, "{c1}");
+    let (s, c2) = envoyer(0, cafes(2000, Some(CLE))).await;
+    assert_eq!(s, StatusCode::OK, "{c2}");
+    assert_eq!(c1["commande_id"], c2["commande_id"]);
+    let (s, e) = envoyer(0, cafes(3000, Some(CLE))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    assert_eq!(e["code"], "CLE_REUTILISEE");
+    let (s, c3) = envoyer(1, cafes(2000, Some(CLE))).await;
+    assert_eq!(s, StatusCode::CREATED, "clé propre à chaque borne : {c3}");
+    assert_ne!(c1["commande_id"], c3["commande_id"]);
+    let (s, e) = envoyer(0, cafes(2000, Some("pas-un-uuid"))).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+
+    // Deux envois simultanés de la même clé : une seule commande.
+    let autre = "3f0c1c52-8a55-4b52-9d3b-0a5b0e6d1f02";
+    let (a, b) = tokio::join!(
+        envoyer(0, cafes(1000, Some(autre))),
+        envoyer(0, cafes(1000, Some(autre)))
+    );
+    assert!(a.0.is_success() && b.0.is_success(), "{a:?} {b:?}");
+    assert_eq!(a.1["commande_id"], b.1["commande_id"]);
+    // Sans clé (ancienne page encore ouverte) : comportement inchangé.
+    assert_eq!(envoyer(0, cafes(1000, None)).await.0, StatusCode::CREATED);
+    assert_eq!(
+        depot
+            .file_commandes_table("E01")
+            .await
+            .unwrap()
+            .commandes
+            .len(),
+        4
+    );
+}
+
+/// Un jeton de table photographié ne peut pas inonder la cuisine : débit et nombre de commandes
+/// ouvertes bornés par table (F-RES-12).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commandes_bornees_par_table_pg() {
+    use tilo_store_pg::borne::{COMMANDES_OUVERTES_MAX, COMMANDES_PAR_MINUTE_MAX};
+    let Some((depot, horloge, app, jetons)) = salle(3, &["T1", "T2"]).await else {
+        return;
+    };
+    let envoyer = |jeton: usize| {
+        let (app, jeton) = (app.clone(), jetons[jeton].clone());
+        async move {
+            appel(
+                &app,
+                "POST",
+                "/api/commandes",
+                Some(&jeton),
+                Some(cafes(1000, None)),
+            )
+            .await
+        }
+    };
+    for _ in 0..COMMANDES_PAR_MINUTE_MAX {
+        assert_eq!(envoyer(0).await.0, StatusCode::CREATED);
+    }
+    let (s, e) = envoyer(0).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{e}");
+    assert_eq!(e["code"], "LIMITE");
+    assert_eq!(
+        envoyer(1).await.0,
+        StatusCode::CREATED,
+        "autre table servie"
+    );
+
+    let mut ouvertes = COMMANDES_PAR_MINUTE_MAX;
+    while ouvertes < COMMANDES_OUVERTES_MAX {
+        horloge.regler(tilo_borne::Horloge::ms_unix(&*horloge) + 61_000);
+        assert_eq!(envoyer(0).await.0, StatusCode::CREATED);
+        ouvertes += 1;
+    }
+    horloge.regler(tilo_borne::Horloge::ms_unix(&*horloge) + 61_000);
+    assert_eq!(envoyer(0).await.0, StatusCode::TOO_MANY_REQUESTS);
+    // Une commande close libère une place.
+    let file = depot.file_commandes_table("E01").await.unwrap();
+    let premiere = file.commandes.iter().find(|c| c.table == "T1").unwrap();
+    let maintenant = Horodatage::depuis_ms_unix(tilo_borne::Horloge::ms_unix(&*horloge)).unwrap();
+    let annuler = ChangementEtatDto {
+        etat: EtatCommandeTable::Annulee,
+        ticket: None,
+    };
+    depot
+        .changer_etat_commande_table(
+            "E01",
+            &premiere.commande_id,
+            &annuler,
+            "P-E01-P01",
+            maintenant,
+        )
+        .await
+        .unwrap();
+    assert_eq!(envoyer(0).await.0, StatusCode::CREATED);
+}
+
+/// TECH-RES-02 : une commande encaissée n'est rattachée qu'à un seul ticket. Relance identique
+/// idempotente ; autre ticket refusé ; aucun état ne s'ajoute après un état final, même en
+/// concurrence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commande_encaissee_par_un_seul_ticket_pg() {
+    use tilo_api_types::commandes_table::RefTicketDto;
+    let Some((depot, _, app, jetons)) = salle(4, &["T1", "T2", "T3", "T4", "T5"]).await else {
+        return;
+    };
+    let t = Horodatage::depuis_rfc3339("2027-01-04T08:05:00.000Z").unwrap();
+    let encaisser = |seq: u64| ChangementEtatDto {
+        etat: EtatCommandeTable::Encaissee,
+        ticket: Some(RefTicketDto {
+            source_id: "P-E01-P01".to_owned(),
+            seq,
+            numero: format!("E01-P01-{seq}"),
+            hash: "ab".repeat(64),
+        }),
+    };
+    let annuler = ChangementEtatDto {
+        etat: EtatCommandeTable::Annulee,
+        ticket: None,
+    };
+    let (_, c) = appel(
+        &app,
+        "POST",
+        "/api/commandes",
+        Some(&jetons[0]),
+        Some(cafes(1000, None)),
+    )
+    .await;
+    let id = c["commande_id"].as_str().unwrap().to_owned();
+    let changer = |id: String, ch: ChangementEtatDto| {
+        let depot = depot.clone();
+        async move {
+            depot
+                .changer_etat_commande_table("E01", &id, &ch, "P-E01-P01", t)
+                .await
+        }
+    };
+    assert!(changer(id.clone(), encaisser(7)).await.is_ok());
+    let rejeu = changer(id.clone(), encaisser(7)).await.unwrap().unwrap();
+    assert_eq!(rejeu.ticket.unwrap().seq, 7, "relance idempotente");
+    let refus = changer(id.clone(), encaisser(8)).await;
+    assert!(
+        matches!(refus, Err(tilo_store_pg::ErreurDepot::Borne(_))),
+        "{refus:?}"
+    );
+    assert!(changer(id, annuler.clone()).await.is_err());
+
+    // Encaissement et annulation simultanés : un seul gagne, jamais les deux.
+    for jeton in &jetons[1..] {
+        for _ in 0..4 {
+            let (s, c) = appel(
+                &app,
+                "POST",
+                "/api/commandes",
+                Some(jeton),
+                Some(cafes(1000, None)),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            let id = c["commande_id"].as_str().unwrap().to_owned();
+            let (a, b) = tokio::join!(
+                tokio::spawn(changer(id.clone(), encaisser(9))),
+                tokio::spawn(changer(id.clone(), annuler.clone()))
+            );
+            let gagnants = [a.unwrap().is_ok(), b.unwrap().is_ok()];
+            assert_eq!(gagnants.iter().filter(|x| **x).count(), 1, "{gagnants:?}");
+            let finaux: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM borne.commande_etat WHERE commande_id = $1::uuid \
+                 AND etat IN ('ENCAISSEE','ANNULEE')",
+            )
+            .bind(&id)
+            .fetch_one(depot.pool())
+            .await
+            .unwrap();
+            assert_eq!(finaux, 1);
+        }
+    }
+}

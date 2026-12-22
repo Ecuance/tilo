@@ -24,8 +24,10 @@ pub mod api;
 pub mod calcul;
 pub mod catalogue;
 pub mod cuisine;
+pub mod fuseau;
 pub mod statique;
 pub mod tls;
 
 pub use api::{ConfigBorne, EtatBorne, Horloge, HorlogeFixe, HorlogeSysteme, routeur};
 pub use calcul::{CatalogueBorne, ErreurCalcul, InstantBorne, PanierCalculeDto};
+pub use fuseau::Fuseau;

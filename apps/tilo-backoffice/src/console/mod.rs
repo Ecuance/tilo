@@ -2,13 +2,19 @@
 //! Commandes : création d'un compte back-office (amorçage du premier administrateur), mot de
 //! passe d'un compte, jetons de service du serveur MCP d'administration (D-MCP-01) et
 //! génération des clés de signature de la chaîne serveur (PKCS#8, hors dépôt).
+//!
+//! Comptes, mots de passe et jetons sont inscrits au JET **avant** d'être modifiés
+//! (`journal_acces`, TECH-JET-01) ; si la trace est exigée et impossible, rien n'est modifié.
+//! `cles:generer` précède la chaîne serveur : elle n'est pas inscrite.
 
 use laravel::console::{Console, command};
 use laravel::hash::PasswordHash;
 use laravel::model::create;
 
-use crate::models::{Compte, Role};
-use crate::services::{jetons, mots_de_passe};
+use tilo_fiscal::canon::ValeurCanonique;
+
+use crate::models::{Compte, JetonService, Role};
+use crate::services::{jetons, journal_acces, mots_de_passe};
 
 /// Crée un compte back-office (mot de passe saisi masqué, ou lu dans `TILO_MOT_DE_PASSE` pour
 /// un amorçage non interactif ; haché en Argon2id).
@@ -27,6 +33,14 @@ pub async fn creer_compte(
         console.error("Rôle inconnu : ADMIN, GESTIONNAIRE, COMPTABLE, CONTROLEUR ou LECTEUR.");
         return Ok(1);
     };
+    if Compte::query()
+        .filter(Compte::identifiant.eq(identifiant.as_str()))
+        .exists()
+        .await?
+    {
+        console.error("Un compte porte déjà cet identifiant.");
+        return Ok(1);
+    }
     // Amorçage non interactif (Docker, base de développement) : mot de passe lu dans la
     // variable TILO_MOT_DE_PASSE, jamais en argument de ligne de commande (historique, ps).
     let mot_de_passe = match std::env::var("TILO_MOT_DE_PASSE") {
@@ -41,6 +55,19 @@ pub async fn creer_compte(
         return Ok(1);
     }
     let hache = mots_de_passe::hacher(&mot_de_passe).await?;
+    if let Some(registre) = journal_acces::registre_console().await? {
+        journal_acces::console_param(
+            &registre,
+            "backoffice.comptes",
+            &identifiant,
+            "CREATION",
+            &serde_json::json!({
+                "identifiant": identifiant, "nom": nom, "role": role.code(), "actif": true,
+            }),
+            vec![("role", ValeurCanonique::chaine(role.code()))],
+        )
+        .await?;
+    }
     create!(Compte {
         identifiant: &identifiant,
         nom: &nom,
@@ -78,6 +105,10 @@ pub async fn mot_de_passe_compte(
         return Ok(1);
     }
     let hache = mots_de_passe::hacher(&mot_de_passe).await?;
+    if let Some(registre) = journal_acces::registre_console().await? {
+        let par = journal_acces::auteur_console()?;
+        journal_acces::secret_modifie(&registre, &compte, "MOT_DE_PASSE", Some(&par)).await?;
+    }
     laravel::model::update!(compte {
         password: PasswordHash::from(hache)
     })
@@ -124,7 +155,31 @@ pub async fn creer_jeton(
             .checked_add(i64::from(jours).saturating_mul(24).hours())
             .ok()
     };
-    match jetons::creer(&compte, role, &libelle, "console", expire_le).await {
+    let prepare = match jetons::preparer(&compte, role).await {
+        Ok(p) => p,
+        Err(e) => {
+            console.error(e.to_string());
+            return Ok(1);
+        }
+    };
+    if let Some(registre) = journal_acces::registre_console().await? {
+        journal_acces::console_param(
+            &registre,
+            "backoffice.jetons_service",
+            &prepare.prefixe,
+            "CREATION",
+            &serde_json::json!({
+                "prefixe": prepare.prefixe, "compte": compte.identifiant, "role": role.code(),
+                "expire_le": expire_le.map(|t| t.to_string()),
+            }),
+            vec![
+                ("compte", ValeurCanonique::chaine(&compte.identifiant)),
+                ("role", ValeurCanonique::chaine(role.code())),
+            ],
+        )
+        .await?;
+    }
+    match jetons::enregistrer(prepare, &libelle, "console", expire_le).await {
         Ok((jeton, enregistrement)) => {
             console.success(format!(
                 "Jeton « {} » créé pour {identifiant} (rôle plafond {}, préfixe {}).",
@@ -150,6 +205,22 @@ pub async fn revoquer_jeton(
     prefixe: String,
     console: &mut Console,
 ) -> laravel::Result<u8> {
+    let actif = JetonService::query()
+        .filter(JetonService::prefixe.eq(prefixe.as_str()))
+        .first()
+        .await?
+        .is_some_and(|j| j.revoque_le.is_none());
+    if actif && let Some(registre) = journal_acces::registre_console().await? {
+        journal_acces::console_param(
+            &registre,
+            "backoffice.jetons_service",
+            &prefixe,
+            "REVOCATION",
+            &serde_json::json!({ "prefixe": prefixe, "revoque": true }),
+            vec![],
+        )
+        .await?;
+    }
     match jetons::revoquer(&prefixe).await {
         Ok(true) => {
             console.success(format!("Jeton {prefixe} révoqué."));

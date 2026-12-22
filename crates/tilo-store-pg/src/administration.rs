@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! JET d'administration de la chaîne serveur (INA § 6.4.2, § 6.4.6) pour les actions faites
 //! **hors du catalogue** par les outils d'administration (back-office, serveur MCP) : ouverture
-//! d'une session de service, gestion des comptes et des rôles. L'événement est scellé et
+//! et fermeture d'une session, connexion refusée, gestion des comptes et des rôles. L'événement est scellé et
 //! doublement signé dans la chaîne `SRV-<etab>` comme tout JET serveur (TECH-JET-01), en ajout
 //! seul ; seuls les codes de [`CODES_ADMINISTRATION`] sont acceptés, avec les détails exigés
 //! par le catalogue (contrôlés au scellement). L'opérateur (compte et origine, par exemple
@@ -15,8 +15,10 @@ use tilo_fiscal::temps::Horodatage;
 use crate::{ChaineServeur, DepotPg, ErreurDepot};
 
 /// Codes JET qu'un outil d'administration peut inscrire directement.
-pub const CODES_ADMINISTRATION: [CodeJet; 4] = [
+pub const CODES_ADMINISTRATION: [CodeJet; 6] = [
     CodeJet::Connexion,
+    CodeJet::Deconnexion,
+    CodeJet::EchecConnexion,
     CodeJet::CompteVerrouille,
     CodeJet::SecretUtilisateurModifie,
     CodeJet::ParamModifie,

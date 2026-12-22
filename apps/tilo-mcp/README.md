@@ -24,7 +24,8 @@ registre) : aucune règle fiscale ni aucun SQL fiscal n'est réécrit ici.
   ```
 
 - Ouverture de session : JET `CONNEXION` (méthode `JETON_SERVICE`, terminal `MCP`, opérateur
-  `MCP:<identifiant>`). Le journal technique (`tracing`, sur stderr) n'est **pas** le JET.
+  `MCP:<identifiant>`). En production, ou dès que `TILO_SERVEUR_SOURCE` est renseignée, la session
+  est refusée si cet événement ne peut pas être inscrit. Le journal technique (`tracing`, sur stderr) n'est **pas** le JET.
 
 ### Second facteur (D-REF-06) et décision ouverte D-MCP-01
 
@@ -145,6 +146,12 @@ Production d'archives (feature `archivage`) : `TILO_ARCHIVE_CLE_MLDSA87`,
 `TILO_S3_POINT_ACCES`, `TILO_S3_SEAU`, `TILO_S3_PREFIXE`, `TILO_S3_CLE_ACCES`, `TILO_S3_SECRET`,
 `TILO_S3_REGION`. Sans cette feature, `archive_produire` et `ancrage_produire` répondent
 `INDISPONIBLE`.
+
+`TILO_ARCHIVE_TSA_CERTIFICATS` est **obligatoire** pour `archive_produire` : empreintes SHA-512
+(hexadécimal, séparées par des virgules) des certificats de la TSA reconnus. Sans elle, la
+production est refusée, car l'origine du jeton RFC 3161 ne serait pas établie. L'agent ne peut
+déroger ni à ce contrôle, ni à celui des sources incomplètes : une dérogation motivée, inscrite dans
+`ARCHIVE_DEMANDEE`, ne passe que par l'outil `tilo-archivage`.
 
 Jamais d'URL ni de secret dans le dépôt : variables d'environnement ou fichier hors dépôt.
 

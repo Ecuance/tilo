@@ -5,7 +5,8 @@
 //! - `TILO_DATABASE_URL` (obligatoire) : registre du serveur (rôle applicatif) ;
 //! - `TILO_BORNE_ECOUTE` (défaut `127.0.0.1:8444`) ;
 //! - `TILO_BORNE_UI` : répertoire de la PWA construite (`apps/tilo-borne/ui/dist`) ;
-//! - `TILO_BORNE_TERRITOIRE` (défaut `METROPOLE`), `TILO_BORNE_DECALAGE_MIN` (défaut 60) ;
+//! - `TILO_BORNE_TERRITOIRE` (défaut `METROPOLE`), `TILO_BORNE_DECALAGE_MIN` (décalage
+//!   fixe en minutes ; absente : heure de Paris, été compris) ;
 //! - HTTPS (ADR 0001) : `TILO_BORNE_TLS_CERT` (chaîne PEM, ECDSA P-384), `TILO_BORNE_TLS_CLE`
 //!   (clé PEM PKCS#8) ;
 //! - `TILO_BORNE_SANS_TLS=1` : HTTP clair, **développement uniquement**, refusé hors boucle locale.
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tilo_borne::statique::Statique;
-use tilo_borne::{ConfigBorne, EtatBorne, HorlogeSysteme};
+use tilo_borne::{ConfigBorne, EtatBorne, Fuseau, HorlogeSysteme};
 use tilo_domain::catalogue::TerritoireTva;
 use tilo_store_pg::DepotPg;
 use tracing_subscriber::EnvFilter;
@@ -51,6 +52,31 @@ fn territoire(code: &str) -> Result<TerritoireTva, String> {
     }
 }
 
+/// Fin demandée par le terminal (SIGINT) ou par le gestionnaire de services (SIGTERM).
+async fn arret_demande() {
+    let interruption = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminaison = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminaison = std::future::pending::<()>();
+    tokio::select! {
+        () = interruption => {}
+        () = terminaison => {}
+    }
+}
+
 async fn demarrer() -> Result<(), String> {
     let url = variable("TILO_DATABASE_URL")?;
     let ecoute = std::env::var("TILO_BORNE_ECOUTE").unwrap_or_else(|_| "127.0.0.1:8444".to_owned());
@@ -58,14 +84,15 @@ async fn demarrer() -> Result<(), String> {
         territoire: territoire(
             &std::env::var("TILO_BORNE_TERRITOIRE").unwrap_or_else(|_| "METROPOLE".to_owned()),
         )?,
-        tz_min: std::env::var("TILO_BORNE_DECALAGE_MIN")
+        fuseau: std::env::var("TILO_BORNE_DECALAGE_MIN")
             .ok()
             .map(|v| {
                 v.parse::<i16>()
+                    .map(Fuseau::Fixe)
                     .map_err(|e| format!("TILO_BORNE_DECALAGE_MIN : {e}"))
             })
             .transpose()?
-            .unwrap_or(60),
+            .unwrap_or_default(),
     };
     let statique = std::env::var("TILO_BORNE_UI")
         .ok()
@@ -77,9 +104,7 @@ async fn demarrer() -> Result<(), String> {
     let ecouteur = tokio::net::TcpListener::bind(&ecoute)
         .await
         .map_err(|e| format!("écoute sur {ecoute} : {e}"))?;
-    let arret = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
+    let arret = arret_demande();
     if std::env::var("TILO_BORNE_SANS_TLS").is_ok_and(|v| v == "1") {
         let local = ecouteur.local_addr().map_err(|e| e.to_string())?;
         if !local.ip().is_loopback() {

@@ -8,7 +8,7 @@
 //! | `GET /api/borne` | borne, établissement, table, mentions |
 //! | `GET /api/carte` | catégories et articles (prix TTC sur place, `tilo-domain`) |
 //! | `POST /api/panier` | panier calculé (affichage) |
-//! | `POST /api/commandes` | envoi de la commande : **recalculée** ici, puis conservée (ajout seul) |
+//! | `POST /api/commandes` | envoi de la commande : **recalculée** ici, puis conservée (ajout seul) ; `cle` facultative : renvoi sans doublon |
 //! | `GET /api/commandes` | suivi des commandes de la table (reçue, en préparation, servie…) |
 //! | `POST /api/demandes` | appel du serveur ou demande d'addition |
 //! | `GET /sante` | vivacité |
@@ -29,15 +29,19 @@ use tilo_api_types::commandes_table::{
     LigneDemandeeDto, MENTION_NON_JUSTIFICATIF, NatureDemandeTable,
 };
 use tilo_domain::catalogue::TerritoireTva;
-use tilo_store_pg::DepotPg;
-use tilo_store_pg::borne::Borne;
+use tilo_store_pg::borne::{Borne, CleCommande, ReceptionCommande};
+use tilo_store_pg::{DepotPg, ErreurDepot};
 
 use crate::calcul::{ErreurCalcul, InstantBorne, MENTION_ALLERGENES};
 use crate::catalogue::{Catalogues, ErreurChargement};
+use crate::fuseau::Fuseau;
 use crate::statique::Statique;
 
 /// Corps maximal d'une requête de la borne (une commande de 60 lignes tient en quelques Ko).
 pub const TAILLE_MAX_CORPS: usize = 64 * 1024;
+
+/// Durée maximale d'une requête, lecture du corps comprise.
+pub const DELAI_REQUETE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Horloge de la borne (injectable pour les tests).
 pub trait Horloge: Send + Sync + core::fmt::Debug {
@@ -87,15 +91,15 @@ impl Horloge for HorlogeFixe {
 pub struct ConfigBorne {
     /// Territoire de TVA des établissements servis.
     pub territoire: TerritoireTva,
-    /// Décalage local en minutes (journée commerciale, bascules datées).
-    pub tz_min: i16,
+    /// Heure locale (journée commerciale, bascules datées, D-BOR-05).
+    pub fuseau: Fuseau,
 }
 
 impl Default for ConfigBorne {
     fn default() -> Self {
         ConfigBorne {
             territoire: TerritoireTva::Metropole,
-            tz_min: 60,
+            fuseau: Fuseau::Paris,
         }
     }
 }
@@ -126,10 +130,11 @@ impl EtatBorne {
         }
     }
 
-    fn instant(&self) -> InstantBorne {
+    pub(crate) fn instant(&self) -> InstantBorne {
+        let ms_unix = self.horloge.ms_unix();
         InstantBorne {
-            ms_unix: self.horloge.ms_unix(),
-            tz_min: self.config.tz_min,
+            ms_unix,
+            tz_min: self.config.fuseau.decalage_min(ms_unix),
         }
     }
 }
@@ -137,7 +142,7 @@ impl EtatBorne {
 /// Erreur rendue au navigateur.
 #[derive(Debug, Serialize)]
 pub struct ErreurApi {
-    /// Code stable (`JETON`, `SAISIE`, `CATALOGUE`, `INDISPONIBLE`).
+    /// Code stable (`JETON`, `SAISIE`, `CATALOGUE`, `CLE_REUTILISEE`, `LIMITE`, `INDISPONIBLE`).
     pub code: &'static str,
     /// Message en français.
     pub message: String,
@@ -264,6 +269,28 @@ pub struct DemandePanier {
     pub lignes: Vec<LigneDemandeeDto>,
 }
 
+/// Commande envoyée par la borne.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DemandeCommande {
+    /// Lignes (article et quantité).
+    pub lignes: Vec<LigneDemandeeDto>,
+    /// UUID tiré pour ce panier et conservé jusqu'à la réponse (renvoi sans doublon).
+    #[serde(default)]
+    pub cle: Option<String>,
+}
+
+impl DemandeCommande {
+    fn cle_commande(&self) -> Result<Option<CleCommande>, ErreurDepot> {
+        let Some(cle) = &self.cle else {
+            return Ok(None);
+        };
+        let contenu = serde_json::to_vec(&self.lignes)
+            .map_err(|e| ErreurDepot::Borne(format!("lignes illisibles : {e}")))?;
+        CleCommande::nouvelle(cle, &contenu).map(Some)
+    }
+}
+
 async fn panier(
     State(etat): State<EtatBorne>,
     entetes: HeaderMap,
@@ -286,12 +313,24 @@ async fn panier(
 async fn envoyer_commande(
     State(etat): State<EtatBorne>,
     entetes: HeaderMap,
-    Json(demande): Json<DemandePanier>,
+    Json(demande): Json<DemandeCommande>,
 ) -> Response {
     let b = match borne(&etat, &entetes).await {
         Ok(b) => b,
         Err(r) => return r,
     };
+    let cle = match demande.cle_commande() {
+        Ok(c) => c,
+        Err(e) => return erreur_commande(&e),
+    };
+    // Renvoi après une réponse perdue : la commande déjà reçue est rendue telle quelle.
+    if let Some(c) = &cle {
+        match etat.depot.commande_deja_recue(&b, c).await {
+            Ok(Some(r)) => return reception(&b, r),
+            Ok(None) => {}
+            Err(e) => return erreur_commande(&e),
+        }
+    }
     let catalogue = match etat.catalogues.courant(&etat.depot, &b.etablissement).await {
         Ok(c) => c,
         Err(e) => return erreur_chargement(&e),
@@ -308,8 +347,9 @@ async fn envoyer_commande(
     };
     match etat
         .depot
-        .enregistrer_commande_table(
+        .recevoir_commande_table(
             &b,
+            cle.as_ref(),
             &calcule.lignes,
             calcule.total_ttc,
             &calcule.jeu_hash,
@@ -317,15 +357,42 @@ async fn envoyer_commande(
         )
         .await
     {
-        Ok(c) => {
+        Ok(r) => reception(&b, r),
+        Err(e) => erreur_commande(&e),
+    }
+}
+
+fn erreur_commande(e: &ErreurDepot) -> Response {
+    match e {
+        ErreurDepot::Borne(m) => erreur(StatusCode::UNPROCESSABLE_ENTITY, "SAISIE", m.clone()),
+        autre => indisponible(autre),
+    }
+}
+
+/// 201 : commande enregistrée ; 200 : renvoi d'une commande déjà reçue ; 409 : clé réemployée
+/// pour un autre panier ; 429 : limite de la table.
+fn reception(b: &Borne, r: ReceptionCommande) -> Response {
+    match r {
+        ReceptionCommande::Nouvelle(c) => {
             tracing::info!(etablissement = %b.etablissement, table = %b.table,
                 numero = c.numero, "commande à table reçue");
             (StatusCode::CREATED, Json(c)).into_response()
         }
-        Err(tilo_store_pg::ErreurDepot::Borne(m)) => {
-            erreur(StatusCode::UNPROCESSABLE_ENTITY, "SAISIE", m)
+        ReceptionCommande::DejaRecue(c) => {
+            tracing::info!(etablissement = %b.etablissement, table = %b.table,
+                numero = c.numero, "commande à table déjà reçue : renvoi reconnu");
+            (StatusCode::OK, Json(c)).into_response()
         }
-        Err(e) => indisponible(&e),
+        ReceptionCommande::CleReutilisee => erreur(
+            StatusCode::CONFLICT,
+            "CLE_REUTILISEE",
+            "une commande différente a déjà été envoyée : vérifiez vos commandes puis recommencez",
+        ),
+        ReceptionCommande::Limite => erreur(
+            StatusCode::TOO_MANY_REQUESTS,
+            "LIMITE",
+            "trop de commandes envoyées depuis cette table : appelez le personnel",
+        ),
     }
 }
 
@@ -382,6 +449,18 @@ async fn sante(State(etat): State<EtatBorne>) -> Response {
     }
 }
 
+/// Abandonne une requête trop longue (corps envoyé au compte-gouttes, base bloquée).
+async fn delai(requete: axum::extract::Request, suivant: middleware::Next) -> Response {
+    match tokio::time::timeout(DELAI_REQUETE, suivant.run(requete)).await {
+        Ok(r) => r,
+        Err(_) => erreur(
+            StatusCode::REQUEST_TIMEOUT,
+            "INDISPONIBLE",
+            "délai dépassé : réessayez dans un instant",
+        ),
+    }
+}
+
 /// En-têtes de sécurité de toutes les réponses ; `no-store` pour l'API.
 async fn entetes_securite(requete: axum::extract::Request, suivant: middleware::Next) -> Response {
     let api = requete.uri().path().starts_with("/api/");
@@ -427,5 +506,6 @@ pub fn routeur(etat: EtatBorne, statique: Option<Statique>) -> Router {
         });
     }
     r.layer(axum::extract::DefaultBodyLimit::max(TAILLE_MAX_CORPS))
+        .layer(middleware::from_fn(delai))
         .layer(middleware::from_fn(entetes_securite))
 }

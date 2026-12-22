@@ -113,18 +113,7 @@ pub async fn proposer(
         Ok(f) => f,
         Err(e) => return Ok(Err(e.0)),
     };
-    let resume = versions
-        .iter()
-        .map(|v| {
-            format!(
-                "{} (v{}, effet {})",
-                edition::libelle(tout, &v.version),
-                v.version.version,
-                v.version.effet
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ; ");
+    let resume = resume_versions(versions, tout);
     let p = create!(Proposition {
         compte_id,
         auteur,
@@ -136,6 +125,130 @@ pub async fn proposer(
     })
     .await?;
     Ok(Ok(p.id))
+}
+
+/// Versions citées au plus dans le résumé d'une proposition.
+const RESUME_MAX: usize = 40;
+
+/// Résumé lisible de versions proposées. Les données fiscales viennent en premier : ce sont elles
+/// que le second gestionnaire valide.
+fn resume_versions(versions: &[VersionScellee], tout: &[VersionScellee]) -> String {
+    let mut citees: Vec<&VersionScellee> = versions.iter().collect();
+    citees.sort_by_key(|v| !v.version.domaine().est_fiscal());
+    let mut resume = citees
+        .iter()
+        .take(RESUME_MAX)
+        .map(|v| {
+            format!(
+                "{} (v{}, effet {})",
+                edition::libelle(tout, &v.version),
+                v.version.version,
+                v.version.effet
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ; ");
+    let reste = versions.len().saturating_sub(RESUME_MAX);
+    if reste > 0 {
+        let fiscales = versions
+            .iter()
+            .filter(|v| v.version.domaine().est_fiscal())
+            .count();
+        resume.push_str(&format!(
+            " ; et {reste} autre(s) version(s), sur {} dont {fiscales} fiscale(s)",
+            versions.len()
+        ));
+    }
+    resume
+}
+
+/// Issue d'un import de fichier.
+#[derive(Clone, Debug)]
+pub enum IssueImport {
+    /// Versions écrites (aucune donnée fiscale nouvelle).
+    Ecrit(BilanImport),
+    /// Le fichier contient des données fiscales nouvelles : proposition à valider par un autre
+    /// gestionnaire, rien n'est écrit.
+    Propose(u64),
+}
+
+/// Importe un fichier de catalogue. Sans donnée fiscale nouvelle, il est écrit aussitôt ; sinon
+/// le fichier entier devient une proposition (nature `FICHIER`), que valide un autre compte dans
+/// sa propre session, avec son second facteur (double validation, REF § 1.5, D-REF-06).
+pub async fn importer_fichier(
+    registre: &Registre,
+    compte_id: u64,
+    auteur: &AuteurAction,
+    versions: &[VersionScellee],
+) -> laravel::Result<Result<IssueImport, String>> {
+    let connues = registre
+        .depot()
+        .versions_catalogue_completes()
+        .await
+        .map_err(crate::services::registre::ErreurRegistre::from)?;
+    let empreintes: BTreeMap<(&str, &str, u32), _> = connues
+        .iter()
+        .map(|v| {
+            let cle = (
+                v.version.domaine().code(),
+                v.version.id.as_str(),
+                v.version.version,
+            );
+            (cle, v.hash)
+        })
+        .collect();
+    let mut fiscal = false;
+    let mut a_ecrire = Vec::with_capacity(versions.len());
+    let mut deja_presentes = 0_usize;
+    for v in versions {
+        let cle = (
+            v.version.domaine().code(),
+            v.version.id.as_str(),
+            v.version.version,
+        );
+        match empreintes.get(&cle) {
+            Some(h) if *h == v.hash => deja_presentes = deja_presentes.saturating_add(1),
+            Some(_) => {
+                return Ok(Err(format!(
+                    "{} {} v{} déjà publiée avec un autre contenu : créer une nouvelle version \
+                     (ajout seul, LEG-INALT-01)",
+                    cle.0, cle.1, cle.2
+                )));
+            }
+            None => {
+                fiscal = fiscal || v.version.domaine().est_fiscal();
+                a_ecrire.push(v.clone());
+            }
+        }
+    }
+    if fiscal {
+        let (_, empreinte) = match edition::figer(versions) {
+            Ok(f) => f,
+            Err(e) => return Ok(Err(e.0)),
+        };
+        let lot = format!(
+            "Import de fichier {}",
+            empreinte.chars().take(12).collect::<String>()
+        );
+        let mut tout = connues;
+        tout.extend(versions.iter().cloned());
+        return Ok(proposer(
+            compte_id,
+            &auteur.compte,
+            "FICHIER",
+            Some(&lot),
+            versions,
+            &tout,
+        )
+        .await?
+        .map(IssueImport::Propose));
+    }
+    Ok(ecrire(registre, &a_ecrire, auteur, &[])
+        .await?
+        .map(|mut b| {
+            b.deja_presentes = b.deja_presentes.saturating_add(deja_presentes);
+            IssueImport::Ecrit(b)
+        }))
 }
 
 /// Période de prix affichée.
@@ -692,10 +805,15 @@ pub async fn valider_lot(
                     ));
                 }
             }
-            Decideur::Mandat { compte_id, .. } => {
-                if p.compte_id != *compte_id {
+            Decideur::Mandat {
+                compte_id,
+                mandataire,
+            } => {
+                // Même compte ne suffit pas : une proposition que la personne a saisie elle-même
+                // au back-office attend un autre humain.
+                if p.compte_id != *compte_id || p.auteur != *mandataire {
                     return Ok(Err(format!(
-                        "proposition {} d'un autre compte : le mandat ne couvre que les \
+                        "proposition {} d'un autre auteur : le mandat ne couvre que les \
                          propositions de l'agent (validation humaine au back-office)",
                         p.id
                     )));

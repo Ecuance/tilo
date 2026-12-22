@@ -66,6 +66,8 @@ pub struct VueCuisine {
     pub poste_preparation: Option<String>,
     /// Bons en cours, par ancienneté.
     pub bons: Vec<BonCuisineDto>,
+    /// Routage des commandes de borne indisponible : elles sont affichées sur tous les écrans.
+    pub avertissement: Option<&'static str>,
 }
 
 /// Bons issus des commandes de borne non servies, routés par le plan de salle.
@@ -139,25 +141,30 @@ async fn bons(State(etat): State<EtatBorne>, entetes: HeaderMap) -> Response {
         Err(x) => return indisponible(&x),
     };
     // Catégories des articles (routage des commandes de borne) : référentiel publié.
-    let categories: BTreeMap<String, String> = match etat
-        .catalogues
-        .courant(&etat.depot, &e.etablissement)
-        .await
-        .ok()
-        .and_then(|c| c.carte(etat_instant(&etat)).ok())
-    {
-        Some(carte) => carte
-            .articles
-            .into_iter()
-            .map(|a| (a.code, a.categorie))
-            .collect(),
-        None => BTreeMap::new(),
+    let carte = match etat.catalogues.courant(&etat.depot, &e.etablissement).await {
+        Ok(c) => c.carte(etat.instant()).map_err(|x| x.to_string()),
+        Err(x) => Err(x.to_string()),
+    };
+    let (categories, routage): (BTreeMap<String, String>, bool) = match carte {
+        Ok(carte) => (
+            carte
+                .articles
+                .into_iter()
+                .map(|a| (a.code, a.categorie))
+                .collect(),
+            true,
+        ),
+        Err(x) => {
+            tracing::error!(etablissement = %e.etablissement, erreur = %x,
+                "écran de cuisine : carte indisponible, commandes de borne non routées");
+            (BTreeMap::new(), false)
+        }
     };
     let plan = file.plan_salle.as_ref().map(|p| &p.plan);
     bons.extend(
         bons_de_borne(&file.commandes, plan, &categories)
             .into_iter()
-            .filter(|b| poste.is_none_or(|p| b.poste_preparation == p)),
+            .filter(|b| !routage || poste.is_none_or(|p| b.poste_preparation == p)),
     );
     bons.sort_by(|a, b| (&a.emis_le, &a.bon_id).cmp(&(&b.emis_le, &b.bon_id)));
     Json(VueCuisine {
@@ -165,15 +172,11 @@ async fn bons(State(etat): State<EtatBorne>, entetes: HeaderMap) -> Response {
         libelle: e.libelle,
         poste_preparation: e.poste_preparation,
         bons,
+        avertissement: (!routage).then_some(
+            "carte indisponible : les commandes des bornes s'affichent sur tous les écrans",
+        ),
     })
     .into_response()
-}
-
-fn etat_instant(etat: &EtatBorne) -> crate::calcul::InstantBorne {
-    crate::calcul::InstantBorne {
-        ms_unix: etat.horloge.ms_unix(),
-        tz_min: etat.config.tz_min,
-    }
 }
 
 /// Changement d'état demandé par l'écran.
@@ -207,6 +210,14 @@ async fn marquer(
             "SAISIE",
             "commande de borne : son état est suivi par la caisse",
         );
+    }
+    // Un écran limité à un poste de préparation n'agit que sur les bons qu'il affiche.
+    if let Some(poste) = e.poste_preparation.as_deref() {
+        match etat.depot.bons_cuisine(&e.etablissement, Some(poste)).await {
+            Ok(b) if b.iter().any(|x| x.bon_id == bon_id) => {}
+            Ok(_) => return erreur(StatusCode::NOT_FOUND, "SAISIE", "bon inconnu de cet écran"),
+            Err(x) => return indisponible(&x),
+        }
     }
     let instant = match tilo_fiscal::temps::Horodatage::depuis_ms_unix(etat.horloge.ms_unix()) {
         Ok(h) => h,

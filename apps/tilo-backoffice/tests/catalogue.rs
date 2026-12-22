@@ -4,7 +4,9 @@
 
 mod commun;
 
-use app::models::Compte;
+use app::models::{Compte, Proposition};
+use app::services::catalogue::{Decideur, valider_lot};
+use app::services::registre::Registre;
 use laravel::testing::prelude::*;
 
 #[laravel::test(app = commun::app)]
@@ -42,19 +44,60 @@ async fn un_lecteur_ne_peut_ni_importer_ni_publier(app: Application) -> laravel:
     Ok(())
 }
 
+/// Le mot de passe d'un collègue saisi dans le formulaire ne vaut plus validation : il permettait
+/// de l'essayer sans limite et contournait son second facteur (D-REF-06, REF § 1.5).
+#[laravel::test(app = commun::app)]
+async fn le_mot_de_passe_d_un_tiers_ne_valide_pas_un_import(
+    app: Application,
+) -> laravel::Result<()> {
+    let compte = Compte::factory().gestionnaire().create().await?;
+    let second = Compte::factory().gestionnaire().create().await?;
+    for mot_de_passe in ["faux", "motdepasse-de-test"] {
+        let r = app
+            .post("/catalogue/import")
+            .acting_as(&compte)
+            .with_session(commun::session_verifiee(&compte))
+            .form([
+                ("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON),
+                ("second_validateur", second.identifiant.as_str()),
+                ("mot_de_passe_validateur", mot_de_passe),
+            ])
+            .await;
+        // Même réponse que le mot de passe soit bon ou faux.
+        r.assert_redirect_to("/catalogue/propositions");
+    }
+    Ok(())
+}
+
+/// Importe le catalogue de test (données fiscales) et rend la proposition créée.
+async fn proposer_fichier(app: &Application, compte: &Compte) -> laravel::Result<Proposition> {
+    app.post("/catalogue/import")
+        .acting_as(compte)
+        .with_session(commun::session_verifiee(compte))
+        .form([("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON)])
+        .await
+        .assert_redirect_to("/catalogue/propositions");
+    let p = Proposition::query()
+        .filter(Proposition::compte_id.eq(compte.id))
+        .first()
+        .await?
+        .expect("proposition");
+    assert_eq!(p.nature, "FICHIER");
+    Ok(p)
+}
+
 #[laravel::test(app = commun::app)]
 async fn le_second_validateur_doit_etre_un_autre_compte(app: Application) -> laravel::Result<()> {
     let compte = Compte::factory().gestionnaire().create().await?;
-    app.post("/catalogue/import")
-        .acting_as(&compte)
-        .with_session(commun::session_verifiee(&compte))
-        .form([
-            ("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON),
-            ("second_validateur", compte.identifiant.as_str()),
-            ("mot_de_passe_validateur", "motdepasse-de-test"),
-        ])
-        .await
-        .assert_invalid(&["second_validateur"]);
+    let p = proposer_fichier(&app, &compte).await?;
+    let registre = laravel::resolve::<Registre>().await?;
+    let decideur = Decideur::Humain {
+        compte_id: compte.id,
+        identifiant: compte.identifiant.clone(),
+    };
+    let auteur = app::services::auteur::auteur(&compte, true)?;
+    let refus = valider_lot(&registre, &[p], &decideur, &auteur).await?;
+    assert!(refus.unwrap_err().contains("double validation"));
     Ok(())
 }
 
@@ -62,16 +105,12 @@ async fn le_second_validateur_doit_etre_un_autre_compte(app: Application) -> lar
 async fn un_second_validateur_lecteur_est_refuse(app: Application) -> laravel::Result<()> {
     let compte = Compte::factory().gestionnaire().create().await?;
     let lecteur = Compte::factory().create().await?;
-    app.post("/catalogue/import")
-        .acting_as(&compte)
-        .with_session(commun::session_verifiee(&compte))
-        .form([
-            ("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON),
-            ("second_validateur", lecteur.identifiant.as_str()),
-            ("mot_de_passe_validateur", "motdepasse-de-test"),
-        ])
+    let p = proposer_fichier(&app, &compte).await?;
+    app.post(format!("/catalogue/propositions/{}/validation", p.id))
+        .acting_as(&lecteur)
+        .with_session(commun::session_verifiee(&lecteur))
         .await
-        .assert_invalid(&["second_validateur"]);
+        .assert_forbidden();
     Ok(())
 }
 

@@ -1,7 +1,8 @@
 # Mises à jour automatiques des dépendances (CLAUDE.md, « Indépendance et licences »).
 # Chaque PR passe la CI complète (dont cargo-deny et le contrôle des licences JS) ; les PR de
 # correctifs et de versions mineures vertes sont fusionnées automatiquement
-# (.github/workflows/dependabot-automerge.yml), les versions majeures restent à revue humaine.
+# (.github/workflows/dependabot-automerge.yml) ; les versions majeures et le groupe
+# « rust-sensibles » (cryptographie, TLS, bases de données) restent à revue humaine.
 #
 # Hors du périmètre automatique :
 # - rust-toolchain.toml (toolchain figée) : l'écosystème « rust-toolchain » n'est pas configuré,
@@ -26,6 +27,11 @@ updates:
       - dependency-name: laravel-rust
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
+      # À part (premier groupe qui correspond) : sinon une seule de ces crates retiendrait tout le
+      # lot. Liste identique à celle de dependabot-automerge.yml.
+      rust-sensibles:
+        patterns: ["aws-lc*", "ml-dsa*", "ml-kem*", "p384", "ecdsa*", "sha2", "hkdf", "aes-gcm", "argon2", "blake2", "getrandom", "rand", "rand_core", "rustls*", "tokio-rustls", "hyper-rustls", "webpki*", "rcgen", "x509-*", "cms", "der", "spki", "pkcs8", "coset", "sqlx*", "rusqlite", "libsqlite3-sys", "postgres*", "tokio-postgres", "laravel-rust*"]
+        update-types: [minor, patch]
       rust-mineures-et-correctifs:
         update-types: [minor, patch]
 

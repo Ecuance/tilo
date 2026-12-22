@@ -1730,3 +1730,109 @@ async fn un_comptable_facture_des_tickets_et_prepare_l_e_reporting(app: Applicat
     assert_eq!(v["sha512"].as_str().unwrap().len(), 128);
     client.cancel().await.unwrap();
 }
+
+/// D-MCP-02 : le mandat ne couvre que les propositions faites par l'agent. Une proposition saisie
+/// au back-office par la même personne (même compte) reste soumise à un autre humain, que
+/// l'agent la cite par identifiant, par lot ou demande tout.
+#[laravel::test(app = app_signee)]
+async fn le_mandat_ne_couvre_pas_une_proposition_humaine_du_meme_compte(app: Application) {
+    let _verrou = CATALOGUE.lock().await;
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let config = ConfigMcp {
+        validation_fiscale: PolitiqueValidation::AgentMandate,
+        ..ConfigMcp::default()
+    };
+    let client = connecter_avec(
+        &app,
+        &jeton,
+        config,
+        Arc::new(ArchivageIndisponible(String::new())),
+    )
+    .await;
+    let lot = format!("TVA humaine {}", compte.id);
+    let (err, v) = appeler(
+        &client,
+        "classe_fiscale_proposer",
+        json!({ "code": format!("CL-HUM-{}", compte.id), "lot": lot, "actif": false }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    // La même proposition, telle que l'inscrit le back-office : auteur = le compte, sans « MCP: ».
+    let de_l_agent = Proposition::query()
+        .filter(Proposition::id.eq(v["proposition"].as_u64().unwrap()))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let lot_humain = format!("{lot} saisie");
+    let humaine = laravel::model::create!(Proposition {
+        compte_id: compte.id,
+        auteur: &compte.identifiant,
+        nature: &de_l_agent.nature,
+        lot: Some(lot_humain.as_str()),
+        resume: &de_l_agent.resume,
+        versions: &de_l_agent.versions,
+        empreinte: &de_l_agent.empreinte,
+    })
+    .await
+    .unwrap();
+    for selection in [
+        json!({ "ids": [humaine.id], "confirmer": true }),
+        json!({ "lot": lot_humain, "confirmer": true }),
+        json!({ "toutes": true, "confirmer": true }),
+    ] {
+        let (_, v) = appeler(&client, "propositions_valider", selection).await;
+        let decidee = app::models::DecisionProposition::query()
+            .filter(app::models::DecisionProposition::proposition_id.eq(humaine.id))
+            .exists()
+            .await
+            .unwrap();
+        assert!(!decidee, "{v}");
+    }
+    // Le service commun refuse aussi, sans passer par la sélection de l'outil.
+    let registre = laravel::resolve::<app::services::registre::Registre>()
+        .await
+        .unwrap();
+    let decideur = app::services::catalogue::Decideur::Mandat {
+        compte_id: compte.id,
+        mandataire: format!("MCP:{}", compte.identifiant),
+    };
+    let refus = app::services::catalogue::valider_lot(
+        &registre,
+        std::slice::from_ref(&humaine),
+        &decideur,
+        &auteur_test(),
+    )
+    .await
+    .unwrap();
+    assert!(refus.unwrap_err().contains("le mandat ne couvre que"));
+    client.cancel().await.unwrap();
+}
+
+/// Chaîne serveur configurée mais clé de signature illisible.
+fn app_cle_absente() -> Application {
+    app::testing::configure()
+        .with_env("TILO_DATABASE_URL", banc().url.clone())
+        .with_env("TILO_SERVEUR_SOURCE", SERVEUR.to_owned())
+        .with_env("TILO_SIREN", "123456789".to_owned())
+        .with_env("TILO_CLE_MLDSA87", "/inexistant/mldsa87.pk8".to_owned())
+        .with_env("TILO_CLE_ECDSA_P384", "/inexistant/ecdsa.pk8".to_owned())
+        .create()
+}
+
+/// TECH-JET-01 : pas de session de service sans son `CONNEXION`.
+#[laravel::test(app = app_cle_absente)]
+async fn aucune_session_mcp_sans_trace(app: Application) {
+    let (_, jeton) = compte_et_jeton(Role::Lecteur, Role::Lecteur).await;
+    let refus = ServeurMcp::demarrer(
+        app.clone(),
+        &jeton,
+        ConfigMcp::default(),
+        Arc::new(ArchivageIndisponible(String::new())),
+    )
+    .await;
+    assert!(matches!(
+        refus,
+        Err(tilo_mcp::serveur::ErreurDemarrage::Jet(_))
+    ));
+}

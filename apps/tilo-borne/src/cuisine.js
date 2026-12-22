@@ -28,7 +28,10 @@
       method: "POST",
       headers: { "Authorization": "Bearer " + jeton, "Content-Type": "application/json" },
       body: JSON.stringify({ etat: etat })
-    }).then(rafraichir);
+    }).then(function (r) {
+      if (r.ok) { rafraichir(); return; }
+      return r.json().then(function (e) { message.textContent = "Refusé : " + e.message; });
+    }).catch(function () { message.textContent = "Erreur : serveur indisponible"; });
   }
   function afficher(vue) {
     document.getElementById("titre").textContent =
@@ -55,7 +58,8 @@
       }
       zone.appendChild(carte);
     });
-    message.textContent = vue.bons.length === 0 ? "Aucun bon en cours." : "";
+    message.textContent = vue.avertissement ? "Attention : " + vue.avertissement :
+      (vue.bons.length === 0 ? "Aucun bon en cours." : "");
   }
   function rafraichir() {
     document.getElementById("heure").textContent = new Date().toLocaleTimeString("fr-FR");

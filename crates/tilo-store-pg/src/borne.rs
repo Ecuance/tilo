@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
-//! Bornes de commande à table et commandes des clients (F-RES-12, ADR 0005 ; migration 0004).
+//! Bornes de commande à table et commandes des clients (F-RES-12, ADR 0005 ; migrations 0005
+//! et 0010).
 //!
 //! - **Bornes** : une borne est rattachée à **une** table d'un établissement et authentifiée par
 //!   un jeton opaque `tilo_borne_<préfixe>_<secret>` (64 bits de préfixe, 256 bits de secret tirés
@@ -8,7 +9,9 @@
 //!   (`PARAM_MODIFIE`, auteur structuré, LEG-INALT-02, TECH-JET-01) **dans la même transaction**.
 //! - **Commandes à table** : données de catégorie C, non fiscales (INA § 4.1, TECH-RES-01), mais
 //!   tenues en ajout seul ; l'état est une suite d'événements de rang contigu, et l'encaissement
-//!   cite le ticket scellé du poste (TECH-RES-02).
+//!   cite le ticket scellé du poste (TECH-RES-02). Les changements d'état d'une commande sont
+//!   sérialisés par un verrou consultatif de transaction (`caisse_app` n'a pas le privilège
+//!   `UPDATE` qu'exigerait `SELECT … FOR UPDATE`).
 //! - **Demandes** (appel du serveur, addition) : ajout seul, traitement inscrit à part.
 //!
 //! Aucune fonction de modification ni de suppression, par construction.
@@ -21,7 +24,7 @@ use tilo_domain::commandes_table::{
 };
 use tilo_fiscal::auteur::AuteurAction;
 use tilo_fiscal::canon::ValeurCanonique;
-use tilo_fiscal::hachage::{en_hex, sha512};
+use tilo_fiscal::hachage::{Empreinte512, en_hex, sha512};
 use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::temps::Horodatage;
 
@@ -35,6 +38,49 @@ const TABLE_BORNE: &str = "borne.borne";
 
 /// Durée pendant laquelle une commande close reste affichée sur la borne.
 const AFFICHAGE_APRES_CLOTURE: &str = "15 minutes";
+
+/// Commandes ouvertes (ni encaissées ni annulées) admises par table sur les 12 dernières heures.
+pub const COMMANDES_OUVERTES_MAX: i64 = 20;
+
+/// Commandes admises par table et par minute.
+pub const COMMANDES_PAR_MINUTE_MAX: i64 = 6;
+
+/// Commandes rendues au plus par la file d'un établissement (les plus récentes).
+const FILE_MAX: i64 = 500;
+
+/// Clé d'un envoi de commande : UUID tiré par la borne et empreinte du contenu demandé.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleCommande {
+    cle: String,
+    contenu: Empreinte512,
+}
+
+impl CleCommande {
+    /// Clé `cle` (UUID) liée au contenu demandé (octets quelconques, stables d'un renvoi à
+    /// l'autre).
+    pub fn nouvelle(cle: &str, contenu: &[u8]) -> Result<Self, ErreurDepot> {
+        if !uuid_valide(cle) {
+            return Err(refus("clé de commande invalide (UUID attendu)"));
+        }
+        Ok(CleCommande {
+            cle: cle.to_ascii_lowercase(),
+            contenu: sha512(contenu),
+        })
+    }
+}
+
+/// Issue d'un envoi de commande.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReceptionCommande {
+    /// Commande enregistrée.
+    Nouvelle(CommandeTableDto),
+    /// Renvoi d'une commande déjà enregistrée (même clé, même contenu).
+    DejaRecue(CommandeTableDto),
+    /// Clé déjà employée par cette borne pour un autre contenu.
+    CleReutilisee,
+    /// Trop de commandes ouvertes ou trop d'envois récents pour cette table.
+    Limite,
+}
 
 fn refus(detail: impl Into<String>) -> ErreurDepot {
     ErreurDepot::Borne(detail.into())
@@ -97,6 +143,19 @@ fn decouper_jeton(jeton: &str) -> Option<(&str, &str)> {
             .chain(secret.bytes())
             .all(|b| b.is_ascii_hexdigit());
     ok.then_some((prefixe, secret))
+}
+
+/// Verrou consultatif de transaction sur un objet du schéma `borne`.
+async fn verrouiller(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    nature: &str,
+    id: &str,
+) -> Result<(), ErreurDepot> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("borne.{nature}:{}", id.to_ascii_lowercase()))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// Comparaison à temps constant de deux empreintes.
@@ -472,8 +531,37 @@ impl DepotPg {
         Ok(borne.active().then_some(borne))
     }
 
-    /// Enregistre une commande calculée (lignes résolues par `tilo-domain`) avec son premier
-    /// état `RECUE` (TECH-RES-01).
+    /// Commande déjà reçue sous cette clé : `None` si la clé est nouvelle pour cette borne.
+    /// À consulter avant le calcul : un renvoi reste reconnu même si la carte a changé.
+    pub async fn commande_deja_recue(
+        &self,
+        borne: &Borne,
+        cle: &CleCommande,
+    ) -> Result<Option<ReceptionCommande>, ErreurDepot> {
+        let ligne = sqlx::query(
+            "SELECT commande_id::text AS commande_id, contenu_hash FROM borne.commande \
+             WHERE borne_id = $1::uuid AND cle_client = $2::uuid",
+        )
+        .bind(&borne.borne_id)
+        .bind(&cle.cle)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(ligne) = ligne else {
+            return Ok(None);
+        };
+        let contenu: Vec<u8> = ligne.try_get("contenu_hash")?;
+        if contenu != cle.contenu.octets() {
+            return Ok(Some(ReceptionCommande::CleReutilisee));
+        }
+        let id: String = ligne.try_get("commande_id")?;
+        let commande = self
+            .commande_table(&borne.etablissement, &id)
+            .await?
+            .ok_or_else(|| donnee("commande enregistrée introuvable"))?;
+        Ok(Some(ReceptionCommande::DejaRecue(commande)))
+    }
+
+    /// Enregistre une commande calculée, sans clé d'envoi (voir [`Self::recevoir_commande_table`]).
     pub async fn enregistrer_commande_table(
         &self,
         borne: &Borne,
@@ -482,6 +570,28 @@ impl DepotPg {
         jeu_hash: &str,
         maintenant: Horodatage,
     ) -> Result<CommandeTableDto, ErreurDepot> {
+        match self
+            .recevoir_commande_table(borne, None, lignes, total_ttc, jeu_hash, maintenant)
+            .await?
+        {
+            ReceptionCommande::Nouvelle(c) | ReceptionCommande::DejaRecue(c) => Ok(c),
+            ReceptionCommande::CleReutilisee => Err(refus("clé de commande déjà employée")),
+            ReceptionCommande::Limite => Err(refus("trop de commandes pour cette table")),
+        }
+    }
+
+    /// Reçoit une commande calculée (lignes résolues par `tilo-domain`) avec son premier état
+    /// `RECUE` (TECH-RES-01). Avec une clé, un renvoi ne crée pas de doublon ; le nombre de
+    /// commandes ouvertes et le débit sont bornés par table.
+    pub async fn recevoir_commande_table(
+        &self,
+        borne: &Borne,
+        cle: Option<&CleCommande>,
+        lignes: &[LigneCommandeTableDto],
+        total_ttc: i64,
+        jeu_hash: &str,
+        maintenant: Horodatage,
+    ) -> Result<ReceptionCommande, ErreurDepot> {
         if !borne.active() {
             return Err(refus("borne révoquée"));
         }
@@ -493,10 +603,45 @@ impl DepotPg {
         let commande_id = uuid_v4()?;
         let instant = maintenant.en_rfc3339();
         let mut tx = self.pool.begin().await?;
+        // Envois d'une même borne sérialisés : contrôles et insertion voient le même état.
+        verrouiller(&mut tx, "borne", &borne.borne_id).await?;
+        if let Some(c) = cle {
+            let existe: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM borne.commande \
+                 WHERE borne_id = $1::uuid AND cle_client = $2::uuid)",
+            )
+            .bind(&borne.borne_id)
+            .bind(&c.cle)
+            .fetch_one(&mut *tx)
+            .await?;
+            if existe {
+                tx.rollback().await?;
+                return self
+                    .commande_deja_recue(borne, c)
+                    .await?
+                    .ok_or_else(|| donnee("commande enregistrée introuvable"));
+            }
+        }
+        let (ouvertes, recentes): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM borne.commande_etat f \
+                 WHERE f.commande_id = c.commande_id AND f.etat IN ('ENCAISSEE','ANNULEE'))), \
+               count(*) FILTER (WHERE c.recue_le > $2::timestamptz - interval '1 minute') \
+             FROM borne.commande c \
+             WHERE c.borne_id = $1::uuid AND c.recue_le > $2::timestamptz - interval '12 hours'",
+        )
+        .bind(&borne.borne_id)
+        .bind(&instant)
+        .fetch_one(&mut *tx)
+        .await?;
+        if ouvertes >= COMMANDES_OUVERTES_MAX || recentes >= COMMANDES_PAR_MINUTE_MAX {
+            tracing::warn!(borne = %borne.borne_id, table = %borne.table, ouvertes, recentes,
+                "commande à table refusée : limite de la table atteinte");
+            return Ok(ReceptionCommande::Limite);
+        }
         sqlx::query(
             "INSERT INTO borne.commande (commande_id, etablissement, borne_id, table_code, lignes, \
-             total_ttc, jeu_hash, recue_le) \
-             VALUES ($1::uuid, $2, $3::uuid, $4, $5::jsonb, $6, $7, $8::timestamptz)",
+             total_ttc, jeu_hash, recue_le, cle_client, contenu_hash) \
+             VALUES ($1::uuid, $2, $3::uuid, $4, $5::jsonb, $6, $7, $8::timestamptz, $9::uuid, $10)",
         )
         .bind(&commande_id)
         .bind(&borne.etablissement)
@@ -506,6 +651,8 @@ impl DepotPg {
         .bind(total_ttc)
         .bind(jeu_hash)
         .bind(&instant)
+        .bind(cle.map(|c| c.cle.as_str()))
+        .bind(cle.map(|c| c.contenu.octets().as_slice()))
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -520,6 +667,7 @@ impl DepotPg {
         tx.commit().await?;
         self.commande_table(&borne.etablissement, &commande_id)
             .await?
+            .map(ReceptionCommande::Nouvelle)
             .ok_or_else(|| donnee("commande enregistrée introuvable"))
     }
 
@@ -572,7 +720,8 @@ impl DepotPg {
             .collect()
     }
 
-    /// File des postes d'un établissement : commandes non closes et demandes non traitées.
+    /// File des postes d'un établissement : commandes non closes (les 500 plus récentes) et
+    /// demandes non traitées.
     pub async fn file_commandes_table(
         &self,
         etablissement: &str,
@@ -580,15 +729,20 @@ impl DepotPg {
         let sql = format!(
             "SELECT * FROM (SELECT {COLONNES_COMMANDE} FROM borne.commande c \
                WHERE c.etablissement = $1) s \
-             WHERE s.etat NOT IN ('ENCAISSEE','ANNULEE') ORDER BY s.numero"
+             WHERE s.etat NOT IN ('ENCAISSEE','ANNULEE') ORDER BY s.numero DESC LIMIT {FILE_MAX}"
         );
-        let commandes = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let mut commandes = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(etablissement)
             .fetch_all(&self.pool)
             .await?
             .iter()
             .map(commande_depuis)
             .collect::<Result<Vec<_>, _>>()?;
+        commandes.reverse();
+        if i64::try_from(commandes.len()).is_ok_and(|n| n >= FILE_MAX) {
+            tracing::warn!(%etablissement, FILE_MAX,
+                "file des commandes à table tronquée : clore les commandes anciennes");
+        }
         let demandes = sqlx::query(
             "SELECT d.demande_id, d.etablissement, d.table_code, d.nature, \
              to_char(d.emise_le AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS emise_le \
@@ -613,6 +767,9 @@ impl DepotPg {
 
     /// Ajoute un état à une commande de l'établissement (transition en avant seulement ;
     /// `ENCAISSEE` exige la référence du ticket scellé, TECH-RES-02). `None` : commande inconnue.
+    ///
+    /// Relance : le même état est accepté sans écriture ; pour `ENCAISSEE`, seulement si le
+    /// ticket cité est celui déjà inscrit, sinon refus ([`ErreurDepot::Borne`]).
     pub async fn changer_etat_commande_table(
         &self,
         etablissement: &str,
@@ -633,10 +790,34 @@ impl DepotPg {
         {
             return Err(refus("référence de ticket invalide"));
         }
-        let Some(courante) = self.commande_table(etablissement, commande_id).await? else {
+        if !uuid_valide(commande_id) {
+            return Ok(None);
+        }
+        let mut tx = self.pool.begin().await?;
+        // Le contrôle de la transition et l'ajout de l'état se font sous le même verrou.
+        verrouiller(&mut tx, "commande", commande_id).await?;
+        let sql = format!(
+            "SELECT {COLONNES_COMMANDE} FROM borne.commande c \
+             WHERE c.commande_id = $1::uuid AND c.etablissement = $2"
+        );
+        let Some(courante) = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(commande_id)
+            .bind(etablissement)
+            .fetch_optional(&mut *tx)
+            .await?
+            .as_ref()
+            .map(commande_depuis)
+            .transpose()?
+        else {
             return Ok(None);
         };
         if courante.etat == changement.etat {
+            if courante.ticket != changement.ticket {
+                return Err(refus(format!(
+                    "commande déjà encaissée par le ticket {}",
+                    courante.ticket.as_ref().map_or("inconnu", |t| &t.numero)
+                )));
+            }
             // Relance idempotente (renvoi après coupure réseau).
             return Ok(Some(courante));
         }
@@ -665,7 +846,7 @@ impl DepotPg {
         .bind(maintenant.en_rfc3339())
         .bind(acteur)
         .bind(ticket)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await;
         if let Err(sqlx::Error::Database(e)) = &resultat
             && e.is_unique_violation()
@@ -673,6 +854,7 @@ impl DepotPg {
             return Err(refus("changement d'état concurrent : relire la commande"));
         }
         resultat?;
+        tx.commit().await?;
         self.commande_table(etablissement, commande_id).await
     }
 

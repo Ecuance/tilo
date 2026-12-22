@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use app::models::{Compte, DecisionProposition, MOT_DE_PASSE_TEST, Proposition};
+use app::models::{Compte, DecisionProposition, Proposition};
 use commun::session_verifiee;
 use laravel::testing::prelude::*;
 use rcgen::{
@@ -205,17 +205,38 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
     let a = Compte::factory().gestionnaire().create().await?;
     let b = Compte::factory().gestionnaire().create().await?;
 
-    // Import du catalogue de test (données fiscales : deux validateurs distincts).
-    app.post("/catalogue/import")
-        .acting_as(&a)
-        .with_session(session_verifiee(&a))
-        .form([
-            ("catalogue", tilo_referentiel::exemple::CATALOGUE_TEST_JSON),
-            ("second_validateur", b.identifiant.as_str()),
-            ("mot_de_passe_validateur", MOT_DE_PASSE_TEST),
-        ])
+    // Import du catalogue de test (données fiscales) : proposition de A, rien n'est écrit avant
+    // l'acceptation de B dans sa propre session (REF § 1.5).
+    let importer = |catalogue: &'static str| {
+        app.post("/catalogue/import")
+            .acting_as(&a)
+            .with_session(session_verifiee(&a))
+            .form([("catalogue", catalogue)])
+    };
+    importer(tilo_referentiel::exemple::CATALOGUE_TEST_JSON)
+        .await
+        .assert_redirect_to("/catalogue/propositions");
+    assert!(versions().await.is_empty());
+    let fichier = Proposition::query()
+        .filter(Proposition::compte_id.eq(a.id))
+        .filter(Proposition::nature.eq("FICHIER"))
+        .first()
+        .await?
+        .unwrap();
+    for (compte, ecrit) in [(&a, false), (&b, true)] {
+        app.post(format!("/catalogue/propositions/{}/validation", fichier.id))
+            .acting_as(compte)
+            .with_session(session_verifiee(compte))
+            .await
+            .assert_redirect_to("/catalogue/propositions");
+        assert_eq!(!versions().await.is_empty(), ecrit);
+    }
+    // Le même fichier, déjà inscrit, n'apporte plus de donnée fiscale : écriture directe.
+    let n = versions().await.len();
+    importer(tilo_referentiel::exemple::CATALOGUE_TEST_JSON)
         .await
         .assert_redirect_to("/catalogue");
+    assert_eq!(versions().await.len(), n);
     let vs = versions().await;
     let categorie = id_ou(&vs, |c| matches!(c, Contenu::Categorie(_)));
     let classe = id_ou(&vs, |c| matches!(c, Contenu::ClasseFiscale(k) if k.actif));

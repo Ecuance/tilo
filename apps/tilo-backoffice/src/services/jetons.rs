@@ -90,6 +90,18 @@ pub fn decouper(jeton: &str) -> Option<(&str, &str)> {
     valide.then_some((prefixe, secret))
 }
 
+/// Jeton tiré, pas encore enregistré : son préfixe peut être inscrit au JET avant l'écriture.
+/// Sans `Debug` : le secret ne doit pas arriver dans un journal.
+pub struct JetonPrepare {
+    /// Jeton en clair (à afficher une seule fois).
+    clair: String,
+    /// Préfixe public.
+    pub prefixe: String,
+    empreinte: String,
+    compte_id: u64,
+    role: Role,
+}
+
 /// Crée un jeton pour `compte` ; renvoie le jeton en clair (à afficher une seule fois) et son
 /// enregistrement. Le rôle plafond ne peut pas dépasser le rôle du compte.
 pub async fn creer(
@@ -99,6 +111,13 @@ pub async fn creer(
     cree_par: &str,
     expire_le: Option<Timestamp>,
 ) -> Result<(String, JetonService), ErreurJeton> {
+    let prepare = preparer(compte, role).await?;
+    enregistrer(prepare, libelle, cree_par, expire_le).await
+}
+
+/// Tire un jeton pour `compte`, sans l'enregistrer. Le rôle plafond ne peut pas dépasser le rôle
+/// du compte.
+pub async fn preparer(compte: &Compte, role: Role) -> Result<JetonPrepare, ErreurJeton> {
     if !role
         .droits()
         .iter()
@@ -115,18 +134,34 @@ pub async fn creer(
     let empreinte = mots_de_passe::hacher(&secret)
         .await
         .map_err(|e| ErreurJeton::Technique(e.to_string()))?;
-    let jeton = create!(JetonService {
+    Ok(JetonPrepare {
+        clair: format!("{PREFIXE_JETON}{prefixe}_{secret}"),
+        prefixe,
+        empreinte,
         compte_id: compte.id,
-        prefixe: &prefixe,
+        role,
+    })
+}
+
+/// Enregistre un jeton préparé ; renvoie le jeton en clair et son enregistrement.
+pub async fn enregistrer(
+    prepare: JetonPrepare,
+    libelle: &str,
+    cree_par: &str,
+    expire_le: Option<Timestamp>,
+) -> Result<(String, JetonService), ErreurJeton> {
+    let jeton = create!(JetonService {
+        compte_id: prepare.compte_id,
+        prefixe: &prepare.prefixe,
         libelle: libelle.trim(),
-        role: role.code(),
-        empreinte: &empreinte,
+        role: prepare.role.code(),
+        empreinte: &prepare.empreinte,
         cree_par,
         expire_le,
         revoque_le: None::<Timestamp>,
     })
     .await?;
-    Ok((format!("{PREFIXE_JETON}{prefixe}_{secret}"), jeton))
+    Ok((prepare.clair, jeton))
 }
 
 fn valide(jeton: &JetonService, compte: &Compte) -> bool {
