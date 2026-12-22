@@ -19,6 +19,12 @@ export interface Ligne {
   promotion: boolean;
 }
 
+/** Total refusé à l'envoi et total d'aujourd'hui, formatés par Rust. */
+export interface TotalChange {
+  ancien: string;
+  nouveau: string;
+}
+
 /** Panier calculé et formaté par Rust. */
 export interface VuePanier {
   lignes: Ligne[];
@@ -26,5 +32,7 @@ export interface VuePanier {
   total: string;
   tva: string;
   jeu_hash: string;
+  /** Total affiché (centimes), renvoyé tel quel à l'envoi : le serveur refuse s'il a changé. */
+  total_affiche: number;
   mention: string;
 }

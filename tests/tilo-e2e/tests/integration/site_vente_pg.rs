@@ -99,6 +99,7 @@ async fn parcours(app: &Application) {
         "mode": "EN_LIGNE",
         "cle": p["cle"],
         "jeu_hash": p["panier"]["jeu_hash"],
+        "total_affiche": p["panier"]["total_affiche"],
     });
     n.poster("/commandes", formulaire).await.assert_redirect();
     let paiement = n.destination();

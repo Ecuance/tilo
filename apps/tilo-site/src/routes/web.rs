@@ -4,18 +4,25 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{carte, commande, paiement, panier, retrait, suivi, textes};
+use crate::http::middleware::Debit;
 
 /// Déclare les routes.
 pub fn routes(route: &mut Router) {
     route.get("/", carte::show);
     route.get("/panier", panier::show);
     route.post("/panier", panier::store);
-    route.get("/retrait", retrait::show);
-    route.post("/retrait", retrait::store);
+    route
+        .get("/retrait", retrait::show)
+        .middleware(Debit::CRENEAUX);
+    route
+        .post("/retrait", retrait::store)
+        .middleware(Debit::CRENEAUX);
     route.get("/coordonnees", commande::create);
     route.post("/commandes", commande::store);
     route.get("/commandes/{id}", suivi::show);
-    route.post("/commandes/{id}/acces", suivi::ouvrir);
+    route
+        .post("/commandes/{id}/acces", suivi::ouvrir)
+        .middleware(Debit::ACCES);
     route.post("/commandes/{id}/paiement", paiement::ouvrir);
     route.get("/commandes/{id}/ticket", suivi::ticket_rouvert);
     route.post("/commandes/{id}/ticket", suivi::ticket);

@@ -265,7 +265,7 @@ Celles de chaque application, documentées dans leur README :
 | tilo-serveur | `TILO_ECOUTE` | `0.0.0.0:8443` (mTLS obligatoire hors boucle locale) |
 | tilo-backoffice | `APP_BASE_PATH`, `SERVER_HOST`, `SERVER_PORT`, `APP_ENV` | `/app`, `0.0.0.0`, `8000`, `production` |
 | tilo-borne | `TILO_BORNE_ECOUTE` | `0.0.0.0:8444` ; heure de Paris avec heure d'été par défaut, `TILO_BORNE_DECALAGE_MIN` impose un décalage fixe |
-| tilo-site | `APP_BASE_PATH`, `SERVER_HOST`, `SERVER_PORT`, `APP_ENV` | `/app`, `0.0.0.0`, `8000`, `production` ; mandataire TLS devant, déclaré par `TILO_MANDATAIRES_CONFIANCE` |
+| tilo-site | `APP_BASE_PATH`, `SERVER_HOST`, `SERVER_PORT`, `APP_ENV` | `/app`, `0.0.0.0`, `8000`, `production` ; mandataire TLS devant, déclaré par `TILO_MANDATAIRES_CONFIANCE` (`aucun` si le site est exposé directement ; vide ou illisible, le site refuse de démarrer) |
 | tilo-site | `TILO_SITE_SESSIONS` | `/var/lib/tilo/sessions` (volume conseillé : sans lui, les paniers se perdent au redémarrage) |
 | tilo-backoffice | `TILO_EXPORTS_REPERTOIRE` | `/var/lib/tilo/exports` (volume conseillé) |
 

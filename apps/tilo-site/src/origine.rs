@@ -5,6 +5,16 @@ use std::net::IpAddr;
 
 use aws_lc_rs::hmac;
 
+/// Ce qui identifie un client par son adresse. En IPv6, le réseau /64 : un abonné en change
+/// librement les 64 derniers bits.
+#[must_use]
+pub fn reseau(ip: IpAddr) -> Vec<u8> {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => a.octets().to_vec(),
+        IpAddr::V6(a) => a.octets().iter().take(8).copied().collect(),
+    }
+}
+
 /// Calcule les étiquettes. La clé est tirée au démarrage et ne quitte pas la mémoire : une
 /// étiquette ne permet pas de retrouver l'adresse.
 pub struct Origines(hmac::Key);
@@ -17,16 +27,11 @@ impl Origines {
         Ok(Origines(hmac::Key::new(hmac::HMAC_SHA512, &cle)))
     }
 
-    /// Étiquette d'une adresse. En IPv6, le réseau /64 : un abonné en change librement les 64
-    /// derniers bits.
+    /// Étiquette d'une adresse ([`reseau`]).
     #[must_use]
     pub fn etiquette(&self, ip: IpAddr) -> String {
-        let octets = match ip.to_canonical() {
-            IpAddr::V4(a) => a.octets().to_vec(),
-            IpAddr::V6(a) => a.octets().iter().take(8).copied().collect(),
-        };
         // 128 caractères : la longueur que le serveur retient.
-        hex::encode(hmac::sign(&self.0, &octets))
+        hex::encode(hmac::sign(&self.0, &reseau(ip)))
     }
 }
 

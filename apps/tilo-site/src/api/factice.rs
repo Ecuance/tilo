@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tilo_api_types::commandes_table::{LigneCommandeTableDto, LigneDemandeeDto};
 use tilo_api_types::web::{
@@ -32,6 +33,8 @@ pub struct CommandeFactice {
 struct Etat {
     appels: Vec<&'static str>,
     pannes: BTreeMap<&'static str, ErreurApi>,
+    delais: BTreeMap<&'static str, Duration>,
+    prix_cafe: Option<i64>,
     /// Réponse perdue : la prochaine commande est enregistrée, mais le site ne le sait pas.
     reponse_perdue: bool,
     retires: Vec<String>,
@@ -78,6 +81,25 @@ impl ApiFactice {
         self.etat().pannes.insert(nom, erreur);
     }
 
+    /// Fait attendre les réponses de `nom` ; la demande, elle, est traitée aussitôt.
+    pub fn ralentir(&self, nom: &'static str, delai: Duration) {
+        self.etat().delais.insert(nom, delai);
+    }
+
+    fn rendre<'a, T: Send + 'a>(
+        &self,
+        nom: &'static str,
+        r: Result<T, ErreurApi>,
+    ) -> Reponse<'a, T> {
+        let delai = self.etat().delais.get(nom).copied();
+        Box::pin(async move {
+            if let Some(d) = delai {
+                tokio::time::sleep(d).await;
+            }
+            r
+        })
+    }
+
     /// Lève les pannes.
     pub fn reparer(&self) {
         self.etat().pannes.clear();
@@ -96,6 +118,11 @@ impl ApiFactice {
     /// Publie une autre carte.
     pub fn changer_carte(&self) {
         self.etat().version += 1;
+    }
+
+    /// Fait passer le café à `centimes` sans publier d'autre carte (prix programmé, happy hour).
+    pub fn changer_prix_du_cafe(&self, centimes: i64) {
+        self.etat().prix_cafe = Some(centimes);
     }
 
     /// Adresse rendue pour les paiements, à la place du prestataire simulé.
@@ -131,6 +158,10 @@ impl ApiFactice {
 }
 
 impl Etat {
+    fn prix(&self, code: &str, pu_ttc: i64) -> i64 {
+        self.prix_cafe.filter(|_| code == "CAFE").unwrap_or(pu_ttc)
+    }
+
     fn jeu_hash(&self) -> String {
         format!("{:0128x}", self.version)
     }
@@ -147,6 +178,7 @@ impl Etat {
                         &format!("article {} inconnu", d.code_article),
                     )
                 })?;
+            let pu_ttc = &self.prix(code, *pu_ttc);
             lignes.push(LigneCommandeTableDto {
                 code_article: (*code).to_owned(),
                 libelle: (*libelle).to_owned(),
@@ -202,6 +234,12 @@ impl Etat {
                     return Err(refus(codes::CARTE_CHANGEE, "la carte a changé"));
                 }
                 let calcule = self.calculer(&demande.lignes)?;
+                if demande
+                    .total_affiche
+                    .is_some_and(|t| t != calcule.total_ttc)
+                {
+                    return Err(refus(codes::CARTE_CHANGEE, "le total a changé"));
+                }
                 let n = self.commandes.len() + 1;
                 let en_ligne = demande.mode == ModePaiementDto::EnLigne;
                 let c = CommandeFactice {
@@ -249,15 +287,11 @@ fn creneau(debut: &str) -> CreneauDto {
     }
 }
 
-/// Réponse immédiate.
-fn pret<'a, T: Send + 'a>(r: Result<T, ErreurApi>) -> Reponse<'a, T> {
-    Box::pin(async move { r })
-}
-
 impl ApiVente for ApiFactice {
     fn carte(&self) -> Reponse<'_, CarteSiteDto> {
-        pret(self.appel("carte").map(|e| {
-            CarteSiteDto {
+        self.rendre(
+            "carte",
+            self.appel("carte").map(|e| CarteSiteDto {
                 libelle: "Commande en ligne".to_owned(),
                 carte: CarteDto {
                     jeu_hash: e.jeu_hash(),
@@ -277,7 +311,7 @@ impl ApiVente for ApiFactice {
                             code: (*code).to_owned(),
                             libelle: (*libelle).to_owned(),
                             categorie: (*categorie).to_owned(),
-                            pu_ttc: *pu_ttc,
+                            pu_ttc: e.prix(code, *pu_ttc),
                             prix_barre: (*code == "CROISSANT").then_some(150),
                             taux_bp: Some(550),
                             prix_par_quantite: if *code == "CROISSANT" {
@@ -298,81 +332,94 @@ impl ApiVente for ApiFactice {
                     information_allergenes: "Croissant : gluten, lait".to_owned(),
                 },
                 modes_paiement: vec![ModePaiementDto::EnLigne, ModePaiementDto::AuRetrait],
-            }
-        }))
+            }),
+        )
     }
 
     fn panier(&self, demande: DemandePanierDto) -> Reponse<'_, PanierCalculeDto> {
-        pret(
+        self.rendre(
+            "panier",
             self.appel("panier")
                 .and_then(|e| e.calculer(&demande.lignes)),
         )
     }
 
     fn creneaux(&self, jour: String) -> Reponse<'_, CreneauxDto> {
-        pret(self.appel("creneaux").map(|_| {
-            CreneauxDto {
+        self.rendre(
+            "creneaux",
+            self.appel("creneaux").map(|_| CreneauxDto {
                 creneaux: ["11", "12"]
                     .iter()
                     .map(|h| creneau(&format!("{jour}T{h}:00:00.000Z")))
                     .collect(),
                 jour,
-            }
-        }))
+            }),
+        )
     }
 
     fn commander(&self, commande: NouvelleCommandeDto) -> Reponse<'_, CommandeCreeeDto> {
-        pret(
+        self.rendre(
+            "commander",
             self.appel("commander")
                 .and_then(|mut e| e.enregistrer(commande)),
         )
     }
 
     fn suivre<'a>(&'a self, id: &'a str, secret: &'a str) -> Reponse<'a, CommandeSuivieDto> {
-        pret(
+        self.rendre(
+            "suivre",
             self.appel("suivre")
                 .and_then(|mut e| e.suivie(id, secret).map(|c| c.vue.clone())),
         )
     }
 
     fn payer<'a>(&'a self, id: &'a str, secret: &'a str) -> Reponse<'a, PaiementAOuvrirDto> {
-        pret(self.appel("payer").and_then(|mut e| {
-            let etat = e.suivie(id, secret)?.vue.etat;
-            if etat != EtatCommandeDto::EnPaiement {
-                return Err(refus(codes::PAIEMENT_REFUSE, "commande déjà payée"));
-            }
-            Ok(e.paiement(id))
-        }))
+        self.rendre(
+            "payer",
+            self.appel("payer").and_then(|mut e| {
+                let etat = e.suivie(id, secret)?.vue.etat;
+                if etat != EtatCommandeDto::EnPaiement {
+                    return Err(refus(codes::PAIEMENT_REFUSE, "commande déjà payée"));
+                }
+                Ok(e.paiement(id))
+            }),
+        )
     }
 
     fn ticket<'a>(&'a self, id: &'a str, secret: &'a str) -> Reponse<'a, TicketEnLigneDto> {
-        pret(self.appel("ticket").and_then(|mut e| {
-            let c = e.suivie(id, secret)?;
-            if !c.vue.ticket_disponible {
-                return Err(refus(codes::TICKET_ABSENT, "pas de ticket"));
-            }
-            if c.remises >= 2 {
-                return Err(refus(codes::DUPLICATA_RESPONSABLE, "déjà dupliqué"));
-            }
-            c.remises += 1;
-            Ok(TicketEnLigneDto {
-                numero: "E01-SHOP1-1".to_owned(),
-                texte: "ÉPICERIE DU PORT\nCafé      x2    3,60".to_owned(),
-                duplicata: (c.remises == 2).then_some(1),
-            })
-        }))
+        self.rendre(
+            "ticket",
+            self.appel("ticket").and_then(|mut e| {
+                let c = e.suivie(id, secret)?;
+                if !c.vue.ticket_disponible {
+                    return Err(refus(codes::TICKET_ABSENT, "pas de ticket"));
+                }
+                if c.remises >= 2 {
+                    return Err(refus(codes::DUPLICATA_RESPONSABLE, "déjà dupliqué"));
+                }
+                c.remises += 1;
+                Ok(TicketEnLigneDto {
+                    numero: "E01-SHOP1-1".to_owned(),
+                    texte: "ÉPICERIE DU PORT\nCafé      x2    3,60".to_owned(),
+                    duplicata: (c.remises == 2).then_some(1),
+                })
+            }),
+        )
     }
 
     fn notifier(&self, notification: Notification) -> Reponse<'_, ()> {
-        pret(self.appel("notifier").and_then(|mut e| {
-            let signee = notification.signature.as_deref() == Some("bonne");
-            e.notifications.push(notification);
-            if signee {
-                Ok(())
-            } else {
-                Err(refus(codes::NOTIFICATION, "signature invalide"))
-            }
-        }))
+        self.rendre(
+            "notifier",
+            self.appel("notifier").and_then(|mut e| {
+                let signee = notification.signature.as_deref() == Some("bonne");
+                e.notifications.push(notification);
+                if signee {
+                    Ok(())
+                } else {
+                    Err(refus(codes::NOTIFICATION, "signature invalide"))
+                }
+            }),
+        )
     }
 
     fn simuler(&self, transaction_id: String, issue: IssueSimuleeDto) -> Reponse<'_, ()> {
@@ -383,6 +430,6 @@ impl ApiVente for ApiFactice {
                 EtatCommandeDto::Payee,
             );
         }
-        pret(r)
+        self.rendre("simuler", r)
     }
 }

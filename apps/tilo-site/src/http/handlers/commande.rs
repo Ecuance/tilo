@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tilo_api_types::web::{CommandeCreeeDto, ModePaiementDto, NouvelleCommandeDto, codes};
 
-use super::{annoncer, calculer, indisponible, paiement, tracer, vue_panier};
+use super::{annoncer, calculer, indisponible, paiement, tracer, vue_changement, vue_panier};
 use crate::affichage;
 use crate::api::ApiVente;
 use crate::origine::Origines;
@@ -48,6 +48,8 @@ pub struct Coordonnees {
     /// Carte dont les prix étaient affichés.
     #[validate(required, max_length(128))]
     jeu_hash: String,
+    /// Total affiché (centimes) : comparé par le serveur, jamais facturé (TECH-RES-03).
+    total_affiche: i64,
 }
 
 /// `GET /coordonnees`
@@ -90,6 +92,7 @@ pub async fn create(api: Inject<dyn ApiVente>, session: Session) -> laravel::Res
     Ok(inertia::render(
         "Coordonnees",
         props! {
+            changement => vue_changement(&achat, &panier),
             panier => vue_panier(&panier),
             creneau => affichage::creneau(&creneau.debut, &creneau.fin),
             modes => modes,
@@ -177,6 +180,7 @@ pub async fn store(
         nom: form.nom,
         telephone: form.telephone,
         origine: Some(origines.etiquette(ip)),
+        total_affiche: Some(form.total_affiche),
     };
     let erreur = match api.commander(commande.clone()).await {
         Ok(creee) => {
@@ -212,6 +216,8 @@ pub async fn store(
                     lignes: p.lignes,
                     creneau_debut: p.creneau_debut,
                     mode: p.mode,
+                    // Déjà enregistrée : il n'y a plus de total à comparer.
+                    total_affiche: None,
                     ..commande
                 };
                 match api.commander(renvoi).await {
@@ -233,7 +239,12 @@ pub async fn store(
             )?;
             return Ok(Redirect::to("/coordonnees").into_response());
         }
-        Some(codes::CARTE_CHANGEE) => "/panier",
+        // Rien n'est enregistré : l'ancien et le nouveau total sont montrés, la saisie est gardée.
+        Some(codes::CARTE_CHANGEE) => {
+            achat.total_refuse = Some(form.total_affiche);
+            achat.garder(&session);
+            "/coordonnees"
+        }
         Some(codes::CRENEAU_INDISPONIBLE) => {
             achat.creneau = None;
             achat.garder(&session);

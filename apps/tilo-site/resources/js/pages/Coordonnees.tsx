@@ -2,12 +2,14 @@ import {useRef, type FormEvent} from 'react';
 import {Link, useForm} from '@inertiajs/react';
 import {Button, Heading, RadioList, RadioListItem, TextInput} from '@astryxdesign/core';
 
+import {Changement} from '../composants/Changement';
 import {Etapes} from '../composants/Etapes';
 import {Gabarit} from '../composants/Gabarit';
 import {Recapitulatif} from '../composants/Recapitulatif';
-import type {VuePanier} from '../types';
+import type {TotalChange, VuePanier} from '../types';
 
 export interface Props {
+  changement: TotalChange | null;
   panier: VuePanier;
   creneau: string;
   modes: {code: string; libelle: string}[];
@@ -18,7 +20,7 @@ export interface Props {
 const erreur = (message?: string) => (message ? ({type: 'error', message} as const) : undefined);
 
 /** Coordonnées, mode de paiement et confirmation. */
-export default function Coordonnees({panier, creneau, modes, information_allergenes, cle}: Props) {
+export default function Coordonnees({changement, panier, creneau, modes, information_allergenes, cle}: Props) {
   const {data, setData, post, transform, processing, errors, clearErrors} = useForm({
     nom: '',
     telephone: '',
@@ -34,7 +36,7 @@ export default function Coordonnees({panier, creneau, modes, information_allerge
     // Double clic : un seul envoi ; le serveur écarte de toute façon un doublon par la clé.
     if (verrou.current) return;
     verrou.current = true;
-    transform((d) => ({...d, cle, jeu_hash: panier.jeu_hash}));
+    transform((d) => ({...d, cle, jeu_hash: panier.jeu_hash, total_affiche: panier.total_affiche}));
     post('/commandes', {
       preserveState: true,
       onFinish: () => {
@@ -45,6 +47,7 @@ export default function Coordonnees({panier, creneau, modes, information_allerge
   return (
     <Gabarit titre="Vos coordonnées">
       <Etapes actuelle={3} />
+      <Changement changement={changement} />
       <form onSubmit={confirmer} className="formulaire" noValidate>
         <div className="colonne-saisie">
           <TextInput

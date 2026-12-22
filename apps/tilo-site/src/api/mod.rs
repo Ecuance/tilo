@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Accès du site à `tilo-serveur` (`/v1/web/{site}/…`, contrat [`tilo_api_types::web`]).
 
+mod cache;
 mod factice;
 mod http;
 
@@ -12,6 +13,7 @@ use tilo_api_types::web::{
     IssueSimuleeDto, NouvelleCommandeDto, PaiementAOuvrirDto, PanierCalculeDto, TicketEnLigneDto,
 };
 
+pub use cache::ApiCache;
 pub use factice::ApiFactice;
 pub use http::ApiHttp;
 
@@ -124,6 +126,10 @@ pub const ENTETE_SIGNATURE: &str = "x-tilo-signature";
 pub trait ApiVente: Send + Sync {
     /// Carte, textes obligatoires et modes de paiement.
     fn carte(&self) -> Reponse<'_, CarteSiteDto>;
+    /// Carte relue au serveur, sans cache.
+    fn carte_a_jour(&self) -> Reponse<'_, CarteSiteDto> {
+        self.carte()
+    }
     /// Panier calculé.
     fn panier(&self, demande: DemandePanierDto) -> Reponse<'_, PanierCalculeDto>;
     /// Créneaux d'un jour (`AAAA-MM-JJ`).

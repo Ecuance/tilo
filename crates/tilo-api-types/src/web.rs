@@ -221,6 +221,10 @@ pub struct NouvelleCommandeDto {
     /// limiter les envois d'une même origine. Gardée quelques minutes en mémoire, jamais stockée.
     #[serde(default)]
     pub origine: Option<String>,
+    /// Total TTC montré au client (centimes) : comparé au total recalculé, jamais facturé
+    /// (TECH-RES-03). S'il diffère, la commande est refusée par [`codes::CARTE_CHANGEE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_affiche: Option<i64>,
 }
 
 /// État d'une commande.

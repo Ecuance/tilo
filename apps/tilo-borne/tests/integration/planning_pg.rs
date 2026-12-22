@@ -44,11 +44,14 @@ struct Banc {
     serveur: ChaineServeur,
     app: axum::Router,
     horloge: Arc<HorlogeFixe>,
+    /// Connexion du propriétaire : ce que le service ne peut pas faire.
+    proprietaire: sqlx::PgPool,
 }
 
 /// Plan de salle (CAFE au bar, le reste en cuisine) et catalogue publié.
 async fn banc(rang: u8) -> Option<Banc> {
-    let (depot, _) = base_neuve(rang).await?;
+    let (depot, url) = base_neuve(rang).await?;
+    let proprietaire = sqlx::PgPool::connect(&url).await.unwrap();
     let serveur = ChaineServeur::nouvelle(
         SourceId::nouveau("SRV-E01").unwrap(),
         "Serveur de test",
@@ -89,6 +92,7 @@ async fn banc(rang: u8) -> Option<Banc> {
         serveur,
         app,
         horloge,
+        proprietaire,
     })
 }
 
@@ -159,6 +163,27 @@ impl Banc {
             .enregistrer_bons_preparation("E01", "P-E01-P01", bons, h(MAINTENANT))
             .await
             .unwrap();
+    }
+
+    /// Bouton « Prêt » ou « Servi » de l'écran `/cuisine`.
+    async fn marquer(&self, jeton: &str, bon_id: &str, etat: &str) -> (StatusCode, Value) {
+        let chemin = format!("/api/cuisine/bons/{}/etat", bon_id.replace(':', "%3A"));
+        let corps = Some(json!({"etat": etat}));
+        appel(&self.app, "POST", &chemin, Some(jeton), corps).await
+    }
+
+    async fn sql(&self, sql: &'static str) {
+        sqlx::query(sql).execute(&self.proprietaire).await.unwrap();
+    }
+
+    async fn historique(&self) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT tache, string_agg(etat, ',' ORDER BY rang) FROM preparation.tache_etat \
+             GROUP BY tache ORDER BY tache",
+        )
+        .fetch_all(&self.proprietaire)
+        .await
+        .unwrap()
     }
 
     async fn etat_bon(&self, bon_id: &str) -> String {
@@ -443,28 +468,112 @@ async fn bon_pret_depuis_le_kds_termine_les_taches() {
     let e = b.ecran(None, RoleEcran::Preparateur).await;
     let vue = b.vue(&e).await;
     let vue = b.ok(&e, tache(&vue, "Pizza"), "PRENDRE").await;
-    let chemin = format!(
-        "/api/cuisine/bons/{}/etat",
-        envoi.bon_id.replace(':', "%3A")
-    );
-    let pret = || Some(json!({"etat": "PRET"}));
-    let (s, v) = appel(&b.app, "POST", &chemin, Some(&e), pret()).await;
+    let (s, v) = b.marquer(&e, &envoi.bon_id, "PRET").await;
     assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
     assert!(libelles(&b.vue(&e).await).is_empty());
     // Terminées par la suite prévue (prise, puis fin), jamais directement.
-    let etats: Vec<(String, String)> = sqlx::query_as(
-        "SELECT tache, string_agg(etat, ',' ORDER BY rang) FROM preparation.tache_etat \
-         GROUP BY tache ORDER BY tache",
-    )
-    .fetch_all(b.depot.pool())
-    .await
-    .unwrap();
+    let etats = b.historique().await;
     assert_eq!(etats.len(), 2);
     assert!(etats.iter().all(|(_, e)| e == "EN_COURS,TERMINEE"));
     // Un écran resté sur l'affichage précédent : terminer revient au même, prendre est refusé.
     b.ok(&e, tache(&vue, "Pizza"), "TERMINER").await;
     let (s, _) = b.agir(&e, tache(&vue, "Lasagnes"), "PRENDRE").await;
     assert_eq!(s, StatusCode::CONFLICT);
+}
+
+/// STO-01 : si le bon ne peut pas être marqué, ses tâches ne sont pas terminées ; sinon elles
+/// quitteraient l'écran alors que rien n'est prêt. « Prêt » puis « Servi » sous `caisse_app`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bon_non_marque_ses_taches_restent_a_faire() {
+    let Some(b) = banc(18).await else { return };
+    let envoi = bon(
+        1,
+        "CUISINE",
+        NatureBon::Envoi,
+        &[(1, "Pizza", 1), (2, "Lasagnes", 1)],
+    );
+    b.bons(std::slice::from_ref(&envoi)).await;
+    let e = b.ecran(None, RoleEcran::Preparateur).await;
+    b.sql("REVOKE INSERT ON restauration.bon_etat FROM caisse_app")
+        .await;
+    let (s, v) = b.marquer(&e, &envoi.bon_id, "PRET").await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    assert!(b.historique().await.is_empty(), "aucune tâche touchée");
+    assert_eq!(libelles(&b.vue(&e).await), ["Lasagnes", "Pizza"]);
+
+    b.sql("GRANT INSERT ON restauration.bon_etat TO caisse_app")
+        .await;
+    for (etat, attendu) in [("PRET", "PRET"), ("SERVI", "SERVI")] {
+        let (s, v) = b.marquer(&e, &envoi.bon_id, etat).await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+        assert_eq!(b.etat_bon(&envoi.bon_id).await, attendu);
+    }
+    assert!(
+        b.historique()
+            .await
+            .iter()
+            .all(|(_, h)| h == "EN_COURS,TERMINEE")
+    );
+    // Bon marqué, tâches en panne : le bon fait foi, elles ne reviennent pas à l'écran.
+    let autre = bon(2, "CUISINE", NatureBon::Envoi, &[(3, "Salade", 1)]);
+    b.bons(std::slice::from_ref(&autre)).await;
+    b.sql("REVOKE INSERT ON preparation.tache_etat FROM caisse_app")
+        .await;
+    let (s, v) = b.marquer(&e, &autre.bon_id, "PRET").await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    assert!(libelles(&b.vue(&e).await).is_empty());
+}
+
+/// SB-08 : une cuisine équipée de `/cuisine` seul voit les commandes du site, à l'heure promise,
+/// par poste ; leur état se suit au planning.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commandes_du_site_sur_l_ecran_des_bons() {
+    let Some(b) = banc(19).await else { return };
+    let id = b.commande_du_site().await;
+    let bar = b.ecran(Some("BAR"), RoleEcran::Preparateur).await;
+    let bons = async || {
+        let (s, v) = appel(&b.app, "GET", "/api/cuisine/bons", Some(&bar), None).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v["bons"].as_array().unwrap().clone()
+    };
+    let lus = bons().await;
+    assert_eq!(lus.len(), 1, "{lus:?}");
+    assert_eq!(lus[0]["origine"], "SITE");
+    assert_eq!(lus[0]["source"], "Site n° 1");
+    assert_eq!(lus[0]["pour"], "12:00");
+    assert_eq!(lus[0]["lignes"].as_array().unwrap().len(), 1);
+    assert!(!lus[0].to_string().contains("Camille"));
+    let (s, v) = b
+        .marquer(&bar, lus[0]["bon_id"].as_str().unwrap(), "PRET")
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    for etat in [EtatCommandeWeb::EnPreparation, EtatCommandeWeb::Prete] {
+        assert_eq!(bons().await.len(), 1);
+        b.depot
+            .changer_etat_commande_web("SHOP1", &id, etat, "KDS:x", None, h(MAINTENANT))
+            .await
+            .unwrap();
+    }
+    assert!(bons().await.is_empty(), "prête : retirée");
+}
+
+/// DOM-05 : la borne et le site partagent `tilo_preparation::travail` ; une annulation reçue par la
+/// cuisine n'arrête pas la même ligne partie au bar.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn annulation_vise_d_abord_son_poste() {
+    let Some(b) = banc(20).await else { return };
+    let mut bar = bon(2, "BAR", NatureBon::Envoi, &[(1, "Planche", 1)]);
+    bar.emis_le = "2027-01-04T10:45:01.000Z".into();
+    b.bons(&[
+        bon(1, "CUISINE", NatureBon::Envoi, &[(1, "Planche", 1)]),
+        bar,
+        bon(3, "CUISINE", NatureBon::Annulation, &[(1, "Planche", 1)]),
+    ])
+    .await;
+    let e = b.ecran(None, RoleEcran::Preparateur).await;
+    let vue = b.vue(&e).await;
+    assert_eq!(libelles(&vue), ["Planche"]);
+    assert_eq!(tache(&vue, "Planche")["poste"], "BAR");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -513,7 +622,7 @@ async fn preparateur_ne_reaffecte_pas() {
     // L'acteur inscrit est l'écran, jamais un prénom.
     let acteurs: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT acteur FROM preparation.tache_etat")
-            .fetch_all(b.depot.pool())
+            .fetch_all(&b.proprietaire)
             .await
             .unwrap();
     assert!(acteurs.iter().all(|a| a.starts_with("KDS:")), "{acteurs:?}");
