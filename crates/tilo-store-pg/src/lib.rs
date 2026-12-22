@@ -24,6 +24,7 @@ pub mod archivage;
 pub mod borne;
 pub mod catalogue;
 pub mod consultation;
+mod controle;
 pub mod export;
 pub mod facturation;
 pub mod organisation;
@@ -31,6 +32,9 @@ pub mod restauration;
 
 use std::collections::BTreeMap;
 
+use controle::{
+    RefusContenu, Suite, controler_contenu, dernier_jet, empreinte_piece, refus_de_chaine,
+};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Postgres, Row, Transaction};
 use tilo_fiscal::accuse::{AccuseReception, TYPE_ACCUSE};
@@ -199,6 +203,15 @@ pub enum ResultatLot {
         motif: String,
         /// Invariant ou exigence (ex. `INV-INALT-01`).
         invariant: &'static str,
+    },
+    /// Type, code JET, politique ou moteur inconnu de cette version du serveur, dans un
+    /// enregistrement bien signé (poste mis à jour avant le serveur) : lot refusé et conservé en
+    /// quarantaine, sans être qualifié d'altération ni bloquer la source.
+    NonPrisEnCharge {
+        /// `seq` en cause.
+        seq: Option<u64>,
+        /// Description.
+        motif: String,
     },
     /// Source bloquée : intervention humaine.
     SourceBloquee,
@@ -540,7 +553,8 @@ impl DepotPg {
     /// Ingère un lot comme [`Self::ingerer_lot`], puis, dans la même transaction, scelle dans la
     /// chaîne de `serveur` l'accusé `ACCUSE_RECEPTION` (lot accepté ; renvoi idempotent de même
     /// `a_seq` : accusé d'origine, MS § 7.3). Au refus, inscrit au JET serveur `TROU_DETECTE`,
-    /// `FORK_DETECTE` + `SOURCE_BLOQUEE` (la source est bloquée) ou `ANOMALIE_INTEGRITE`.
+    /// `FORK_DETECTE` + `SOURCE_BLOQUEE` (la source est bloquée) ou `ANOMALIE_INTEGRITE` (suivi de
+    /// `SOURCE_BLOQUEE` pour une clôture incohérente, CL § 9).
     /// `recu_le` est l'heure serveur (NTP).
     pub async fn ingerer_lot_contresigne(
         &self,
@@ -637,6 +651,18 @@ impl DepotPg {
             let identique = stocke
                 .as_deref()
                 .is_some_and(|h| recalcule.is_some_and(|r| r.octets().as_slice() == h));
+            if identique && Some(enr.hash) != recalcule {
+                // Contenu connu, mais hash déclaré faux : il ne doit jamais atteindre l'accusé
+                // (INV-INALT-01, INV-INALT-10).
+                drop(tx);
+                let refus = RefusContenu {
+                    seq: Some(seq),
+                    motif: "hash déclaré différent du hash recalculé".to_owned(),
+                    invariant: "INV-INALT-01",
+                    suite: Suite::Invalide,
+                };
+                return self.refuser(source, lot, brut, serveur, refus).await;
+            }
             if !identique {
                 drop(tx);
                 tracing::warn!(source = %source, seq, "fork détecté : lot en quarantaine");
@@ -647,6 +673,7 @@ impl DepotPg {
                         let hash_recu = recalcule.unwrap_or(enr.hash);
                         self.fork(
                             srv,
+                            empreinte_piece(Some(enr), brut),
                             recu_le,
                             source,
                             seq,
@@ -658,7 +685,8 @@ impl DepotPg {
                         .await?;
                     }
                     None => {
-                        self.quarantaine(source, Some(seq), "FORK", motif, brut)
+                        let piece = empreinte_piece(Some(enr), brut);
+                        self.quarantaine(source, Some(seq), "FORK", motif, brut, piece)
                             .await?;
                     }
                 }
@@ -724,26 +752,14 @@ impl DepotPg {
             anomalies.extend(verifier_chronologie(precedent, &nouveaux, tolerance));
             anomalies.sort_by_key(|a| a.index);
         }
-        if let Some(anomalie) = anomalies.first() {
-            let motif = anomalie.nature.to_string();
-            let invariant = anomalie.nature.invariant();
+        // 3 ter. Contenu : décodage strict par type et recalcul des clôtures (MS § 7.2 étape 4).
+        let refus = match refus_de_chaine(&anomalies, &nouveaux) {
+            Some(r) => Some(r),
+            None => controler_contenu(&mut tx, source, dernier_seq, &nouveaux).await?,
+        };
+        if let Some(refus) = refus {
             drop(tx);
-            tracing::warn!(source = %source, seq = ?anomalie.seq, %motif, "lot invalide : quarantaine");
-            match serveur {
-                Some((srv, recu_le)) => {
-                    self.invalide(srv, recu_le, source, anomalie.seq, &motif, invariant, brut)
-                        .await?;
-                }
-                None => {
-                    self.quarantaine(source, anomalie.seq, "INVALIDE", &motif, brut)
-                        .await?;
-                }
-            }
-            return sans_accuse(ResultatLot::Invalide {
-                seq: anomalie.seq,
-                motif,
-                invariant,
-            });
+            return self.refuser(source, lot, brut, serveur, refus).await;
         }
 
         // 4. Insertion (les triggers revérifient contiguïté et double signature).
@@ -777,6 +793,57 @@ impl DepotPg {
                 idempotent: false,
             },
             accuse,
+        })
+    }
+
+    /// Refuse un lot : quarantaine et, avec une chaîne serveur, JET (et blocage) selon la suite
+    /// donnée. Un refus déjà conservé pour la même pièce n'ajoute rien.
+    async fn refuser(
+        &self,
+        source: &SourceId,
+        lot: &[EnregistrementScelle],
+        brut: &[u8],
+        serveur: Option<(&ChaineServeur, Horodatage)>,
+        refus: RefusContenu,
+    ) -> Result<IssueLot, ErreurDepot> {
+        tracing::warn!(source = %source, seq = ?refus.seq, motif = %refus.motif, suite = ?refus.suite,
+            "lot refusé : quarantaine");
+        let en_cause = lot.iter().find(|e| Some(e.en_tete.seq.get()) == refus.seq);
+        let piece = empreinte_piece(en_cause, brut);
+        let resultat = if refus.suite == Suite::NonPrisEnCharge {
+            self.quarantaine(
+                source,
+                refus.seq,
+                "NON_PRIS_EN_CHARGE",
+                &refus.motif,
+                brut,
+                piece,
+            )
+            .await?;
+            ResultatLot::NonPrisEnCharge {
+                seq: refus.seq,
+                motif: refus.motif,
+            }
+        } else {
+            match serveur {
+                Some((srv, recu_le)) => {
+                    self.invalide(srv, recu_le, source, &refus, brut, piece)
+                        .await?;
+                }
+                None => {
+                    self.quarantaine(source, refus.seq, "INVALIDE", &refus.motif, brut, piece)
+                        .await?;
+                }
+            }
+            ResultatLot::Invalide {
+                seq: refus.seq,
+                motif: refus.motif,
+                invariant: refus.invariant,
+            }
+        };
+        Ok(IssueLot {
+            resultat,
+            accuse: None,
         })
     }
 
@@ -866,17 +933,9 @@ impl DepotPg {
         serveur: &ChaineServeur,
         etat: &mut EtatChaine,
     ) -> Result<(), ErreurDepot> {
-        let canon: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT canon FROM fiscal.enregistrement WHERE source_id = $1 AND type_enr = 'JET' \
-             ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(serveur.source_id.as_str())
-        .fetch_optional(&mut **tx)
-        .await?;
-        let Some(canon) = canon else {
+        let Some(dernier) = dernier_jet(tx, &serveur.source_id).await? else {
             return Ok(());
         };
-        let dernier = EvenementJet::depuis_canon(&canon).map_err(donnee)?;
         if dernier.version_logicielle == serveur.version {
             return Ok(());
         }
@@ -936,7 +995,8 @@ impl DepotPg {
         Ok(enr)
     }
 
-    /// JET `TROU_DETECTE` (INA § 6.4.8) : le serveur ne comble jamais un trou.
+    /// JET `TROU_DETECTE` (INA § 6.4.8) : le serveur ne comble jamais un trou. Un trou encore
+    /// ouvert (même `seq` attendu) n'est inscrit qu'une fois, quel que soit le nombre de renvois.
     async fn jet_trou(
         &self,
         serveur: &ChaineServeur,
@@ -955,9 +1015,33 @@ impl DepotPg {
             ],
         )?;
         let mut tx = self.pool.begin().await?;
+        // Verrou de la source : deux renvois simultanés n'inscrivent pas deux fois le même trou.
+        lire_tete(&mut tx, source.as_str(), true).await?;
+        let deja: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM fiscal.trou_signale \
+             WHERE source_id = $1 AND attendu = $2)",
+        )
+        .bind(source.as_str())
+        .bind(vers_i64(attendu)?)
+        .fetch_one(&mut *tx)
+        .await?;
+        if deja {
+            return Ok(());
+        }
         let mut etat = self.etat_serveur(&mut tx, serveur).await?;
-        self.jet_serveur(&mut tx, serveur, &mut etat, &evenement)
+        let enr = self
+            .jet_serveur(&mut tx, serveur, &mut etat, &evenement)
             .await?;
+        sqlx::query(
+            "INSERT INTO fiscal.trou_signale (source_id, attendu, jet_source_id, jet_seq) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(source.as_str())
+        .bind(vers_i64(attendu)?)
+        .bind(serveur.source_id.as_str())
+        .bind(vers_i64(enr.en_tete.seq.get())?)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -968,6 +1052,7 @@ impl DepotPg {
     async fn fork(
         &self,
         serveur: &ChaineServeur,
+        piece: Empreinte512,
         recu_le: Horodatage,
         source: &SourceId,
         seq: u64,
@@ -978,8 +1063,12 @@ impl DepotPg {
     ) -> Result<(), ErreurDepot> {
         let mut tx = self.pool.begin().await?;
         lire_tete(&mut tx, source.as_str(), true).await?;
-        let quarantaine_id =
-            inserer_quarantaine(&mut tx, source, Some(seq), "FORK", motif, brut).await?;
+        let Some(quarantaine_id) =
+            inserer_quarantaine(&mut tx, source, Some(seq), "FORK", motif, brut, piece).await?
+        else {
+            // Fork déjà inscrit par un envoi simultané : source bloquée dans la même transaction.
+            return Ok(());
+        };
         let mut etat = self.etat_serveur(&mut tx, serveur).await?;
         let fork = serveur.evenement(
             CodeJet::ForkDetecte,
@@ -996,47 +1085,78 @@ impl DepotPg {
             ],
         )?;
         let enr_fork = self.jet_serveur(&mut tx, serveur, &mut etat, &fork).await?;
-        let blocage = serveur.evenement(
-            CodeJet::SourceBloquee,
-            recu_le,
-            vec![
-                ("source", ValeurCanonique::chaine(source.as_str())),
-                ("motif", ValeurCanonique::chaine("FORK")),
-                ("evenement_ref", reference_canon(&enr_fork)?),
-            ],
-        )?;
-        let enr_blocage = self
-            .jet_serveur(&mut tx, serveur, &mut etat, &blocage)
-            .await?;
-        sqlx::query("SELECT fiscal.bloquer_source($1, $2, $3, $4)")
-            .bind(source.as_str())
-            .bind("FORK")
-            .bind(serveur.source_id.as_str())
-            .bind(vers_i64(enr_blocage.en_tete.seq.get())?)
-            .execute(&mut *tx)
-            .await?;
+        self.bloquer(
+            &mut tx, serveur, &mut etat, recu_le, source, "FORK", &enr_fork,
+        )
+        .await?;
         tx.commit().await?;
         tracing::error!(source = %source, seq, "source bloquée après fork");
         Ok(())
     }
 
-    /// Lot invalide (hash, signature, invariant) : quarantaine et JET `ANOMALIE_INTEGRITE`.
+    /// Bloque `source` (423 ensuite) : JET `SOURCE_BLOQUEE` citant `evenement`, puis blocage.
     #[allow(clippy::too_many_arguments)]
+    async fn bloquer(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        serveur: &ChaineServeur,
+        etat: &mut EtatChaine,
+        recu_le: Horodatage,
+        source: &SourceId,
+        motif: &str,
+        evenement: &EnregistrementScelle,
+    ) -> Result<(), ErreurDepot> {
+        let blocage = serveur.evenement(
+            CodeJet::SourceBloquee,
+            recu_le,
+            vec![
+                ("source", ValeurCanonique::chaine(source.as_str())),
+                ("motif", ValeurCanonique::chaine(motif)),
+                ("evenement_ref", reference_canon(evenement)?),
+            ],
+        )?;
+        let enr_blocage = self.jet_serveur(tx, serveur, etat, &blocage).await?;
+        sqlx::query("SELECT fiscal.bloquer_source($1, $2, $3, $4)")
+            .bind(source.as_str())
+            .bind(motif)
+            .bind(serveur.source_id.as_str())
+            .bind(vers_i64(enr_blocage.en_tete.seq.get())?)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
+    /// Lot invalide (hash, signature, invariant) : quarantaine et JET `ANOMALIE_INTEGRITE`, une
+    /// seule fois par pièce ; clôture incohérente : la source est en plus bloquée (CL § 9).
     async fn invalide(
         &self,
         serveur: &ChaineServeur,
         recu_le: Horodatage,
         source: &SourceId,
-        seq: Option<u64>,
-        motif: &str,
-        invariant: &str,
+        refus: &RefusContenu,
         brut: &[u8],
+        piece: Empreinte512,
     ) -> Result<(), ErreurDepot> {
+        let RefusContenu {
+            seq,
+            motif,
+            invariant,
+            suite,
+        } = refus;
         let mut tx = self.pool.begin().await?;
-        let quarantaine_id =
-            inserer_quarantaine(&mut tx, source, seq, "INVALIDE", motif, brut).await?;
+        // Ordre des verrous : poste → SRV (MS § 7.2 étape 5).
+        lire_tete(&mut tx, source.as_str(), true).await?;
+        let Some(quarantaine_id) =
+            inserer_quarantaine(&mut tx, source, *seq, "INVALIDE", motif, brut, piece).await?
+        else {
+            return Ok(());
+        };
+        let nature = match suite {
+            Suite::Bloquer => "INVARIANT",
+            Suite::Invalide | Suite::NonPrisEnCharge => "LOT_INVALIDE",
+        };
         let mut details = vec![
-            ("nature", ValeurCanonique::chaine("LOT_INVALIDE")),
+            ("nature", ValeurCanonique::chaine(nature)),
             ("invariant_id", ValeurCanonique::chaine(invariant)),
             ("source", ValeurCanonique::chaine(source.as_str())),
             (
@@ -1045,12 +1165,18 @@ impl DepotPg {
             ),
         ];
         if let Some(seq) = seq {
-            details.push(("seq", entier_canon(seq)?));
+            details.push(("seq", entier_canon(*seq)?));
         }
         let evenement = serveur.evenement(CodeJet::AnomalieIntegrite, recu_le, details)?;
         let mut etat = self.etat_serveur(&mut tx, serveur).await?;
-        self.jet_serveur(&mut tx, serveur, &mut etat, &evenement)
+        let enr = self
+            .jet_serveur(&mut tx, serveur, &mut etat, &evenement)
             .await?;
+        if *suite == Suite::Bloquer {
+            let motif = "CLOTURE_INCOHERENTE";
+            self.bloquer(&mut tx, serveur, &mut etat, recu_le, source, motif, &enr)
+                .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -1062,9 +1188,11 @@ impl DepotPg {
         code: &str,
         motif: &str,
         brut: &[u8],
+        piece: Empreinte512,
     ) -> Result<(), ErreurDepot> {
         let mut tx = self.pool.begin().await?;
-        inserer_quarantaine(&mut tx, source, seq, code, motif, brut).await?;
+        lire_tete(&mut tx, source.as_str(), true).await?;
+        inserer_quarantaine(&mut tx, source, seq, code, motif, brut, piece).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -1148,6 +1276,8 @@ fn reference_canon(enr: &EnregistrementScelle) -> Result<ValeurCanonique, Erreur
     ]))
 }
 
+/// Conserve un lot refusé, une seule fois par pièce (`piece`, voir `empreinte_piece`) : `None` si
+/// elle est déjà en quarantaine. À appeler sous le verrou de la tête de `source`.
 async fn inserer_quarantaine(
     tx: &mut Transaction<'_, Postgres>,
     source: &SourceId,
@@ -1155,18 +1285,33 @@ async fn inserer_quarantaine(
     code: &str,
     motif: &str,
     brut: &[u8],
-) -> Result<i64, ErreurDepot> {
-    Ok(sqlx::query_scalar(
-        "INSERT INTO fiscal.quarantaine (source_id, seq, motif_code, motif, contenu) \
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    piece: Empreinte512,
+) -> Result<Option<i64>, ErreurDepot> {
+    let deja: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM fiscal.quarantaine \
+         WHERE source_id = $1 AND motif_code = $2 AND empreinte = $3)",
+    )
+    .bind(source.as_str())
+    .bind(code)
+    .bind(piece.octets().as_slice())
+    .fetch_one(&mut **tx)
+    .await?;
+    if deja {
+        return Ok(None);
+    }
+    let id = sqlx::query_scalar(
+        "INSERT INTO fiscal.quarantaine (source_id, seq, motif_code, motif, contenu, empreinte) \
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
     )
     .bind(source.as_str())
     .bind(seq.map(vers_i64).transpose()?)
     .bind(code)
     .bind(motif)
     .bind(brut)
+    .bind(piece.octets().as_slice())
     .fetch_one(&mut **tx)
-    .await?)
+    .await?;
+    Ok(Some(id))
 }
 
 /// Dernière `VERSION_LOGICIEL` de la chaîne `source` (TECH-VERS-01 : comparaison de
@@ -1205,20 +1350,12 @@ async fn derniere_version_logiciel(
     }
 }
 
-/// Relit un enregistrement scellé complet (en-tête, canon, hash, signatures).
-async fn charger_enregistrement(
-    tx: &mut Transaction<'_, Postgres>,
-    source: &str,
-    seq: i64,
+/// En-tête, canon et hash d'une ligne de `fiscal.enregistrement` (signatures non relues).
+fn enregistrement_sans_signatures(
+    ligne: &sqlx::postgres::PgRow,
 ) -> Result<EnregistrementScelle, ErreurDepot> {
-    let ligne = sqlx::query(
-        "SELECT type_enr, num_doc, hash_alg, canon_v, politique_id, prev_hash, prev_type_hash, \
-         hash, canon FROM fiscal.enregistrement WHERE source_id = $1 AND seq = $2",
-    )
-    .bind(source)
-    .bind(seq)
-    .fetch_one(&mut **tx)
-    .await?;
+    let source: String = ligne.try_get("source_id")?;
+    let seq: i64 = ligne.try_get("seq")?;
     let type_enr: String = ligne.try_get("type_enr")?;
     let num_doc: i64 = ligne.try_get("num_doc")?;
     let hash_alg: i16 = ligne.try_get("hash_alg")?;
@@ -1229,7 +1366,7 @@ async fn charger_enregistrement(
     let hash: Vec<u8> = ligne.try_get("hash")?;
     let canon: Vec<u8> = ligne.try_get("canon")?;
     let en_tete = EnTete {
-        source_id: SourceId::nouveau(source).map_err(donnee)?,
+        source_id: SourceId::nouveau(&source).map_err(donnee)?,
         seq: Seq::depuis_lecture(vers_u64(seq)?).map_err(donnee)?,
         type_enr: TypeEnr::nouveau(&type_enr).map_err(donnee)?,
         num_doc: NumDoc::depuis_lecture(vers_u64(num_doc)?).map_err(donnee)?,
@@ -1241,6 +1378,29 @@ async fn charger_enregistrement(
         prev_hash: empreinte(&prev_hash)?,
         prev_type_hash: prev_type_hash.as_deref().map(empreinte).transpose()?,
     };
+    Ok(EnregistrementScelle {
+        en_tete,
+        canon,
+        hash: empreinte(&hash)?,
+        signatures: Vec::new(),
+    })
+}
+
+/// Relit un enregistrement scellé complet (en-tête, canon, hash, signatures).
+async fn charger_enregistrement(
+    tx: &mut Transaction<'_, Postgres>,
+    source: &str,
+    seq: i64,
+) -> Result<EnregistrementScelle, ErreurDepot> {
+    let ligne = sqlx::query(
+        "SELECT source_id, seq, type_enr, num_doc, hash_alg, canon_v, politique_id, prev_hash, \
+         prev_type_hash, hash, canon FROM fiscal.enregistrement WHERE source_id = $1 AND seq = $2",
+    )
+    .bind(source)
+    .bind(seq)
+    .fetch_one(&mut **tx)
+    .await?;
+    let mut enr = enregistrement_sans_signatures(&ligne)?;
     let lignes = sqlx::query(
         "SELECT role, alg_id, key_id, valeur FROM fiscal.signature \
          WHERE source_id = $1 AND seq = $2 ORDER BY idx",
@@ -1249,7 +1409,6 @@ async fn charger_enregistrement(
     .bind(seq)
     .fetch_all(&mut **tx)
     .await?;
-    let mut signatures = Vec::with_capacity(lignes.len());
     for l in lignes {
         let role: String = l.try_get("role")?;
         let alg: i32 = l.try_get("alg_id")?;
@@ -1261,7 +1420,7 @@ async fn charger_enregistrement(
             "TEMOIN" => RoleSignature::Temoin,
             autre => return Err(donnee(format!("rôle de signature inconnu {autre}"))),
         };
-        signatures.push(SignatureEnregistrement {
+        enr.signatures.push(SignatureEnregistrement {
             alg_id: AlgId::depuis_code(
                 u16::try_from(alg).map_err(|_| donnee("alg_id hors plage"))?,
             ),
@@ -1270,12 +1429,7 @@ async fn charger_enregistrement(
             valeur,
         });
     }
-    Ok(EnregistrementScelle {
-        en_tete,
-        canon,
-        hash: empreinte(&hash)?,
-        signatures,
-    })
+    Ok(enr)
 }
 
 /// Lit (et verrouille si demandé) la tête d'une source.

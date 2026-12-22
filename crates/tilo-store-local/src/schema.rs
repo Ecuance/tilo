@@ -6,6 +6,7 @@
 //! courante. Le schéma obtenu sert d'**empreinte de référence** : au démarrage, le schéma du
 //! fichier doit être identique, triggers compris (un trigger supprimé ou modifié = base altérée).
 
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{Connection, TransactionBehavior};
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::hachage::sha512;
@@ -42,6 +43,51 @@ pub const TABLES_AJOUT_SEUL: [&str; 7] = [
     "signature",
     "accuse",
 ];
+
+/// Garde de la connexion du poste, posée après les migrations (défense en profondeur, INA
+/// § 3.10) : SQLite refuse dès la préparation tout `UPDATE` ou `DELETE` d'une table fiscale, toute
+/// modification du schéma, `ATTACH`, et tout `PRAGMA` qui affaiblirait les triggers. Les tables
+/// non fiscales du fichier restent libres.
+pub(crate) fn garde(ctx: AuthContext<'_>) -> Authorization {
+    let fiscale = |t: &str| TABLES_AJOUT_SEUL.iter().any(|f| f.eq_ignore_ascii_case(t));
+    let refuse = match ctx.action {
+        AuthAction::Update { table_name, .. } | AuthAction::Delete { table_name } => {
+            fiscale(table_name)
+        }
+        AuthAction::CreateTable { .. }
+        | AuthAction::CreateIndex { .. }
+        | AuthAction::CreateTrigger { .. }
+        | AuthAction::CreateView { .. }
+        | AuthAction::CreateVtable { .. }
+        | AuthAction::DropTable { .. }
+        | AuthAction::DropIndex { .. }
+        | AuthAction::DropTrigger { .. }
+        | AuthAction::DropView { .. }
+        | AuthAction::DropVtable { .. }
+        | AuthAction::AlterTable { .. }
+        | AuthAction::Attach { .. }
+        | AuthAction::Detach { .. } => true,
+        AuthAction::Pragma {
+            pragma_name,
+            pragma_value: Some(_),
+        } => [
+            "recursive_triggers",
+            "foreign_keys",
+            "ignore_check_constraints",
+            "writable_schema",
+            "trusted_schema",
+            "synchronous",
+        ]
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(pragma_name)),
+        _ => false,
+    };
+    if refuse {
+        Authorization::Deny
+    } else {
+        Authorization::Allow
+    }
+}
 
 /// Migration 1 : tables, contrôles de contiguïté, de mode et de cohérence des accusés.
 const MIGRATION_1: &str = r"

@@ -28,6 +28,8 @@ tracing.workspace = true
 tilo-essais-pg.workspace = true
 tilo-referentiel.workspace = true
 tempfile.workspace = true
+# Banc de scellement (tickets et clôtures réels du poste) : recalcul des Z à l'ingestion.
+tilo-scellement.workspace = true
 tilo-verify.workspace = true # test de bout en bout de l'export (archivage.md § 14)
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 

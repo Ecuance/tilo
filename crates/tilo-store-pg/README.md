@@ -15,10 +15,11 @@ base pgrust du homelab.
 - **Enrôlement** d'une source (genèse calculée par `tilo-fiscal`, clés publiques).
 - **Ingestion d'un lot** : verrou de ligne de la tête (`SELECT … FOR UPDATE`), idempotence, refus
   des trous et des forks, **vérification complète par `tilo-fiscal`** (hash, chaînage, compteurs,
-  politique, double signature vérifiée par deux implémentations), puis insertion (règle 8).
+  politique, double signature vérifiée par deux implémentations), décodage strict de chaque type et **recalcul des clôtures**
+  (module `controle`, CL § 9), puis insertion (règle 8).
 - **Chaîne du serveur** (`SRV-<etab>`) : accusé `ACCUSE_RECEPTION` doublement signé dans la même
   transaction ; au refus, JET `TROU_DETECTE`, `FORK_DETECTE` + `SOURCE_BLOQUEE` ou
-  `ANOMALIE_INTEGRITE` (TECH-JET-01, TECH-JET-02).
+  `ANOMALIE_INTEGRITE` (TECH-JET-01, TECH-JET-02), une seule fois par anomalie.
 - Modules : `catalogue` (édition et publication du référentiel), `organisation`
   (établissements, caisses), `borne`, `consultation`, `export` (export de contrôle vérifié par
   `tilo-verify`, TECH-ACCES-01), `archivage` (registre des archives, LEG-ARCH-*),

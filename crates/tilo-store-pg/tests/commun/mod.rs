@@ -10,12 +10,14 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
 use tilo_fiscal::politique::{PolitiqueVerification, RegistrePolitiques};
 use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_store_pg::{DepotPg, Enrolement};
+
+pub mod ticket_reel;
+pub use ticket_reel::ticket;
 
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 static VERROU: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -41,21 +43,6 @@ pub async fn base_neuve() -> Option<(DepotPg, String)> {
     let depot = DepotPg::connecter(&url_test).await.unwrap();
     depot.migrer().await.unwrap();
     Some((depot, url_test))
-}
-
-pub fn ticket(n: i64) -> Vec<u8> {
-    canon::encoder(&ValeurCanonique::objet([
-        ("t", ValeurCanonique::chaine("TICKET")),
-        ("v", ValeurCanonique::Entier(1)),
-        ("numero", ValeurCanonique::Entier(n)),
-        ("montant_ttc", ValeurCanonique::Entier(n * 125)),
-        ("date_metier", ValeurCanonique::chaine("2027-01-15")),
-        (
-            "horodatage",
-            ValeurCanonique::chaine("2027-01-15T10:42:07.123Z"),
-        ),
-    ]))
-    .unwrap()
 }
 
 pub struct Poste {
@@ -103,7 +90,9 @@ impl Poste {
 
     /// Tickets n = de..=a.
     pub fn tickets(&self, etat: &mut EtatChaine, de: i64, a: i64) -> Vec<EnregistrementScelle> {
-        (de..=a).map(|n| self.sceller(etat, ticket(n))).collect()
+        (de..=a)
+            .map(|n| self.sceller(etat, ticket(&self.source, n)))
+            .collect()
     }
 }
 

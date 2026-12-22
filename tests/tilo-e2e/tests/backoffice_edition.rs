@@ -33,12 +33,12 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
-use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::signature::{Signataire as _, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
 use tilo_fiscal::trousseau::{CleVerification, Trousseau};
 use tilo_referentiel::modele::{Contenu, TypeListe};
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
-use tilo_store_pg::{ChaineServeur, DepotPg};
+use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 use tilo_sync::{ClientSync, ConfigSync};
 
 const SERVEUR: &str = "SRV-E01";
@@ -525,6 +525,18 @@ async fn edition_double_validation_publication_et_lecture_par_un_poste(
         VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
     )
     .unwrap();
+    // Seul un poste enrôlé lit le référentiel et les commandes de son établissement.
+    depot
+        .enroler(&Enrolement {
+            siren: Siren::nouveau("123456789").unwrap(),
+            source_id: SourceId::nouveau("P-E01-P01").unwrap(),
+            libelle: "Caisse 1".to_owned(),
+            spki_pq: SignataireMlDsa87::generer().unwrap().spki_der().to_vec(),
+            spki_cl: SignataireEcdsaP384::generer().unwrap().spki_der().to_vec(),
+            source_precedente: None,
+        })
+        .await
+        .unwrap();
     let ca_serveur = Autorite::nouvelle("Tilo CA serveur (test)");
     let ca_postes = Autorite::nouvelle("Tilo CA postes (test)");
     let ecouteur = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

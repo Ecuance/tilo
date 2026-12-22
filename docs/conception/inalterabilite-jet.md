@@ -226,7 +226,8 @@ Règles :
 
 ### 3.3 Triggers d'interdiction et de contiguïté
 
-- `fiscal.interdit()` (MS § 3.6) sur **chaque** table des schémas `fiscal` et `referentiel` : `BEFORE UPDATE OR DELETE … FOR EACH ROW` et `BEFORE TRUNCATE … FOR EACH STATEMENT`. Les triggers de ligne d'une table partitionnée sont clonés sur ses partitions ; les triggers d'instruction `TRUNCATE` sont créés **en plus sur chaque partition** par la migration **[à vérifier : clonage des triggers d'instruction sur les partitions]**.
+- `fiscal.interdit()` (MS § 3.6) sur **chaque** table des schémas `fiscal` et `referentiel` : `BEFORE UPDATE OR DELETE … FOR EACH ROW` et `BEFORE TRUNCATE … FOR EACH STATEMENT`. Les triggers de ligne d'une table partitionnée sont clonés sur ses partitions ; les triggers d'instruction `TRUNCATE` sont créés **en plus sur chaque partition** par la migration (`fiscal.proteger_partition`, migration 0009) : vérifié sur PostgreSQL 18, ils ne sont pas clonés.
+- **Aucun ajout tardif** (migration 0009, `t_conforme`) : une ligne d'`enregistrement` ou une signature `EMETTEUR` n'est admise que dans la transaction qui ajoute sa position à `chaine_index`, une seule fois et avec les mêmes valeurs ; une sur-signature ou un témoin ultérieur exige une clé de source serveur.
 - **Contiguïté** (`fiscal.controler_contiguite()`, `BEFORE INSERT` sur `chaine_index`) : sous le verrou de la ligne `tete_chaine`, exige `NEW.seq = dernier_seq + 1`, `NEW.prev_hash = dernier_hash`, `NEW.num_doc = dernier_num_doc(type) + 1`, `NEW.prev_type_hash = dernier_hash_type(type)` (ou NULL si premier de son type).
 - **Avancement du registre** (`fiscal.avancer_tete()`, `AFTER INSERT` sur `chaine_index`).
 - **Monotonie du registre** (`fiscal.tete_monotone()`, `BEFORE UPDATE` sur `tete_chaine` / `tete_compteur`).
@@ -524,6 +525,7 @@ Remarques :
 | `PRAGMA journal_mode` | `WAL` | lecteurs non bloquants ; validation atomique par trame de validation |
 | `PRAGMA synchronous` | `FULL` | en mode WAL, `FULL` synchronise le WAL à **chaque** validation : une transaction validée survit à une coupure de courant (`NORMAL` ne le garantit pas) |
 | `PRAGMA foreign_keys` | `ON` | références (signatures → enregistrement, lignes → ticket) |
+| `PRAGMA recursive_triggers` | `ON` | sans lui, `INSERT OR REPLACE` supprime une ligne sans déclencher le trigger d'interdiction de `DELETE` |
 | `PRAGMA trusted_schema` | `OFF` | les triggers et vues ne peuvent pas appeler de fonctions applicatives non sûres (un schéma modifié ne peut pas détourner l'application) |
 | `PRAGMA cell_size_check` | `ON` | détection précoce de pages corrompues |
 | `PRAGMA secure_delete` | `ON` (MS) | sans effet sur les tables fiscales (aucune suppression) ; utile pour `technique.db` |
@@ -538,11 +540,13 @@ Remarques :
 
 ### 3.11 SQLite : authorizer (couche 2 du poste)
 
-L'application installe un authorizer (`rusqlite`, fonction `hooks` **[à vérifier : nom exact de la fonctionnalité Cargo et signature de `Connection::authorizer` dans rusqlite 0.44]**) sur **toutes** ses connexions au fichier fiscal :
+L'application installe un authorizer (`rusqlite`, fonctionnalité Cargo `hooks`) sur **toutes** ses connexions au fichier fiscal :
 - refuse `SQLITE_UPDATE` et `SQLITE_DELETE` sur toute table fiscale ;
 - refuse `SQLITE_DROP_*`, `SQLITE_ALTER_TABLE`, `SQLITE_CREATE_TRIGGER`, `SQLITE_DROP_TRIGGER`, `SQLITE_PRAGMA` en écriture (sauf liste blanche à l'ouverture), `SQLITE_ATTACH`, `SQLITE_DETACH` ;
 - n'autorise `SQLITE_INSERT` que sur les tables fiscales et pendant une transaction ouverte par `FiscalStore` ;
 - les migrations utilisent une connexion **distincte**, ouverte par le binaire de migration signé, qui inscrit `MIGRATION_SCHEMA` au JET.
+
+Réalisé dans `tilo-store-local` (`schema::garde`) : refus d'`UPDATE` / `DELETE` sur les tables fiscales, de tout DDL, d'`ATTACH` / `DETACH` et des `PRAGMA` qui affaibliraient les triggers ; levée pour le seul `VACUUM INTO` de la sauvegarde. Reste à faire : restriction des `INSERT`, liste blanche complète des `PRAGMA`, connexion de migration distincte (la garde est posée après les migrations, sur la même connexion).
 
 ### 3.12 DDL SQLite (complète MS § 3.7)
 

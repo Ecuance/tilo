@@ -10,7 +10,7 @@ license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
 
 [dependencies]
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 thiserror.workspace = true
 
 [dev-dependencies]

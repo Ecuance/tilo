@@ -15,8 +15,8 @@ use rcgen::{KeyPair, PKCS_ECDSA_P384_SHA384};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::{
-    AutoriteEnrolement, ErreurPki, LISEZMOI_AUTORITE, charger_certificat, crypto, ecrire_nouveau,
-    parametres_autorite,
+    AutoriteEnrolement, ErreurPki, LISEZMOI_AUTORITE, Usage, charger_certificat, crypto,
+    ecrire_nouveau, ecrire_secret, parametres_autorite,
 };
 
 /// Nom commun de l'autorité de démonstration.
@@ -36,7 +36,7 @@ impl AutoriteEnrolement {
                 let certificat = parametres_autorite(NOM_AUTORITE)?
                     .self_signed(&paire)
                     .map_err(crypto)?;
-                ecrire_nouveau(&cle, paire.serialize_pem().as_bytes())?;
+                ecrire_secret(&cle, paire.serialize_pem().as_bytes())?;
                 ecrire_nouveau(&cert, certificat.pem().as_bytes())?;
                 ecrire_nouveau(
                     &repertoire.join("LISEZMOI.txt"),
@@ -62,8 +62,12 @@ impl AutoriteEnrolement {
         let cert = self.repertoire.join(format!("serveur-{cn}.pem"));
         let cle = self.repertoire.join(format!("serveur-{cn}.cle.pem"));
         if !cert.exists() || !cle.exists() {
-            let (c, k) = self.emettre_pem(cn, &["127.0.0.1".to_owned(), "localhost".to_owned()])?;
-            ecrire_nouveau(&cle, k.as_bytes())?;
+            let (c, k) = self.emettre(
+                cn,
+                &["127.0.0.1".to_owned(), "localhost".to_owned()],
+                Usage::Serveur,
+            )?;
+            ecrire_secret(&cle, k.as_bytes())?;
             ecrire_nouveau(&cert, c.as_bytes())?;
         }
         charger_certificat(&cert, &cle)

@@ -15,9 +15,21 @@ Licence propriétaire (ADR 0003).
 | `TILO_SERVEUR_LIBELLE` | libellé de la chaîne | `Serveur Tilo` |
 | `TILO_CLE_MLDSA87`, `TILO_CLE_ECDSA_P384` | clés PKCS#8 de la chaîne (ADR 0001, clés distinctes) | obligatoires |
 | `TILO_TLS_CERT`, `TILO_TLS_CLE`, `TILO_TLS_CA_POSTES` | certificat serveur et autorité des postes (mTLS) | obligatoires avec TLS |
+| `TILO_TLS_LCR_POSTES` | listes de révocation PEM des certificats de poste, une par autorité ; relues au redémarrage | aucune |
+| `TILO_CONNEXIONS_MAX` | connexions simultanées | 1024 |
+| `TILO_CONNEXIONS_PAR_IP` | connexions simultanées par IPv4 ou préfixe IPv6 /64 ; à relever derrière un relais TCP, qui présente une seule adresse | 64 |
 | `TILO_ECOUTE` | adresse d'écoute | `127.0.0.1:8443` |
 | `TILO_SANS_TLS` | `1` : HTTP clair, boucle locale et développement uniquement | — |
 | `TILO_MIGRER` | `1` : applique les migrations au démarrage | — |
+
+Les fichiers de clés privées doivent être en `0600` ou `0400` (`0640` ou `0440` s'ils appartiennent à
+root) : sinon le démarrage est refusé, avec la commande `chmod` à lancer.
+
+Une connexion est fermée si la poignée de main TLS dépasse 10 s ou si une requête HTTP/1.1 se fait
+attendre plus de 60 s ; un corps doit être reçu en 120 s (408 sinon).
+
+Mettre le serveur à jour **avant** les postes : un type d'enregistrement ou un code JET qu'il ne
+connaît pas est refusé (422 `NON_PRIS_EN_CHARGE`), et accepté après la mise à jour.
 
 Au démarrage, la chaîne est enrôlée et un changement de version logicielle y est inscrit
 automatiquement (JET `VERSION_LOGICIEL`, TECH-JET-01, TECH-VERS-01, règle 10).

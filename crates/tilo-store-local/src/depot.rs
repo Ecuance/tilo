@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Tilo-Proprietaire
 //! Dépôt local : ouverture et vérification, enrôlement, scellement-et-ajout, lecture.
 
+use rusqlite::hooks::{AuthContext, Authorization};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -108,6 +111,8 @@ pub struct StoreLocal {
     pub(crate) conn: Connection,
     mode: Mode,
     politiques: RegistrePolitiques,
+    /// Garde de la connexion levée (sauvegarde en cours seulement).
+    pub(crate) garde_levee: Arc<AtomicBool>,
 }
 
 impl core::fmt::Debug for StoreLocal {
@@ -485,12 +490,25 @@ impl StoreLocal {
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "cell_size_check", "ON")?;
+        // Sans ce réglage, `INSERT OR REPLACE` supprime une ligne sans déclencher les triggers
+        // `<t>_no_del` (LEG-INALT-01).
+        conn.pragma_update(None, "recursive_triggers", "ON")?;
 
         schema::initialiser_ou_migrer(&mut conn, mode)?;
+        let garde_levee = Arc::new(AtomicBool::new(false));
+        let levee = Arc::clone(&garde_levee);
+        conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+            if levee.load(Ordering::SeqCst) {
+                Authorization::Allow
+            } else {
+                schema::garde(ctx)
+            }
+        }))?;
         let store = StoreLocal {
             conn,
             mode,
             politiques: options.politiques,
+            garde_levee,
         };
         store.controler_base()?;
         store.verifier_integrite()?;
@@ -631,6 +649,7 @@ impl StoreLocal {
             conn,
             mode,
             politiques,
+            ..
         } = self;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         Ok(LotEcriture::nouveau(tx, *mode, politiques))
@@ -794,5 +813,69 @@ impl StoreLocal {
             ))));
         }
         Ok(rapports)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// LEG-INALT-01 : aucune ligne fiscale remplacée, modifiée ou supprimée par la connexion du
+    /// poste, dont les triggers ne peuvent être retirés ; une table non fiscale reste libre.
+    #[test]
+    fn connexion_du_poste_en_ajout_seul() {
+        let dir = tempfile::tempdir().unwrap();
+        let chemin = dir.path().join("poste.sqlite");
+        let ouvrir = || StoreLocal::ouvrir(&chemin, Mode::Reel, OptionsOuverture::default());
+        let store = ouvrir().unwrap();
+        let conn = &store.conn;
+        let etat = |c: &Connection| -> (i64, i64) {
+            c.query_row(
+                "SELECT (SELECT cree_le_ms FROM base_mode), \
+                 (SELECT appliquee_le_ms FROM migration WHERE version = 1)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        let avant = etat(conn);
+        let mut passes = Vec::new();
+        for sql in [
+            "INSERT OR REPLACE INTO base_mode VALUES (1, 'REEL', 1)",
+            "INSERT OR REPLACE INTO migration VALUES (1, zeroblob(64), 1)",
+            "REPLACE INTO base_mode VALUES (1, 'REEL', 1)",
+            "UPDATE base_mode SET cree_le_ms = 1",
+            "DELETE FROM migration",
+            "DROP TRIGGER base_mode_no_del",
+            "DROP TABLE accuse",
+            "ALTER TABLE signature RENAME TO s2",
+            "ATTACH ':memory:' AS autre",
+            "PRAGMA recursive_triggers = OFF",
+        ] {
+            if conn.execute_batch(sql).is_ok() {
+                passes.push(sql);
+            }
+        }
+        assert!(passes.is_empty(), "admis : {passes:?}");
+        assert_eq!(etat(conn), avant);
+
+        // Table non fiscale : ni la garde ni les triggers ne la concernent.
+        conn.execute_batch(
+            "CREATE TEMP TABLE brouillon (id INTEGER PRIMARY KEY, v TEXT);\
+             INSERT INTO brouillon VALUES (1, 'a');\
+             UPDATE brouillon SET v = 'b';\
+             DELETE FROM brouillon;",
+        )
+        .unwrap();
+        // La sauvegarde (`VACUUM INTO`) reste possible, et la garde est remise.
+        store.sauvegarder(&dir.path().join("copie.sqlite")).unwrap();
+        assert!(store.conn.execute_batch("DELETE FROM migration").is_err());
+        assert!(
+            store
+                .conn
+                .execute_batch("ATTACH ':memory:' AS autre")
+                .is_err()
+        );
     }
 }

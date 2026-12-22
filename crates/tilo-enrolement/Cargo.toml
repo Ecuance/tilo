@@ -14,6 +14,8 @@ tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 # fournie par l'exploitant (nom distinctif de l'émetteur).
 rcgen = { workspace = true, features = ["x509-parser"] }
 rustls.workspace = true
+tilo-tls.workspace = true
+clap = { workspace = true, features = ["derive"] }
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -27,7 +29,7 @@ pki-dev = []
 
 [dev-dependencies]
 tempfile.workspace = true
-tilo-tls.workspace = true
+x509-parser.workspace = true
 
 [lints]
 workspace = true

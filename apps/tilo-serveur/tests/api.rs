@@ -13,7 +13,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt as _;
 use tilo_api_types::{AccuseDto, LotDto, RefusDto, TeteDto};
-use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::EtatChaine;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId, TypeEnr};
@@ -21,6 +20,10 @@ use tilo_fiscal::politique::PolitiqueVerification;
 use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 use tower::ServiceExt as _;
+
+/// Ticket d'essai réel (l'ingestion refuse un canon factice).
+#[path = "../../../crates/tilo-store-pg/tests/commun/ticket_reel.rs"]
+mod ticket_reel;
 
 async fn base_neuve() -> Option<DepotPg> {
     let url = std::env::var("TILO_TEST_DATABASE_URL").ok()?;
@@ -93,12 +96,7 @@ async fn synchronisation_de_bout_en_bout() {
     let mut etat = EtatChaine::depuis_genese(source.clone(), genese);
     let mut enrs = Vec::new();
     for n in 1..=4 {
-        let canon = canon::encoder(&ValeurCanonique::objet([
-            ("t", ValeurCanonique::chaine("TICKET")),
-            ("v", ValeurCanonique::Entier(1)),
-            ("numero", ValeurCanonique::Entier(n)),
-        ]))
-        .unwrap();
+        let canon = ticket_reel::ticket(&source, n);
         let enr = etat
             .sceller(TypeEnr::TICKET, canon, &politique, &signataires)
             .unwrap();
@@ -167,4 +165,45 @@ async fn synchronisation_de_bout_en_bout() {
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Routes d'établissement : poste enrôlé et non bloqué exigé (MS § 7.2 étape 1).
+    let commandes = "/v1/etablissements/E01/commandes-table";
+    let referentiel = "/v1/etablissements/E01/referentiel/tete";
+    assert_eq!(statut(&app, commandes, "P-E01-P03").await, StatusCode::OK);
+    // Aucun jeu publié : 404 métier, l'accès est accordé (chaîne de formation comprise).
+    for id in ["P-E01-P03", "F-E01-P03"] {
+        assert_eq!(statut(&app, referentiel, id).await, StatusCode::NOT_FOUND);
+    }
+    // Certificat valide d'un poste jamais enrôlé.
+    for uri in [commandes, referentiel] {
+        assert_eq!(statut(&app, uri, "P-E01-P04").await, StatusCode::FORBIDDEN);
+    }
+    // Fork : source bloquée ; seule sa tête reste lisible, pour son diagnostic.
+    let autre = EtatChaine::depuis_genese(source.clone(), genese)
+        .sceller(
+            TypeEnr::TICKET,
+            ticket_reel::ticket(&source, 99),
+            &politique,
+            &signataires,
+        )
+        .unwrap();
+    let (s, _) = appel(&app, post(uri, &LotDto::depuis_enregistrements(&[autre]))).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    for uri in [commandes, referentiel] {
+        assert_eq!(statut(&app, uri, "P-E01-P03").await, StatusCode::LOCKED);
+    }
+    assert_eq!(
+        statut(&app, referentiel, "F-E01-P03").await,
+        StatusCode::LOCKED
+    );
+    let tete = "/v1/sources/P-E01-P03/tete";
+    assert_eq!(statut(&app, tete, "P-E01-P03").await, StatusCode::OK);
+}
+
+/// Statut d'un GET émis avec l'identité mTLS `id`.
+async fn statut(app: &axum::Router, uri: &str, id: &str) -> StatusCode {
+    let mut req = Request::get(uri).body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(tilo_serveur::IdentiteClient(SourceId::nouveau(id).unwrap()));
+    appel(app, req).await.0
 }
