@@ -155,10 +155,14 @@ opt-level = 3
 # Dépendances de calcul optimisées en dev et en test (docs/dev/productivite.md) : signatures
 # ML-DSA-87 / ECDSA P-384 et SHA-512 (aws-lc et contre-vérification RustCrypto), SQLite embarqué
 # du poste, compression des archives. Seule la génération de code de ces dépendances change :
-# nos crates gardent opt-level 0, debug-assertions et overflow-checks, aucun comportement fiscal
-# n'est modifié. Ces crates sont compilées une fois par worktree, puis ne bougent plus.
+# nos crates gardent debug-assertions et overflow-checks (et opt-level 0, sauf tilo-fiscal), aucun
+# comportement fiscal n'est modifié. Ces crates sont compilées une fois par worktree, puis ne
+# bougent plus.
+#
+# C d'AWS-LC et de SQLite : opt-level 1 et non 3, moitié moins de compilation pour une exécution
+# des tests identique (les boucles critiques d'AWS-LC sont en assembleur). Dev et test seulement.
 [profile.dev.package.aws-lc-sys]
-opt-level = 3
+opt-level = 1
 
 [profile.dev.package.aws-lc-rs]
 opt-level = 3
@@ -194,7 +198,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.libsqlite3-sys]
-opt-level = 3
+opt-level = 1
+
+# Seule crate du workspace optimisée : le code générique de ml-dsa et p384 (contre-vérification
+# RustCrypto) est instancié ici, donc compilé au niveau de tilo-fiscal et non de ces dépendances.
+# debug-assertions et overflow-checks restent actifs (profil dev).
+[profile.dev.package.tilo-fiscal]
+opt-level = 1
 
 [profile.dev.package.miniz_oxide]
 opt-level = 3

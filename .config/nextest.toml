@@ -1,4 +1,4 @@
-# Configuration de cargo-nextest (facultatif : `cargo test` reste la référence de la CI).
+# Configuration de cargo-nextest (utilisé par la CI, profil « ci » ; facultatif en local).
 # Mesures et raisons : docs/dev/productivite.md.
 #
 #   cargo nextest run --workspace            # profil par défaut (développement, agents)
@@ -33,9 +33,24 @@ filter = 'package(tilo-backoffice)'
 test-group = 'backoffice'
 
 [[profile.default.overrides]]
+# Lancés en premier (mesures : docs/dev/productivite.md) :
+# - les plus longs, qui sinon prolongent seuls la fin de l'exécution ;
+# - base_neuve_meme_si_orpheline, dont le DROP DATABASE attend un point de contrôle PostgreSQL sous
+#   le verrou de cluster : plus il y a de bases créées avant lui, plus il bloque tous les autres.
+filter = '''
+test(base_neuve_meme_si_orpheline)
++ test(journee_courte_synchronisee_et_verifiee_pg)
++ test(sources_outil_reconstruit_tilo_verify)
++ test(alteration_detectee_dans_chaque_tranche_comme_d_un_seul_tenant)
+'''
+priority = 100
+
+[[profile.default.overrides]]
 # Tout binaire qui dépend de tilo-essais-pg teste sur PostgreSQL : le filtre suit les
 # déplacements de tests (un binary_id disparu fait refuser la configuration par nextest).
-filter = 'rdeps(tilo-essais-pg)'
+# Exceptions : tilo-poste-noyau (dev-dependency restée après le départ de ses tests PostgreSQL
+# vers tests/tilo-e2e) et tilo-poste, qui n'en dépend qu'à travers lui, n'ouvrent aucune connexion.
+filter = 'rdeps(tilo-essais-pg) - package(tilo-poste-noyau) - package(tilo-poste)'
 test-group = 'postgres'
 
 [profile.ci]

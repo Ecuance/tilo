@@ -1,5 +1,7 @@
 # Productivité des agents et des tests
 
+> **Mesures à jour : § 6** (Linux, 2026-12-22). Les § 1 à 5 décrivent l'état du 2026-12-21 sous Windows.
+>
 > Suite : [audit de productivité du 22/12/2026](audit-productivite-2026-12-22.md) (tests, couverture, organisation, compilation ; plan d'action priorisé).
 
 Audit du 2026-12-21 (lot F), à refaire quand la machine ou le workspace change. Les mesures
@@ -157,16 +159,90 @@ Configuration de Claude Code et du poste (non modifiées par l'agent) :
 
 Code (autres lots) :
 
-6. **Regrouper les tests d'intégration** en un binaire par crate (`tests/main.rs` + modules) :
-   78 binaires → une vingtaine, moins d'éditions de liens et de démarrages.
+6. **Regrouper les tests d'intégration** en un binaire par crate : **fait le 2026-12-22** (§ 6.3).
 7. **Corriger le défaut** de `tilo-poste-noyau::attente` (cas proptest ci-dessus) puis ajouter
    le cas à `proptest-regressions/attente.txt`.
 8. **Avoir** : ajouter un scénario d'avoir au niveau `tilo-scellement` (scellement, clôture,
    export vérifié par `tilo-verify`).
 
-CI (`.github/` non modifié, un autre lot l'a changé) :
+CI (**fait le 2026-12-22**, § 6.4) :
 
 9. Remplacer `cargo test --workspace --locked` par `cargo nextest run --workspace --locked -P ci`
    puis `cargo test --workspace --doc --locked` (rapport JUnit, tests lents signalés) ; installer
    nextest par `taiki-e/install-action` épinglée par SHA.
 10. Publier `target/cargo-timings/cargo-timing.html` (`--timings`) en artefact du job de test.
+
+## 6. Audit du 2026-12-22 sous Linux (application des optimisations)
+
+**Conditions.** NixOS, 24 cœurs, 93 Go, NVMe, toolchain 1.100.1, éditeur de liens par défaut,
+`-j 8` et `nextest --test-threads 8`, charge de fond de 4 à 10. « Avant » = `7a4c84f`
+(corrections d'audit fusionnées), « après » = ce lot ; exécutions alternées, médianes. PostgreSQL 18
+local et privé sur `127.0.0.1` : ces durées **ne se comparent pas** à celles de la base pgrust
+distante du § 2, ni aux durées du poste Windows.
+
+### 6.1 Avant / après
+
+| Mesure | Avant | Après | Écart |
+|---|---|---|---|
+| Build à froid des cibles de test (2 ×) | 88,6 s ; 653 s CPU | 81,1 s ; 586 s CPU | −8 % ; −10 % CPU |
+| Taille de `target/` après ce build | 11 Go | 8,2 Go | −25 % |
+| Binaires de test produits (`Executable`) | 111 | 61 | −50 |
+| Incrémental `--workspace --no-run` (commentaire ajouté en fin de fichier), `tilo-domain` | 9,9 s ; 77 s CPU | 7,3 s ; 56 s CPU | −26 % |
+| Même mesure, `tilo-fiscal` | 10,6 s ; 84 s CPU | 7,9 s ; 60 s CPU | −26 % |
+| Même mesure, `tilo-serveur` (feuille) | 2,3 s | 1,8 s | −20 % |
+| `cargo nextest run --workspace`, `fsync = off` (3 ×) | 40,5 s ; 172 s CPU | 31,2 s ; 140 s CPU | −23 % |
+| `cargo nextest run --workspace`, `fsync = on`, point de contrôle avant chaque lancement (3 × ; effet de la seule priorité, § 6.2) | 61,3 s | 37,2 s | −39 % |
+| `cargo test --workspace` (2 ×, `fsync = off`) | 106,6 s | 61,3 s | −43 % |
+| Tests exécutés | 680 + 1 ignoré | 680 + 1 ignoré | identique |
+
+Premier `-p` après un `--workspace` (fonctionnalités non unifiées) : `tilo-fiscal` 41 unités et
+7,8 s, `tilo-poste-noyau` 103 et 15,7 s, `tilo-backoffice` 177 et 29,3 s.
+
+### 6.2 Réglages appliqués
+
+1. **`tilo-fiscal` en `opt-level = 1`** (dev et test). Le code générique de `ml-dsa` et de `p384` est
+   instancié dans `tilo-fiscal` : l'`opt-level 3` de ces dépendances ne s'y appliquait pas. Le test le
+   plus lent (780 scellements) passe de 12,7 à 2,8 s, la suite de 173 à 115 s CPU.
+   `debug-assertions` et `overflow-checks` restent actifs. Coût : une modification
+   réelle de `tilo-fiscal` recompile la crate en 2,7 s au lieu de 1,0 s (12 s CPU au lieu de 1,6).
+2. **C d'AWS-LC et de SQLite en `opt-level = 1`** au lieu de 3 : compilation 76 → 44 s CPU et
+   48 → 16 s CPU, durée des tests inchangée (46,8 contre 46,6 s).
+3. **Priorités nextest** : tests longs d'abord, et `base_neuve_meme_si_orpheline` en tout premier.
+   Son `DROP DATABASE` attend un point de contrôle PostgreSQL (`fsync` de tous les fichiers des bases
+   créées depuis le précédent) en tenant le verrou de cluster : il bloquait tous les tests
+   PostgreSQL pendant 18 à 75 s.
+4. **Groupe `postgres`** : `tilo-poste-noyau` et `tilo-poste`, sans test PostgreSQL, ne sont plus
+   bornés à 4 en parallèle.
+5. **`tilo-store-local`** : le test d'altération scelle une chaîne et la restaure avant chacune des
+   trois falsifications, au lieu d'en sceller trois ; le fichier intact est vérifié à chaque fois.
+6. **Test instable corrigé** : `ventes_hors_ligne_puis_reprise_et_synchronisation_pg` échouait
+   16 fois sur 160 sous charge (Z passé avant la consignation du bilan de synchronisation) ;
+   0 sur 160 après correction du test, assertions inchangées.
+
+**PostgreSQL jetable** : `fsync = off` divise encore l'attente. À réserver à un serveur de test
+sans donnée à garder, jamais à une base partagée durable ni réelle :
+`ALTER SYSTEM SET fsync = off; SELECT pg_reload_conf();`.
+
+### 6.3 Tests d'intégration : un binaire par crate
+
+`tests/integration/main.rs` déclare un module par sujet ; cargo le découvre sans toucher au
+`Cargo.toml` (donc sans changer l'empreinte du périmètre fiscal). Les bancs communs restent dans
+`tests/commun/`. Nouveau test : ajouter `tests/integration/<sujet>.rs` et sa ligne `mod` dans
+`main.rs`, **sans quoi il n'est pas compilé**. Lancer un sujet :
+`cargo test -p tilo-fiscal --test integration chaine::`.
+
+Restent à part : les 6 binaires de `tilo-backoffice` et `backoffice_edition` (`tilo-e2e`), qui
+démarrent des applications Laravel avec des configurations différentes.
+
+### 6.4 CI
+
+Le job de tests compile avec `--timings`, lance `cargo nextest run -P ci`, puis les doctests, et
+publie `junit.xml` et `cargo-timing.html`. PostgreSQL de service, jetable, en `fsync = off`.
+
+### 6.5 Essayé puis écarté
+
+- `CHECKPOINT` avant la prise du verrou : suite plus longue (86 à 101 s).
+- Groupe `backoffice` à 4 : 30,4 contre 31,2 s, dans le bruit, pour plus de charge sur la base.
+- Fichiers temporaires dans `/dev/shm` : aucun gain net sur la suite.
+- Unification des fonctionnalités par workspace (`resolver.feature-unification`) : encore instable
+  dans cargo 1.100.1, option ignorée.

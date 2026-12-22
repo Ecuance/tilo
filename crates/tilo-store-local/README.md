@@ -16,7 +16,7 @@ file d'envoi vers le serveur. Crate propriétaire (ADR 0003).
 | Sauvegarde, restauration | copie `VACUUM INTO` vérifiée avant publication, restauration refusée sous un plancher connu, fichiers et répertoires synchronisés sur disque | F-ADM-04, TECH-NUM-01 |
 | Formation | fichier distinct (`ecole-<source>.db`), mode inscrit, sources `F-*` seulement (API et trigger) | MS § 9, INV-10 |
 
-Tests des lots (`tests/lot.rs`) : lot valide contigu, échec au milieu du lot, panique, arrêt
+Tests des lots (`tests/integration/lot.rs`) : lot valide contigu, échec au milieu du lot, panique, arrêt
 brutal simulé (instantané des fichiers base + WAL avant la validation), lot sur deux chaînes,
 enrôlement et premier enregistrement atomiques.
 

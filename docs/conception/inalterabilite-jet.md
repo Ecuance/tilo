@@ -1284,7 +1284,7 @@ Toute violation → `ANOMALIE_INTEGRITE {invariant_id}` (serveur), **aucune corr
 | T-09 | restauration d'une ancienne sauvegarde PostgreSQL | état `RESTAURE`, têtes < ancrage → sources serveur closes, postes renvoient |
 | T-10 | rejeu d'un lot déjà accepté | idempotence (ACK d'origine), aucun doublon |
 | T-11 | rejeu d'un lot modifié (même `seq`, autre contenu) | `FORK_DETECTE`, quarantaine |
-| T-12 | horloge du poste reculée d'une heure puis vente | INV-INALT-09, TECH-HORO-01 → écriture refusée (`HORLOGE_RECULEE`), un `HORLOGE_ANOMALIE {reference: CHAINE, action: BLOCAGE}`, blocage jusqu'à ce que l'horloge dépasse le dernier horodatage (ou `HEURE_CORRIGEE`) ; date métier ≤ dernier Z refusée (INV-06) ; démarrage refusé tant que l'horloge est reculée (`tilo-poste-noyau/tests/horloge.rs`) |
+| T-12 | horloge du poste reculée d'une heure puis vente | INV-INALT-09, TECH-HORO-01 → écriture refusée (`HORLOGE_RECULEE`), un `HORLOGE_ANOMALIE {reference: CHAINE, action: BLOCAGE}`, blocage jusqu'à ce que l'horloge dépasse le dernier horodatage (ou `HEURE_CORRIGEE`) ; date métier ≤ dernier Z refusée (INV-06) ; démarrage refusé tant que l'horloge est reculée (`tilo-poste-noyau/tests/integration/horloge.rs`) |
 | T-13 | horloge avancée d'un an | `HORLOGE_ANOMALIE {BLOCAGE}` à l'ouverture de session (CL D-CLO-07) |
 | T-14 | ticket d'annulation pointant vers un original modifié (référence par numéro, hash différent) | `ref.hash` ≠ hash de l'original (INV-INALT-05) |
 | T-15 | retour au prix courant (supérieur au prix vendu) | INV-INALT-05 (PU ≠ ligne d'origine) |

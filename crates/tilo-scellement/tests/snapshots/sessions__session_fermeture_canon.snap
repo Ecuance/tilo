@@ -1,5 +1,0 @@
----
-source: crates/tilo-scellement/tests/sessions.rs
-expression: "String::from_utf8(ef.canon.clone()).unwrap()"
----
-{"autres_moyens":[{"attendu":500,"compte":500,"ecart":0,"moyen":"CB"}],"comptage":{"autres":[{"montant":500,"moyen":"CB"}],"coupures":[{"nombre":1,"valeur":200},{"nombre":3,"valeur":2000}]},"comptage_effectue":true,"date_metier":"2027-01-04","especes":{"apports":0,"attendu":6224,"compte":6200,"depenses":300,"ecart":-24,"encaisse_net":1524,"fond_ouverture":10000,"prelevements":5000,"transferts":0},"etablissement":{"adresse":"2 quai du Port, 13002 Marseille","nom":"Épicerie du Port","siren":"123456789","siret":"12345678900017"},"horodatage":"2027-01-04T21:00:00.000Z","mode":"REEL","motif":"OPERATEUR","nb_tickets":2,"operateur":{"id":"OP-1","nom_affiche":"Alice"},"poste":{"libelle":"Caisse 1","source_id":"P-E01-P01"},"session":{"seq":1,"source_id":"P-E01-P01"},"seuil_ecart":1000,"t":"SESSION_FERMETURE","tz_min":60,"v":1,"version_logicielle":"0.1.0+cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}

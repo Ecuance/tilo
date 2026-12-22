@@ -44,7 +44,7 @@ sinon démarrage refusé (`REPERTOIRE`), sans rien créer (un chemin erroné ouv
 chaîne). **Ne jamais copier** le dossier dans `%APPDATA%` : une copie de la base fourcherait la
 chaîne fiscale (CLAUDE.md règle 8). Serveur de démonstration à lancer pour la synchronisation :
 `tilo-simulateur --servir` ([tools/tilo-simulateur/README.md](../../tools/tilo-simulateur/README.md),
-« Servir l'application de caisse »). Test : `tests/dossier_enrole.rs`.
+« Servir l'application de caisse »). Test : `tests/integration/dossier_enrole.rs`.
 
 Autres commandes du front (`apps/tilo-poste/ui`) :
 
@@ -75,7 +75,7 @@ apps/tilo-poste/
 │   │   ├── cles.rs           signataires logiciels de DÉVELOPPEMENT (ML-DSA-87 + ECDSA P-384)
 │   │   ├── developpement.rs  référentiel de DÉVELOPPEMENT (articles, opérateurs, moyens)
 │   │   └── synchro.rs        client tilo-sync (mTLS, trousseau du serveur)
-│   └── tests/commandes.rs    commandes réelles sur noyau réel
+│   └── tests/integration/commandes.rs    commandes réelles sur noyau réel
 └── ui/src/ipc/genere/        types TypeScript GÉNÉRÉS depuis Rust (ts-rs) : ne pas modifier
 ```
 

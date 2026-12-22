@@ -82,8 +82,8 @@ TILO_BORNE_TLS_CERT=cert.pem TILO_BORNE_TLS_CLE=cle.pem cargo run -p tilo-borne
 ## Tests
 
 - `cargo test -p tilo-borne` : calculs (carte, panier, bascule de prix), chemins statiques, QR ;
-  `tests/api_pg.rs` et `tests/cuisine_pg.rs` (avec `TILO_TEST_DATABASE_URL`) : API, refus, renvois,
-  limites, ajout seul, révocation, écran de cuisine ; `tests/tls.rs` : connexions muettes ou lentes.
+  `tests/integration/api_pg.rs` et `tests/integration/cuisine_pg.rs` (avec `TILO_TEST_DATABASE_URL`) : API, refus, renvois,
+  limites, ajout seul, révocation, écran de cuisine ; `tests/integration/tls.rs` : connexions muettes ou lentes.
 - `crates/tilo-poste-noyau/tests/borne_table_pg.rs` : commande → reprise au poste au même total →
   ticket fiscal cité par la commande → révocation.
 - `cd ui && bun run test` (Vitest).

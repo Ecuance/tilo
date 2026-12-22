@@ -22,13 +22,13 @@ Z suivant (INV-CLO-02 : couverture contiguë depuis le Z précédent). L'appelan
 
 ## Tests
 
-- `tests/scenarios.rs` : vente → scellement → Z → M → exercice, annulation (période close),
+- `tests/integration/scenarios.rs` : vente → scellement → Z → M → exercice, annulation (période close),
   retour partiel, correction de règlement (annulation + ré-émission), règles de cascade,
   falsification détectée (INV-CLO-01/02/03/04), isolation du mode formation (INV-CLO-13),
   instantané `insta` d'un ticket converti.
-- `tests/cloture_differee.rs` : M différée sans Z le dernier jour, rattrapage de plusieurs mois,
+- `tests/integration/cloture_differee.rs` : M différée sans Z le dernier jour, rattrapage de plusieurs mois,
   exercice clôturé tard, vente refusée en période close, recalcul normatif de chaque clôture.
-- `tests/proprietes.rs` (`proptest`) : perpétuel monotone en valeur absolue cumulée et égal à
+- `tests/integration/proprietes.rs` (`proptest`) : perpétuel monotone en valeur absolue cumulée et égal à
   la somme des Z, somme des taux = total, additivité, aller-retour du canon.
 
 ## Reste à faire

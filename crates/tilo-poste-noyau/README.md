@@ -163,12 +163,12 @@ chaînes réelle et formation, `en_ligne`, `en_attente_sync`), `VuePanier`, `Vue
 retrait de ligne, remises, abandon, annulation, retours cumulés, prélèvement, fermeture, Z,
 duplicatas, journal vérifié, miroirs et recalcul des clôtures), cascade J → M → A et exercice suivant (y compris après
 redémarrage), redémarrage à état identique, changement de version, base altérée refusée,
-isolation de la formation, IPC JSON. `tests/miroirs.rs` : présence et contenu de chaque miroir,
-atomicité (signataire en panne au milieu du lot : rien d'écrit). `tests/clotures_differees.rs` :
+isolation de la formation, IPC JSON. `tests/integration/miroirs.rs` : présence et contenu de chaque miroir,
+atomicité (signataire en panne au milieu du lot : rien d'écrit). `tests/integration/clotures_differees.rs` :
 M différée sans Z le dernier jour, rattrapage de plusieurs mois et exercice clos au redémarrage,
 Z d'une journée en retard, écriture refusée en période close. `tests/synchronisation_pg.rs` : ventes hors ligne puis
 reprise avec un `tilo-serveur` réel (PostgreSQL, mTLS), ignoré sans `TILO_TEST_DATABASE_URL`.
-`tests/encaissement.rs` : panier en attente retrouvé après redémarrage puis validé avec un prix
+`tests/integration/encaissement.rs` : panier en attente retrouvé après redémarrage puis validé avec un prix
 modifié (JET `PRIX_MODIFIE` contigu au ticket), idempotence de la validation, abandon tracé,
 isolation de la formation, bon d'avoir émis par un retour puis consommé sans dépasser son solde
 (annulation qui restitue le solde, ventilation au rapport X et au Z). Propriété (`proptest`,

@@ -44,7 +44,7 @@ valent par ordre de grandeur. Point de départ : [productivite.md](productivite.
 | P1 | `.gitattributes` (fichiers générés), journal des décisions éclaté par lot | conflits réglés par régénération | à faire |
 | P1 | sccache partagé, exclusion Defender / Dev Drive | worktree neuf 18 → 4-6 min (estimé) | utilisateur |
 | P1 | Variantes d'erreur précises, citations d'exigences dans les tests, couverture hebdomadaire en CI avec planchers | refus prouvés, traçabilité | à faire |
-| P2 | Un binaire d'intégration par crate, `test = false` sur les cibles sans test | −30 binaires, −1 à 2 min | à faire |
+| P2 | Un binaire d'intégration par crate, `test = false` sur les cibles sans test | −50 binaires (mesuré sous Linux) | binaires regroupés ([productivite.md](productivite.md) § 6.3) ; `test = false` à faire |
 | P2 | Découper l'IPC du poste par domaine, `store-pg/lib.rs`, `mcp/tests/outils.rs` | moins de conflits | à faire |
 | P2 | Exclure `sources_outil_reconstruit_tilo_verify` (71 s) du profil par défaut | −1 min | à faire |
-| P3 | Migrations `tilo-store-pg` horodatées ; `CARGO_BUILD_JOBS` par agent ; `--timings` en artefact CI | conflits, charge | à faire |
+| P3 | Migrations `tilo-store-pg` horodatées ; `CARGO_BUILD_JOBS` par agent ; `--timings` en artefact CI | conflits, charge | `--timings` fait, reste à faire |

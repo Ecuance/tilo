@@ -24,7 +24,7 @@ D-CAT-12 (BASE TTC), D-CAT-17 a, D-CAT-25 a, D-CAT-30 a, D-MET-08 a. Elles sont 
 `cargo test -p tilo-domain` : tests unitaires, propriétés `proptest` (symétrie de l'arrondi,
 HT + TVA = TTC par ligne / taux / total, conservation du plus fort reste, annulation et retour
 total = négatif exact, totalité de la matrice, refus des chevauchements, indépendance de l'ordre de
-chargement) et instantanés `insta` (`tests/snapshots/`).
+chargement) et instantanés `insta` (`tests/integration/snapshots/`).
 
 ## Reste à faire
 
