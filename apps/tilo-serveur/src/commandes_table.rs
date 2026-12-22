@@ -24,10 +24,10 @@ use tilo_api_types::commandes_table::ChangementEtatDto;
 use tilo_fiscal::numerotation::NatureSource;
 use tilo_store_pg::ErreurDepot;
 
-use crate::{EtatServeur, IdentiteClient, erreur_interne, maintenant, refus};
+use crate::{EtatServeur, IdentiteClient, erreur_interne, exiger_poste_actif, maintenant, refus};
 
 /// Établissement de l'URL contrôlé contre l'identité mTLS ; rend l'acteur (source du poste).
-fn poste_autorise(
+async fn poste_autorise(
     etat: &EtatServeur,
     etab: &str,
     identite: Option<&IdentiteClient>,
@@ -48,6 +48,7 @@ fn poste_autorise(
             let du_poste = matches!(id.nature(), NatureSource::Poste)
                 && id.as_str().split('-').nth(1) == Some(etab);
             if du_poste {
+                exiger_poste_actif(etat, identite).await?;
                 Ok(id.as_str().to_owned())
             } else {
                 tracing::warn!(certificat = %id, etablissement = etab,
@@ -83,7 +84,7 @@ pub(crate) async fn file(
     identite: Option<Extension<IdentiteClient>>,
     Path(etab): Path<String>,
 ) -> Response {
-    if let Err(r) = poste_autorise(&etat, &etab, identite.as_deref()) {
+    if let Err(r) = poste_autorise(&etat, &etab, identite.as_deref()).await {
         return r;
     }
     match etat.depot.file_commandes_table(&etab).await {
@@ -99,7 +100,7 @@ pub(crate) async fn changer_etat(
     Path((etab, commande_id)): Path<(String, String)>,
     Json(changement): Json<ChangementEtatDto>,
 ) -> Response {
-    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()) {
+    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()).await {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -138,7 +139,7 @@ pub(crate) async fn traiter_demande(
     identite: Option<Extension<IdentiteClient>>,
     Path((etab, demande_id)): Path<(String, i64)>,
 ) -> Response {
-    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()) {
+    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()).await {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -169,7 +170,7 @@ pub(crate) async fn bons_preparation(
     Path(etab): Path<String>,
     Json(bons): Json<Vec<tilo_api_types::restauration::BonPreparationDto>>,
 ) -> Response {
-    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()) {
+    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()).await {
         Ok(a) => a,
         Err(r) => return r,
     };

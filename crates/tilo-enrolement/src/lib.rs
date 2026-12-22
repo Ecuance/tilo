@@ -17,18 +17,24 @@
 //!   ML-DSA-87 (graine) et ECDSA P-384 (PKCS#8) de la chaîne réelle et de la chaîne de formation
 //!   (clés distinctes, CLAUDE.md règle 4), certificat client, clés publiques du serveur.
 //!
-//! Une clé qui a signé n'est jamais régénérée : les fichiers sont créés en `create_new`.
+//! Une clé qui a signé n'est jamais régénérée : les fichiers sont créés en `create_new`. Les clés
+//! privées sont créées en `0600` et refusées à la lecture si d'autres comptes peuvent les lire
+//! ([`tilo_tls::fichiers`]).
+//!
+//! Les certificats émis valent [`VALIDITE_DEFAUT_JOURS`] jours (MS § 5.1) et se renouvellent par
+//! [`DossierPoste::renouveler_certificat`] (binaire `tilo-renouveler-certificat`).
 
 #[cfg(feature = "pki-dev")]
 pub mod dev;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::signature::{ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair};
 use rcgen::{
-    BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyIdMethod, KeyPair,
-    PKCS_ECDSA_P384_SHA384,
+    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
+    KeyIdMethod, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P384_SHA384,
 };
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject as _;
@@ -97,6 +103,18 @@ pub fn ecrire_nouveau(chemin: &Path, octets: &[u8]) -> Result<(), ErreurPki> {
         .map_err(|e| fichier(chemin, e))
 }
 
+/// Écrit une clé privée : droits `0600`, jamais d'écrasement.
+pub(crate) fn ecrire_secret(chemin: &Path, octets: &[u8]) -> Result<(), ErreurPki> {
+    if let Some(parent) = chemin.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| fichier(parent, e))?;
+    }
+    tilo_tls::fichiers::creer_secret(chemin, octets).map_err(|e| fichier(chemin, e))
+}
+
+fn lire_secret(chemin: &Path) -> Result<Vec<u8>, ErreurPki> {
+    tilo_tls::fichiers::lire_secret(chemin).map_err(|e| fichier(chemin, e))
+}
+
 fn lire(chemin: &Path) -> Result<Vec<u8>, ErreurPki> {
     std::fs::read(chemin).map_err(|e| fichier(chemin, e))
 }
@@ -112,7 +130,27 @@ pub(crate) fn parametres(cn: &str, sans: &[String]) -> Result<CertificateParams,
     Ok(p)
 }
 
+/// Usage d'un certificat feuille.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Usage {
+    /// Certificat client d'un poste.
+    Poste,
+    /// Certificat du serveur (PKI de démonstration seulement).
+    #[cfg_attr(not(feature = "pki-dev"), allow(dead_code))]
+    Serveur,
+}
+
+/// Durée de validité par défaut d'un certificat émis : 13 mois (MS § 5.1).
+pub const VALIDITE_DEFAUT_JOURS: u16 = 396;
+
+/// Durée de validité maximale admise.
+pub const VALIDITE_MAX_JOURS: u16 = 825;
+
+/// Tolérance d'horloge avant l'émission (poste en retard sur l'autorité).
+const TOLERANCE_HORLOGE: Duration = Duration::from_secs(3600);
+
 /// Paramètres d'émetteur de l'autorité (nom commun `cn` lu dans son certificat).
+#[cfg_attr(not(any(test, feature = "pki-dev")), allow(dead_code))]
 pub(crate) fn parametres_autorite(cn: &str) -> Result<CertificateParams, ErreurPki> {
     let mut p = parametres(cn, &[])?;
     p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -125,6 +163,7 @@ pub struct AutoriteEnrolement {
     pub(crate) cle: KeyPair,
     pub(crate) certificat_pem: String,
     pub(crate) certificat_der: CertificateDer<'static>,
+    validite_jours: u16,
 }
 
 impl core::fmt::Debug for AutoriteEnrolement {
@@ -154,7 +193,8 @@ impl AutoriteEnrolement {
                 repertoire.display()
             )));
         }
-        let cle = KeyPair::from_pem(&lire_texte(&cle)?).map_err(crypto)?;
+        let pem = String::from_utf8(lire_secret(&cle)?).map_err(|e| fichier(&cle, e))?;
+        let cle = KeyPair::from_pem(&pem).map_err(crypto)?;
         let certificat_pem = lire_texte(&cert)?;
         let certificat_der = CertificateDer::from_pem_slice(certificat_pem.as_bytes())
             .map_err(crypto)?
@@ -167,7 +207,19 @@ impl AutoriteEnrolement {
             cle,
             certificat_pem,
             certificat_der,
+            validite_jours: VALIDITE_DEFAUT_JOURS,
         })
+    }
+
+    /// Fixe la durée de validité des certificats émis (1 à [`VALIDITE_MAX_JOURS`] jours).
+    pub fn avec_validite(mut self, jours: u16) -> Result<Self, ErreurPki> {
+        if !(1..=VALIDITE_MAX_JOURS).contains(&jours) {
+            return Err(ErreurPki::Dossier(format!(
+                "validité des certificats : {jours} jours, de 1 à {VALIDITE_MAX_JOURS} admis"
+            )));
+        }
+        self.validite_jours = jours;
+        Ok(self)
     }
 
     /// Chemin du certificat de l'autorité (PEM).
@@ -185,14 +237,34 @@ impl AutoriteEnrolement {
         Ok(racines)
     }
 
-    /// Émet un certificat feuille ECDSA P-384 (CN, noms alternatifs) : PEM du certificat et de
-    /// sa clé PKCS#8.
-    pub fn emettre_pem(&self, cn: &str, sans: &[String]) -> Result<(String, String), ErreurPki> {
+    /// Émet le certificat client d'un poste (ECDSA P-384, CN = `cn`), réservé à
+    /// l'authentification d'un client TLS : PEM du certificat et de sa clé PKCS#8.
+    pub fn emettre_pem(&self, cn: &str) -> Result<(String, String), ErreurPki> {
+        self.emettre(cn, &[], Usage::Poste)
+    }
+
+    pub(crate) fn emettre(
+        &self,
+        cn: &str,
+        sans: &[String],
+        usage: Usage,
+    ) -> Result<(String, String), ErreurPki> {
         let paire = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).map_err(crypto)?;
         let emetteur = Issuer::from_ca_cert_der(&self.certificat_der, &self.cle).map_err(crypto)?;
-        let certificat = parametres(cn, sans)?
-            .signed_by(&paire, &emetteur)
+        let mut p = parametres(cn, sans)?;
+        let maintenant = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(crypto)?;
+        let epoque = rcgen::date_time_ymd(1970, 1, 1);
+        let duree = Duration::from_secs(u64::from(self.validite_jours).saturating_mul(86_400));
+        p.not_before = epoque + maintenant.saturating_sub(TOLERANCE_HORLOGE);
+        p.not_after = epoque + maintenant.saturating_add(duree);
+        p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        p.extended_key_usages = vec![match usage {
+            Usage::Poste => ExtendedKeyUsagePurpose::ClientAuth,
+            Usage::Serveur => ExtendedKeyUsagePurpose::ServerAuth,
+        }];
+        let certificat = p.signed_by(&paire, &emetteur).map_err(crypto)?;
         Ok((certificat.pem(), paire.serialize_pem()))
     }
 }
@@ -205,7 +277,8 @@ pub fn charger_certificat(
     let chaine = CertificateDer::pem_slice_iter(&lire(cert)?)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| fichier(cert, e))?;
-    let cle_privee = PrivateKeyDer::from_pem_slice(&lire(cle)?).map_err(|e| fichier(cle, e))?;
+    let cle_privee =
+        PrivateKeyDer::from_pem_slice(&lire_secret(cle)?).map_err(|e| fichier(cle, e))?;
     Ok((chaine, cle_privee))
 }
 
@@ -384,8 +457,8 @@ impl DossierPoste {
         let ec = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING)
             .and_then(|k| k.to_pkcs8v1())
             .map_err(|_| crypto("génération ECDSA P-384 impossible"))?;
-        ecrire_nouveau(&self.graine(jeu), &g)?;
-        ecrire_nouveau(&self.pkcs8(jeu), ec.as_ref())?;
+        ecrire_secret(&self.graine(jeu), &g)?;
+        ecrire_secret(&self.pkcs8(jeu), ec.as_ref())?;
         self.charger_cles(jeu)
     }
 
@@ -395,13 +468,14 @@ impl DossierPoste {
         jeu: &str,
     ) -> Result<(SignataireMlDsa87, SignataireEcdsaP384), ErreurPki> {
         let graine = self.graine(jeu);
-        let octets = lire(&graine)?;
+        let octets = lire_secret(&graine)?;
         let g: [u8; 32] = octets
             .as_slice()
             .try_into()
             .map_err(|_| fichier(&graine, "32 octets attendus"))?;
         let pq = SignataireMlDsa87::depuis_graine(&g).map_err(crypto)?;
-        let cl = SignataireEcdsaP384::depuis_pkcs8(&lire(&self.pkcs8(jeu))?).map_err(crypto)?;
+        let cl =
+            SignataireEcdsaP384::depuis_pkcs8(&lire_secret(&self.pkcs8(jeu))?).map_err(crypto)?;
         Ok((pq, cl))
     }
 
@@ -414,9 +488,45 @@ impl DossierPoste {
         if self.certificat().exists() && self.cle_certificat().exists() {
             return Ok(());
         }
-        let (cert, cle) = autorite.emettre_pem(source, &[])?;
-        ecrire_nouveau(&self.cle_certificat(), cle.as_bytes())?;
+        let (cert, cle) = autorite.emettre_pem(source)?;
+        ecrire_secret(&self.cle_certificat(), cle.as_bytes())?;
         ecrire_nouveau(&self.certificat(), cert.as_bytes())
+    }
+
+    /// Remplace le certificat client du poste (nouvelle clé TLS, CN = `source`). L'ancien couple
+    /// est conservé dans `tls/remplace-<secondes>/` (numéro de série utile à sa révocation) ; les
+    /// clés de **signature** ne changent pas. Renvoie ce dossier. Interrompu, il se relance.
+    pub fn renouveler_certificat(
+        &self,
+        autorite: &AutoriteEnrolement,
+        source: &str,
+    ) -> Result<PathBuf, ErreurPki> {
+        let (cert, cle) = (self.certificat(), self.cle_certificat());
+        if !cert.exists() || !cle.exists() {
+            return Err(ErreurPki::Dossier(format!(
+                "aucun certificat à renouveler dans {}",
+                self.repertoire.display()
+            )));
+        }
+        let instant = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(crypto)?
+            .as_millis();
+        let archive = self
+            .repertoire
+            .join("tls")
+            .join(format!("remplace-{instant}"));
+        let ancien = |nom: &str| archive.join(nom);
+        // Copie de l'ancien couple, même si ses droits étaient trop larges, puis bascule.
+        ecrire_secret(&ancien("poste.cle.pem"), &lire(&cle)?)?;
+        ecrire_nouveau(&ancien("poste.pem"), &lire(&cert)?)?;
+        let (cert_pem, cle_pem) = autorite.emettre_pem(source)?;
+        let (cert_neuf, cle_neuve) = (ancien("nouveau.pem"), ancien("nouveau.cle.pem"));
+        ecrire_secret(&cle_neuve, cle_pem.as_bytes())?;
+        ecrire_nouveau(&cert_neuf, cert_pem.as_bytes())?;
+        std::fs::rename(&cle_neuve, &cle).map_err(|e| fichier(&cle, e))?;
+        std::fs::rename(&cert_neuf, &cert).map_err(|e| fichier(&cert, e))?;
+        Ok(archive)
     }
 
     /// Écrit les clés publiques du serveur (SPKI DER) si elles sont absentes.
@@ -642,6 +752,92 @@ mod tests {
             !dir.path().join(AutoriteEnrolement::DOSSIER).exists(),
             "jamais créée hors pki-dev"
         );
+    }
+
+    /// Autorité « fournie » : auto-signée pour l'essai, sans la fonctionnalité `pki-dev`.
+    fn autorite_fournie(racine: &Path) -> AutoriteEnrolement {
+        let paire = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
+        let cert = parametres_autorite("Autorite d'essai")
+            .unwrap()
+            .self_signed(&paire)
+            .unwrap();
+        let d = racine.join(AutoriteEnrolement::DOSSIER);
+        ecrire_secret(&d.join("ca.cle.pem"), paire.serialize_pem().as_bytes()).unwrap();
+        ecrire_nouveau(&d.join("ca.pem"), cert.pem().as_bytes()).unwrap();
+        AutoriteEnrolement::charger(racine).unwrap()
+    }
+
+    fn validite_et_usages(cert: &Path) -> (i64, bool, bool, Vec<u8>) {
+        let der = CertificateDer::from_pem_slice(&lire(cert).unwrap()).unwrap();
+        let (_, c) = x509_parser::parse_x509_certificate(&der).unwrap();
+        assert!(c.validity().is_valid());
+        let v = c.validity();
+        let eku = c.extended_key_usage().unwrap().unwrap().value.clone();
+        (
+            (v.not_after.timestamp() - v.not_before.timestamp()) / 86_400,
+            eku.client_auth,
+            eku.server_auth,
+            c.raw_serial().to_vec(),
+        )
+    }
+
+    /// MS § 5.1 : certificat de poste à durée bornée, réservé à l'authentification client.
+    #[test]
+    fn certificat_de_poste_borne_et_renouvelable() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = autorite_fournie(dir.path());
+        let d = DossierPoste::nouveau(dir.path(), "P-PIZZ-P01");
+        d.ecrire_certificat(&a, "P-PIZZ-P01").unwrap();
+        let (jours, client, serveur, serie) = validite_et_usages(&d.certificat());
+        assert_eq!(
+            (jours, client, serveur),
+            (i64::from(VALIDITE_DEFAUT_JOURS), true, false)
+        );
+
+        assert!(
+            AutoriteEnrolement::charger(dir.path())
+                .unwrap()
+                .avec_validite(0)
+                .is_err()
+        );
+        let a = AutoriteEnrolement::charger(dir.path())
+            .unwrap()
+            .avec_validite(90)
+            .unwrap();
+        let archive = d.renouveler_certificat(&a, "P-PIZZ-P01").unwrap();
+        let (jours, _, _, nouvelle) = validite_et_usages(&d.certificat());
+        assert_eq!(jours, 90);
+        assert_ne!(serie, nouvelle);
+        assert_eq!(validite_et_usages(&archive.join("poste.pem")).3, serie);
+        let (chaine, cle) = charger_certificat(&d.certificat(), &d.cle_certificat()).unwrap();
+        assert!(tilo_tls::config_client(a.racines().unwrap(), chaine, cle).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cles_privees_reservees_au_proprietaire() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let a = autorite_fournie(dir.path());
+        let d = DossierPoste::nouveau(dir.path(), "P-PIZZ-P01");
+        d.generer_cles("reel").unwrap();
+        d.ecrire_certificat(&a, "P-PIZZ-P01").unwrap();
+        let ca = dir.path().join("autorite").join("ca.cle.pem");
+        for cle in [d.graine("reel"), d.pkcs8("reel"), d.cle_certificat(), ca] {
+            let mode = cle.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", cle.display());
+            std::fs::set_permissions(&cle, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let refus = [
+            d.charger_cles("reel").err().unwrap(),
+            charger_certificat(&d.certificat(), &d.cle_certificat())
+                .err()
+                .unwrap(),
+            AutoriteEnrolement::charger(dir.path()).unwrap_err(),
+        ];
+        for e in refus {
+            assert!(e.to_string().contains("chmod 600"), "{e}");
+        }
     }
 
     #[test]

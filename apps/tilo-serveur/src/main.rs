@@ -11,7 +11,13 @@
 //!   `TILO_CLE_MLDSA87` et `TILO_CLE_ECDSA_P384` (PROVISOIRE : fichiers, HSM à venir, MS § 5.2) ;
 //! - mTLS (MS § 7.1) : `TILO_TLS_CERT` (chaîne PEM du serveur, ECDSA P-384), `TILO_TLS_CLE`
 //!   (clé PEM PKCS#8), `TILO_TLS_CA_POSTES` (autorité PEM des certificats de poste) ;
+//! - `TILO_TLS_LCR_POSTES` (facultatif) : listes de révocation PEM des certificats de poste, une
+//!   par autorité, relues au redémarrage ;
+//! - `TILO_CONNEXIONS_MAX` (défaut 1024) et `TILO_CONNEXIONS_PAR_IP` (défaut 64) ;
 //! - `TILO_SANS_TLS=1` : HTTP clair, **développement uniquement**, refusé hors boucle locale.
+//!
+//! Les fichiers de clés privées doivent être en `0600` (ou `0640` à root) : sinon le démarrage est
+//! refusé.
 //!
 //! La version logicielle inscrite dans les accusés et le JET (CLAUDE.md règle 10) est
 //! `<semver>+<SHA-512 du binaire>`.
@@ -21,11 +27,12 @@ use std::sync::Arc;
 
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject as _;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_serveur::EtatServeur;
+use tilo_serveur::tls::Limites;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tracing_subscriber::EnvFilter;
 
@@ -49,8 +56,10 @@ fn variable(nom: &str) -> Result<String, String> {
     std::env::var(nom).map_err(|_| format!("{nom} manquante"))
 }
 
+/// Clé privée : refusée si d'autres comptes peuvent la lire.
 fn lire(chemin: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))
+    tilo_tls::fichiers::lire_secret(chemin.as_ref())
+        .map_err(|e| format!("lecture de {chemin} : {e}"))
 }
 
 /// Version de livraison des chaînes serveur (CLAUDE.md règle 10, D-STO-18).
@@ -77,8 +86,8 @@ fn config_tls() -> Result<rustls::ServerConfig, String> {
         .and_then(|i| i.collect::<Result<Vec<_>, _>>())
         .map_err(|e| format!("{cert} : {e}"))?;
     let cle_chemin = variable("TILO_TLS_CLE")?;
-    let cle =
-        PrivateKeyDer::from_pem_file(&cle_chemin).map_err(|e| format!("{cle_chemin} : {e}"))?;
+    let cle = PrivateKeyDer::from_pem_slice(&lire(&cle_chemin)?)
+        .map_err(|e| format!("{cle_chemin} : {e}"))?;
     let ca = variable("TILO_TLS_CA_POSTES")?;
     let mut racines = RootCertStore::empty();
     for certificat in CertificateDer::pem_file_iter(&ca).map_err(|e| format!("{ca} : {e}"))? {
@@ -86,7 +95,33 @@ fn config_tls() -> Result<rustls::ServerConfig, String> {
             .add(certificat.map_err(|e| format!("{ca} : {e}"))?)
             .map_err(|e| format!("{ca} : {e}"))?;
     }
-    tilo_tls::config_serveur(chaine, cle, racines).map_err(|e| e.to_string())
+    let mut lcr = Vec::new();
+    if let Ok(chemin) = std::env::var("TILO_TLS_LCR_POSTES") {
+        lcr = CertificateRevocationListDer::pem_file_iter(&chemin)
+            .and_then(|i| i.collect::<Result<Vec<_>, _>>())
+            .map_err(|e| format!("{chemin} : {e}"))?;
+        if lcr.is_empty() {
+            return Err(format!("{chemin} : aucune liste de révocation (X509 CRL)"));
+        }
+    }
+    tilo_tls::config_serveur_avec_lcr(chaine, cle, racines, lcr).map_err(|e| e.to_string())
+}
+
+/// Plafonds de connexions (défauts de [`Limites`]).
+fn limites() -> Result<Limites, String> {
+    let plafond = |nom: &str, defaut: usize| match std::env::var(nom) {
+        Err(_) => Ok(defaut),
+        Ok(v) => match v.parse() {
+            Ok(n) if n > 0 => Ok(n),
+            _ => Err(format!("{nom} : entier positif attendu, « {v} » reçu")),
+        },
+    };
+    let defaut = Limites::default();
+    Ok(Limites {
+        connexions: plafond("TILO_CONNEXIONS_MAX", defaut.connexions)?,
+        connexions_par_ip: plafond("TILO_CONNEXIONS_PAR_IP", defaut.connexions_par_ip)?,
+        ..defaut
+    })
 }
 
 async fn demarrer() -> Result<(), String> {
@@ -125,8 +160,15 @@ async fn demarrer() -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     let config = Arc::new(config_tls()?);
+    let limites = limites()?;
     tracing::info!(%ecoute, version = env!("CARGO_PKG_VERSION"), "serveur Tilo démarré (mTLS)");
-    tilo_serveur::tls::servir(ecouteur, config, tilo_serveur::routeur(etat), arret)
-        .await
-        .map_err(|e| e.to_string())
+    tilo_serveur::tls::servir_avec(
+        ecouteur,
+        config,
+        tilo_serveur::routeur(etat),
+        arret,
+        limites,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }

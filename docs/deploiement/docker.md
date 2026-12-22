@@ -136,7 +136,7 @@ pour des données fiscales réelles (CLAUDE.md, règles 1 et 6).
 
 | Sujet | Démonstration | Exigé en production |
 |---|---|---|
-| Clés de signature (ML-DSA-87, ECDSA P-384) | générées en clair dans un volume | générées et conservées hors conteneur (HSM à venir, MS § 5.2), montées en lecture seule par des secrets Docker / Kubernetes ; jamais générées au démarrage |
+| Clés de signature (ML-DSA-87, ECDSA P-384) | générées en clair dans un volume | générées et conservées hors conteneur (HSM à venir, MS § 5.2), montées en lecture seule par des secrets Docker / Kubernetes, en `0400` pour le compte du service (uid 65532) ou en `0440` à root avec son groupe (le mode `0444` par défaut est refusé au démarrage) ; jamais générées au démarrage |
 | Certificats mTLS | autorité unique jetable | PKI des postes et du serveur distinctes et gérées (D-STO-02, D-STO-03) |
 | Rôle de base de données | propriétaire de la base, migrations au démarrage | migrations par le rôle de migration ; serveur et back-office avec le rôle applicatif (`REVOKE UPDATE/DELETE/TRUNCATE`) ; `TILO_MIGRER` absent |
 | Horodatage | aucun | TSA RFC 3161 (`TILO_ARCHIVE_TSA_URL`), ré-horodatage RFC 4998 |

@@ -18,6 +18,7 @@
 //! l'exploitation, l'archive (`tilo-archivage`) à prouver dans la durée.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use tilo_fiscal::domaine::Mode;
 use tilo_fiscal::numerotation::{Seq, SourceId};
@@ -136,7 +137,12 @@ impl StoreLocal {
         // Instantané : les têtes et la copie sont lues sous le même verrou applicatif (la
         // connexion est unique et la caisse ne l'utilise pas pendant l'appel).
         let tetes = self.tetes()?;
-        if let Err(e) = self.conn.execute("VACUUM INTO ?1", [chemin_sql]) {
+        // `VACUUM INTO` attache la copie en interne : la garde de la connexion est levée pour cette
+        // seule instruction, qui n'écrit pas dans la base.
+        self.garde_levee.store(true, Ordering::SeqCst);
+        let copie = self.conn.execute("VACUUM INTO ?1", [chemin_sql]);
+        self.garde_levee.store(false, Ordering::SeqCst);
+        if let Err(e) = copie {
             nettoyer_partiel(&partiel);
             return Err(e.into());
         }

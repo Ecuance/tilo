@@ -12,6 +12,7 @@ mod commun;
 
 use std::sync::Arc;
 
+use commun::ticket_reel::ticket_date;
 use commun::{Poste, base_neuve, ticket};
 use sqlx::Row;
 use tilo_fiscal::numerotation::SourceId;
@@ -128,7 +129,7 @@ async fn fork_et_falsification_en_quarantaine() {
 
     // Fork : autre contenu signé pour les mêmes seq.
     let mut autre = etat0.clone();
-    let mut divergent = vec![poste.sceller(&mut autre, ticket(100))];
+    let mut divergent = vec![poste.sceller(&mut autre, ticket(&poste.source, 100))];
     divergent.extend(poste.tickets(&mut autre, 2, 3));
     let r = depot
         .ingerer_lot(&poste.source, &divergent, b"fork")
@@ -195,7 +196,7 @@ async fn cle_d_une_autre_source_refusee() {
     let enr = etat4
         .sceller(
             tilo_fiscal::numerotation::TypeEnr::TICKET,
-            ticket(1),
+            ticket(&p4.source, 1),
             &p4.politique,
             &signataires,
         )
@@ -373,19 +374,6 @@ async fn reprise_apres_redemarrage_du_serveur() {
     assert_eq!(accepte(&r), (4, 6, false));
 }
 
-fn ticket_date(n: i64, horodatage: &str) -> Vec<u8> {
-    use tilo_fiscal::canon::{self, ValeurCanonique};
-    canon::encoder(&ValeurCanonique::objet([
-        ("t", ValeurCanonique::chaine("TICKET")),
-        ("v", ValeurCanonique::Entier(1)),
-        ("numero", ValeurCanonique::Entier(n)),
-        ("montant_ttc", ValeurCanonique::Entier(n * 125)),
-        ("date_metier", ValeurCanonique::chaine("2027-01-15")),
-        ("horodatage", ValeurCanonique::chaine(horodatage)),
-    ]))
-    .unwrap()
-}
-
 /// INV-INALT-09, TECH-HORO-01 : un lot dont les horodatages reculent dans la chaîne de la source
 /// (au-delà de la tolérance de la politique, 120 s), par rapport au lot précédent ou à
 /// l'intérieur du lot, est rejeté sans rien écrire, mis en quarantaine et inscrit au JET serveur
@@ -416,8 +404,14 @@ async fn horodatage_recule_rejete_et_inscrit_au_jet() {
     let mut etat = poste.enroler(&depot).await;
 
     let lot1 = vec![
-        poste.sceller(&mut etat, ticket_date(1, "2027-01-15T10:00:00.000Z")),
-        poste.sceller(&mut etat, ticket_date(2, "2027-01-15T10:05:00.000Z")),
+        poste.sceller(
+            &mut etat,
+            ticket_date(&poste.source, 1, "2027-01-15T10:00:00.000Z"),
+        ),
+        poste.sceller(
+            &mut etat,
+            ticket_date(&poste.source, 2, "2027-01-15T10:05:00.000Z"),
+        ),
     ];
     let issue = depot
         .ingerer_lot_contresigne(&poste.source, &lot1, b"{}", &srv, recu)
@@ -426,7 +420,10 @@ async fn horodatage_recule_rejete_et_inscrit_au_jet() {
     assert_eq!(accepte(&issue.resultat), (1, 2, false));
 
     // Recul d'une minute : dans la tolérance, accepté.
-    let lot2 = vec![poste.sceller(&mut etat, ticket_date(3, "2027-01-15T10:04:00.000Z"))];
+    let lot2 = vec![poste.sceller(
+        &mut etat,
+        ticket_date(&poste.source, 3, "2027-01-15T10:04:00.000Z"),
+    )];
     let issue = depot
         .ingerer_lot_contresigne(&poste.source, &lot2, b"{}", &srv, recu)
         .await
@@ -435,7 +432,10 @@ async fn horodatage_recule_rejete_et_inscrit_au_jet() {
 
     // Recul d'une heure par rapport au dernier enregistrement accepté : rejeté.
     let mut etat_bis = etat.clone();
-    let lot3 = vec![poste.sceller(&mut etat_bis, ticket_date(4, "2027-01-15T09:04:00.000Z"))];
+    let lot3 = vec![poste.sceller(
+        &mut etat_bis,
+        ticket_date(&poste.source, 4, "2027-01-15T09:04:00.000Z"),
+    )];
     let issue = depot
         .ingerer_lot_contresigne(&poste.source, &lot3, b"{\"lot\":3}", &srv, recu)
         .await
@@ -451,8 +451,14 @@ async fn horodatage_recule_rejete_et_inscrit_au_jet() {
 
     // Recul à l'intérieur d'un lot : rejeté aussi, rien n'est écrit.
     let lot4 = vec![
-        poste.sceller(&mut etat, ticket_date(4, "2027-01-15T10:30:00.000Z")),
-        poste.sceller(&mut etat, ticket_date(5, "2027-01-15T10:00:00.000Z")),
+        poste.sceller(
+            &mut etat,
+            ticket_date(&poste.source, 4, "2027-01-15T10:30:00.000Z"),
+        ),
+        poste.sceller(
+            &mut etat,
+            ticket_date(&poste.source, 5, "2027-01-15T10:00:00.000Z"),
+        ),
     ];
     let issue = depot
         .ingerer_lot_contresigne(&poste.source, &lot4, b"{\"lot\":4}", &srv, recu)

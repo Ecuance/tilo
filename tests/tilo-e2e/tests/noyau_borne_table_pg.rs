@@ -36,10 +36,11 @@ use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
 use tilo_fiscal::trousseau::{CleVerification, Trousseau};
+use tilo_poste_noyau::JeuSignataires as _;
 use tilo_poste_noyau::{CatalogueReferentiel, ErreurNoyau, PosteNoyau, Services};
 use tilo_referentiel::ParametresVente;
 use tilo_store_pg::borne::DemandeBorne;
-use tilo_store_pg::{ChaineServeur, DepotPg};
+use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 use tilo_sync::{ClientSync, ConfigSync};
 
 const SERVEUR: &str = "SRV-E01";
@@ -298,6 +299,18 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
         .await
         .unwrap();
 
+    // Seul un poste enrôlé lit le référentiel et les commandes de son établissement.
+    depot
+        .enroler(&Enrolement {
+            siren: Siren::nouveau("123456789").unwrap(),
+            source_id: SourceId::nouveau(POSTE).unwrap(),
+            libelle: "Caisse 1".to_owned(),
+            spki_pq: b.signataires.pq().spki_der().to_vec(),
+            spki_cl: b.signataires.cl().spki_der().to_vec(),
+            source_precedente: None,
+        })
+        .await
+        .unwrap();
     // Serveur réel en mTLS.
     let depot = Arc::new(depot);
     let ca_serveur = Autorite::nouvelle("Tilo CA serveur (test)");

@@ -78,7 +78,8 @@ fn variable(nom: &str) -> Result<String, String> {
 }
 
 fn lire(chemin: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))
+    tilo_tls::fichiers::lire_secret(chemin.as_ref())
+        .map_err(|e| format!("lecture de {chemin} : {e}"))
 }
 
 fn maintenant() -> Result<Horodatage, String> {

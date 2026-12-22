@@ -23,13 +23,13 @@ use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::numerotation::NatureSource;
 use tilo_fiscal::referentiel::decoder_manifeste;
 
-use crate::{EtatServeur, IdentiteClient, erreur_interne, refus};
+use crate::{EtatServeur, IdentiteClient, erreur_interne, exiger_poste_actif, refus};
 
 /// Périmètre servi aux postes (seul périmètre publié au MVP).
 const PERIMETRE_DEFAUT: &str = "POSTE";
 
 /// Établissement de l'URL, contrôlé contre l'identité mTLS du poste.
-fn etablissement_autorise(
+async fn etablissement_autorise(
     etat: &EtatServeur,
     etab: &str,
     identite: Option<&IdentiteClient>,
@@ -50,7 +50,7 @@ fn etablissement_autorise(
             let du_poste = matches!(id.nature(), NatureSource::Poste | NatureSource::Formation)
                 && id.as_str().split('-').nth(1) == Some(etab);
             if du_poste {
-                Ok(())
+                exiger_poste_actif(etat, identite).await
             } else {
                 tracing::warn!(certificat = %id, etablissement = etab,
                     "lecture du référentiel d'un autre établissement refusée");
@@ -82,7 +82,7 @@ pub(crate) async fn tete(
     Path(etab): Path<String>,
     RawQuery(requete): RawQuery,
 ) -> Response {
-    if let Err(r) = etablissement_autorise(&etat, &etab, identite.as_deref()) {
+    if let Err(r) = etablissement_autorise(&etat, &etab, identite.as_deref()).await {
         return r;
     }
     let mut perimetre = PERIMETRE_DEFAUT.to_owned();
@@ -132,7 +132,7 @@ pub(crate) async fn manifeste(
     identite: Option<Extension<IdentiteClient>>,
     Path((etab, jeu_hash)): Path<(String, String)>,
 ) -> Response {
-    if let Err(r) = etablissement_autorise(&etat, &etab, identite.as_deref()) {
+    if let Err(r) = etablissement_autorise(&etat, &etab, identite.as_deref()).await {
         return r;
     }
     let hash = match empreinte(&jeu_hash) {
@@ -153,7 +153,7 @@ pub(crate) async fn versions(
     Path((etab, jeu_hash)): Path<(String, String)>,
     Json(demande): Json<DemandeVersionsDto>,
 ) -> Response {
-    if let Err(r) = etablissement_autorise(&etat, &etab, identite.as_deref()) {
+    if let Err(r) = etablissement_autorise(&etat, &etab, identite.as_deref()).await {
         return r;
     }
     if demande.cles.len() > CLES_MAX_PAR_DEMANDE {

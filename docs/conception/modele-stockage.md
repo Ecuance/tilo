@@ -1306,7 +1306,7 @@ Remarques :
 - Les tables de projection détaillées non reprises (`session_caisse` détaillée, `export_journal`, `ereporting_lot`, `einv_transmission`) suivent le même modèle.
 - **Numérotation (ADR 0002, proposé ; [défaut D-INA-01])** : **jamais** de `SERIAL`, `IDENTITY` ni `SEQUENCE` pour `seq`, `num_doc`, `numero_niveau`, `rang_duplicata` ou une version de référentiel (trous possibles après `ROLLBACK`, valeurs en cache perdues à l'arrêt, ordre de `nextval` ≠ ordre de validation, `ALTER SEQUENCE … RESTART` possible). Pour les sources serveur et web, et pour l'ingestion d'un lot de poste, la transaction prend le **verrou de ligne** de la tête de la source par `fiscal.verrouiller_tete(source)` (`SELECT … FOR UPDATE` sur `fiscal.tete_chaine`), lit la tête et les compteurs, alloue `seq = dernier_seq + 1`, `num_doc = dernier_num_doc + 1` ; le trigger `t_contiguite` revérifie la contiguïté et le chaînage, `t_avancer_tete` avance le registre dans la même transaction. Isolement `READ COMMITTED` (le verrou sérialise les écritures d'une même source ; deux sources n'entrent jamais en conflit), `lock_timeout = 5s`. Ordre de verrouillage fixe : **source du poste → `SRV-<etab>` → `SRV-A`**. Le verrou consultatif `pg_advisory_xact_lock(hashtext(source_id))` et l'isolement `SERIALIZABLE` de la r1 sont **écartés** (I-INA-01 ; motifs dans l'ADR 0002 : verrou respecté seulement si chaque chemin de code le prend, collisions de `hashtext`, aucune vérification par la base).
 - Les identifiants `IDENTITY` de `quarantaine` et des tables techniques ne sont pas des numéros fiscaux.
-- **Partitions** créées **24 mois à l'avance** par `caisse_migration` (pas de DDL par l'application) ; alerte s'il reste moins de 3 mois (I-INA-03) ; les triggers d'instruction `TRUNCATE` sont créés **en plus sur chaque partition** **[à vérifier : clonage des triggers d'instruction]**.
+- **Partitions** créées **24 mois à l'avance** par `caisse_migration` (pas de DDL par l'application) ; alerte s'il reste moins de 3 mois (I-INA-03) ; les triggers d'instruction `TRUNCATE` sont créés **en plus sur chaque partition** (`fiscal.proteger_partition`, migration 0009) : vérifié sur PostgreSQL 18, ils ne sont pas clonés.
 - **Empreinte du schéma** (I-INA-04, INA § 3.8) : chaque version du logiciel embarque l'empreinte SHA-512 attendue d'une description canonique du schéma fiscal (tables, colonnes, contraintes, index uniques, triggers et leur état `tgenabled = 'O'`, fonctions fiscales `prosrc` / `prosecdef`, event triggers, privilèges `relacl`, propriétaires) ; calcul au démarrage, toutes les heures et avant chaque clôture ou archive ; écart → JET `ANOMALIE_INTEGRITE {nature: SCHEMA}` et blocage des écritures fiscales (INV-INALT-12).
 - RLS : optionnelle, désactivée au MVP, uniquement pour la confidentialité par établissement, jamais restrictive pour `caisse_lecture` de l'administration **[défaut D-INA-13]**.
 - La base formation a **le même schéma**, avec `CHECK (mode = 'FORMATION')` propre à cette base (CL § 14.1).
@@ -1671,6 +1671,8 @@ Racine ÉCOLE PQ / Racine ÉCOLE CL : hiérarchies séparées, jamais acceptées
 - Certificats X.509 v3 : ML-DSA dans X.509 selon le RFC de l'IETF LAMPS (OID `id-ml-dsa-87` = 2.16.840.1.101.3.4.3.19) **[à vérifier : numéro de RFC final et prise en charge par `x509-cert` 0.3.2 / `rcgen` 0.14.12]**. Construction avec `x509-cert` + `der` + `spki` et un `Signer` interne si `rcgen` ne couvre pas ML-DSA.
 - **Qui opère les AC ?** Mode SaaS : l'éditeur (cérémonies, HSM). Mode sur site : AC assujetti dans le HSM de l'installation, racines de l'éditeur. **[décision D-02]**. Dans tous les cas la clé n'est pas connue de l'utilisateur (LNE 8).
 - Durées : racines 20 ans ; AC intermédiaires 5 ans ; certificats de scellement de poste **13 mois** (rotation annuelle) ; services 13 mois.
+- **Certificats mTLS des postes** (`tilo-enrolement`) : 13 mois (396 jours) par défaut, `TILO_CERTIFICAT_JOURS` pour l'enrôlement par le serveur MCP (825 au plus) ; usage `digitalSignature`, EKU `clientAuth`. Renouvellement : `tilo-renouveler-certificat --racine <dossiers de poste> --source <P-…>` (nouvelle clé TLS, ancien couple conservé, clés de signature inchangées). Révocation : `TILO_TLS_LCR_POSTES` (une LCR PEM par autorité, lue au démarrage du serveur ; une LCR en retard de mise à jour reste appliquée).
+- **Transition** : les certificats émis auparavant, sans borne de validité ni EKU, restent acceptés ; le serveur les signale dans son journal technique, comme ceux qui expirent dans moins de 30 jours. Les renouveler, puis inscrire leurs numéros de série dans la LCR : sans cette seconde étape, l'ancien certificat reste utilisable.
 
 ### 5.2 Cérémonies et stockage
 
@@ -1895,6 +1897,8 @@ POST /v1/sources/{source_id}/lots
      → 200 ACK {lot: enr. LOT_INGESTION canonique + 2 signatures serveur}
      → 409 {attendu_seq}            trou ou recouvrement partiel : le poste renvoie à partir de attendu_seq
      → 422 {seq, motif}             enregistrement invalide (hash, signature, invariant) : quarantaine
+                                    ou enregistrement bien signé d'un type, code JET ou moteur inconnu du
+                                    serveur (code NON_PRIS_EN_CHARGE) : quarantaine sans blocage
      → 423                          source bloquée (fork, révocation, rollback) : intervention humaine
 ```
 
@@ -1903,6 +1907,13 @@ Traitement serveur d'un lot (une transaction PostgreSQL `READ COMMITTED` ; **[co
 2. `de_seq = dernier_seq + 1` (sinon : si `de_seq ≤ dernier_seq`, comparaison des hashes déjà présents → identiques : **idempotent**, on acquitte ; différents : **fork**).
 3. Pour chaque enregistrement : vérification complète (§ 4.3), dont les deux signatures **par deux implémentations** si la politique d'ingestion l'exige (§ 12.5).
 4. INSERT `chaine_index` (le trigger `t_contiguite` refuse tout trou ou mauvais chaînage, `t_avancer_tete` avance le registre), `enregistrement`, `signature`, projections. Le serveur recalcule chaque Z reçu avec son `moteur_v` (INV-CLO-01..06, 11, 12, 14) avant de l'accepter ; un Z incohérent mais signé va en quarantaine (422) et bloque la source (CL § 9).
+
+Réalisation (`tilo-store-pg`, module `controle`), avant toute insertion :
+- **décodage strict** et validation du canon de chaque type connu ; un échec est un refus `INVALIDE` (422, JET `ANOMALIE_INTEGRITE`), sans blocage ;
+- **recalcul des clôtures** J, M et A. La couverture d'un Z est déterminée par le serveur (tout ce qui suit le Z précédent), pas par le Z reçu. Seuls ces enregistrements et les dernières clôtures sont relus, hash recalculé, jamais toute la chaîne. Incohérence : JET `ANOMALIE_INTEGRITE {nature: INVARIANT}` puis `SOURCE_BLOQUEE {motif: CLOTURE_INCOHERENTE}` ;
+- **nouveauté inconnue du serveur** (type, code JET, politique, version de canon ou de moteur), dans un enregistrement dont les signatures sont valides : refus `NON_PRIS_EN_CHARGE`. Ce n'est pas une altération : ni `ANOMALIE_INTEGRITE`, ni blocage. Le poste garde ses enregistrements et le même lot est accepté après la mise à jour du serveur. **Le serveur se met donc à jour avant les postes.**
+
+Les routes d'établissement (référentiel, commandes à table) exigent un certificat dont la source est **enrôlée** (403 sinon) et **non bloquée** (423) ; une chaîne de formation suit son poste réel. Une source bloquée garde `GET …/tete`, nécessaire à son diagnostic.
 5. Création de l'enregistrement `LOT_INGESTION` dans la chaîne `SRV-<etab>` (`verrouiller_tete('SRV-<etab>')` **après** le verrou de la source du poste : ordre fixe **poste → `SRV-<etab>` → `SRV-A`**, aucun interblocage) (racine Merkle du lot, bornes, `recu_le`), signé ML-DSA-87 + P-384 par le HSM.
 6. COMMIT, puis ACK = ce `LOT_INGESTION` ; le poste le stocke dans `accuse` et avance `sync_etat` (fichier technique).
 
@@ -1911,6 +1922,8 @@ Traitement serveur d'un lot (une transaction PostgreSQL `READ COMMITTED` ; **[co
 - Idempotence par `(source_id, seq, hash)` : renvoyer un lot déjà accepté est sans effet et renvoie l'ACK d'origine.
 - **Le serveur ne comble jamais un trou** et n'accepte jamais deux contenus pour un même `seq`.
 - Fork : lot conservé tel quel en `quarantaine`, JET serveur `FORK_DETECTE`, source bloquée (423). La version acceptée en premier (contre-signée) fait foi. Résolution humaine documentée au JET ; si le poste est compromis : révocation et nouvelle source.
+- Renvoi d'un `seq` déjà accepté avec un `hash` déclaré différent du hash recalculé : refus `INVALIDE` (INV-INALT-01) ; l'accusé ne porte jamais un hash seulement déclaré.
+- **Refus répétés** : un poste renvoie son lot tant qu'il est refusé. La même pièce (SHA-512 de l'enregistrement en cause, signatures comprises) n'est mise en quarantaine et inscrite au JET qu'une fois ; un même trou, tant que le `seq` attendu n'est pas reçu, n'est inscrit qu'une fois (`fiscal.trou_signale`).
 
 ### 7.4 Contre-signature et heure serveur
 

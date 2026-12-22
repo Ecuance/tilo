@@ -26,7 +26,6 @@ use rustls::RootCertStore;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tilo_api_types::{AccuseDto, EnregistrementDto, LotDto, RefusDto};
 use tilo_fiscal::accuse::AccuseReception;
-use tilo_fiscal::canon::{self, ValeurCanonique};
 use tilo_fiscal::chaine::{EnregistrementScelle, EtatChaine};
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::VersionLogicielle;
@@ -37,6 +36,10 @@ use tilo_fiscal::temps::Horodatage;
 use tilo_fiscal::trousseau::{CleVerification, Trousseau};
 use tilo_serveur::IdentiteClient;
 use tilo_sync::{ClientSync, ConfigSync, FileMemoire};
+
+/// Ticket d'essai réel (l'ingestion refuse un canon factice, MS § 7.2 étape 4).
+#[path = "../../../../crates/tilo-store-pg/tests/commun/ticket_reel.rs"]
+mod ticket_reel;
 
 pub const SERVEUR: &str = "SRV-E01";
 
@@ -197,13 +200,7 @@ impl Poste {
     pub fn vendre_sur(&self, etat: &mut EtatChaine, file: &FileMemoire, n: usize, marque: i64) {
         for _ in 0..n {
             let numero = i64::try_from(etat.prochain_seq().unwrap().get()).unwrap();
-            let canon = canon::encoder(&ValeurCanonique::objet([
-                ("t", ValeurCanonique::chaine("TICKET")),
-                ("v", ValeurCanonique::Entier(1)),
-                ("numero", ValeurCanonique::Entier(numero)),
-                ("marque", ValeurCanonique::Entier(marque)),
-            ]))
-            .unwrap();
+            let canon = ticket_reel::ticket(&self.source, numero + 1000 * marque);
             let signataires: [&dyn Signataire; 2] = [&self.pq, &self.cl];
             let enr = etat
                 .sceller(TypeEnr::TICKET, canon, &self.politique, &signataires)

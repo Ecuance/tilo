@@ -46,6 +46,9 @@ fn pki(e: tilo_enrolement::ErreurPki) -> ErreurOutil {
     ErreurOutil::Technique(format!("dossier de poste : {e}"))
 }
 
+/// Durée de validité, en jours, des certificats de poste émis (défaut : 13 mois, MS § 5.1).
+const VAR_VALIDITE: &str = "TILO_CERTIFICAT_JOURS";
+
 /// Autorité des postes (`<racine>/autorite/`) : fournie par l'exploitant en production (jamais
 /// créée) ; créée à la volée seulement avec la fonctionnalité de démonstration `pki-dev`, que
 /// n'active aucun binaire livré.
@@ -54,6 +57,11 @@ fn autorite_postes(racine: &std::path::Path) -> Result<AutoriteEnrolement, Erreu
     let autorite = AutoriteEnrolement::charger_ou_creer(racine);
     #[cfg(not(feature = "pki-dev"))]
     let autorite = AutoriteEnrolement::charger(racine);
+    let autorite = autorite.and_then(|a| match std::env::var(VAR_VALIDITE) {
+        Err(_) => Ok(a),
+        // Une valeur illisible est refusée comme une durée hors bornes.
+        Ok(v) => a.avec_validite(v.parse().unwrap_or(0)),
+    });
     autorite.map_err(|e| match e {
         tilo_enrolement::ErreurPki::Dossier(d) => ErreurOutil::Indisponible(d),
         autre => pki(autre),

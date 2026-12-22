@@ -17,11 +17,13 @@
 //! (ML-KEM-1024). Certificats TLS ML-DSA : à reprendre quand la pile les prendra en charge
 //! (MS § 7.1 [à vérifier]).
 
+pub mod fichiers;
+
 use std::sync::Arc;
 
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms, aws_lc_rs};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, RootCertStore, ServerConfig, SignatureScheme};
 
@@ -70,11 +72,30 @@ pub fn config_serveur(
     cle: PrivateKeyDer<'static>,
     racines_postes: RootCertStore,
 ) -> Result<ServerConfig, ErreurTls> {
+    config_serveur_avec_lcr(chaine, cle, racines_postes, Vec::new())
+}
+
+/// Comme [`config_serveur`], avec les listes de révocation (LCR) des postes : une par autorité de
+/// `racines_postes`. Un certificat révoqué est refusé dès la poignée de main, comme celui d'une
+/// autorité sans LCR quand au moins une LCR est fournie. Une LCR dont la date `nextUpdate` est
+/// dépassée reste appliquée : son retard ne doit pas couper la synchronisation des postes.
+pub fn config_serveur_avec_lcr(
+    chaine: Vec<CertificateDer<'static>>,
+    cle: PrivateKeyDer<'static>,
+    racines_postes: RootCertStore,
+    lcr: Vec<CertificateRevocationListDer<'static>>,
+) -> Result<ServerConfig, ErreurTls> {
     let fournisseur = fournisseur();
-    let verificateur =
-        WebPkiClientVerifier::builder_with_provider(Arc::new(racines_postes), fournisseur.clone())
-            .build()
-            .map_err(|e| ErreurTls::Verificateur(e.to_string()))?;
+    let mut verificateur =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(racines_postes), fournisseur.clone());
+    if !lcr.is_empty() {
+        verificateur = verificateur
+            .with_crls(lcr)
+            .only_check_end_entity_revocation();
+    }
+    let verificateur = verificateur
+        .build()
+        .map_err(|e| ErreurTls::Verificateur(e.to_string()))?;
     let mut config = ServerConfig::builder_with_provider(fournisseur)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_client_cert_verifier(verificateur)

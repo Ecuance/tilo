@@ -24,10 +24,12 @@ mod referentiel;
 pub mod tls;
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -38,6 +40,9 @@ use tilo_store_pg::{ChaineServeur, DepotPg, IssueLot, ResultatLot};
 
 /// Taille maximale d'un lot (MS § 7.2 : 8 Mo, plus la marge du base64 et du JSON).
 pub const TAILLE_MAX_CORPS: usize = 12 * 1024 * 1024;
+
+/// Durée maximale de réception du corps d'une requête (un lot de 12 Mo à 1 Mbit/s).
+const DELAI_CORPS: Duration = Duration::from_secs(120);
 
 /// Identité du client établie par mTLS (CN du certificat client vérifié), insérée dans chaque
 /// requête de la connexion par [`tls::servir`].
@@ -89,8 +94,68 @@ pub fn routeur(etat: EtatServeur) -> Router {
             "/v1/etablissements/{etab}/bons-preparation",
             post(commandes_table::bons_preparation),
         )
+        .layer(middleware::from_fn(borner_lecture_du_corps))
         .layer(DefaultBodyLimit::max(TAILLE_MAX_CORPS))
         .with_state(etat)
+}
+
+/// Reçoit le corps en entier, dans une taille et un délai bornés, avant tout traitement.
+async fn borner_lecture_du_corps(requete: Request, suite: Next) -> Response {
+    let (tete, corps) = requete.into_parts();
+    match tokio::time::timeout(DELAI_CORPS, to_bytes(corps, TAILLE_MAX_CORPS)).await {
+        Ok(Ok(octets)) => {
+            suite
+                .run(Request::from_parts(tete, Body::from(octets)))
+                .await
+        }
+        Ok(Err(_)) => refus(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "REQUETE",
+            "corps interrompu ou trop volumineux",
+        ),
+        Err(_) => refus(
+            StatusCode::REQUEST_TIMEOUT,
+            "REQUETE",
+            "corps reçu trop lentement",
+        ),
+    }
+}
+
+/// Poste enrôlé et non bloqué : exigé par toutes les routes d'établissement (MS § 7.2 étape 1).
+/// Une chaîne de formation (`F-`) suit le poste réel dont elle dépend. Une source bloquée garde
+/// `GET /v1/sources/{source_id}/tete`, nécessaire à son diagnostic.
+async fn exiger_poste_actif(
+    etat: &EtatServeur,
+    identite: Option<&IdentiteClient>,
+) -> Result<(), Response> {
+    let Some(IdentiteClient(id)) = identite else {
+        return Ok(()); // Sans mTLS (développement) : aucune identité à contrôler.
+    };
+    let poste = match id.as_str().strip_prefix("F-") {
+        Some(reste) => SourceId::nouveau(&format!("P-{reste}"))
+            .map_err(|e| refus(StatusCode::FORBIDDEN, "IDENTITE", e.to_string()))?,
+        None => id.clone(),
+    };
+    match etat.depot.tete(&poste).await {
+        Ok(Some(t)) if t.bloquee => {
+            tracing::warn!(source = %poste, "requête d'une source bloquée refusée");
+            Err(refus(
+                StatusCode::LOCKED,
+                "SOURCE_BLOQUEE",
+                "source bloquée : intervention humaine requise",
+            ))
+        }
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => {
+            tracing::warn!(source = %poste, "requête d'une source non enrôlée refusée");
+            Err(refus(
+                StatusCode::FORBIDDEN,
+                "SOURCE_INCONNUE",
+                "source non enrôlée",
+            ))
+        }
+        Err(e) => Err(erreur_interne(&e)),
+    }
 }
 
 fn refus(statut: StatusCode, code: &str, motif: impl Into<String>) -> Response {
@@ -281,6 +346,17 @@ fn reponse_lot(source: &SourceId, issue: IssueLot) -> Response {
                 attendu_seq: None,
                 seq,
                 invariant: Some(invariant.to_owned()),
+            }),
+        )
+            .into_response(),
+        ResultatLot::NonPrisEnCharge { seq, motif } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(RefusDto {
+                code: "NON_PRIS_EN_CHARGE".to_owned(),
+                motif: format!("{motif} : mettre à jour le serveur"),
+                attendu_seq: None,
+                seq,
+                invariant: None,
             }),
         )
             .into_response(),

@@ -87,7 +87,7 @@ pub enum ErreurSync {
     /// Lot refusé par le serveur (422 : enregistrement invalide ou fork, lot en quarantaine).
     #[error("lot refusé ({code}) : {motif}")]
     LotRefuse {
-        /// Code stable (`INVALIDE`, `FORK`).
+        /// Code stable (`INVALIDE`, `FORK`, `NON_PRIS_EN_CHARGE` : serveur à mettre à jour).
         code: String,
         /// `seq` en cause.
         seq: Option<u64>,

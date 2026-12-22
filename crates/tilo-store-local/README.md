@@ -5,7 +5,7 @@ file d'envoi vers le serveur. Crate propriétaire (ADR 0003).
 
 | Élément | Réalisation | Références |
 |---|---|---|
-| Fichier | `rusqlite` (SQLite embarqué), WAL, `synchronous = FULL`, `locking_mode = EXCLUSIVE` par défaut, `DEFENSIVE`, `trusted_schema = OFF`, tables `STRICT`, `application_id` par mode | MS § 3.7, D-INA-03 |
+| Fichier | `rusqlite` (SQLite embarqué), WAL, `synchronous = FULL`, `locking_mode = EXCLUSIVE` par défaut, `DEFENSIVE`, `trusted_schema = OFF`, `recursive_triggers = ON`, authorizer (ni `UPDATE` / `DELETE` fiscal, ni DDL), tables `STRICT`, `application_id` par mode | MS § 3.7, D-INA-03 |
 | Schéma | migrations versionnées (`user_version` + table `migration`), triggers `<t>_no_upd` / `<t>_no_del` sur toutes les tables, contiguïté revérifiée par trigger, signatures en table séparée, tête déduite de la chaîne (vue `tete_chaine`) | LEG-INALT-01, INV-01/02 |
 | Écriture | `sceller_et_ajouter` : `BEGIN IMMEDIATE`, tête relue sous verrou, scellement `tilo-fiscal` par l'appelant (signataires en paramètre), `EtatChaine::avancer`, insertion, validation ; un échec ne consomme aucun numéro | ADR 0002 |
 | Lots atomiques | `StoreLocal::lot` → `LotEcriture` : plusieurs enregistrements (une ou plusieurs chaînes, enrôlement compris) scellés et insérés dans **une** transaction `BEGIN IMMEDIATE`, chaque scellement voyant la tête avancée par le précédent ; `valider` ou rien (erreur, panique, arrêt brutal : aucune écriture partielle, aucun trou) ; lot empoisonné après une erreur | CL § 6.3, INA § 6.3 règle 1, D-INA-02 |
@@ -19,7 +19,8 @@ enrôlement et premier enregistrement atomiques.
 
 ## Reste à faire
 
-- Authorizer SQLite (couche 2, INA § 3.11), `integrity_check` après arrêt anormal.
+- Authorizer SQLite : restriction des `INSERT` et liste blanche des `PRAGMA` (INA § 3.11) ;
+  `integrity_check` après arrêt anormal.
 - Segmentation par exercice (`segment_genese`), vérification depuis le dernier Z au lieu de la chaîne complète.
 - Anti-retour (dernier ACK et état du signataire dans `technique.db`), signature orpheline, état `RESTAURE`.
 - Projections (`ticket`, `jet`, `cloture`…), table `politique` et certificats. Le référentiel
