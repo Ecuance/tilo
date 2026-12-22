@@ -11,6 +11,10 @@ Jeu de catalogue Tilo, **sans I/O**, partagé par le serveur (import, publicatio
   (`tilo_fiscal::referentiel`), réception **vérifiée** d'un jeu (I-CAT-25) ;
 - `instantane` : sélection à l'instant d'ajout de la ligne (bascules programmées appliquées hors
   ligne), `InstantaneCatalogue` de `tilo-domain` et résolution prix + taux ;
+- `edition` : nouvelles versions saisies au back-office. Réductions annoncées (LEG-CAT-11, I-CAT-23) :
+  `prix_reference_30j` (plus bas prix des 30 jours, tous établissements, au poste et sur le site),
+  `verifier_reduction_annoncee` (à la saisie : le prix obtenu doit être sous la référence) et
+  `references_en_baisse` (avant publication : références devenues trop hautes avant le début) ;
 - `import` / `exemple` : fichier JSON importé par `tilo-catalogue` et catalogue de test
   (`exemples/catalogue-test.json`).
 

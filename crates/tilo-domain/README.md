@@ -10,6 +10,7 @@ le serveur (revalidation à l'ingestion) et `tilo-verify`. Références : `docs/
 | Module | Contenu |
 |---|---|
 | `valeurs`, `temps`, `identifiants` | `Montant` (centimes `i64` bornés à 2^53 − 1, arithmétique vérifiée, `Neg`), `Quantite` (millièmes), `TauxTva` (points de base), `Devise::Eur`, `Code`, `Libelle` (NFC), dates civile / métier, identifiants typés |
+| `fuseau` | heure locale : règle **unique** du passage à l'heure d'été (directive 2000/84/CE), jour local, instant d'une heure murale les jours de changement d'heure |
 | `calcul` | arrondi **unique** (demi s'éloignant de zéro, symétrique : D-MET-21), brut, TVA base TTC (HT extrait, TVA par différence) ou HT, plus fort reste, ventilation des menus, prix de référence 30 jours |
 | `catalogue` | instantané validé (I-CAT-05, 06, 08, 10, 15, 17, 19, 20, 23), lecture des séries datées, résolution du prix (7 niveaux de listes, paliers) et du taux (matrice classe × régime × territoire, « fail closed »), promotions (prix fixe, %, montant, créneaux, prix barré), menus |
 | `vente` | `Panier` (mutable) → `TicketValide` (immuable, invariants I-VEN vérifiés), remises de ligne et de ticket (plus fort reste, part recopiée : D-MET-09), options (profondeur ≤ 3), prix modifié, annulation (inverse exact), retour partiel au prorata du restant |
@@ -32,7 +33,7 @@ chargement) et instantanés `insta` (`tests/integration/snapshots/`).
   promotions sur les menus ; remise de ligne sur un menu répartie sur ses composants.
 - Décodage des codes-barres (GTIN, codes de balance), pesée (`PeseeStable`), contributions
   (éco-participation), consignes, options gratuites (`OPTION_GRATUITE`), produits / axes.
-- Prix de référence par établissement et canal ; contrôle I-CAT-18 (taux couvrant chaque entrée),
+- Prix de référence propre à chaque établissement et canal (aujourd'hui, le minimum : `tilo-referentiel`) ; contrôle I-CAT-18 (taux couvrant chaque entrée),
   I-CAT-11 à 14, 16, 21, 22 ; I-VEN-10 (exige la recopie des suppléments) ; I-VEN-14 (formation).
 - Typestate plus fin du panier (`Saisie` / `ProvisoireEmis` / `Paiement`), mode formation (`Reel` / `Formation`).
 - Retours : la TVA de retours partiels successifs est recalculée par ligne ; la somme des TTC est

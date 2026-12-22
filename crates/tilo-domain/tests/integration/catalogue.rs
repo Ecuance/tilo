@@ -177,6 +177,59 @@ fn promotion_annoncee_avec_prix_barre() {
     insta::assert_json_snapshot!("ligne_pommes_promo", l);
 }
 
+/// LEG-CAT-11, I-CAT-23 : un prix de référence qui ne dépasse pas le prix demandé n'est pas
+/// barré ; la remise, elle, reste accordée.
+#[test]
+fn reference_non_superieure_au_prix_jamais_barree() {
+    for (reference, barre) in [(298, None), (299, None), (300, Some(m(300)))] {
+        let mut d = donnees();
+        d.regles_prix[1].prix_reference[0].montant = m(reference);
+        let cat = InstantaneCatalogue::construire(d).unwrap();
+        for milli in [1000, 2000] {
+            let i = instant(2027, 3, 10, 12, 0);
+            let l = resoudre_ligne(&cat, &contexte(), &demande(POMMES, milli, i)).unwrap();
+            assert_eq!(l.prix_barre, barre, "référence {reference}");
+            assert_eq!(l.remises.len(), 1);
+        }
+    }
+}
+
+proptest! {
+    /// Tout prix barré dépasse strictement le prix unitaire net, promotions cumulées comprises ;
+    /// une référence supérieure est toujours montrée (LEG-CAT-11).
+    #[test]
+    fn prix_barre_toujours_superieur_au_prix_net(
+        prix in 1_i64..5_000, reference in 1_i64..5_000, bp in 1_u16..=10_000,
+        cumul in proptest::option::of(1_u16..=10_000), milli in 1_i64..20_000,
+    ) {
+        let mut d = donnees();
+        let serie = d.prix.iter_mut().find(|s| s.article == POMMES).unwrap();
+        serie.versions[0].contenu.periodes[0].montant = m(prix);
+        d.regles_prix[1].valeur = ValeurRegle::RemisePourcent(bp);
+        d.regles_prix[1].prix_reference[0].montant = m(reference);
+        if let Some(bp) = cumul {
+            let mut autre = d.regles_prix[1].clone();
+            autre.id = tilo_domain::identifiants::ReglePrixId::depuis_u128(502);
+            autre.code = code("CUMUL");
+            autre.valeur = ValeurRegle::RemisePourcent(bp);
+            autre.cumulable = true;
+            autre.annonce_reduction = false;
+            autre.prix_reference = vec![];
+            d.regles_prix.push(autre);
+        }
+        let cat = InstantaneCatalogue::construire(d).unwrap();
+        let i = instant(2027, 3, 10, 12, 0);
+        let l = resoudre_ligne(&cat, &contexte(), &demande(POMMES, milli, i)).unwrap();
+        let brut = tilo_domain::calcul::brut(l.prix.pu, l.quantite).unwrap().centimes();
+        let net = brut - l.remises.iter().map(|r| r.montant.centimes()).sum::<i64>();
+        let superieure = i128::from(reference) * i128::from(milli) > i128::from(net) * 1000;
+        let annoncee = l.remises.iter().any(|r| matches!(
+            &r.origine, OrigineRemise::Promotion { code, .. } if code.as_str() == "PROMO_EPICERIE"
+        ));
+        prop_assert_eq!(l.prix_barre, (annoncee && superieure).then(|| m(reference)));
+    }
+}
+
 // LEG-CAT-06, TECH-CAT-06 : ventilation du menu par composant.
 #[test]
 fn menu_ventile_au_prorata() {

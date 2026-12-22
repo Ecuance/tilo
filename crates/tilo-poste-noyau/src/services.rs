@@ -111,39 +111,13 @@ pub enum RegleHeureEte {
     UnionEuropeenne,
 }
 
-/// Jours depuis le 1970-01-01 d'une date civile (algorithme « days from civil »).
-fn jours_depuis_date(annee: i64, mois: i64, jour: i64) -> i64 {
-    let a = if mois <= 2 { annee - 1 } else { annee };
-    let ere = a.div_euclid(400);
-    let yoe = a - ere * 400;
-    let mp = (mois + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + jour - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    ere * 146_097 + doe - 719_468
-}
-
-/// Dernier dimanche du mois (31 jours) `mois` de `annee`, 01:00 UTC, en ms UNIX.
-fn dernier_dimanche_01h_utc(annee: i64, mois: i64) -> i64 {
-    let j31 = jours_depuis_date(annee, mois, 31);
-    // 1970-01-01 était un jeudi : (jours + 4) mod 7 = 0 le dimanche.
-    let dimanche = j31 - (j31 + 4).rem_euclid(7);
-    dimanche * MS_JOUR + 3_600_000
-}
-
 impl RegleHeureEte {
     /// Vrai si l'heure d'été s'applique à l'instant `ms_unix`.
     #[must_use]
     pub fn en_ete(self, ms_unix: i64) -> bool {
         match self {
             RegleHeureEte::Aucune => false,
-            RegleHeureEte::UnionEuropeenne => {
-                let Ok(date) = date_depuis_jours(ms_unix.div_euclid(MS_JOUR)) else {
-                    return false;
-                };
-                let annee = i64::from(date.annee());
-                (dernier_dimanche_01h_utc(annee, 3)..dernier_dimanche_01h_utc(annee, 10))
-                    .contains(&ms_unix)
-            }
+            RegleHeureEte::UnionEuropeenne => tilo_domain::fuseau::heure_ete_ue(ms_unix),
         }
     }
 
@@ -556,6 +530,56 @@ mod tests {
         assert_eq!(date_depuis_jours(0).unwrap().en_texte(), "1970-01-01");
         assert_eq!(date_depuis_jours(19_783).unwrap().en_texte(), "2024-03-01");
         assert_eq!(date_depuis_jours(19_782).unwrap().en_texte(), "2024-02-29");
+    }
+
+    /// Jours depuis le 1970-01-01 d'une date civile (algorithme « days from civil »).
+    fn jours_depuis_date(annee: i64, mois: i64, jour: i64) -> i64 {
+        let a = if mois <= 2 { annee - 1 } else { annee };
+        let ere = a.div_euclid(400);
+        let yoe = a - ere * 400;
+        let mp = (mois + 9) % 12;
+        let doy = (153 * mp + 2) / 5 + jour - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        ere * 146_097 + doe - 719_468
+    }
+
+    /// Dernier dimanche du mois (31 jours) `mois` de `annee`, 01:00 UTC, en ms UNIX.
+    fn dernier_dimanche_01h_utc(annee: i64, mois: i64) -> i64 {
+        let j31 = jours_depuis_date(annee, mois, 31);
+        // 1970-01-01 était un jeudi : (jours + 4) mod 7 = 0 le dimanche.
+        let dimanche = j31 - (j31 + 4).rem_euclid(7);
+        dimanche * MS_JOUR + 3_600_000
+    }
+
+    /// Règle du poste avant son unification dans `tilo-domain` : référence du test d'identité.
+    fn ancienne_regle(ms_unix: i64) -> bool {
+        let Ok(date) = date_depuis_jours(ms_unix.div_euclid(MS_JOUR)) else {
+            return false;
+        };
+        let annee = i64::from(date.annee());
+        (dernier_dimanche_01h_utc(annee, 3)..dernier_dimanche_01h_utc(annee, 10)).contains(&ms_unix)
+    }
+
+    proptest::proptest! {
+        /// La règle commune donne le même résultat que l'ancienne à tout instant (elle date les
+        /// journées fiscales).
+        #[test]
+        fn heure_ete_identique_a_l_ancienne_regle(
+            ms in proptest::prop_oneof![
+                proptest::prelude::any::<i64>(),
+                -100_000_000_000_i64..260_000_000_000_000,
+                1_700_000_000_000_i64..2_200_000_000_000,
+            ],
+            annee in 1960_i64..10_010,
+            ecart in -3_i64..3,
+        ) {
+            let ue = RegleHeureEte::UnionEuropeenne;
+            proptest::prop_assert_eq!(ue.en_ete(ms), ancienne_regle(ms));
+            for mois in [3, 10] {
+                let bascule = dernier_dimanche_01h_utc(annee, mois) + ecart;
+                proptest::prop_assert_eq!(ue.en_ete(bascule), ancienne_regle(bascule));
+            }
+        }
     }
 
     /// F-ACC-06 : heure d'été de l'Union européenne (2027 : 28 mars et 31 octobre, 01:00 UTC).

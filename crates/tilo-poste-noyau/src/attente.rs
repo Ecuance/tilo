@@ -567,6 +567,7 @@ pub(crate) fn lignes_a_envoyer(a: &PanierAttente) -> Vec<tilo_domain::restaurati
             libelle: l.libelle.clone(),
             categorie: l.categorie.clone(),
             quantite_milli: l.quantite_milli,
+            poste: None,
         })
         .collect()
 }

@@ -6,8 +6,8 @@
 //! - [`DateMetier`] : date de la journée métier (lecture des versions, REF § 1.4) ;
 //! - [`HeureLocale`] : heure locale (créneaux de promotion).
 //!
-//! La conversion d'un instant en date et heure locales (fuseau de l'établissement) est faite par
-//! l'application : elle exige une base de fuseaux, donc une I/O.
+//! Le décalage local d'un établissement vient de [`crate::fuseau`] (heure d'été de l'Union
+//! européenne ou décalage constant) : aucune base de fuseaux n'est lue.
 
 use core::fmt;
 
