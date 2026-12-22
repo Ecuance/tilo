@@ -25,7 +25,10 @@ use tilo_fiscal::temps::Horodatage;
 use tilo_poste_noyau::{Horloge as _, HorlogeSysteme};
 use tilo_referentiel::exemple::catalogue_test;
 use tilo_simulateur::poste::PosteSimule;
-use tilo_simulateur::{Parametres, ParametresBorne, ServeurSimule, servir, simuler, simuler_borne};
+use tilo_simulateur::{
+    Parametres, ParametresBorne, ParametresSalle, ServeurSimule, servir, simuler, simuler_borne,
+    simuler_salle,
+};
 use tilo_store_pg::organisation::{
     FicheEtablissement, FichePoste, ProfilPoste, ValidationOrganisation,
 };
@@ -405,5 +408,51 @@ async fn servir_l_application_de_caisse_pg() {
         "{annonce}"
     );
     assert!(annonce.contains(&serveur.url()) && annonce.contains("P-E01-P01"));
+    serveur.arreter().await;
+}
+
+/// Service à table au poste de bout en bout : plan de salle défini au serveur (JET), reçu par la
+/// caisse P01, tables ouvertes, bons de préparation (cuisine sur écran, bar imprimé) transmis au
+/// registre, transfert et fusion tracés, additions par article (un ticket par part), parts égales
+/// et par couvert (un ticket, N règlements), Z et `tilo-verify` à 0 (F-RES-01 à F-RES-05).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn service_a_table_au_poste_pg() {
+    let Some((serveur, racine)) = installation(3).await else {
+        return;
+    };
+    let rapport = simuler_salle(
+        &serveur,
+        &ParametresSalle {
+            racine_postes: racine.path().to_path_buf(),
+            etablissement: "E01".to_owned(),
+            poste: "P01".to_owned(),
+            graine: 3,
+            prefixe_categories: String::new(),
+            date_debut: None,
+            exports: racine.path().join("exports"),
+        },
+    )
+    .await
+    .unwrap();
+    eprintln!("{}", rapport.en_texte());
+    let salle = rapport.salle.as_ref().unwrap();
+    assert_eq!(salle.plan_version, 1);
+    assert!(salle.plan_jet.is_some(), "JET PARAM_MODIFIE du plan");
+    assert!(salle.bons_emis >= 4, "{} bons", salle.bons_emis);
+    assert!(salle.bons_serveur >= 2, "bons de S1 relus au registre");
+    assert!(salle.postes_preparation.contains(&"CUISINE".to_owned()));
+    assert!(salle.journal.iter().any(|e| e.contains("S2 → table S3")));
+    assert!(salle.journal.iter().any(|e| e.contains("fusionnée")));
+    let modes: Vec<&str> = salle.tickets.iter().map(|t| t.mode.as_str()).collect();
+    assert_eq!(modes, ["PAR_ARTICLE", "PARTS_EGALES", "PAR_COUVERT"]);
+    assert_eq!(salle.tickets[1].reglements, 3);
+    let total: i64 = salle.tickets.iter().map(|t| t.ttc).sum();
+    assert_eq!(rapport.postes.len(), 1);
+    assert_eq!(
+        rapport.postes[0].ca.ttc, total,
+        "le Z reprend les tickets des tables"
+    );
+    assert_eq!(rapport.postes[0].ventes, 3);
+    assert!(rapport.controles.iter().all(|c| c.code_verify == 0));
     serveur.arreter().await;
 }

@@ -10,7 +10,8 @@
 //! - [`calcul`] : arrondi unique, TVA, remises, plus fort reste, ventilation des menus ;
 //! - [`catalogue`] : instantané validé du catalogue et résolution du prix et du taux ;
 //! - [`vente`] : panier → ticket validé, annulation et retour ;
-//! - [`reglement`] : moyens de paiement et rendu de monnaie.
+//! - [`reglement`] : moyens de paiement et rendu de monnaie ;
+//! - [`restauration`] : plan de salle, routage en préparation, partage d'addition (F-RES).
 
 pub mod calcul;
 pub mod catalogue;
@@ -18,6 +19,7 @@ pub mod commandes_table;
 pub mod erreurs;
 pub mod identifiants;
 pub mod reglement;
+pub mod restauration;
 pub mod temps;
 pub mod valeurs;
 pub mod vente;

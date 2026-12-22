@@ -48,7 +48,7 @@ fn code_valide(texte: &str, max: usize) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
-fn aleatoire<const N: usize>() -> Result<[u8; N], ErreurDepot> {
+pub(crate) fn aleatoire<const N: usize>() -> Result<[u8; N], ErreurDepot> {
     let mut octets = [0u8; N];
     SystemRandom::new()
         .fill(&mut octets)
@@ -57,7 +57,7 @@ fn aleatoire<const N: usize>() -> Result<[u8; N], ErreurDepot> {
 }
 
 /// UUID version 4 (aléa `aws-lc-rs`), forme textuelle canonique.
-fn uuid_v4() -> Result<String, ErreurDepot> {
+pub(crate) fn uuid_v4() -> Result<String, ErreurDepot> {
     let mut o = aleatoire::<16>()?;
     if let Some(b) = o.get_mut(6) {
         *b = (*b & 0x0f) | 0x40;
@@ -76,7 +76,7 @@ fn uuid_v4() -> Result<String, ErreurDepot> {
     ))
 }
 
-fn uuid_valide(texte: &str) -> bool {
+pub(crate) fn uuid_valide(texte: &str) -> bool {
     texte.len() == 36
         && texte.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -100,7 +100,7 @@ fn decouper_jeton(jeton: &str) -> Option<(&str, &str)> {
 }
 
 /// Comparaison à temps constant de deux empreintes.
-fn egal_temps_constant(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn egal_temps_constant(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -603,9 +603,11 @@ impl DepotPg {
         .iter()
         .map(demande_depuis)
         .collect::<Result<Vec<_>, _>>()?;
+        let plan_salle = self.plan_salle(etablissement).await?.map(|p| p.version);
         Ok(FileCommandesTableDto {
             commandes,
             demandes,
+            plan_salle,
         })
     }
 

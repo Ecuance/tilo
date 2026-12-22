@@ -87,7 +87,7 @@ impl ServeurMcp {
             jeton_id,
             config: Arc::new(config),
             archivage,
-            tool_router: Self::tool_router() + Self::outils_borne(),
+            tool_router: Self::tool_router() + Self::outils_borne() + Self::outils_restauration(),
         };
         let ctx = serveur.contexte(identite);
         serveur

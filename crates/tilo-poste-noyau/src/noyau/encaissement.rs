@@ -262,6 +262,7 @@ impl Coeur {
         nom: Option<String>,
     ) -> Result<Vec<VuePanierAttente>, ErreurNoyau> {
         let operateur = self.exiger_operateur()?.id.clone();
+        self.sans_table_active()?;
         if self.attente().paniers.len() >= MAX_PANIERS_ATTENTE {
             return Err(ErreurNoyau::Interdit(format!(
                 "{MAX_PANIERS_ATTENTE} paniers déjà en attente : en reprendre ou en abandonner un"
@@ -317,6 +318,7 @@ impl Coeur {
                     .to_owned(),
             ));
         }
+        self.sans_table_active()?;
         let i = self.position_attente(id)?;
         let attente = self
             .attente()

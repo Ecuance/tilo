@@ -64,6 +64,33 @@ impl ClientSync {
         self.requete_table(self.http.post(url)).await.map(|_| ())
     }
 
+    /// Transmet des bons de préparation (cuisine, bar ; F-RES-02) à l'écran de cuisine du serveur
+    /// (idempotent) ; rend le nombre de bons nouveaux.
+    pub async fn envoyer_bons_preparation(
+        &self,
+        etablissement: &str,
+        bons: &[tilo_api_types::restauration::BonPreparationDto],
+    ) -> Result<u64, ErreurSync> {
+        let url = format!(
+            "{}/v1/etablissements/{etablissement}/bons-preparation",
+            self.config.url_serveur
+        );
+        let corps = serde_json::to_vec(bons).map_err(|e| ErreurSync::Protocole(e.to_string()))?;
+        let reponse = self
+            .requete_table(
+                self.http
+                    .post(url)
+                    .header("content-type", "application/json")
+                    .body(corps),
+            )
+            .await?;
+        let v: serde_json::Value = serde_json::from_slice(&reponse)
+            .map_err(|e| ErreurSync::Protocole(format!("réponse illisible : {e}")))?;
+        Ok(v.get("nouveaux")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
     /// Envoie une requête sans nouvelle tentative (la file est relue au cycle suivant) et rend
     /// le corps d'une réponse 2xx.
     async fn requete_table(&self, requete: reqwest::RequestBuilder) -> Result<Vec<u8>, ErreurSync> {

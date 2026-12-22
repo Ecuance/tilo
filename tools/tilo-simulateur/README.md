@@ -85,6 +85,7 @@ tilo-simulateur --courte --sans-coupure --json     # journée courte, rapport JS
 | `--courte` | — | Un seul service, quelques tickets (tests) |
 | `--migrer`, `--migrer-seulement` | — | Migrations du registre (développement) |
 | `--json` | — | Rapport JSON au lieu du texte |
+| `--salle` | — | Scénario « service à table au poste » (plan, cuisine, transfert, fusion, additions partagées ; voir plus bas) |
 | `--servir` | — | Serveur de démonstration pour l'application de caisse, jusqu'à Ctrl-C (voir plus bas) |
 | `--ecoute` | `127.0.0.1:8443` | Adresse d'écoute de `--servir` |
 
@@ -92,6 +93,30 @@ Rapport : par poste et par journée, tickets (ventes, annulations, retours, hors
 encaissements CB / espèces, Z (numéro, grand total perpétuel) ; TVA par taux (rapport X pris
 juste avant le Z) ; têtes poste / serveur ; résultat `tilo-verify` et chemin de chaque export.
 Code de sortie 0 seulement si tout est synchronisé et vérifié.
+
+## Service à table au poste : plan, cuisine, additions partagées (`--salle`)
+
+Scénario du module restauration (F-RES-01, F-RES-02, F-RES-04, F-RES-05), de bout en bout sur la
+caisse `--poste` :
+
+1. **Plan de salle** défini au serveur par `tilo-store-pg` comme l'outil MCP `plan_salle_definir`
+   (zones Salle et Terrasse, tables S1 à S4, T1, T2 ; postes de préparation : cuisine sur l'écran de
+   cuisine, poste par défaut, et bar sur l'imprimante du poste, routé par les catégories de
+   boissons) : version, JET `PARAM_MODIFIE` avec l'auteur `SIM-DEMO`. La caisse le reçoit avec la
+   file des commandes à table.
+2. **Tables** S1, S2, T1 ouvertes, commandées puis envoyées en préparation (bons différentiels par
+   poste ; le dessert de S1 part dans un second bon) ; les bons sont transmis au serveur et relus
+   dans le registre (écran de cuisine, F-RES-07).
+3. **Transfert** de S2 vers S3 puis **fusion** de T1 dans S3 (journal de service non fiscal).
+4. **Additions** : S1 détache une part **par article** (un ticket), puis paie le reste en **trois
+   parts égales** (un ticket, trois règlements) ; S3 paie **par couvert** (un ticket, un règlement
+   par couvert). Les parts sont calculées par `tilo-domain` au centime (D-RES-02).
+5. Fermeture comptée, **Z**, synchronisation, export de contrôle et **`tilo-verify` (code 0
+   exigé)**.
+
+```sh
+cargo run -p tilo-simulateur -- --salle --etablissement PIZZ --poste P01
+```
 
 ## Service à table : commande à la borne → ticket fiscal (`--borne`)
 

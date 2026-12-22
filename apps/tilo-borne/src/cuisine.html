@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilo — écran de cuisine</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #111; color: #eee; }
+  header { padding: .6rem 1rem; background: #222; display: flex; justify-content: space-between; }
+  #bons { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; padding: .8rem; }
+  .bon { background: #fafafa; color: #111; border-radius: .5rem; padding: .6rem .8rem; }
+  .bon.ANNULATION { background: #ffd7d7; }
+  .bon.PRET { outline: 4px solid #3c3; }
+  .bon h2 { margin: 0 0 .3rem; font-size: 1.2rem; }
+  .bon ul { margin: .3rem 0; padding-left: 1.1rem; font-size: 1.15rem; }
+  .bon small { color: #555; }
+  .bon button { font-size: 1rem; padding: .4rem .8rem; margin-top: .4rem; }
+  #message { padding: 1rem; }
+</style>
+</head>
+<body>
+<header><strong id="titre">Écran de cuisine</strong><span id="heure"></span></header>
+<div id="message"></div>
+<main id="bons" aria-live="polite"></main>
+<script src="/cuisine.js"></script>
+</body>
+</html>

@@ -12,8 +12,10 @@ import type {
   ComptageDto,
   FiltreTicketsDto,
   LigneRetourDto,
+  ModePartageDto,
   MotifTiroirDto,
   NatureMouvementDto,
+  PartScissionDto,
   ReglementDto,
   RemiseDto,
   Reponse,
@@ -94,6 +96,23 @@ export function creerClient(t: Transport) {
       extraire(await tilo({type: 'MARQUER_COMMANDE_TABLE', commande_id, etat}), 'COMMANDES_TABLE'),
     traiterDemandeTable: async (demande_id: number) =>
       extraire(await tilo({type: 'TRAITER_DEMANDE_TABLE', demande_id}), 'COMMANDES_TABLE'),
+    // Service à table (F-RES-01 à 05) : plan, tables ouvertes, envoi en préparation et partage, tout
+    // calculé par Rust (bons différentiels, parts au centime).
+    planSalle: async () => extraire(await tilo({type: 'PLAN_SALLE'}), 'PLAN_SALLE'),
+    ouvrirTable: async (table: string, couverts: number | null = null) =>
+      extraire(await tilo({type: 'OUVRIR_TABLE', table, couverts}), 'TABLE'),
+    poserTable: async () => extraire(await tilo({type: 'POSER_TABLE'}), 'PLAN_SALLE'),
+    envoyerPreparation: async () => extraire(await tilo({type: 'ENVOYER_PREPARATION'}), 'ENVOI'),
+    transfererTable: async (de: string, vers: string) =>
+      extraire(await tilo({type: 'TRANSFERER_TABLE', de, vers}), 'PLAN_SALLE'),
+    fusionnerTables: async (source: string, cible: string) =>
+      extraire(await tilo({type: 'FUSIONNER_TABLES', source, cible}), 'PLAN_SALLE'),
+    affecterCouvert: async (num: number, couvert: number | null) =>
+      extraire(await tilo({type: 'AFFECTER_COUVERT', num, couvert}), 'TABLE'),
+    scinderTable: async (lignes: PartScissionDto[]) =>
+      extraire(await tilo({type: 'SCINDER_TABLE', lignes}), 'TABLE'),
+    calculerPartage: async (partage: ModePartageDto) =>
+      extraire(await tilo({type: 'CALCULER_PARTAGE', partage}), 'PARTAGE'),
     // Solde d'un bon d'avoir, déduit des enregistrements scellés (F-PAI-08).
     soldeAvoir: async (numero: string) => extraire(await tilo({type: 'SOLDE_AVOIR', numero}), 'SOLDE_AVOIR'),
     annuler: async (numero: string, motif_code: string, motif: string | null) =>

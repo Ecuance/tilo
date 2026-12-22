@@ -26,6 +26,7 @@ pub mod catalogue;
 pub mod consultation;
 pub mod export;
 pub mod organisation;
+pub mod restauration;
 
 use std::collections::BTreeMap;
 
@@ -96,6 +97,9 @@ pub enum ErreurDepot {
     /// Borne de table ou commande à table refusée (saisie, transition, borne révoquée).
     #[error("borne de table : {0}")]
     Borne(String),
+    /// Restauration refusée (plan de salle incohérent, bon de préparation, écran de cuisine).
+    #[error("restauration : {0}")]
+    Restauration(String),
 }
 
 fn scellement(detail: impl ToString) -> ErreurDepot {

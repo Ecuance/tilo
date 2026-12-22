@@ -1064,6 +1064,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr oui · Pastèque oui · TiBillet oui · Odoo oui · Autres partiel (OSPOS)
 - **Différenciation** : —
 - **Dépendances** : F-SYN-10
+- **Réalisation (lot M)** : plan de salle d'établissement (zones, tables, couverts, positions, postes de préparation) = référentiel non fiscal versionné en ajout seul (`restauration.plan_salle`, JET `PARAM_MODIFIE` avec l'auteur), défini par l'IA (outils MCP `plan_salle_lire`, `plan_salle_definir`) et transmis aux postes avec la file des commandes à table ; calcul et contrôles dans `tilo_domain::restauration` (D-RES-04). Plan de salle au poste (tables libres ou occupées, montant, ancienneté), tables éphémères admises. Au poste : écran React « Salle » (zones, tables libres ou occupées, couverts, montant, lignes à envoyer), commandes ouvertes conservées par Rust dans un fichier non fiscal par source (réel et formation séparés) et retrouvées après redémarrage ; scénario de bout en bout `tilo-simulateur --salle` (Z puis `tilo-verify` à 0). Affichage sur **les autres** postes : reste à faire (D-RES-06, D-MET-18).
 - **Critères d'acceptation** :
   - Une table ouverte affiche son montant et son ancienneté sur tous les postes.
 
@@ -1074,6 +1075,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr oui (3 imprimantes) · Pastèque oui · TiBillet oui · Odoo oui (différentiel) · Autres partiel (rustpos : après paiement)
 - **Différenciation** : Envoi différentiel ; réimpression de bon tracée ; suppression après envoi tracée.
 - **Dépendances** : F-PER-08
+- **Réalisation (lot M)** : envoi différentiel calculé par `tilo_domain::restauration::bons_differentiels` (bons d'envoi et d'annulation par poste de préparation, routage article puis catégorie puis poste par défaut) ; impression ESC/POS (`tilo_peripheriques::rendu::preparation`, sans prix, mention « NE VAUT PAS JUSTIFICATIF ») sur l'imprimante du poste ou une imprimante réseau ; bons transmis à l'écran de cuisine (F-RES-07). Routage défini par l'outil MCP `routage_cuisine_definir`.
 - **Critères d'acceptation** :
   - Seules les lignes non encore envoyées partent en cuisine.
   - Une ligne supprimée après envoi produit un JET `LIGNE_SUPPRIMEE` immédiat.
@@ -1096,6 +1098,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr oui · Pastèque oui · TiBillet oui · Odoo oui · Autres non
 - **Différenciation** : Partage par montant = tickets à lignes proportionnelles, TVA exacte.
 - **Dépendances** : F-RES-03
+- **Réalisation (lot M)** : par article ou par couvert (lignes affectées) : **N tickets** par scission de la commande ; à parts égales, par montant ou par couvert en montants : **1 ticket, N règlements** (D-MET-17 a, D-RES-01) ; parts au centime par plus fort reste, centimes restants aux premières parts (D-RES-02, I-RES-01, tests de propriétés). Au poste : requêtes `SCINDER_TABLE` (part détachée, encaissée seule ; abandon d'une part refusé, `POSER_TABLE` l'annule) et `CALCULER_PARTAGE` (parts égales, par montants, par couvert), écran de partage React qui saisit un règlement par part.
 - **Critères d'acceptation** :
   - La somme des tickets issus d'un partage égale l'addition au centime près.
 
@@ -1106,6 +1109,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr oui · Pastèque partiel · TiBillet oui · Odoo oui · Autres oui (OSPOS)
 - **Différenciation** : Transfert tracé si un provisoire a été remis.
 - **Dépendances** : F-RES-01
+- **Réalisation (lot M)** : transfert d'une table vers une table libre et fusion de deux tables sur le poste propriétaire, tracés dans le journal de service non fiscal du poste (D-RES-03) ; les lignes envoyées en préparation suivent la commande.
 - **Critères d'acceptation** :
   - Un transfert après remise d'un provisoire produit un nouveau provisoire.
 
@@ -1126,6 +1130,7 @@ Périmètre : le canon fiscal ne porte qu'un **pseudonyme** (`client_ref`, MS §
 - **Référence** : Dolibarr non · Pastèque non · TiBillet non · Odoo partiel (module) · Autres oui (rustpos)
 - **Différenciation** : —
 - **Dépendances** : F-RES-02, D-FON-14
+- **Réalisation (lot M, socle avancé en V1)** : écran web simple `/cuisine` servi par `tilo-borne` (jeton d'écran `tilo_kds_…` en empreinte SHA-512, outils MCP `ecran_cuisine_enregistrer`, `ecrans_cuisine_lister`, `ecran_cuisine_revoquer`, `bons_cuisine_lister`) : bons des postes et commandes des bornes routées par le plan, états « prêt » puis « servi » en ajout seul, rafraîchi toutes les 2 s (D-RES-05).
 - **Critères d'acceptation** :
   - Une commande envoyée apparaît en cuisine en moins de 2 s sur le réseau local.
 

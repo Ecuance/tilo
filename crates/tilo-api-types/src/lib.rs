@@ -16,6 +16,10 @@ pub mod referentiel;
 /// `tilo-store-pg`, qui ne dépend pas du protocole), réexportés ici pour le transport.
 pub use tilo_domain::commandes_table;
 
+/// Restauration (F-RES-01, F-RES-02, F-RES-07) : plan de salle et bons de préparation, types
+/// définis dans `tilo-domain` et réexportés pour le transport.
+pub use tilo_domain::restauration;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};

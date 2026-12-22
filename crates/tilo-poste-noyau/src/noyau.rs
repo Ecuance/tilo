@@ -97,6 +97,11 @@ pub(crate) struct Coeur {
     validations: std::collections::VecDeque<(String, String)>,
     /// Commandes à table reçues des bornes (F-RES-12, non fiscales).
     tables: table::EtatTables,
+    /// Commandes ouvertes par table (F-RES-01, non fiscales, fichiers séparés par mode).
+    salle_reel: crate::salle::RegistreSalle,
+    salle_formation: crate::salle::RegistreSalle,
+    /// Table chargée dans le panier en cours.
+    salle_active: Option<salle::TableActive>,
 }
 
 fn texte(s: &str) -> ValeurCanonique {
@@ -154,6 +159,7 @@ mod journal_sync;
 mod paiement_carte;
 mod rapports;
 mod referentiel;
+mod salle;
 mod table;
 mod tiroir;
 mod vente;
@@ -425,6 +431,7 @@ impl Coeur {
     }
 
     fn abandonner_panier(&mut self, motif: &str) -> Result<(), ErreurNoyau> {
+        self.avant_abandon_salle()?;
         let inst = self.maintenant()?;
         let pc = self.panier.take().ok_or(ErreurNoyau::PanierVide)?;
         let ttc = if pc.panier.lignes().is_empty() {
@@ -445,6 +452,7 @@ impl Coeur {
         dans_chaine!(self, c => op::jet(c, &x, CodeJet::VenteAbandonnee, details))?;
         self.regime_ticket = None;
         self.apres_abandon_table();
+        self.apres_abandon_salle();
         Ok(())
     }
 
@@ -475,6 +483,7 @@ impl Coeur {
         self.panier = None;
         self.regime_ticket = None;
         self.apres_validation_table(&id_commande, &vue);
+        self.apres_validation_salle(&id_commande);
         self.retenir_validation(id_commande, &vue.numero);
         if self.mode == Mode::Formation {
             self.tickets_formation = self.tickets_formation.saturating_add(1);
@@ -752,6 +761,12 @@ impl PosteNoyau {
             ),
             validations: std::collections::VecDeque::new(),
             tables: table::EtatTables::default(),
+            salle_reel: crate::salle::RegistreSalle::ouvrir(&cfg_rep, source.as_str()),
+            salle_formation: crate::salle::RegistreSalle::ouvrir(
+                &cfg_rep,
+                source_formation.as_str(),
+            ),
+            salle_active: None,
         };
         coeur.journaliser_demarrage(inst)?;
         let (simules, _) = crate::peripheriques::Peripheriques::simules()?;
@@ -1150,6 +1165,27 @@ impl PosteNoyau {
             }
             Requete::SoldeAvoir { numero } => Reponse::SoldeAvoir(self.solde_avoir(&numero)?),
             Requete::Tpe { action } => Reponse::Tpe(Box::new(self.action_tpe(action)?)),
+            Requete::PlanSalle => Reponse::PlanSalle(self.plan_salle()?),
+            Requete::OuvrirTable { table, couverts } => {
+                Reponse::Table(Box::new(self.ouvrir_table(&table, couverts)?))
+            }
+            Requete::PoserTable => Reponse::PlanSalle(self.poser_table()?),
+            Requete::EnvoyerPreparation => Reponse::Envoi(self.envoyer_preparation()?),
+            Requete::TransfererTable { de, vers } => {
+                Reponse::PlanSalle(self.transferer_table(&de, &vers)?)
+            }
+            Requete::FusionnerTables { source, cible } => {
+                Reponse::PlanSalle(self.fusionner_tables(&source, &cible)?)
+            }
+            Requete::AffecterCouvert { num, couvert } => {
+                Reponse::Table(Box::new(self.affecter_couvert(num, couvert)?))
+            }
+            Requete::ScinderTable { lignes } => {
+                Reponse::Table(Box::new(self.scinder_table(&lignes)?))
+            }
+            Requete::CalculerPartage { partage } => {
+                Reponse::Partage(self.calculer_partage(&partage)?)
+            }
         })
     }
 }

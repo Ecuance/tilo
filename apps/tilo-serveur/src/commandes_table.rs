@@ -5,7 +5,10 @@
 //!   traitées ([`FileCommandesTableDto`]) ;
 //! - `POST /v1/etablissements/{etab}/commandes-table/{commande_id}/etats` : nouvel état
 //!   ([`ChangementEtatDto`]) ; `ENCAISSEE` cite le ticket scellé du poste (TECH-RES-02) ;
-//! - `POST /v1/etablissements/{etab}/demandes-table/{demande_id}/traitee` : demande traitée.
+//! - `POST /v1/etablissements/{etab}/demandes-table/{demande_id}/traitee` : demande traitée ;
+//! - `POST /v1/etablissements/{etab}/bons-preparation` : bons de préparation émis par le poste
+//!   (cuisine, bar ; F-RES-02), affichés par l'écran de cuisine (F-RES-07) ; non fiscaux,
+//!   idempotents. La file servie porte aussi le plan de salle courant (F-RES-01).
 //!
 //! Contrôle d'accès : seul un **poste réel** de l'établissement (`P-<etab>-<poste>`, identité
 //! mTLS) consulte et alimente la file ; une chaîne de formation n'y a pas accès (CLAUDE.md
@@ -67,7 +70,9 @@ fn poste_autorise(
 
 fn erreur_depot(e: &ErreurDepot) -> Response {
     match e {
-        ErreurDepot::Borne(m) => refus(StatusCode::CONFLICT, "REFUS", m.clone()),
+        ErreurDepot::Borne(m) | ErreurDepot::Restauration(m) => {
+            refus(StatusCode::CONFLICT, "REFUS", m.clone())
+        }
         autre => erreur_interne(autre),
     }
 }
@@ -152,6 +157,32 @@ pub(crate) async fn traiter_demande(
             "DEMANDE_INCONNUE",
             "demande inconnue dans cet établissement",
         ),
+        Err(e) => erreur_depot(&e),
+    }
+}
+
+/// `POST /v1/etablissements/{etab}/bons-preparation` : bons de préparation du poste (F-RES-02,
+/// F-RES-07). Rend le nombre de bons nouveaux (un renvoi est idempotent).
+pub(crate) async fn bons_preparation(
+    State(etat): State<EtatServeur>,
+    identite: Option<Extension<IdentiteClient>>,
+    Path(etab): Path<String>,
+    Json(bons): Json<Vec<tilo_api_types::restauration::BonPreparationDto>>,
+) -> Response {
+    let acteur = match poste_autorise(&etat, &etab, identite.as_deref()) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let instant = match maintenant() {
+        Ok(h) => h,
+        Err(e) => return erreur_interne(&e),
+    };
+    match etat
+        .depot
+        .enregistrer_bons_preparation(&etab, &acteur, &bons, instant)
+        .await
+    {
+        Ok(n) => Json(serde_json::json!({ "nouveaux": n })).into_response(),
         Err(e) => erreur_depot(&e),
     }
 }

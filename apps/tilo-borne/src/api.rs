@@ -143,7 +143,11 @@ pub struct ErreurApi {
     pub message: String,
 }
 
-fn erreur(statut: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+pub(crate) fn erreur(
+    statut: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> Response {
     (
         statut,
         Json(ErreurApi {
@@ -154,7 +158,7 @@ fn erreur(statut: StatusCode, code: &'static str, message: impl Into<String>) ->
         .into_response()
 }
 
-fn indisponible(e: &dyn core::fmt::Display) -> Response {
+pub(crate) fn indisponible(e: &dyn core::fmt::Display) -> Response {
     tracing::error!(erreur = %e, "borne : erreur interne");
     erreur(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -407,14 +411,15 @@ async fn entetes_securite(requete: axum::extract::Request, suivant: middleware::
 
 /// Routeur de la borne ; `statique` : répertoire de la PWA construite (`ui/dist`), facultatif.
 pub fn routeur(etat: EtatBorne, statique: Option<Statique>) -> Router {
-    let mut r = Router::new()
+    let r = Router::new()
         .route("/sante", get(sante))
         .route("/api/borne", get(vue_borne))
         .route("/api/carte", get(carte))
         .route("/api/panier", post(panier))
         .route("/api/commandes", get(commandes).post(envoyer_commande))
-        .route("/api/demandes", post(demander))
-        .with_state(etat);
+        .route("/api/demandes", post(demander));
+    // Écran de cuisine (F-RES-07) : bons des postes et commandes des bornes.
+    let mut r = crate::cuisine::routes(r).with_state(etat);
     if let Some(s) = statique {
         r = r.fallback(move |uri: axum::http::Uri| {
             let s = s.clone();

@@ -53,6 +53,13 @@ pub(crate) struct EtatTables {
     erreur: Option<String>,
 }
 
+impl EtatTables {
+    /// Plan de salle reçu avec la dernière file (F-RES-01).
+    pub(super) fn plan_salle(&self) -> Option<&tilo_api_types::restauration::PlanSalleVersionDto> {
+        self.file.plan_salle.as_ref()
+    }
+}
+
 fn vue_commande(c: &CommandeTableDto) -> VueCommandeTable {
     VueCommandeTable {
         commande_id: c.commande_id.clone(),
@@ -75,7 +82,7 @@ fn vue_commande(c: &CommandeTableDto) -> VueCommandeTable {
 }
 
 /// Établissement d'une source `P-<etab>-<poste>`.
-fn etablissement(source: &str) -> Result<String, ErreurNoyau> {
+pub(super) fn etablissement(source: &str) -> Result<String, ErreurNoyau> {
     source
         .split('-')
         .nth(1)
@@ -159,6 +166,7 @@ impl Coeur {
                     .to_owned(),
             ));
         }
+        self.sans_table_active()?;
         let commande = self.commande_connue(commande_id)?;
         if commande.etat.est_final() {
             return Err(ErreurNoyau::Interdit(format!(
@@ -319,6 +327,8 @@ impl PosteNoyau {
         client: &ClientSync,
     ) -> Result<usize, ErreurNoyau> {
         let etab = etablissement(self.source().as_str())?;
+        // Bons de préparation pour l'écran de cuisine (F-RES-07), avant la relecture de la file.
+        self.synchroniser_bons_preparation(client).await?;
         loop {
             let Some(op) = self.verrou()?.tables.a_envoyer.front().cloned() else {
                 break;

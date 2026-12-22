@@ -14,6 +14,7 @@
 //! panier rejoué redonne exactement les lignes et les remises conservées : aucune valeur n'est
 //! devinée.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use tilo_domain::catalogue::{
     ArticleRef, CategorieTvaUntdid, CodeTaux, LigneResolue, NatureOperation, OriginePrix,
     OrigineRemise, PrixResolu, RegimeConsommation, RemiseAppliquee, RoleLigne, TauxResolu, Unite,
 };
+use tilo_domain::restauration::{PartScission, verifier_scission};
 use tilo_domain::valeurs::{BasePrix, Quantite, TauxTva};
 use tilo_domain::vente::{
     LignePanier, Panier, RemiseManuelle, RemiseTicket, TypeRemiseLigne, TypeRemiseTicket,
@@ -514,6 +516,186 @@ pub(crate) fn rejouer(a: &PanierAttente) -> Result<Panier, ErreurNoyau> {
         ));
     }
     Ok(panier)
+}
+
+/// Descendants (options) d'une ligne figée, en profondeur.
+fn descendants(lignes: &[LigneAttente], num: u32) -> Vec<u32> {
+    let mut sortie = Vec::new();
+    let mut a_voir = vec![num];
+    while let Some(n) = a_voir.pop() {
+        for l in lignes.iter().filter(|l| l.parent == Some(n)) {
+            sortie.push(l.num);
+            a_voir.push(l.num);
+        }
+    }
+    sortie
+}
+
+/// Panier figé recalculé par `tilo-domain` (total d'affichage), et vérifié rejouable.
+fn recalculer(mut a: PanierAttente) -> Result<PanierAttente, ErreurNoyau> {
+    let p = rejouer(&a)?;
+    a.ttc = p.totaux().map_err(|x| refus(x.to_string()))?.ttc.centimes();
+    Ok(a)
+}
+
+/// Renumérote des lignes figées `1..k` (parents suivis) : aucun trou à recréer au rejeu.
+fn renumeroter(lignes: Vec<LigneAttente>, depart: u32) -> (Vec<LigneAttente>, BTreeMap<u32, u32>) {
+    let mut table = BTreeMap::new();
+    let mut prochain = depart;
+    for l in &lignes {
+        prochain = prochain.saturating_add(1);
+        table.insert(l.num, prochain);
+    }
+    let lignes = lignes
+        .into_iter()
+        .map(|mut l| {
+            l.num = table.get(&l.num).copied().unwrap_or(l.num);
+            l.parent = l.parent.map(|p| table.get(&p).copied().unwrap_or(p));
+            l
+        })
+        .collect();
+    (lignes, table)
+}
+
+/// Lignes d'un panier figé vues par l'envoi en préparation (F-RES-02).
+pub(crate) fn lignes_a_envoyer(a: &PanierAttente) -> Vec<tilo_domain::restauration::LigneAEnvoyer> {
+    a.lignes
+        .iter()
+        .map(|l| tilo_domain::restauration::LigneAEnvoyer {
+            num: l.num,
+            code_article: l.code_article.clone(),
+            libelle: l.libelle.clone(),
+            categorie: l.categorie.clone(),
+            quantite_milli: l.quantite_milli,
+        })
+        .collect()
+}
+
+/// Quantités (millièmes) de toutes les lignes d'un panier figé, par numéro.
+pub(crate) fn quantites(a: &PanierAttente) -> BTreeMap<u32, i64> {
+    a.lignes.iter().map(|l| (l.num, l.quantite_milli)).collect()
+}
+
+/// Lignes principales d'un panier figé : `(num, quantité en millièmes)`.
+pub(crate) fn lignes_principales(a: &PanierAttente) -> Vec<(u32, i64)> {
+    a.lignes
+        .iter()
+        .filter(|l| l.parent.is_none())
+        .map(|l| (l.num, l.quantite_milli))
+        .collect()
+}
+
+/// **Scission** d'une commande pour le partage par article (F-RES-04, D-RES-01, MET § 2.12.5) :
+/// les lignes choisies (avec leurs options) forment un nouveau panier, renuméroté, qui sera
+/// validé seul (un ticket) ; le reste garde ses numéros et reste ouvert. Une quantité partielle
+/// n'est admise que sur une ligne sans option, sans promotion ni remise en montant (le rejeu à
+/// l'identique ne devine aucune valeur) ; une remise de ticket doit être retirée avant (elle
+/// s'applique ensuite à chaque part). Rend `(part, reste, correspondance anciens → nouveaux numéros
+/// de la part)`.
+pub(crate) fn scinder(
+    a: &PanierAttente,
+    parts: &[PartScission],
+    id_part: String,
+) -> Result<(PanierAttente, PanierAttente, BTreeMap<u32, u32>), ErreurNoyau> {
+    if !a.remises_ticket.is_empty() {
+        return Err(refus(
+            "remise de ticket en cours : la retirer avant le partage, puis l'appliquer à chaque part",
+        ));
+    }
+    verifier_scission(&lignes_principales(a), parts).map_err(|e| refus(e.to_string()))?;
+    let mut prises: BTreeMap<u32, i64> = BTreeMap::new();
+    for p in parts {
+        let l = a
+            .lignes
+            .iter()
+            .find(|l| l.num == p.num)
+            .ok_or_else(|| refus(format!("ligne {} inconnue", p.num)))?;
+        let filles = descendants(&a.lignes, l.num);
+        if p.quantite_milli < l.quantite_milli {
+            let montant = matches!(
+                l.remise_manuelle.as_ref().map(|r| &r.type_remise),
+                Some(TypeRemiseAttente::Montant { .. })
+            );
+            if !filles.is_empty() || !l.promotions.is_empty() || montant {
+                return Err(refus(format!(
+                    "ligne {} : quantité partielle impossible (options, promotion ou remise en \
+                     montant) ; la prendre entière",
+                    l.num
+                )));
+            }
+            prises.insert(l.num, p.quantite_milli);
+        } else {
+            prises.insert(l.num, l.quantite_milli);
+            for f in filles {
+                let q = a
+                    .lignes
+                    .iter()
+                    .find(|x| x.num == f)
+                    .map_or(0, |x| x.quantite_milli);
+                prises.insert(f, q);
+            }
+        }
+    }
+    let mut part = Vec::new();
+    let mut reste = Vec::new();
+    for l in &a.lignes {
+        match prises.get(&l.num) {
+            None => reste.push(l.clone()),
+            Some(&q) => {
+                let mut prise = l.clone();
+                prise.quantite_milli = q;
+                part.push(prise);
+                if q < l.quantite_milli {
+                    let mut r = l.clone();
+                    r.quantite_milli = l.quantite_milli.saturating_sub(q);
+                    reste.push(r);
+                }
+            }
+        }
+    }
+    let (part, table) = renumeroter(part, 0);
+    let panier_part = recalculer(PanierAttente {
+        id: id_part,
+        lignes: part,
+        ttc: 0,
+        ..a.clone()
+    })?;
+    let panier_reste = recalculer(PanierAttente {
+        lignes: reste,
+        ttc: 0,
+        ..a.clone()
+    })?;
+    Ok((panier_part, panier_reste, table))
+}
+
+/// **Fusion** de deux commandes de tables (F-RES-05) : les lignes de `source` sont ajoutées à
+/// `cible`, renumérotées après sa dernière ligne. Refusée si une remise de ticket est en cours
+/// ou si les bases ou régimes diffèrent. Rend le panier fusionné et la correspondance des
+/// numéros de `source`.
+pub(crate) fn fusionner(
+    cible: &PanierAttente,
+    source: &PanierAttente,
+) -> Result<(PanierAttente, BTreeMap<u32, u32>), ErreurNoyau> {
+    if !cible.remises_ticket.is_empty() || !source.remises_ticket.is_empty() {
+        return Err(refus(
+            "remise de ticket en cours : la retirer avant de fusionner les tables",
+        ));
+    }
+    if cible.base_ht != source.base_ht || cible.regime != source.regime {
+        return Err(refus(
+            "tables de bases ou de régimes de consommation différents : fusion impossible",
+        ));
+    }
+    let depart = cible.lignes.iter().map(|l| l.num).max().unwrap_or(0);
+    let (ajout, table) = renumeroter(source.lignes.clone(), depart);
+    let mut lignes = cible.lignes.clone();
+    lignes.extend(ajout);
+    let fusion = recalculer(PanierAttente {
+        lignes,
+        ttc: 0,
+        ..cible.clone()
+    })?;
+    Ok((fusion, table))
 }
 
 /// Registre persistant des paniers en attente d'une source.
