@@ -981,11 +981,11 @@ Légende — **Chaîne** : `P` = source poste, `W` = poste virtuel web, `S` = `S
 
 | Code | Déclencheur | Détails obligatoires | Grav. | Chaîne | Origine |
 |---|---|---|---|---|---|
-| `CONNEXION` | ouverture d'une session utilisateur (poste ou back-office) | `methode` (`PIN`, `BADGE`, `MOT_DE_PASSE`, `SSO`), `role_effectif`, `terminal` | I | P, S | MS |
+| `CONNEXION` | ouverture d'une session utilisateur (poste ou back-office) | `methode` (`PIN`, `BADGE`, `MOT_DE_PASSE`, `WEBAUTHN`, `CODE_SECOURS`, `JETON_SERVICE`, `SSO`), `role_effectif`, `terminal` | I | P, S | MS |
 | `DECONNEXION` | fin de session utilisateur | `motif` (`MANUELLE`, `INACTIVITE`, `CHANGEMENT_OPERATEUR`, `ARRET`) | I | P, S | MS |
 | `ECHEC_CONNEXION` | échec d'authentification | `methode`, `identifiant` (pseudonyme de l'utilisateur s'il existe, sinon `INCONNU` ; jamais la saisie brute), `echecs_consecutifs` | I/A (≥ seuil) | P, S | MS |
 | `COMPTE_VERROUILLE` | verrouillage après N échecs ou décision d'un responsable ; déverrouillage | `utilisateur`, `action` (`VERROUILLE`, `DEVERROUILLE`), `motif`, `duree_s` | A | P, S | **nouveau** |
-| `SECRET_UTILISATEUR_MODIFIE` | changement de PIN, mot de passe ou badge | `utilisateur`, `nature`, `par` (lui-même ou responsable) ; **jamais la valeur** | I | S | **nouveau** |
+| `SECRET_UTILISATEUR_MODIFIE` | changement de PIN, mot de passe, badge, clé de sécurité ou codes de secours | `utilisateur`, `nature` (au back-office : `MOT_DE_PASSE`, `CLE_WEBAUTHN`, `CODES_SECOURS`), `par` (lui-même ou responsable) ; **jamais la valeur** | I | S | **nouveau** |
 
 #### 6.4.3 Sessions de caisse, fond, espèces, tiroir
 

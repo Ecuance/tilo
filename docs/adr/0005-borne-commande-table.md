@@ -24,4 +24,4 @@ Un restaurateur veut que le client commande depuis sa table, sans ressaisie par 
 - Aucune nouvelle donnée fiscale hors des postes : la justification fiscale (règle 10) n'est **pas** touchée par la borne elle-même. Le poste gagne une reprise de panier qui passe par le chemin de vente existant (ajout de lignes résolues, validation) : pas de nouveau canon ni de nouveau code JET.
 - Le JET serveur reçoit des `PARAM_MODIFIE` supplémentaires (enregistrements et révocations de bornes).
 - Compatibilité navigateur de ML-KEM-1024 seul : non garantie sur tous les téléphones (D-BOR-03) ; repli prévu par un mandataire TLS conforme à l'ADR 0001, comme le back-office.
-- Les changements d'état saisis au poste sont mis en file en mémoire : perdus en cas de redémarrage, sans effet fiscal (la commande reste `PRISE_EN_CHARGE` et peut être reprise).
+- Les changements d'état saisis au poste sont conservés sur disque et renvoyés après un redémarrage. Une commande déjà encaissée est reconnue par la table locale `encaissement`, écrite avec le ticket : elle ne peut pas être encaissée deux fois (précision du 2026-12-22).
