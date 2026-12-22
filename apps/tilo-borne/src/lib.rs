@@ -23,6 +23,7 @@
 pub mod api;
 pub mod calcul;
 pub mod catalogue;
+pub mod cuisine;
 pub mod statique;
 pub mod tls;
 

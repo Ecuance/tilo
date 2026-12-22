@@ -85,6 +85,10 @@ pub fn routeur(etat: EtatServeur) -> Router {
             "/v1/etablissements/{etab}/demandes-table/{demande_id}/traitee",
             post(commandes_table::traiter_demande),
         )
+        .route(
+            "/v1/etablissements/{etab}/bons-preparation",
+            post(commandes_table::bons_preparation),
+        )
         .layer(DefaultBodyLimit::max(TAILLE_MAX_CORPS))
         .with_state(etat)
 }

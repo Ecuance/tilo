@@ -6641,6 +6641,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tilo-archivage",
  "tilo-backoffice",
+ "tilo-domain",
  "tilo-enrolement",
  "tilo-essais-pg",
  "tilo-fiscal",

@@ -39,6 +39,8 @@ tilo-version.workspace = true
 # production : la PKI de démonstration (pki-dev) n'est activée que par la fonctionnalité du même nom.
 tilo-enrolement.workspace = true
 tilo-referentiel.workspace = true
+# Restauration (plan de salle, routage cuisine) : types et contrôles sans I/O.
+tilo-domain.workspace = true
 tilo-store-pg.workspace = true
 # Contrôle d'intégrité : vérification complète d'un export ou d'une archive (même code que le
 # contrôleur ; propriétaire → open source : permis).

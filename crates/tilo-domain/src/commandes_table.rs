@@ -209,6 +209,10 @@ pub struct FileCommandesTableDto {
     pub commandes: Vec<CommandeTableDto>,
     /// Demandes non traitées, par ancienneté.
     pub demandes: Vec<DemandeTableDto>,
+    /// Plan de salle courant de l'établissement (F-RES-01), transmis aux postes au même cycle ;
+    /// absent si aucun plan n'a été défini.
+    #[serde(default)]
+    pub plan_salle: Option<crate::restauration::PlanSalleVersionDto>,
 }
 
 /// Changement d'état demandé par un poste.

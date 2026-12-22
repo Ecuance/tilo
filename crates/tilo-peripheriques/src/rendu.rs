@@ -24,6 +24,7 @@ use crate::escpos::{Alignement, CorrectionQr, Coupe, Encodeur};
 use crate::gabarit::{Bloc, Gabarit};
 
 pub mod cloture;
+pub mod preparation;
 
 /// Mention imprimée en tête et en pied d'un justificatif de formation (CL § 12.2).
 pub const MENTION_FORMATION: &str = "FORMATION - NE PAS ENCAISSER";
