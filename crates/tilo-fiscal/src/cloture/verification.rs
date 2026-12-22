@@ -8,9 +8,11 @@ use crate::merkle;
 use crate::numerotation::TypeEnr;
 use crate::schema::somme;
 use crate::session::{EspecesCloture, SuiviEspeces};
-use crate::ticket::{Montants, TicketCanonV1};
+use crate::ticket::{ErreurTicket, Montants, TicketCanonV1};
 
-use super::{Agregats, ClotureScellee, CumulsADate, Niveau, Perimetre, Perpetuel, agreger};
+use super::{
+    Agregats, ClotureScellee, CumulsADate, Inclusion, Niveau, Perimetre, Perpetuel, agreger,
+};
 
 /// Incohérence détectée lors du recalcul d'une clôture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,12 +194,42 @@ pub fn verifier_z(
     if cov.seq_fin.succ().ok() != Some(z.reference.seq) {
         ecart(&mut sortie, "INV-CLO-02", "seq_fin ≠ seq(Z) − 1");
     }
-    if precedente.is_some_and(|p| cov.seq_debut <= p.reference.seq) {
-        ecart(
+    // INV-CLO-02 : la couverture reprend juste après le Z précédent, ou à la première position de la
+    // chaîne pour le premier Z ; aucun enregistrement n'échappe aux clôtures. Les plages `num_doc`
+    // des types couverts sont alors contiguës d'un Z à l'autre (INV-CLO-03).
+    match precedente {
+        Some(p) if cov.seq_debut <= p.reference.seq => ecart(
             &mut sortie,
             "INV-CLO-02",
             "chevauchement avec le Z précédent",
-        );
+        ),
+        Some(p) => {
+            if p.reference.seq.succ().ok() != Some(cov.seq_debut) {
+                ecart(
+                    &mut sortie,
+                    "INV-CLO-02",
+                    format!(
+                        "enregistrements couverts par aucun Z entre seq {} et seq {}",
+                        p.reference.seq, cov.seq_debut
+                    ),
+                );
+            } else if p.reference.hash != cov.prev_hash_debut {
+                ecart(
+                    &mut sortie,
+                    "INV-CLO-03",
+                    "prev_hash_debut ≠ hash du Z précédent",
+                );
+            }
+        }
+        None if c.precedente.is_none() && cov.seq_debut.get() != 1 => ecart(
+            &mut sortie,
+            "INV-CLO-02",
+            format!(
+                "premier Z : enregistrements antérieurs à seq {} non couverts",
+                cov.seq_debut
+            ),
+        ),
+        None => {}
     }
     // INV-CLO-14 : sessions et espèces recalculées (une seule session ouverte, mouvements et
     // fermetures rattachés à la session ouverte, attendus stockés = recalculés, rubrique du Z).
@@ -260,7 +292,10 @@ pub fn verifier_z(
                 format!("ticket seq {} illisible : {err}", e.en_tete.seq),
             ),
             Ok(t) => {
-                if let Err(err) = t.valider() {
+                // Une version inconnue du moteur de calcul n'est pas une incohérence du Z.
+                if let Err(err) = t.valider()
+                    && !matches!(err, ErreurTicket::MoteurInconnu(_))
+                {
                     ecart(
                         &mut sortie,
                         "INV-04",
@@ -286,6 +321,89 @@ pub fn verifier_z(
         Ok(attendus) => controles_communs(z, &attendus, precedente, &mut sortie),
     }
     sortie
+}
+
+/// Période et inclusions d'une M ou d'une A dans la suite des clôtures (INV-CLO-08) : aucun mois,
+/// aucun exercice et aucune clôture inférieure sauté depuis la précédente ; perpétuel égal à
+/// celui de la dernière clôture incluse (INV-CLO-04).
+fn controler_continuite(
+    z: &super::ClotureCanonV1,
+    inclus: &[ClotureScellee],
+    precedente: Option<&ClotureScellee>,
+    sortie: &mut Vec<IncoherenceCloture>,
+) {
+    let premier = inclus.first().map(|x| x.cloture.numero_niveau);
+    let (debut_ok, premier_ok) = match precedente {
+        Some(p) => {
+            // Numéro inconnu si la précédente n'inclut rien (mois sans activité).
+            let dernier = p
+                .cloture
+                .inclusions
+                .as_ref()
+                .and_then(|(l, _)| l.last())
+                .and_then(|i| i.numero_niveau.checked_add(1));
+            (
+                p.cloture.date_fin.lendemain().ok() == Some(z.date_debut),
+                premier.is_none() || dernier.is_none() || premier == dernier,
+            )
+        }
+        None if z.precedente.is_none() => (
+            // Première M : mois de mise en service. Première A : elle commence avec l'exercice.
+            z.niveau != Niveau::M || z.date_debut == z.perpetuel.mise_en_service.premier_du_mois(),
+            premier.is_none_or(|n| n == 1),
+        ),
+        None => (true, true),
+    };
+    if !debut_ok {
+        ecart(
+            sortie,
+            "INV-CLO-08",
+            "période non contiguë à la clôture précédente du même niveau (ou à la mise en service)",
+        );
+    }
+    if !premier_ok {
+        ecart(
+            sortie,
+            "INV-CLO-08",
+            "clôture inférieure omise entre la clôture précédente et la première incluse",
+        );
+    }
+    if inclus
+        .last()
+        .is_some_and(|d| d.cloture.perpetuel != z.perpetuel)
+    {
+        ecart(
+            sortie,
+            "INV-CLO-04",
+            "perpétuel différent de celui de la dernière clôture incluse",
+        );
+    }
+}
+
+/// Clôtures inférieures **connues** (`faites`, antérieures dans la chaîne) dont la période est dans
+/// celle de la M ou de la A `c`, et que ses `inclusions` ne citent pas : toute entrée est une
+/// violation de INV-CLO-08, même si `faites` est incomplet. Complète
+/// [`verifier_cloture_superieure`], qui ne voit que les clôtures citées. Vide pour un Z.
+#[must_use]
+pub fn inclusions_omises(c: &ClotureScellee, faites: &[ClotureScellee]) -> Vec<Inclusion> {
+    let z = &c.cloture;
+    let inferieur = match z.niveau {
+        Niveau::J => return Vec::new(),
+        Niveau::M => Niveau::J,
+        Niveau::A => Niveau::M,
+    };
+    faites
+        .iter()
+        .filter(|x| {
+            x.cloture.niveau == inferieur
+                && x.reference.source_id == c.reference.source_id
+                && x.reference.seq < c.reference.seq
+                && x.cloture.date_debut >= z.date_debut
+                && x.cloture.date_fin <= z.date_fin
+        })
+        .map(ClotureScellee::inclusion)
+        .filter(|i| !z.inclusions.as_ref().is_some_and(|(l, _)| l.contains(i)))
+        .collect()
 }
 
 /// Recalcule une clôture M (à partir des Z inclus) ou A (à partir des M incluses), dans l'ordre
@@ -343,6 +461,7 @@ pub fn verifier_cloture_superieure(
             );
         }
     }
+    controler_continuite(z, inclus, precedente, &mut sortie);
     if z.niveau == Niveau::A {
         // Mois consécutifs sans trou, du premier mois d'activité à la fin de l'exercice.
         let mut contigus = inclus

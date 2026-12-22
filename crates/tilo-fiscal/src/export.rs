@@ -36,6 +36,8 @@ pub const FORMAT_SOURCES: &str = "TILO-VERIFY-SOURCES/1";
 pub const FORMAT_TROUSSEAU: &str = "TILO-VERIFY-TROUSSEAU/1";
 /// Format du fichier d'ancres de confiance (empreintes de clés connues hors export).
 pub const FORMAT_ANCRE: &str = "TILO-VERIFY-ANCRE/1";
+/// Format d'un fichier d'ancres qui lie chaque clé à sa source (AR § 14.1).
+pub const FORMAT_ANCRE_V2: &str = "TILO-VERIFY-ANCRE/2";
 /// Format du manifeste d'un export (liste des fichiers et de leur SHA-512).
 pub const FORMAT_MANIFESTE: &str = "TILO-VERIFY-MANIFESTE/1";
 /// Format et version d'un export de contrôle au format d'entrée de `tilo-verify`, inscrit dans
@@ -320,6 +322,9 @@ pub fn document_trousseau(cles: &[CleVerification]) -> String {
 /// Contenu d'un fichier d'ancres (`TILO-VERIFY-ANCRE/1`) : empreintes des clés publiques connues
 /// **hors export** (registre d'enrôlement, certificat), à remettre au contrôleur séparément
 /// (archivage.md § 14.1, « ancres de confiance externes »).
+///
+/// Ce format ne dit pas à quelle source appartient chaque clé : `tilo-verify` le lit encore, avec un
+/// avertissement. Préférer [`document_ancre_sources`].
 #[must_use]
 pub fn document_ancre(key_ids: &[KeyId]) -> String {
     let mut tri: Vec<&KeyId> = key_ids.iter().collect();
@@ -331,6 +336,32 @@ pub fn document_ancre(key_ids: &[KeyId]) -> String {
             "key_ids",
             Json::Tableau(tri.into_iter().map(key_id_hex).collect()),
         ),
+    ]));
+    t.push('\n');
+    t
+}
+
+/// Contenu d'un fichier d'ancres (`TILO-VERIFY-ANCRE/2`) : clés publiques connues **hors export**,
+/// chacune avec la source qu'elle est autorisée à signer. La clé d'un poste présentée comme celle
+/// d'un autre dans le trousseau de l'export est alors détectée.
+#[must_use]
+pub fn document_ancre_sources(cles: &[CleVerification]) -> String {
+    let mut tri: Vec<&CleVerification> = cles.iter().collect();
+    tri.sort_by(|a, b| a.key_id().octets().cmp(b.key_id().octets()));
+    tri.dedup_by(|a, b| a.key_id() == b.key_id());
+    let liste = tri
+        .into_iter()
+        .map(|c| {
+            let mut champs = vec![("key_id", key_id_hex(c.key_id()))];
+            if let Some(s) = c.source_id() {
+                champs.push(("source_id", texte(s.as_str())));
+            }
+            objet(champs)
+        })
+        .collect();
+    let mut t = encoder(&objet([
+        ("format", texte(FORMAT_ANCRE_V2)),
+        ("cles", Json::Tableau(liste)),
     ]));
     t.push('\n');
     t

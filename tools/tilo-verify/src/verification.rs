@@ -21,10 +21,10 @@ use tilo_fiscal::chaine::{
 use tilo_fiscal::controle::{ChaineControlee, EntreeControle, GraviteControle, controler};
 use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::verifier_journal;
-use tilo_fiscal::numerotation::{NumDoc, Seq, SourceId};
+use tilo_fiscal::numerotation::{NatureSource, NumDoc, Seq, SourceId};
 use tilo_fiscal::signature::{Verificateur, verificateurs_croises};
 
-use crate::lecture::{ChaineLue, ErreurLecture, Export, Position};
+use crate::lecture::{Ancre, ChaineLue, ErreurLecture, Export, Position};
 use crate::rapport::{
     AnomalieRapport, CompteRapport, GRAVITE_INCOMPLET, GRAVITE_INTEGRITE, Rapport, RapportPieces,
     RapportSource, ResumeManifeste, Tete, Verdict, code_nature,
@@ -33,9 +33,11 @@ use crate::rapport::{
 /// Options de vérification.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Têtes attendues données en ligne de commande (prioritaires sur `sources.json`).
+    /// Têtes attendues, connues **hors de l'export** (`--tete`) ; prioritaires sur celles que
+    /// l'export déclare dans `sources.json`.
     pub tetes: BTreeMap<SourceId, TeteAttendue>,
-    /// Exiger une tête attendue pour chaque source (sinon : entrée incomplète, code 2).
+    /// Exiger dans `tetes` une tête pour chaque source (sinon : entrée incomplète, code 2). Une tête
+    /// déclarée par l'export lui-même ne suffit pas (INV-INALT-10).
     pub exiger_tete: bool,
 }
 
@@ -101,11 +103,35 @@ pub fn verifier_export(export: &Export, options: &Options) -> Result<Rapport, Er
 /// Comme [`verifier_export`], en déclarant des archives (SHA-512 du ZIP) dont la couverture
 /// est vérifiée ailleurs : l'archive précédente citée par le manifeste d'une archive d'exercice
 /// (AR § 8.3 ; [`tilo_fiscal::controle::EntreeControle::archives_verifiees_ailleurs`]).
-#[allow(clippy::too_many_lines)]
 pub fn verifier_export_avec(
     export: &Export,
     options: &Options,
     archives_verifiees_ailleurs: &[Empreinte512],
+) -> Result<Rapport, ErreurLecture> {
+    verifier(export, options, archives_verifiees_ailleurs, false)
+}
+
+/// Vérifie les chaînes d'une archive, dont les têtes et les reprises de `preuves/sources.json` sont
+/// recoupées avec la couverture du **manifeste signé** par l'appelant (`archive::verifier_archive`) :
+/// elles font donc autorité, sans tête fournie à part.
+pub(crate) fn verifier_chaines_archive(
+    export: &Export,
+    archives_verifiees_ailleurs: &[Empreinte512],
+) -> Result<Rapport, ErreurLecture> {
+    let options = Options {
+        tetes: export.tetes_declarees(),
+        exiger_tete: true,
+    };
+    verifier(export, &options, archives_verifiees_ailleurs, true)
+}
+
+/// `declarations_signees` : `sources.json` est couvert par un manifeste signé, vérifié par ailleurs.
+#[allow(clippy::too_many_lines)]
+fn verifier(
+    export: &Export,
+    options: &Options,
+    archives_verifiees_ailleurs: &[Empreinte512],
+    declarations_signees: bool,
 ) -> Result<Rapport, ErreurLecture> {
     if let Some(inconnue) = options
         .tetes
@@ -129,19 +155,27 @@ pub fn verifier_export_avec(
     let mut avertissements = Vec::new();
 
     for (source_id, declaree) in &export.sources {
-        let tete_attendue = options
-            .tetes
-            .get(source_id)
-            .copied()
-            .or(declaree.tete_attendue);
-        if tete_attendue.is_none() {
+        let fournie = options.tetes.get(source_id).copied();
+        let tete_attendue = fournie.or(declaree.tete_attendue);
+        if fournie.is_none() {
             if options.exiger_tete {
                 return Err(ErreurLecture::Incomplet(format!(
-                    "--exiger-tete : aucune tête attendue pour la source {source_id} (sources.json ou --tete)"
+                    "--exiger-tete : aucune tête attendue connue hors de l'export pour la source {source_id} (--tete)"
                 )));
             }
+            avertissements.push(if tete_attendue.is_some() {
+                format!(
+                    "source {source_id} : tête attendue déclarée par l'export lui-même (sources.json) : une troncature de fin de chaîne faite avant l'export ne peut pas être détectée sans tête connue par ailleurs (--tete ou --ancrage)"
+                )
+            } else {
+                format!(
+                    "source {source_id} : tête attendue non fournie, une troncature de fin de chaîne ne peut pas être détectée"
+                )
+            });
+        }
+        if let Some(seq) = declaree.reprise_seq.filter(|_| !declarations_signees) {
             avertissements.push(format!(
-                "source {source_id} : tête attendue non fournie, une troncature de fin de chaîne ne peut pas être détectée"
+                "source {source_id} : reprise après seq {seq} déclarée par l'export : les enregistrements antérieurs ne sont pas vérifiés ici (archive de la période à vérifier)"
             ));
         }
         let chaine = export.chaines.get(source_id).unwrap_or(&vide);
@@ -341,14 +375,53 @@ pub fn verifier_export_avec(
                 .to_owned(),
         ),
         Some(ancre) => {
-            for k in export.key_ids.iter().filter(|k| !ancre.contains(*k)) {
-                anomalies_generales.push(AnomalieRapport {
-                    code: "CLE_HORS_ANCRE",
-                    invariant: "LEG-SECU (AR § 14.1)",
-                    message: format!(
-                        "clé {} du trousseau absente de l'ancre de confiance externe",
-                        k.court()
+            if matches!(ancre, Ancre::SansSource(_)) {
+                avertissements.push(
+                    "ancre au format TILO-VERIFY-ANCRE/1, sans la source de chaque clé : la clé d'un poste présentée comme celle d'un autre ne serait pas détectée (fournir une ancre TILO-VERIFY-ANCRE/2)"
+                        .to_owned(),
+                );
+            }
+            for k in &export.key_ids {
+                let du_trousseau = export.trousseau.obtenir(k).and_then(|c| c.source_id());
+                let (code, message) = match ancre {
+                    Ancre::SansSource(ids) if ids.contains(k) => continue,
+                    Ancre::ParSource(cles) if cles.contains_key(k) => {
+                        let attendue = cles.get(k).and_then(Option::as_ref);
+                        if attendue.is_none() {
+                            avertissements.push(format!(
+                                "clé {} admise par l'ancre sans source : son attribution par le trousseau n'est pas contrôlée",
+                                k.court()
+                            ));
+                            continue;
+                        }
+                        if attendue == du_trousseau {
+                            continue;
+                        }
+                        let nom = |s: Option<&SourceId>| {
+                            s.map_or("aucune source", SourceId::as_str).to_owned()
+                        };
+                        (
+                            "CLE_SOURCE_DIVERGENTE",
+                            format!(
+                                "clé {} attribuée à {} par le trousseau et à {} par l'ancre de confiance externe",
+                                k.court(),
+                                nom(du_trousseau),
+                                nom(attendue)
+                            ),
+                        )
+                    }
+                    _ => (
+                        "CLE_HORS_ANCRE",
+                        format!(
+                            "clé {} du trousseau absente de l'ancre de confiance externe",
+                            k.court()
+                        ),
                     ),
+                };
+                anomalies_generales.push(AnomalieRapport {
+                    code,
+                    invariant: "LEG-SECU (AR § 14.1)",
+                    message,
                     index: None,
                     seq: None,
                     position: None,
@@ -374,6 +447,19 @@ pub fn verifier_export_avec(
                 gravite: GRAVITE_INTEGRITE,
             });
         }
+    } else if export.attend_manifeste
+        && export.sources.keys().any(|s| {
+            matches!(
+                s.nature(),
+                NatureSource::ServeurEtablissement | NatureSource::ServeurAssujetti
+            )
+        })
+    {
+        // Seul l'export du serveur est clos par un manifeste ; celui du poste n'en a pas.
+        avertissements.push(
+            "manifeste.json absent d'un export du serveur : la liste et l'empreinte des fichiers remis ne sont pas contrôlées (F-FIS-13)"
+                .to_owned(),
+        );
     }
 
     for s in &mut sources {
@@ -395,6 +481,7 @@ pub fn verifier_export_avec(
         pieces,
         anomalies_generales,
         avertissements,
+        controles_ancrage: Vec::new(),
         manifeste_export: export.manifeste.as_ref().map(|m| ResumeManifeste {
             sha512: m.sha512.en_hex(),
             nb_fichiers: m.nb_fichiers,

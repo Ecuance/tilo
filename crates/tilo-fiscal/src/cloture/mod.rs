@@ -23,7 +23,9 @@ pub use totaux::{
     Agregats, CompteurCorrection, Compteurs, ErreurTotaux, MOTEUR_V, MOTEURS_PRIS_EN_CHARGE,
     Remises, TotauxMoyen, TotauxNature, TvaCloture, agreger,
 };
-pub use verification::{IncoherenceCloture, verifier_cloture_superieure, verifier_z};
+pub use verification::{
+    IncoherenceCloture, inclusions_omises, verifier_cloture_superieure, verifier_z,
+};
 
 use std::collections::BTreeMap;
 

@@ -45,7 +45,7 @@ use crate::lecture::{ErreurLecture, Export, Fichiers, Memoire};
 use crate::rapport::{
     AnomalieRapport, GRAVITE_INCOMPLET, GRAVITE_INTEGRITE, Rapport, ResumeArchive,
 };
-use crate::verification::{Options, verifier_export_avec};
+use crate::verification::verifier_chaines_archive;
 use crate::zip::{FICHIERS_FINAUX, lire_zip};
 
 /// Chemins normalisés dans l'archive (AR § 6.2 ; formats d'entrée de l'outil, README).
@@ -152,10 +152,11 @@ impl Compagnons {
     }
 }
 
-struct Constat {
-    anomalies: Vec<AnomalieRapport>,
-    avertissements: Vec<String>,
-    controles: Vec<String>,
+#[derive(Default)]
+pub(crate) struct Constat {
+    pub(crate) anomalies: Vec<AnomalieRapport>,
+    pub(crate) avertissements: Vec<String>,
+    pub(crate) controles: Vec<String>,
 }
 
 impl Constat {
@@ -609,7 +610,7 @@ fn controler_preuves(
 /// Options de vérification d'une archive.
 #[derive(Debug, Clone, Default)]
 pub struct OptionsArchive {
-    /// Ancre de confiance externe des clés (`TILO-VERIFY-ANCRE/1`), fournie hors archive.
+    /// Ancre de confiance externe des clés (`TILO-VERIFY-ANCRE/2`, ou `/1`), fournie hors archive.
     pub ancre: Option<PathBuf>,
     /// SHA-512 des certificats de TSA reconnus, obtenus hors archive (option `--tsa-certificat`) :
     /// sans eux, l'origine des jetons n'est pas établie (avertissement).
@@ -649,7 +650,7 @@ fn controler_jeton(
 }
 
 /// Signature et origine (certificat de TSA reconnu) d'un jeton déjà vérifié.
-fn controler_origine(
+pub(crate) fn controler_origine(
     nom: &str,
     j: &JetonVerifie,
     tsa_reconnues: &BTreeSet<Empreinte512>,
@@ -665,7 +666,7 @@ fn controler_origine(
     }
     match j.certificat_tsa_sha512 {
         Some(c) if tsa_reconnues.contains(&c) => constat.controles.push(format!(
-            "{nom} : certificat de la TSA reconnu (empreinte fournie hors archive)"
+            "{nom} : certificat de la TSA reconnu (empreinte fournie par --tsa-certificat)"
         )),
         Some(c) if !tsa_reconnues.is_empty() => constat.integrite(
             "HORODATAGE_TSA_INCONNUE",
@@ -675,6 +676,9 @@ fn controler_origine(
                 c.en_hex().get(..16).unwrap_or_default()
             ),
         ),
+        None if !tsa_reconnues.is_empty() => constat.avertissements.push(format!(
+            "{nom} : origine du jeton non établie (certificat de la TSA absent du jeton, impossible à rapprocher des certificats reconnus)"
+        )),
         _ => constat.avertissements.push(format!(
             "{nom} : origine du jeton non établie (aucun certificat de TSA reconnu fourni par --tsa-certificat ; liste de confiance, LCR et OCSP non validées par cette version)"
         )),
@@ -707,7 +711,7 @@ fn controler_signature(
 }
 
 /// Vérifie une archive en mémoire. `nom` est le nom de fichier attendu (comparé au manifeste et
-/// au sceau) ; `ancre` : ancre de confiance externe (`TILO-VERIFY-ANCRE/1`).
+/// au sceau) ; `ancre` : ancre de confiance externe (`TILO-VERIFY-ANCRE/2`, ou `/1`).
 #[allow(clippy::too_many_lines)]
 pub fn verifier_archive(
     zip: &[u8],
@@ -780,14 +784,8 @@ pub fn verifier_archive(
         .iter()
         .map(|p| p.zip_sha512)
         .collect();
-    let mut rapport = verifier_export_avec(
-        &export,
-        &Options {
-            tetes: BTreeMap::new(),
-            exiger_tete: true,
-        },
-        &anterieures,
-    )?;
+    // Têtes et reprises : recoupées avec la couverture du manifeste signé (controler_couverture).
+    let mut rapport = verifier_chaines_archive(&export, &anterieures)?;
     controler_couverture(&manifeste, &export, &mut constat);
     controler_precedente(&manifeste, &export, &mut constat);
     controler_totaux(&manifeste, &export, &mut constat);
@@ -923,4 +921,49 @@ pub fn verifier_fichier_archive(
         Compagnons::a_cote_de(chemin)?
     };
     verifier_archive(&zip, &nom, &compagnons, options)
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    fn jeton(certificat: Option<Empreinte512>, signature: SignatureTsa) -> JetonVerifie {
+        JetonVerifie {
+            date: "2027-01-15T10:42:07.000Z".to_owned(),
+            serie: "07".to_owned(),
+            politique: "1.2.3.4".to_owned(),
+            certificat_tsa_sha512: certificat,
+            certificat_tsa_fin: None,
+            signature,
+        }
+    }
+
+    /// AR § 9.4 : règle commune aux jetons d'archive et d'ancrage.
+    #[test]
+    fn origine_d_un_jeton() {
+        let (reconnu, autre) = (sha512(b"tsa"), sha512(b"autre"));
+        let reconnues = BTreeSet::from([reconnu]);
+        let controler = |j: &JetonVerifie, r: &BTreeSet<Empreinte512>| {
+            let mut c = Constat::default();
+            controler_origine("jeton", j, r, &mut c);
+            c
+        };
+        let ok = jeton(Some(reconnu), SignatureTsa::Verifiee("ECDSA"));
+        let c = controler(&ok, &reconnues);
+        assert!(c.anomalies.is_empty() && c.avertissements.is_empty());
+        assert_eq!(c.controles.len(), 2);
+        assert_eq!(controler(&ok, &BTreeSet::new()).avertissements.len(), 1);
+        let c = controler(
+            &jeton(Some(autre), SignatureTsa::Verifiee("ECDSA")),
+            &reconnues,
+        );
+        assert_eq!(c.anomalies[0].code, "HORODATAGE_TSA_INCONNUE");
+        let c = controler(
+            &jeton(None, SignatureTsa::NonVerifiee("x".to_owned())),
+            &reconnues,
+        );
+        assert!(c.anomalies.is_empty());
+        assert_eq!(c.avertissements.len(), 2);
+    }
 }

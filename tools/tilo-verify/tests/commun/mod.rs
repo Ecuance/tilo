@@ -80,10 +80,27 @@ impl SourceEssai {
         Self::construire(source, &instants)
     }
 
+    /// Chaîne fabriquée pour `source` par le détenteur des clés d'un **autre** poste (usurpation).
+    pub fn usurpee(source: &str, autre: SourceEssai) -> Self {
+        Self::avec_cles(source, &[None], autre.pq, autre.cl)
+    }
+
     fn construire(source: &str, horodatages: &[Option<i64>]) -> Self {
+        Self::avec_cles(
+            source,
+            horodatages,
+            SignataireMlDsa87::generer().unwrap(),
+            SignataireEcdsaP384::generer().unwrap(),
+        )
+    }
+
+    fn avec_cles(
+        source: &str,
+        horodatages: &[Option<i64>],
+        pq: SignataireMlDsa87,
+        cl: SignataireEcdsaP384,
+    ) -> Self {
         let source = SourceId::nouveau(source).unwrap();
-        let pq = SignataireMlDsa87::generer().unwrap();
-        let cl = SignataireEcdsaP384::generer().unwrap();
         let genese = genese(&ParametresGenese {
             siren: Siren::nouveau("123456789").unwrap(),
             source_id: source.clone(),
@@ -334,8 +351,29 @@ impl JeuEssai {
         dir
     }
 
-    /// Ancre de confiance (TILO-VERIFY-ANCRE/1) : empreintes des clés des sources.
+    /// Ancre de confiance (TILO-VERIFY-ANCRE/2) : clés connues hors export, avec leur source.
     pub fn ancre_json(&self) -> String {
+        let cles: Vec<String> = self
+            .sources
+            .iter()
+            .flat_map(|s| {
+                [&s.pq.key_id(), &s.cl.key_id()].map(|k| {
+                    format!(
+                        "{{\"key_id\":\"{}\",\"source_id\":\"{}\"}}",
+                        hex_key(k),
+                        s.source
+                    )
+                })
+            })
+            .collect();
+        format!(
+            "{{\"cles\":[{}],\"format\":\"TILO-VERIFY-ANCRE/2\"}}\n",
+            cles.join(",")
+        )
+    }
+
+    /// Ancre de l'ancien format (TILO-VERIFY-ANCRE/1) : empreintes seules, sans source.
+    pub fn ancre_v1_json(&self) -> String {
         let mut ids: Vec<String> = self
             .sources
             .iter()
@@ -411,4 +449,30 @@ pub fn codes(rapport: &serde_json::Value) -> Vec<String> {
         codes.push(a["code"].as_str().unwrap().to_owned());
     }
     codes
+}
+
+/// Écrit `manifeste.json` (TILO-VERIFY-MANIFESTE/1) couvrant les fichiers de l'export, comme le
+/// font les exports du poste et du serveur.
+pub fn ecrire_manifeste(dir: &Path) {
+    let fichiers: Vec<_> = [
+        "donnees/enregistrements.jsonl",
+        "donnees/signatures.jsonl",
+        "sources.json",
+        "trousseau.json",
+    ]
+    .into_iter()
+    .map(|c| {
+        let contenu = std::fs::read(dir.join(c)).unwrap();
+        tilo_fiscal::export::FichierManifeste {
+            chemin: c.to_owned(),
+            sha512: tilo_fiscal::hachage::sha512(&contenu),
+            taille: u64::try_from(contenu.len()).unwrap(),
+        }
+    })
+    .collect();
+    std::fs::write(
+        dir.join("manifeste.json"),
+        tilo_fiscal::export::document_manifeste(&fichiers).unwrap(),
+    )
+    .unwrap();
 }

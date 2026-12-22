@@ -23,11 +23,12 @@ use tilo_archivage::production::{ParametresArchive, deposer_archive, produire_ar
 use tilo_archivage::s3::{ClientS3, ConfigS3, IdentifiantsS3};
 use tilo_archivage::tsa::TsaSimulee;
 use tilo_archivage::zipw::ecrire_zip;
-use tilo_fiscal::export::document_ancre;
+use tilo_fiscal::export::document_ancre_sources;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
-use tilo_fiscal::signature::{KeyId, Signataire, SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
+use tilo_fiscal::trousseau::CleVerification;
 use tilo_referentiel::exemple::catalogue_test;
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tilo_verify::archive::{OptionsArchive, verifier_fichier_archive};
@@ -72,11 +73,15 @@ fn version() -> VersionLogicielle {
     VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap()
 }
 
-/// Chaîne serveur et identifiants de ses deux clés (pour l'ancre externe).
-fn chaine(source: &str) -> (ChaineServeur, Vec<KeyId>) {
+/// Chaîne serveur et ses deux clés publiques (pour l'ancre externe).
+fn chaine(source: &str) -> (ChaineServeur, Vec<CleVerification>) {
     let pq = SignataireMlDsa87::generer().unwrap();
     let cl = SignataireEcdsaP384::generer().unwrap();
-    let cles = vec![pq.key_id(), cl.key_id()];
+    let id = SourceId::nouveau(source).unwrap();
+    let cles = vec![
+        CleVerification::depuis_signataire(&pq, Some(id.clone())),
+        CleVerification::depuis_signataire(&cl, Some(id)),
+    ];
     let c = ChaineServeur::nouvelle(
         SourceId::nouveau(source).unwrap(),
         "Serveur",
@@ -288,7 +293,7 @@ async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
 
     // tilo-verify : code 0 avec l'ancre externe et le certificat de TSA reconnu.
     let ancre = racine.path().join("ancre.json");
-    std::fs::write(&ancre, document_ancre(&cles)).unwrap();
+    std::fs::write(&ancre, document_ancre_sources(&cles)).unwrap();
     let options = OptionsArchive {
         ancre: Some(ancre.clone()),
         tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
@@ -405,7 +410,7 @@ async fn archive_exercice_verifiee_alteree_et_deposee_pg() {
     let rapport = verifier_export(
         &lu,
         &Options {
-            tetes: Default::default(),
+            tetes: lu.tetes_declarees(),
             exiger_tete: true,
         },
     )
@@ -447,7 +452,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     use tilo_fiscal::cloture::{ClotureScellee, Exercice, Niveau};
     use tilo_fiscal::jet::{CodeJet, EvenementJet, RoleRef, sceller_evenement};
     use tilo_scellement::moteur::Reel;
-    use tilo_verify::serie::verifier_dossier;
+    use tilo_verify::serie::{verifier_dossier, verifier_dossier_jusqu_a};
 
     let Some(depot) = base_neuve().await else {
         return;
@@ -529,7 +534,10 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
         miroir(b, &[z], jour, "MANUEL");
         b.enregistrements[debut..].to_vec()
     };
-    cles.extend([poste.pq.key_id(), poste.cl.key_id()]);
+    cles.extend([
+        CleVerification::depuis_signataire(&poste.pq, Some(poste.source.clone())),
+        CleVerification::depuis_signataire(&poste.cl, Some(poste.source.clone())),
+    ]);
     let mut lot = journee(&mut poste, d(2027, 1, 4), 2);
     lot.extend(journee(&mut poste, d(2027, 1, 5), 1));
     depot.ingerer_lot(&poste.source, &lot, b"{}").await.unwrap();
@@ -538,7 +546,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     let racine = tempfile::tempdir().unwrap();
     let sortie = racine.path().join("archives");
     let ancre = racine.path().join("ancre.json");
-    std::fs::write(&ancre, document_ancre(&cles)).unwrap();
+    std::fs::write(&ancre, document_ancre_sources(&cles)).unwrap();
     let options = OptionsArchive {
         ancre: Some(ancre.clone()),
         tsa_certificats: BTreeSet::from([tsa.certificat_sha512()]),
@@ -645,7 +653,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     assert!(totaux2.contains(";4572;6096;"), "{totaux2}");
 
     // Série complète : code 0 (chaînage, continuité des couvertures et du perpétuel).
-    let serie = verifier_dossier(&sortie, &options).unwrap();
+    let serie = verifier_dossier_jusqu_a(&sortie, &options, Some(2)).unwrap();
     assert_eq!(serie.code_sortie, 0, "{}", serie.en_texte());
 
     // Ré-horodatage RFC 4998 forcé : une seule requête TSA pour les deux archives.
@@ -695,7 +703,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     .unwrap();
     assert!(rien.renouvelees.is_empty());
     assert_eq!(rien.a_jour.len(), 2);
-    let serie = verifier_dossier(&sortie, &options).unwrap();
+    let serie = verifier_dossier_jusqu_a(&sortie, &options, Some(2)).unwrap();
     assert_eq!(serie.code_sortie, 0, "{}", serie.en_texte());
 
     // Dépôt WORM de la preuve renouvelée.
@@ -810,7 +818,7 @@ async fn deux_exercices_rehorodatage_et_alterations_pg() {
     let rapport = verifier_export(
         &lu,
         &Options {
-            tetes: Default::default(),
+            tetes: lu.tetes_declarees(),
             exiger_tete: true,
         },
     )

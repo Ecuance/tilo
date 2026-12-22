@@ -156,6 +156,9 @@ pub struct Rapport {
     pub anomalies_generales: Vec<AnomalieRapport>,
     /// Avertissements (n'affectent pas le verdict).
     pub avertissements: Vec<String>,
+    /// Contrôles faits sur l'ancrage externe (`--ancrage`), en français.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub controles_ancrage: Vec<String>,
     /// Manifeste de l'export (`manifeste.json`), s'il est présent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifeste_export: Option<ResumeManifeste>,
@@ -268,6 +271,9 @@ impl Rapport {
                 t,
                 "  (à rapprocher du manifeste_sha512 de l'enregistrement EXPORT qui atteste cet export, inscrit après l'instantané : visible dans les exports suivants et dans l'archive)"
             );
+        }
+        for c in &self.controles_ancrage {
+            let _ = writeln!(t, "Ancrage : {c}");
         }
         if let Some(a) = &self.archive {
             let _ = writeln!(t);

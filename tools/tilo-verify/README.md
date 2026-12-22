@@ -22,7 +22,7 @@ l'administration fiscale et à tout contrôleur (CLAUDE.md règle 7 ; conception
 tilo-verify export <RÉPERTOIRE> [OPTIONS]
 tilo-verify export --enregistrements <F>... --signatures <F>... --trousseau <F> --sources <F> [OPTIONS]
 tilo-verify archive <ARCHIVE.zip> [--ancre <F>] [--tsa-certificat <SHA512>]... [--sans-compagnons] [--json]
-tilo-verify dossier <RÉPERTOIRE> [--ancre <F>] [--tsa-certificat <SHA512>]... [--json]
+tilo-verify dossier <RÉPERTOIRE> [--derniere-archive <RANG>] [--ancre <F>] [--tsa-certificat <SHA512>]... [--json]
 ```
 
 | Option | Rôle |
@@ -34,9 +34,11 @@ tilo-verify dossier <RÉPERTOIRE> [--ancre <F>] [--tsa-certificat <SHA512>]... [
 | `--sources <F>` | déclaration des sources (genèse, reprise, tête attendue) |
 | `--politique <F>` | politique de vérification supplémentaire (répétable ; remplace `politiques/`) |
 | `--sans-politiques-integrees` | n'utiliser que les politiques fournies (sans `POL-FR-2027-1` ni `POL-FR-ECOLE-2027-1`) |
-| `--tete SOURCE=SEQ:HASH` | tête attendue d'une source (répétable), prioritaire sur `sources.json` : **détecte la troncature** |
-| `--exiger-tete` | toute source sans tête attendue rend la vérification incomplète (code 2) |
-| `--ancre <F>` | ancre de confiance externe (`TILO-VERIFY-ANCRE/1`) : liste des `key_id` admis, transmise **hors de l'export** ; toute clé du trousseau absente de l'ancre donne `CLE_HORS_ANCRE` |
+| `--tete SOURCE=SEQ:HASH` | tête attendue d'une source (répétable), connue **hors de l'export** (accusé du serveur, ancrage, registre) et prioritaire sur `sources.json` : **détecte la troncature** |
+| `--exiger-tete` | toute source sans `--tete` rend la vérification incomplète (code 2) ; la tête déclarée par `sources.json` ne suffit pas |
+| `--ancrage <F>` | ancrage externe des têtes de chaîne ; son jeton RFC 3161 `<F>.tsr` est lu s'il est à côté |
+| `--tsa-certificat <SHA512>` | avec `--ancrage` : certificat de TSA reconnu (répétable), voir « Archive d'exercice » ; sans lui, ou si la signature du jeton n'est pas vérifiée, la date de l'ancrage reste une réserve (code 3) |
+| `--ancre <F>` | ancre de confiance externe (`TILO-VERIFY-ANCRE/2`, ci-dessous) : clés admises et source de chacune, transmises **hors de l'export** ; une clé du trousseau absente de l'ancre donne `CLE_HORS_ANCRE`, une clé attribuée à une autre source `CLE_SOURCE_DIVERGENTE` |
 | `--json` | rapport JSON au lieu du texte français |
 
 Exemple :
@@ -54,12 +56,14 @@ Alignés sur archivage.md § 14.4. Si plusieurs cas s'appliquent, priorité 1 > 
 | 0 | `INTEGRE` | conforme : aucune anomalie, aucun avertissement |
 | 1 | `ANOMALIES` | anomalie d'intégrité (falsification, corruption, suppression, troncature, incohérence métier, ligne JSONL illisible) |
 | 2 | `INCOMPLET` | vérification incomplète : fichier ou répertoire absent, source sans enregistrement, tête exigée absente, original / clôture / document imprimé / jeu / couverture hors de l'export |
-| 3 | `AVEC_AVERTISSEMENTS` | conforme avec réserves : pas d'ancre externe (`--ancre`), pas de tête attendue, jeu publié non exporté… |
+| 3 | `AVEC_AVERTISSEMENTS` | conforme avec réserves : pas d'ancre externe (`--ancre`) ou ancre sans source, pas de `--tete`, `manifeste.json` absent d'un export du serveur, reprise déclarée par l'export, origine d'un jeton non établie, fin de série non établie, jeu publié non exporté… |
 | 4 | — | format non pris en charge (`format` inconnu, par ex. `TILO-VERIFY-SOURCES/2`) |
 | 64 | — | erreur d'usage (arguments, `--tete` mal formée) |
 | 70 | — | erreur interne (sérialisation du rapport, sortie standard) |
 
-Un export conforme ne rend donc 0 qu'avec `--ancre` et une tête attendue pour chaque source.
+Un export conforme ne rend donc 0 qu'avec `--ancre` (format `/2`), `--tete` pour chaque source et, pour
+un export du serveur, `manifeste.json` : ce que l'export déclare sur lui-même n'établit pas qu'il est complet (INV-INALT-10).
+Pour une archive, têtes et reprises sont recoupées avec la couverture du manifeste signé.
 Pour une archive, la priorité est 1 > 2 > 4 > 3 > 0 : un format non pris en charge (4) l'emporte
 sur les avertissements mais jamais sur une atteinte à l'intégrité ou une archive incomplète.
 
@@ -97,7 +101,10 @@ Lit une archive `FR-TILO-ARCHIVE/1` complète (AR § 7 à § 9, § 14) **sans l'
 `tilo-verify dossier` vérifie chaque archive d'exercice d'un répertoire puis la **série** :
 numérotation sans trou ni doublon, même SIREN et même mode, exercices successifs, chaînage
 (`archive_precedente` = SHA-512 du ZIP précédent), couvertures contiguës et continues, grand total
-perpétuel continu. Le code de sortie est le plus grave de la série.
+perpétuel continu. Le code de sortie est le plus grave de la série. Rien dans une série ne cite sa
+dernière archive : `--derniere-archive <RANG>` donne le rang attendu, connu hors du répertoire (journal
+d'archivage, dépôt WORM). Une série qui s'arrête avant donne `SERIE_TRONQUEE` (code 2) ; sans cette
+option, le rapport indique la dernière archive vue et signale que la fin n'est pas établie (code 3).
 
 `--tsa-certificat` donne le SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors de
 l'archive : un jeton signé par un autre certificat est alors une anomalie (`HORODATAGE_TSA_INCONNUE`) ;
@@ -110,7 +117,7 @@ archives : `ENTREE_NON_LISTEE`, `EMPREINTE_FICHIER`, `LIGNES_FICHIER`, `FICHIER_
 `TOTAUX_CONTROLE_INCOHERENTS`, `PREUVE_ERS_MANQUANTE` (2), `PREUVE_ERS_INVALIDE`,
 `PREUVE_ERS_INCOHERENTE` ; pour une série : `SERIE_TROU`, `SERIE_DOUBLON`, `SERIE_HETEROGENE`,
 `SERIE_EXERCICES`, `SERIE_CHAINAGE`, `SERIE_RECOUVREMENT`, `SERIE_CONTINUITE`, `SERIE_PERPETUEL`,
-`SERIE_ARCHIVE_ILLISIBLE`. Un `format` ou une version de manifeste,
+`SERIE_ARCHIVE_ILLISIBLE`, `SERIE_TRONQUEE` (2). Un `format` ou une version de manifeste,
 de signature ou de sceau inconnus donnent le code 4.
 
 Les archives sont produites par la crate propriétaire `tilo-archivage`, qui réutilise ce lecteur
@@ -178,8 +185,10 @@ Conforme à archivage.md § 5.4 :
   **recalculée** (MS § 4.3) et fait foi ; si `genese` est aussi donnée et diffère, l'anomalie
   `GENESE_INCOHERENTE` est rapportée.
 - `reprise` (facultatif) : vérification d'un segment qui ne commence pas à `seq = 1` (après purge ou
-  archive précédente) ; il faut l'état de la chaîne juste avant le segment.
-- `tete_attendue` (facultatif) : dernière position et hash attendus (ACK serveur, clôture, ancrage).
+  archive précédente) ; il faut l'état de la chaîne juste avant le segment. Signalée en avertissement
+  dans un export : le début de la chaîne n'y est pas vérifié.
+- `tete_attendue` (facultatif) : dernière position et hash attendus (ACK serveur, clôture, ancrage). Toujours
+  comparée à la chaîne, mais déclarée par l'export : elle ne remplace pas `--tete` (avertissement).
 - Toute source présente dans les enregistrements doit être déclarée (sinon code 2).
 
 ### `trousseau.json` (format `TILO-VERIFY-TROUSSEAU/1`, propre à l'outil)
@@ -191,6 +200,16 @@ Conforme à archivage.md § 5.4 :
 
 `key_id` = SHA-512(SPKI DER) est **recalculé** ; la valeur déclarée sert seulement de recoupement
 (écart = code 2). `source_id` restreint la clé à une source.
+
+### Ancre (`--ancre`, format `TILO-VERIFY-ANCRE/2`, propre à l'outil)
+
+```json
+{"format":"TILO-VERIFY-ANCRE/2","cles":[{"key_id":"<hex>","source_id":"P-E01-P03"}]}
+```
+
+Le format `TILO-VERIFY-ANCRE/1` (`{"format":…,"key_ids":["<hex>"]}`) reste lu, avec un avertissement : il
+ne lie pas les clés à leur source, et ne détecte donc pas la clé d'un poste présentée comme celle d'un
+autre.
 
 ### `politiques/*.json` (format `TILO-VERIFY-POLITIQUE/1`, propre à l'outil)
 
@@ -290,7 +309,7 @@ RÉSULTAT GLOBAL : ANOMALIES DÉTECTÉES (7)
   chaînage rompu sur l'enregistrement suivant (son `prev_hash` désigne le hash d'origine) ;
   une suppression donne `SEQUENCE_NON_CONTIGUE` + `CHAINAGE_ROMPU` (+ `NUM_DOC_NON_CONTIGU`).
 - **Sans tête attendue**, la suppression des derniers enregistrements d'une source n'est pas
-  détectable : le rapport le signale en avertissement. Fournir `--tete` (ou `tete_attendue`) et
+  détectable : le rapport le signale en avertissement. Fournir `--tete` et
   `--exiger-tete` lors d'un contrôle.
 - Les avertissements seuls donnent le code 3.
 - `--json` produit la même information : `verdict` (`INTEGRE` / `ANOMALIES` / `INCOMPLET` /
@@ -318,6 +337,8 @@ RÉSULTAT GLOBAL : ANOMALIES DÉTECTÉES (7)
 - `sources.json`, `trousseau.json` et le format des politiques sont **propres à l'outil** ; ils
   seront remplacés par la lecture du manifeste (`couverture`, `prev_hash_entree`), de `pki/` et des
   politiques signées de l'archive.
-- Le format `TILO-VERIFY-ANCRE/1` est provisoire, en attendant la PKI.
+- Le format `TILO-VERIFY-ANCRE/2` est provisoire, en attendant la PKI.
+- Une version du moteur de calcul des tickets inconnue de l'outil rend la vérification incomplète
+  (`TICKET_MOTEUR_INCONNU`, code 2), jamais « altérée ».
 - La ligne JSONL elle-même n'est pas contrôlée comme JCS (seul le canon l'est).
 - Le rapport ne porte pas encore le hash de build de l'outil ni son propre SHA-512.

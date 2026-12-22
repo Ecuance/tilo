@@ -909,7 +909,10 @@ impl ManifesteArchiveV1 {
         )?;
         // CLAUDE.md règle 6 : conservation ≥ 10 ans après la fin de la période.
         let fin = self.periode_metier.1;
-        let minimum = DateMetier::nouvelle(fin.annee().saturating_add(10), fin.mois(), 1)
+        // Même jour dix ans plus tard ; le 29 février devient le 28 si l'année n'est pas bissextile.
+        let annee = fin.annee().saturating_add(10);
+        let minimum = DateMetier::nouvelle(annee, fin.mois(), fin.jour())
+            .or_else(|_| DateMetier::nouvelle(annee, fin.mois(), fin.jour().saturating_sub(1)))
             .map_err(ErreurSchema::from)?;
         exiger(
             self.retain_until >= minimum,

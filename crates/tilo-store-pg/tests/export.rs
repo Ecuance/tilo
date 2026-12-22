@@ -15,7 +15,7 @@
 mod commun;
 
 use commun::base_neuve;
-use tilo_fiscal::export::document_ancre;
+use tilo_fiscal::export::document_ancre_sources;
 use tilo_fiscal::jet::VersionLogicielle;
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
@@ -62,14 +62,14 @@ async fn export_serveur_verifie_par_tilo_verify_pg() {
     // Ancre externe : les key_id du trousseau, transmises hors de l'export.
     let sans_ancre = Fichiers::depuis_repertoire(&dir).unwrap().lire().unwrap();
     let ancre = racine.path().join("ancre.json");
-    std::fs::write(&ancre, document_ancre(&sans_ancre.key_ids)).unwrap();
+    std::fs::write(&ancre, document_ancre_sources(&sans_ancre.cles())).unwrap();
     let mut fichiers = Fichiers::depuis_repertoire(&dir).unwrap();
     fichiers.ancre = Some(ancre);
     let export = fichiers.lire().unwrap();
     let rapport = verifier_export(
         &export,
         &Options {
-            tetes: Default::default(),
+            tetes: sans_ancre.tetes_declarees(),
             exiger_tete: true,
         },
     )
@@ -94,13 +94,13 @@ fn verifier_repertoire(
         "ancre-{}.json",
         dir.file_name().unwrap().to_string_lossy()
     ));
-    std::fs::write(&ancre, document_ancre(&sans_ancre.key_ids)).unwrap();
+    std::fs::write(&ancre, document_ancre_sources(&sans_ancre.cles())).unwrap();
     let mut fichiers = Fichiers::depuis_repertoire(dir).unwrap();
     fichiers.ancre = Some(ancre);
     verifier_export(
         &fichiers.lire().unwrap(),
         &Options {
-            tetes: Default::default(),
+            tetes: sans_ancre.tetes_declarees(),
             exiger_tete: true,
         },
     )

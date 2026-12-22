@@ -157,7 +157,7 @@ fn verifier_export(dir: &std::path::Path) -> tilo_verify::rapport::Rapport {
     let ancre = dir.with_extension("ancre.json");
     std::fs::write(
         &ancre,
-        tilo_fiscal::export::document_ancre(&sans_ancre.key_ids),
+        tilo_fiscal::export::document_ancre_sources(&sans_ancre.cles()),
     )
     .unwrap();
     let mut fichiers = Fichiers::depuis_repertoire(dir).unwrap();
@@ -165,7 +165,7 @@ fn verifier_export(dir: &std::path::Path) -> tilo_verify::rapport::Rapport {
     tilo_verify::verification::verifier_export(
         &fichiers.lire().unwrap(),
         &tilo_verify::verification::Options {
-            tetes: Default::default(),
+            tetes: sans_ancre.tetes_declarees(),
             exiger_tete: true,
         },
     )

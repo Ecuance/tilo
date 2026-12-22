@@ -7,6 +7,7 @@
 //! 2 incomplet (entrée manquante), 3 conforme avec avertissements, 4 format non pris en charge,
 //! 64 erreur d'utilisation, 70 erreur interne. En cas de cumul, le plus grave l'emporte.
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,7 +18,7 @@ use tilo_verify::ancrage::controler_ancrage;
 use tilo_verify::archive::{OptionsArchive, verifier_fichier_archive};
 use tilo_verify::lecture::{ErreurLecture, Fichiers, analyser_tete};
 use tilo_verify::rapport::Rapport;
-use tilo_verify::serie::verifier_dossier;
+use tilo_verify::serie::verifier_dossier_jusqu_a;
 use tilo_verify::verification::{Options, verifier_export};
 
 /// Outil autonome de vérification d'intégrité des chaînes fiscales Tilo (sans réseau ni base).
@@ -46,12 +47,16 @@ enum Commande {
 struct ArgsDossier {
     /// Répertoire contenant les archives (*-A-<rang>.zip) et leurs compagnons.
     repertoire: PathBuf,
-    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/1).
+    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/2, ou /1).
     #[arg(long, value_name = "FICHIER")]
     ancre: Option<PathBuf>,
     /// SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors archive (répétable).
     #[arg(long = "tsa-certificat", value_name = "SHA512")]
     tsa_certificats: Vec<String>,
+    /// Rang de la dernière archive attendue (`…-A-<rang>.zip`), connu hors du répertoire : une série
+    /// qui s'arrête avant est incomplète (code 2) ; sans lui, la fin de série n'est pas établie.
+    #[arg(long, value_name = "RANG")]
+    derniere_archive: Option<u32>,
     /// Rapport au format JSON au lieu du texte français.
     #[arg(long)]
     json: bool,
@@ -61,7 +66,7 @@ struct ArgsDossier {
 struct ArgsArchive {
     /// Fichier ZIP de l'archive (archive-<siren>-<exercice>-<nature>-<n>.zip).
     zip: PathBuf,
-    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/1) : empreintes des clés publiques connues
+    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/2, ou /1) : empreintes des clés publiques connues
     /// hors archive ; sans elle, l'origine des clés n'est pas établie (code 3).
     #[arg(long, value_name = "FICHIER")]
     ancre: Option<PathBuf>,
@@ -106,7 +111,7 @@ struct ArgsExport {
     /// Exiger une tête attendue pour chaque source (sinon erreur, code 2).
     #[arg(long)]
     exiger_tete: bool,
-    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/1) : empreintes des clés publiques connues
+    /// Ancre de confiance externe (TILO-VERIFY-ANCRE/2, ou /1) : empreintes des clés publiques connues
     /// hors export ; toute clé du trousseau doit y figurer.
     #[arg(long, value_name = "FICHIER")]
     ancre: Option<PathBuf>,
@@ -115,6 +120,10 @@ struct ArgsExport {
     /// `<FICHIER>.tsr` est vérifié s'il est à côté.
     #[arg(long, value_name = "FICHIER")]
     ancrage: Option<PathBuf>,
+    /// SHA-512 (hexadécimal) d'un certificat de TSA reconnu, obtenu hors export (répétable) :
+    /// établit l'origine du jeton de l'ancrage ; un jeton d'une autre TSA est alors une anomalie.
+    #[arg(long = "tsa-certificat", value_name = "SHA512", requires = "ancrage")]
+    tsa_certificats: Vec<String>,
     /// Rapport au format JSON au lieu du texte français.
     #[arg(long)]
     json: bool,
@@ -151,32 +160,33 @@ fn rendre(rapport: &Rapport, json: bool) -> (String, u8) {
     }
 }
 
+fn certificats_tsa(valeurs: &[String]) -> Result<BTreeSet<Empreinte512>, ErreurLecture> {
+    valeurs
+        .iter()
+        .map(|h| {
+            Empreinte512::depuis_hex(h)
+                .map_err(|e| ErreurLecture::Usage(format!("--tsa-certificat {h} : {e}")))
+        })
+        .collect()
+}
+
 fn executer_archive(args: &ArgsArchive) -> Result<(String, u8), ErreurLecture> {
-    let mut options = OptionsArchive {
+    let options = OptionsArchive {
         ancre: args.ancre.clone(),
+        tsa_certificats: certificats_tsa(&args.tsa_certificats)?,
         sans_compagnons: args.sans_compagnons,
-        ..OptionsArchive::default()
     };
-    for h in &args.tsa_certificats {
-        let e = Empreinte512::depuis_hex(h)
-            .map_err(|e| ErreurLecture::Usage(format!("--tsa-certificat {h} : {e}")))?;
-        options.tsa_certificats.insert(e);
-    }
     let rapport = verifier_fichier_archive(&args.zip, &options)?;
     Ok(rendre(&rapport, args.json))
 }
 
 fn executer_dossier(args: &ArgsDossier) -> Result<(String, u8), ErreurLecture> {
-    let mut options = OptionsArchive {
+    let options = OptionsArchive {
         ancre: args.ancre.clone(),
-        ..OptionsArchive::default()
+        tsa_certificats: certificats_tsa(&args.tsa_certificats)?,
+        sans_compagnons: false,
     };
-    for h in &args.tsa_certificats {
-        let e = Empreinte512::depuis_hex(h)
-            .map_err(|e| ErreurLecture::Usage(format!("--tsa-certificat {h} : {e}")))?;
-        options.tsa_certificats.insert(e);
-    }
-    let rapport = verifier_dossier(&args.repertoire, &options)?;
+    let rapport = verifier_dossier_jusqu_a(&args.repertoire, &options, args.derniere_archive)?;
     if args.json {
         return Ok(match rapport.en_json() {
             Ok(mut j) => {
@@ -231,6 +241,7 @@ fn executer_export(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
         }
     }
 
+    let tsa = certificats_tsa(&args.tsa_certificats)?;
     let export = fichiers.lire()?;
     let mut rapport = verifier_export(&export, &options)?;
     if let Some(chemin) = &args.ancrage {
@@ -242,7 +253,7 @@ fn executer_export(args: &ArgsExport) -> Result<(String, u8), ErreurLecture> {
         let mut tsr = chemin.clone().into_os_string();
         tsr.push(".tsr");
         let jeton = std::fs::read(PathBuf::from(tsr)).ok();
-        controler_ancrage(&export, &texte, jeton.as_deref(), &mut rapport);
+        controler_ancrage(&export, &texte, jeton.as_deref(), &tsa, &mut rapport);
     }
     Ok(rendre(&rapport, args.json))
 }
