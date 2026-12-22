@@ -158,17 +158,20 @@ impl FileEnvoi for FileOutbox {
             signatures,
         };
         let mut coeur = self.verrou()?;
-        coeur
-            .reel
-            .store
-            .enregistrer_accuse(&preuve)
-            .map_err(ErreurNoyau::depuis_store)?;
+        coeur.enregistrer_accuse(&preuve)?;
         // Copie hors de la base : plancher d'une restauration (TECH-NUM-01). Un échec sera
         // rattrapé à l'accusé suivant ou au démarrage.
         if let Err(e) = retenir_dernier_accuse(coeur.repertoire(), &coeur.reel) {
             tracing::error!(erreur = %e, "copie du dernier accusé non écrite");
         }
         Ok(())
+    }
+
+    fn tentative_echouee(&self, motif: &str) {
+        match self.verrou() {
+            Ok(mut c) => c.signaler_coupure(motif),
+            Err(e) => tracing::error!(erreur = %e, "coupure du réseau non prise en compte"),
+        }
     }
 }
 

@@ -29,4 +29,13 @@ erreur: string | null,
 /**
  * Commande reprise dans le panier en cours.
  */
-reprise: string | null, };
+reprise: string | null, 
+/**
+ * Le serveur n'a pas (encore) confirmé que ce poste tient la commande reprise : un autre poste
+ * peut l'encaisser aussi. Avertissement, non bloquant (vente hors ligne).
+ */
+reprise_non_confirmee: boolean, 
+/**
+ * Refus du serveur à lire, du plus ancien au plus récent (`MASQUER_AVIS_TABLES`).
+ */
+avis: Array<string>, };

@@ -53,12 +53,19 @@ struct Suivi {
     reprises: BTreeMap<String, String>,
     /// Opérations en attente d'envoi.
     a_envoyer: VecDeque<OperationTable>,
+    /// Refus du serveur à montrer à l'opérateur, jusqu'à ce qu'il les masque.
+    #[serde(default)]
+    avis: Vec<String>,
 }
+
+/// Avis conservés au plus (les plus récents).
+const AVIS_MAX: usize = 20;
 
 /// État local des commandes à table (non fiscal).
 #[derive(Debug)]
 pub(crate) struct EtatTables {
     chemin: PathBuf,
+    source: String,
     suivi: Suivi,
     /// Dernière file reçue.
     file: FileCommandesTableDto,
@@ -82,6 +89,7 @@ impl EtatTables {
         };
         EtatTables {
             chemin,
+            source: source.to_owned(),
             suivi,
             file: FileCommandesTableDto::default(),
             lue_le: None,
@@ -121,7 +129,20 @@ impl EtatTables {
                     .iter_mut()
                     .find(|c| c.commande_id == *commande_id)
                 {
-                    c.etat = changement.etat;
+                    match changement.etat {
+                        // La prise ne fait pas reculer la préparation (comme au serveur).
+                        EtatCommandeTable::PriseEnCharge => {
+                            c.etat = c.etat.max(EtatCommandeTable::PriseEnCharge);
+                            c.prise_par = Some(self.source.clone());
+                        }
+                        EtatCommandeTable::Recue => {
+                            c.prise_par = None;
+                            if c.etat == EtatCommandeTable::PriseEnCharge {
+                                c.etat = EtatCommandeTable::Recue;
+                            }
+                        }
+                        autre => c.etat = autre,
+                    }
                 }
             }
             OperationTable::DemandeTraitee { demande_id } => {
@@ -134,6 +155,54 @@ impl EtatTables {
     fn mettre_en_file(&mut self, op: OperationTable) {
         self.appliquer(&op);
         self.suivi.a_envoyer.push_back(op);
+    }
+
+    fn changer_etat(&mut self, commande_id: &str, etat: EtatCommandeTable) {
+        self.mettre_en_file(OperationTable::Etat {
+            commande_id: commande_id.to_owned(),
+            changement: ChangementEtatDto { etat, ticket: None },
+        });
+    }
+
+    /// Le serveur a confirmé que ce poste tient la commande.
+    fn prise_confirmee(&self, commande_id: &str) -> bool {
+        let en_attente = self.suivi.a_envoyer.iter().any(|o| {
+            matches!(o, OperationTable::Etat { commande_id: c, changement }
+                if c == commande_id && changement.etat == EtatCommandeTable::PriseEnCharge)
+        });
+        !en_attente
+            && self.file.commandes.iter().any(|c| {
+                c.commande_id == commande_id && c.prise_par.as_deref() == Some(&self.source)
+            })
+    }
+
+    /// Retient un refus du serveur pour l'opérateur (à enregistrer ensuite).
+    fn avertir_refus(&mut self, op: &OperationTable, message: &str) {
+        let avis = match op {
+            // Libération d'une commande que ce poste ne tient pas : rien à faire.
+            OperationTable::Etat { changement, .. }
+                if changement.etat == EtatCommandeTable::Recue =>
+            {
+                return;
+            }
+            OperationTable::Etat {
+                changement:
+                    ChangementEtatDto {
+                        ticket: Some(t), ..
+                    },
+                ..
+            } => format!(
+                "Ticket {} : le serveur refuse de le rattacher à sa commande à table ({message}). \
+                 La commande a pu être encaissée deux fois : prévenir un responsable, qui \
+                 vérifie et, s'il y a lieu, annule l'un des deux tickets.",
+                t.numero
+            ),
+            _ => message.to_owned(),
+        };
+        self.suivi.avis.retain(|a| *a != avis);
+        self.suivi.avis.push(avis);
+        let trop = self.suivi.avis.len().saturating_sub(AVIS_MAX);
+        self.suivi.avis.drain(..trop);
     }
 
     /// Plan de salle reçu avec la dernière file (F-RES-01).
@@ -150,6 +219,7 @@ fn vue_commande(c: &CommandeTableDto) -> VueCommandeTable {
         etat: c.etat.code().to_owned(),
         recue_le: c.recue_le.clone(),
         total_ttc: c.total_ttc,
+        prise_par: c.prise_par.clone(),
         lignes: c
             .lignes
             .iter()
@@ -185,6 +255,10 @@ pub(super) fn etablissement(source: &str) -> Result<String, ErreurNoyau> {
 impl Coeur {
     fn vue_commandes_table(&self) -> VueCommandesTable {
         let t = &self.tables;
+        let reprise = self
+            .panier
+            .as_ref()
+            .and_then(|p| t.suivi.reprises.get(&p.commande).cloned());
         VueCommandesTable {
             commandes: t.file.commandes.iter().map(vue_commande).collect(),
             demandes: t
@@ -201,10 +275,9 @@ impl Coeur {
             en_attente_envoi: u32::try_from(t.suivi.a_envoyer.len()).unwrap_or(u32::MAX),
             lue_le: t.lue_le.clone(),
             erreur: t.erreur.clone(),
-            reprise: self
-                .panier
-                .as_ref()
-                .and_then(|p| t.suivi.reprises.get(&p.commande).cloned()),
+            avis: t.suivi.avis.clone(),
+            reprise_non_confirmee: reprise.as_ref().is_some_and(|c| !t.prise_confirmee(c)),
+            reprise,
         }
     }
 
@@ -264,6 +337,22 @@ impl Coeur {
                 commande.numero
             )));
         }
+        // Un seul poste encaisse une commande (F-RES-12). Hors ligne, la prise par un autre poste
+        // peut être inconnue ici : la reprise est admise, avec un avertissement
+        // (`reprise_non_confirmee`) jusqu'à l'accord du serveur.
+        if let Some(autre) = commande
+            .prise_par
+            .as_ref()
+            .filter(|p| **p != self.tables.source)
+        {
+            return Err(ErreurNoyau::Interdit(format!(
+                "commande à table n° {} déjà prise par le poste {autre} : l'y encaisser ou l'y \
+                 abandonner ; si ce poste est hors service, annuler la commande ici et la \
+                 ressaisir",
+                commande.numero
+            )));
+        }
+        self.abandonner_panier_vide();
         // Toutes les lignes doivent être vendables avant d'en ajouter une seule (aucun panier
         // partiel) : résolution par le catalogue du poste, à l'instant.
         let inst = self.maintenant()?;
@@ -291,16 +380,11 @@ impl Coeur {
         for r in resolues {
             pc.panier.ajouter(r).map_err(metier)?;
         }
-        if commande.etat < EtatCommandeTable::PriseEnCharge {
-            self.tables.mettre_en_file(OperationTable::Etat {
-                commande_id: commande_id.to_owned(),
-                changement: ChangementEtatDto {
-                    etat: EtatCommandeTable::PriseEnCharge,
-                    ticket: None,
-                },
-            });
-            self.tables.enregistrer_ou_signaler();
-        }
+        // Toujours demandée, même si la commande est déjà en préparation ou servie : c'est elle qui
+        // écarte les autres postes.
+        self.tables
+            .changer_etat(commande_id, EtatCommandeTable::PriseEnCharge);
+        self.tables.enregistrer_ou_signaler();
         tracing::info!(commande = commande.numero, table = %commande.table,
             "commande à table reprise dans le panier");
         self.vue_panier()
@@ -343,10 +427,12 @@ impl Coeur {
         self.tables.enregistrer_ou_signaler();
     }
 
-    /// Abandon du panier : la commande reste prise en charge, reprenable.
+    /// Abandon du panier : la commande est rendue, reprenable par tout poste.
     pub(super) fn apres_abandon_table(&mut self, id_panier: &str) {
         self.apres_abandon_retrait(id_panier);
-        if self.tables.suivi.reprises.remove(id_panier).is_some() {
+        if let Some(commande) = self.tables.suivi.reprises.remove(id_panier) {
+            self.tables
+                .changer_etat(&commande, EtatCommandeTable::Recue);
             self.tables.enregistrer_ou_signaler();
         }
     }
@@ -416,10 +502,14 @@ impl Coeur {
                 "commande reprise dans un panier : abandonner ce panier d'abord".to_owned(),
             ));
         }
-        self.tables.mettre_en_file(OperationTable::Etat {
-            commande_id: commande_id.to_owned(),
-            changement: ChangementEtatDto { etat, ticket: None },
-        });
+        self.tables.changer_etat(commande_id, etat);
+        self.tables.enregistrer_ou_signaler();
+        Ok(self.vue_commandes_table())
+    }
+
+    fn masquer_avis_tables(&mut self) -> Result<VueCommandesTable, ErreurNoyau> {
+        self.exiger_operateur()?;
+        self.tables.suivi.avis.clear();
         self.tables.enregistrer_ou_signaler();
         Ok(self.vue_commandes_table())
     }
@@ -451,6 +541,12 @@ impl PosteNoyau {
         etat: &str,
     ) -> Result<VueCommandesTable, ErreurNoyau> {
         self.verrou()?.marquer_commande_table(commande_id, etat)
+    }
+
+    /// Masque les refus du serveur déjà lus par l'opérateur.
+    pub fn masquer_avis_tables(&self) -> Result<VueCommandesTable, ErreurNoyau> {
+        let mut c = self.verrou()?;
+        c.masquer_avis_tables()
     }
 
     /// Inscrit le traitement d'un appel ou d'une demande d'addition.
@@ -495,12 +591,14 @@ impl PosteNoyau {
                     client.traiter_demande_table(etab, *demande_id).await
                 }
             };
-            match resultat {
-                Ok(()) => {}
-                // Refus définitif du serveur (transition déjà faite par un autre poste,
-                // commande inconnue) : l'opération est abandonnée, la file relue fait foi.
+            let refus = match resultat {
+                Ok(()) => None,
+                // Refus définitif du serveur (commande prise ou encaissée par un autre poste,
+                // commande inconnue) : l'opération est abandonnée, montrée à l'opérateur, et la
+                // file relue fait foi.
                 Err(e) if operation_refusee(&e) => {
                     tracing::warn!(motif = %e, "changement de commande à table refusé par le serveur");
+                    Some(message_operateur(&e))
                 }
                 Err(e) => {
                     let message = message_operateur(&e);
@@ -509,8 +607,11 @@ impl PosteNoyau {
                         "commandes à table : {message}"
                     )));
                 }
-            }
+            };
             let mut c = self.verrou()?;
+            if let Some(m) = refus {
+                c.tables.avertir_refus(&op, &m);
+            }
             if c.tables.suivi.a_envoyer.front() == Some(&op) {
                 c.tables.suivi.a_envoyer.pop_front();
                 c.tables.enregistrer_ou_signaler();

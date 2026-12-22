@@ -28,6 +28,16 @@ hors dépôt). Opérateurs de développement : **CAISSE-1 / 1234** (caissier) et
 (responsable : autorise le mode formation). Base altérée → écran « Démarrage refusé », aucune
 opération possible.
 
+**Exploitation** (`developpement: false`) : démarrage refusé (`COMPOSANTS_DEVELOPPEMENT`) tant que
+les opérateurs sont dans le programme, que les clés sont logicielles ou que le TPE est simulé
+(LEG-SECU-01). Aujourd'hui, aucun poste ne démarre donc dans ce mode : il faut d'abord le
+référentiel d'opérateurs (F-SEC-02) et les clés matérielles (F-SEC-07).
+
+**Après une restauration** : si des tickets ont pu être perdus, la source est figée et consultable
+(`SOURCE_FIGEE`). Un poste local ouvre sa source successeur (`P01` → `P01B`, `tilo-poste.json`
+réécrit, clés propres `cles-developpement/reel-P01B-*`) sur accord d'un responsable ; un poste
+synchronisé affiche la marche à suivre pour l'administrateur (ADR 0002, D-INA-10).
+
 ### Ouvrir un dossier de poste enrôlé (développement)
 
 La variable de **développement** `TILO_POSTE_REPERTOIRE` remplace le répertoire de données Tauri

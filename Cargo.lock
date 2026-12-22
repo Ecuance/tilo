@@ -6741,6 +6741,7 @@ dependencies = [
 name = "tilo-poste-noyau"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "proptest",
  "rusqlite",
  "serde",

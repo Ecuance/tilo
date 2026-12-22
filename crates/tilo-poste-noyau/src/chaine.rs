@@ -2,7 +2,7 @@
 //! Chaîne fiscale d'une source (réelle ou formation) : base locale, moteur de clôture
 //! reconstruit à partir des enregistrements stockés, index des tickets, écriture atomique.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use tilo_fiscal::canon::ValeurCanonique;
@@ -31,6 +31,7 @@ use tilo_store_local::{
 
 use crate::erreurs::{ErreurNoyau, donnee};
 use crate::ipc::{EtatChaineDto, VueCloture, VueSession, VueTete};
+use crate::noyau::{SourceFigee, tentative_citee};
 use crate::services::{ConfigPoste, InstantPoste, JeuSignataires};
 use crate::vues::{vue_cloture, vue_session};
 
@@ -91,6 +92,14 @@ pub(crate) struct Chaine<M: ModeCloture> {
     pub(crate) recul_horloge: Option<ReculHorloge>,
     /// Dernière application du référentiel (JET `REFERENTIEL_APPLIQUE`) et son horodatage.
     pub(crate) dernier_referentiel: Option<(ApplicationJeu, Horodatage)>,
+    /// Vrai dès qu'une tentative de paiement au TPE est scellée (F-PAI-04).
+    pub(crate) a_des_tentatives: bool,
+    /// Tentatives de paiement citées par le règlement d'un ticket.
+    pub(crate) tentatives_citees: BTreeSet<String>,
+    /// Journée du dernier `CLOTURE_DIFFEREE` (un seul par journée, CL § 5.3).
+    pub(crate) derniere_differee: Option<String>,
+    /// Dernier `SYNC_OK` : son `seq` et le dernier `seq` acquitté qu'il résume (D-INA-09).
+    pub(crate) dernier_sync_ok: Option<(u64, u64)>,
     /// Version logicielle du poste (événements émis par la chaîne elle-même).
     version: VersionLogicielle,
 }
@@ -293,6 +302,7 @@ impl<M: ModeCloture> Chaine<M> {
         source: &SourceId,
         signataires: Arc<dyn JeuSignataires>,
         inst: &InstantPoste,
+        remplacee: Option<&SourceFigee>,
     ) -> Result<Self, ErreurNoyau> {
         if source.mode() != M::MODE {
             return Err(ErreurNoyau::Configuration(format!(
@@ -303,14 +313,17 @@ impl<M: ModeCloture> Chaine<M> {
         let chemin = cfg.repertoire.join(nom_fichier(source));
         let mut store = StoreLocal::ouvrir(&chemin, M::MODE, OptionsOuverture::default())
             .map_err(ErreurNoyau::depuis_store)?;
-        let demande = Enrolement {
+        let mut demande = Enrolement {
             source_id: source.clone(),
             siren: cfg.etablissement.siren.clone(),
             etab_id: cfg.etab_id.clone(),
             libelle: cfg.libelle_poste.clone(),
             cle_pq: CleVerification::depuis_signataire(signataires.pq(), Some(source.clone())),
             cle_cl: CleVerification::depuis_signataire(signataires.cl(), Some(source.clone())),
-            precedente: None,
+            precedente: remplacee
+                .map(SourceFigee::precedente)
+                .transpose()?
+                .flatten(),
             enrole_le: inst.horodatage,
         };
         let enrolee = store
@@ -318,6 +331,9 @@ impl<M: ModeCloture> Chaine<M> {
             .map_err(ErreurNoyau::depuis_store)?
             .contains(source);
         if enrolee {
+            demande.precedente = store
+                .source_precedente(source)
+                .map_err(ErreurNoyau::depuis_store)?;
             // Idempotent pour les mêmes clés ; refusé si la source existe avec une autre genèse.
             store
                 .enroler_source(&demande)
@@ -357,6 +373,10 @@ impl<M: ModeCloture> Chaine<M> {
             dernier_horodatage: None,
             recul_horloge: None,
             dernier_referentiel: None,
+            a_des_tentatives: false,
+            tentatives_citees: BTreeSet::new(),
+            derniere_differee: None,
+            dernier_sync_ok: None,
             version: cfg.version.clone(),
         };
         let premier = Seq::depuis_lecture(1).map_err(donnee)?;
@@ -368,7 +388,7 @@ impl<M: ModeCloture> Chaine<M> {
             chaine.observer(e)?;
         }
         if !enrolee {
-            chaine.enroler(&demande, inst, &cfg.version)?;
+            chaine.enroler(&demande, inst, &cfg.version, remplacee)?;
         }
         Ok(chaine)
     }
@@ -381,6 +401,7 @@ impl<M: ModeCloture> Chaine<M> {
         demande: &Enrolement,
         inst: &InstantPoste,
         version: &VersionLogicielle,
+        remplacee: Option<&SourceFigee>,
     ) -> Result<(), ErreurNoyau> {
         let key_ids = ValeurCanonique::Tableau(
             [&demande.cle_pq, &demande.cle_cl]
@@ -410,7 +431,9 @@ impl<M: ModeCloture> Chaine<M> {
                 )
                 .avec_detail("key_ids", key_ids)
                 .avec_detail("empreinte_attestation", ValeurCanonique::chaine("AUCUNE"));
-            lot.ecrire_jet(&ev, &meta(inst, version))
+            lot.ecrire_jet(&ev, &meta(inst, version))?;
+            // Source successeur : ce qu'elle remplace, dans la même transaction (ADR 0002).
+            remplacee.map_or(Ok(()), |f| f.journaliser(lot, inst, version))
         })?;
         Ok(())
     }
@@ -437,6 +460,14 @@ impl<M: ModeCloture> Chaine<M> {
                     .or_default()
                     .push(numero.clone());
             }
+            self.tentatives_citees.extend(
+                canon
+                    .reglements
+                    .iter()
+                    .filter_map(|r| r.ref_externe.as_deref())
+                    .filter_map(tentative_citee)
+                    .map(str::to_owned),
+            );
             self.tickets.insert(
                 numero,
                 EntreeTicket {
@@ -462,8 +493,21 @@ impl<M: ModeCloture> Chaine<M> {
             {
                 self.dernier_referentiel = Some((a, ev.horodatage));
             }
+            if ev.code == CodeJet::ClotureDifferee
+                && let Some(ValeurCanonique::Chaine(j)) = ev.details.get("date_metier")
+            {
+                self.derniere_differee = Some(j.clone());
+            }
+            if ev.code == CodeJet::SyncOk
+                && let Some(ValeurCanonique::Entier(a)) = ev.details.get("seq_a")
+                && let Ok(a) = u64::try_from(*a)
+            {
+                self.dernier_sync_ok = Some((enr.en_tete.seq.get(), a));
+            }
             self.derniere_version_jet = Some(ev.version_logicielle);
             self.dernier_code_jet = Some(ev.code);
+        } else if *t == TypeEnr::PAIEMENT_TENTATIVE {
+            self.a_des_tentatives = true;
         } else if *t == TypeEnr::IMPRESSION {
             self.impressions.observer(enr)?;
         } else if *t == TypeEnr::SESSION_FERMETURE {

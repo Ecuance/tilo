@@ -330,6 +330,7 @@ mod tests {
             recue_le: "2027-01-04T12:00:00.000Z".into(),
             etat: EtatCommandeTable::Recue,
             ticket: None,
+            prise_par: None,
         };
         let categories = BTreeMap::from([("COCA".to_owned(), "BOISSONS".to_owned())]);
         let bons = bons_de_borne(std::slice::from_ref(&c), Some(&plan), &categories);

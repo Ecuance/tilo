@@ -182,8 +182,7 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     config.delai_initial = Duration::from_millis(20);
     config.delai_max = Duration::from_millis(100);
     config.delai_requete = Duration::from_secs(10);
-    let client = ClientSync::nouveau(config.clone(), tls.clone()).unwrap();
-    let client_apres_z = ClientSync::nouveau(config, tls).unwrap();
+    let client = ClientSync::nouveau(config, tls).unwrap();
 
     let p = b.demarrer();
     let tache = p.demarrer_synchronisation(client, Duration::from_millis(100));
@@ -234,12 +233,9 @@ async fn ventes_hors_ligne_puis_reprise_et_synchronisation_pg() {
     })
     .await;
 
-    // L'accusé est visible (en_attente_sync = 0) un instant avant que la tâche consigne le bilan
-    // de son cycle : l'arrêt attend la fin de ce cycle, sans quoi le Z pourrait passer avant.
-    tache.arreter().await;
-    // Z : il est précédé du SYNC_OK des acquittements en attente (D-INA-09).
+    // Z dès que l'accusé est visible, tâche en marche : il est précédé du SYNC_OK des
+    // acquittements en attente (D-INA-09), même si le cycle n'est pas terminé.
     p.cloture_z(None).unwrap();
-    let tache = p.demarrer_synchronisation(client_apres_z, Duration::from_millis(100));
     attendre(&p, "Z synchronisé", |e| e.en_attente_sync == 0).await;
     let etat = p.etat().unwrap();
     let tete = depot_test.tete(&source).await.unwrap().unwrap();

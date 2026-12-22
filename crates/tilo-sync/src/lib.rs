@@ -209,7 +209,7 @@ impl ClientSync {
                     premier.en_tete.seq
                 )));
             }
-            match self.envoyer(&source, &lot, &mut bilan).await? {
+            match self.envoyer(file, &source, &lot, &mut bilan).await? {
                 Reponse::Accuse(dto) => {
                     let accuse = self.verifier(&source, dernier, &dto)?;
                     let enregistrement = EnregistrementScelle::try_from(&dto.accuse)
@@ -278,8 +278,9 @@ impl ClientSync {
             .map_or(self.config.delai_max, |d| d.min(self.config.delai_max))
     }
 
-    async fn envoyer(
+    async fn envoyer<F: FileEnvoi>(
         &self,
+        file: &F,
         source: &SourceId,
         lot: &[EnregistrementScelle],
         bilan: &mut BilanSync,
@@ -305,6 +306,9 @@ impl ClientSync {
                 },
                 Err(e) => erreur_complete(&e),
             };
+            if tentative == 1 {
+                file.tentative_echouee(&derniere);
+            }
             if tentative >= self.config.tentatives_max {
                 return Err(ErreurSync::Reseau {
                     tentatives: tentative,

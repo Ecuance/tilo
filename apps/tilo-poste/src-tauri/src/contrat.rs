@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 use tilo_poste_noyau::ErreurIpc;
 use tilo_poste_noyau::ipc::{
-    ComptageDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueGrille, VueTicket,
+    ComptageDto, FiltreTicketsDto, LigneRetourDto, PageTickets, ReglementDto, Reponse, Requete,
+    VueGrille, VueTicket,
 };
 
 use crate::erreurs::erreur;
@@ -99,6 +100,30 @@ pub enum RequetePoste {
         #[serde(default)]
         accepte_plancher_inconnu: bool,
     },
+    /// Démarrage refusé, source figée ou base perdue sans sauvegarde : ouvre la source
+    /// successeur (`P01` → `P01B`, ADR 0002) sur accord d'un responsable, puis redémarre. Refusé
+    /// si le poste est synchronisé : le successeur est alors enrôlé par l'administration.
+    OuvrirSourceSuccesseur {
+        /// Responsable.
+        responsable_id: String,
+        /// PIN du responsable (jamais journalisé).
+        pin: String,
+    },
+    /// Tickets d'une source figée du poste, en lecture seule (poste refusé ou démarré).
+    TicketsFiges {
+        /// Source figée ([`VueDemarrage::sources_figees`]).
+        source: String,
+        /// Filtre et pagination.
+        #[serde(default)]
+        filtre: FiltreTicketsDto,
+    },
+    /// Ticket d'une source figée du poste, en lecture seule.
+    TicketFige {
+        /// Source figée.
+        source: String,
+        /// Numéro.
+        numero: String,
+    },
     /// Reprend l'envoi au serveur, suspendu après un refus définitif (F-SYN-02).
     RelancerSynchronisation,
 }
@@ -155,6 +180,20 @@ pub struct VueInfosPoste {
     pub synchronisation: VueConfigSync,
 }
 
+/// Source figée du poste (ADR 0002) : consultable, jamais remise en service.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VueSourceFigee {
+    /// Source figée.
+    pub source: String,
+    /// Dernier numéro d'enregistrement connu (0 si aucun).
+    pub seq: u64,
+    /// Raison.
+    pub motif: String,
+    /// Source qui la remplace, si elle est désignée.
+    pub successeur: Option<String>,
+}
+
 /// État de démarrage de l'application.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -172,6 +211,12 @@ pub struct VueDemarrage {
     /// Dernière sauvegarde vérifiée de la base réelle, si le démarrage est refusé (F-ADM-04).
     #[serde(default)]
     pub sauvegarde_disponible: Option<String>,
+    /// Sources figées du poste, de la plus récente à la plus ancienne.
+    #[serde(default)]
+    pub sources_figees: Vec<VueSourceFigee>,
+    /// Démarrage refusé, et ce poste peut ouvrir lui-même une source successeur.
+    #[serde(default)]
+    pub successeur_local: bool,
 }
 
 /// Opérateur proposé à la connexion (jamais de PIN).
@@ -255,6 +300,8 @@ pub enum ReponsePoste {
     Tickets(Vec<VueTicketResume>),
     /// Ticket.
     Ticket(Box<VueTicket>),
+    /// Tickets d'une source figée.
+    TicketsFiges(PageTickets),
 }
 
 /// Exécute `f` hors du fil de l'interface : un paiement au TPE, une vérification d'intégrité ou

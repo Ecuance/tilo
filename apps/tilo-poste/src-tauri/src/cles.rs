@@ -35,6 +35,22 @@ fn ecrire_nouveau(chemin: &Path, octets: &[u8]) -> Result<(), ErreurDemarrage> {
     creer_secret(chemin, octets).map_err(|e| cles(format!("{} : {e}", chemin.display())))
 }
 
+/// Nom du jeu de clés d'une source : `mode` (`reel`, `formation`) pour la première source du
+/// poste, `mode-<poste>` pour une source successeur (une clé ne signe qu'une source, ADR 0002).
+#[must_use]
+pub fn jeu(repertoire: &Path, mode: &str, poste: &str, successeur: bool) -> String {
+    let propre = format!("{mode}-{poste}");
+    let existe = repertoire
+        .join(DOSSIER)
+        .join(format!("{propre}-ml-dsa-87.graine"))
+        .exists();
+    if successeur || existe {
+        propre
+    } else {
+        mode.to_owned()
+    }
+}
+
 /// Charge le jeu de signataires `nom` (`reel`, `formation`), ou le génère s'il n'existe pas.
 /// Un jeu incomplet (un seul des deux fichiers) est refusé : jamais de régénération silencieuse
 /// d'une clé qui a déjà signé.

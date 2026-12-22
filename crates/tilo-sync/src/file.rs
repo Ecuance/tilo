@@ -37,6 +37,10 @@ pub trait FileEnvoi: Send + Sync {
         accuse: &EnregistrementScelle,
         contenu: &AccuseReception,
     ) -> Result<(), Self::Erreur>;
+
+    /// Signale la **première** tentative d'envoi d'un lot qui échoue (réseau, serveur
+    /// indisponible), sans attendre la fin des reprises, qui peut prendre plusieurs minutes.
+    fn tentative_echouee(&self, _motif: &str) {}
 }
 
 /// Erreur de la file en mémoire.

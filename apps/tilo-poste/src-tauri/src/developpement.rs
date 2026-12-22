@@ -187,6 +187,10 @@ pub fn catalogue() -> Result<CatalogueFixe, String> {
         .try_fold(CatalogueFixe::nouveau(), |c, a| Ok(c.avec(ligne(a)?)))
 }
 
+/// Les opérateurs et leurs PIN sont dans le programme (F-SEC-02 : référentiel à venir). À
+/// retirer avec [`authentificateur`] : tant qu'il est vrai, aucun poste d'exploitation ne démarre.
+pub const OPERATEURS_CODES: bool = true;
+
 /// Authentificateur de développement (PIN en clair en mémoire).
 #[must_use]
 pub fn authentificateur() -> AuthentificateurMemoire {

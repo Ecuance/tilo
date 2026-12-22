@@ -31,8 +31,9 @@ use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::ticket::{Etablissement, NatureTicket, TicketCanonV1};
 use tilo_poste_noyau::ipc::{ComptageDto, CoupureDto, ReglementDto};
 use tilo_poste_noyau::{
-    AuthentificateurMemoire, CatalogueFixe, ConfigPoste, HorlogeManuelle, InstantPoste, Operateur,
-    PosteNoyau, RoleOperateur, Services, SignatairesLogiciels,
+    AuthentificateurMemoire, CatalogueFixe, ConfigPoste, DemandeSuccesseur, HorlogeManuelle,
+    InstantPoste, Operateur, PosteNoyau, RoleOperateur, Services, SignatairesLogiciels,
+    designer_successeur,
 };
 use tilo_store_local::{OptionsOuverture, StoreLocal, nom_fichier};
 
@@ -251,6 +252,31 @@ impl Banc {
 
     pub fn demarrer(&self) -> PosteNoyau {
         PosteNoyau::demarrer(self.config(), self.services()).unwrap()
+    }
+
+    /// Désigne la source successeur du poste, sur accord du responsable, puis la démarre.
+    pub fn demarrer_successeur(&self) -> (SourceId, PosteNoyau) {
+        let s = designer_successeur(
+            &DemandeSuccesseur {
+                repertoire: self.dir.path(),
+                source: &SourceId::nouveau(POSTE).unwrap(),
+                maintenant_ms: 50,
+            },
+            self.services().authentificateur.as_ref(),
+            "RESP-1",
+            "9999",
+        )
+        .unwrap();
+        let p = PosteNoyau::demarrer(self.config_de(&s), self.services()).unwrap();
+        (s, p)
+    }
+
+    /// Configuration du poste avec une autre source réelle.
+    pub fn config_de(&self, source: &SourceId) -> ConfigPoste {
+        ConfigPoste {
+            source: source.clone(),
+            ..self.config()
+        }
     }
 
     pub fn chemin(&self, source: &str) -> PathBuf {
