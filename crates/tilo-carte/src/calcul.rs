@@ -16,7 +16,7 @@ use tilo_api_types::commandes_table::{
 pub use tilo_api_types::web::{
     ArticleCarteDto, CarteDto, CategorieCarteDto, PanierCalculeDto, PrixQuantiteDto,
 };
-use tilo_domain::catalogue::{Canal, LigneResolue};
+use tilo_domain::catalogue::{Canal, LigneResolue, RoleLigne};
 use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement, ReglementSaisi};
 use tilo_domain::temps::InstantLigne;
 use tilo_domain::valeurs::{BasePrix, Code, Libelle, Quantite};
@@ -186,24 +186,27 @@ impl CatalogueVente {
             .map_err(|e| saisie(format!("article {code} : {e}")))
     }
 
-    /// Carte à l'instant : articles vendables dans l'établissement (portée, prix en vigueur,
-    /// hors prix libre) et leurs catégories.
+    /// Carte à l'instant : articles vendables **seuls** dans l'établissement (portée, prix en
+    /// vigueur, hors prix libre et options) et leurs catégories. Un article dont le calcul échoue
+    /// est omis et signalé au journal technique.
     pub fn carte(&self, instant: InstantVente) -> Result<CarteDto, ErreurCalcul> {
         let (calc, ligne, d) = self.preparer(instant)?;
         let mut articles = Vec::with_capacity(calc.par_code.len());
         for code in calc.par_code.keys() {
-            if let Ok(l) = self.resoudre(&calc, ligne, code, Quantite::UNE) {
-                let pu_ttc = total_ligne(&l)?;
-                let prix_par_quantite = self.prix_par_quantite(&calc, ligne, code, pu_ttc)?;
-                articles.push(ArticleCarteDto {
-                    code: l.code_article.as_str().to_owned(),
-                    libelle: l.libelle.as_str().to_owned(),
-                    categorie: l.categorie.as_str().to_owned(),
-                    pu_ttc,
-                    prix_par_quantite,
-                    prix_barre: l.prix_barre.map(|m| m.centimes()),
-                    taux_bp: l.taux.as_ref().map(|t| t.taux.points_de_base()),
-                });
+            // Refus ordinaires (hors portée, sans prix, alcool en ligne…) : pas sur la carte.
+            let Ok(l) = self.resoudre(&calc, ligne, code, Quantite::UNE) else {
+                continue;
+            };
+            // Une option ou un composant ne se vend pas seul.
+            if l.role != RoleLigne::Article {
+                continue;
+            }
+            match self.article_carte(&calc, ligne, code, &l) {
+                Ok(a) => articles.push(a),
+                // Un article inutilisable ne prive pas les clients de toute la carte.
+                Err(e) => {
+                    tracing::warn!(article = %code, erreur = %e, "article omis de la carte");
+                }
             }
         }
         // Libellé et ordre des catégories : dernière version applicable de chaque catégorie.
@@ -246,6 +249,25 @@ impl CatalogueVente {
             categories,
             articles,
             mention_allergenes: MENTION_ALLERGENES.to_owned(),
+        })
+    }
+
+    fn article_carte(
+        &self,
+        calc: &InstantaneCalcule,
+        ligne: InstantLigne,
+        code: &str,
+        l: &LigneResolue,
+    ) -> Result<ArticleCarteDto, ErreurCalcul> {
+        let pu_ttc = total_ligne(l)?;
+        Ok(ArticleCarteDto {
+            code: l.code_article.as_str().to_owned(),
+            libelle: l.libelle.as_str().to_owned(),
+            categorie: l.categorie.as_str().to_owned(),
+            pu_ttc,
+            prix_par_quantite: self.prix_par_quantite(calc, ligne, code, pu_ttc)?,
+            prix_barre: l.prix_barre.map(|m| m.centimes()),
+            taux_bp: l.taux.as_ref().map(|t| t.taux.points_de_base()),
         })
     }
 
@@ -710,6 +732,33 @@ mod tests {
         assert_eq!(vu("CROISSANT"), (100, vec![]));
         assert_eq!(vu("MUG"), (1000, vec![(3000, 2400)]));
         assert_eq!(vu("CAFE"), (180, vec![(6000, 900)]));
+    }
+
+    /// Un article `OPTION` actif et tarifé (import) ne se vend pas seul : absent de la carte, il
+    /// n'empêche pas les autres d'être vendus (F-WEB-01, F-RES-12).
+    #[test]
+    fn article_option_absent_de_la_carte() {
+        let mut v: serde_json::Value = serde_json::from_str(CATALOGUE_TEST_JSON).unwrap();
+        let mut option = article("SUPPLEMENT", "010");
+        option["article"]["nature"] = "OPTION".into();
+        let versions = v["versions"].as_array_mut().unwrap();
+        versions.push(version("405", option));
+        versions.push(version("607", prix("501", "405", 50)));
+        let fichier = FichierCatalogue::depuis_json(v.to_string().as_bytes()).unwrap();
+        let jeu = JeuCatalogue::construire(fichier.versions_scellees().unwrap()).unwrap();
+        for canal in [Canal::Caisse, Canal::Web] {
+            let parametres = ParametresVente {
+                canal,
+                ..catalogue_web(canal).parametres().clone()
+            };
+            let cat = CatalogueVente::nouveau(jeu.clone(), parametres);
+            assert_eq!(pu(&cat, "SUPPLEMENT"), None);
+            assert_eq!(pu(&cat, "CAFE"), Some(180));
+            assert!(matches!(
+                cat.calculer(&[ligne("SUPPLEMENT", 1000)], midi()),
+                Err(ErreurCalcul::Saisie(_))
+            ));
+        }
     }
 
     /// Vente d'alcool en ligne hors périmètre : ni sur la carte, ni au panier, ni au ticket.

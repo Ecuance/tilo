@@ -6,6 +6,7 @@
 //! partagé par le poste, le serveur (revalidation à l'ingestion) et `tilo-verify`.
 //!
 //! Modules :
+//! - [`fuseau`] : heure locale et règle unique du passage à l'heure d'été ;
 //! - [`valeurs`], [`temps`], [`identifiants`] : types de valeur (montants en centimes `i64`) ;
 //! - [`calcul`] : arrondi unique, TVA, remises, plus fort reste, ventilation des menus ;
 //! - [`catalogue`] : instantané validé du catalogue et résolution du prix et du taux ;
@@ -17,6 +18,7 @@ pub mod calcul;
 pub mod catalogue;
 pub mod commandes_table;
 pub mod erreurs;
+pub mod fuseau;
 pub mod identifiants;
 pub mod reglement;
 pub mod restauration;

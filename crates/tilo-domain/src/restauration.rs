@@ -340,6 +340,22 @@ pub struct LigneAEnvoyer {
     pub categorie: String,
     /// Quantité en millièmes.
     pub quantite_milli: i64,
+    /// Poste qui a reçu la ligne, retenu par [`etat_envoye`] ; `None` : ligne pas encore envoyée,
+    /// ou envoyée avant que ce champ n'existe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poste: Option<PosteEnvoi>,
+}
+
+/// Poste de préparation tel qu'il était à l'envoi d'une ligne.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PosteEnvoi {
+    /// Code.
+    pub code: String,
+    /// Libellé.
+    pub libelle: String,
+    /// Sortie.
+    #[serde(default)]
+    pub sortie: SortiePreparation,
 }
 
 /// Nature d'un bon de préparation (MET § 2.12.3).
@@ -401,40 +417,82 @@ pub struct BonCalcule {
     pub lignes: Vec<LigneBon>,
 }
 
-fn poste_par_defaut() -> PostePreparation {
-    PostePreparation {
-        code: POSTE_PAR_DEFAUT.to_owned(),
-        libelle: "Cuisine".to_owned(),
-        categories: Vec::new(),
-        articles: Vec::new(),
-        sortie: SortiePreparation::Ecran,
-        defaut: true,
+impl From<&PostePreparation> for PosteEnvoi {
+    fn from(p: &PostePreparation) -> Self {
+        PosteEnvoi {
+            code: p.code.clone(),
+            libelle: p.libelle.clone(),
+            sortie: p.sortie.clone(),
+        }
     }
+}
+
+/// Poste d'une ligne : celui qui l'a déjà reçue s'il figure encore au plan (dans sa définition
+/// courante), sinon celui du routage. Un poste retiré du plan ne garde que ses annulations et ses
+/// lignes inchangées (`ajout` faux).
+fn poste_d_envoi(
+    l: &LigneAEnvoyer,
+    envoyee: Option<&LigneAEnvoyer>,
+    ajout: bool,
+    plan_salle: Option<&PlanSalle>,
+) -> PosteEnvoi {
+    if let Some(p) = envoyee.and_then(|e| e.poste.as_ref()) {
+        let au_plan = plan_salle
+            .and_then(|plan| plan.postes_preparation.iter().find(|x| x.code == p.code))
+            .map(PosteEnvoi::from);
+        if let Some(retenu) = au_plan.or_else(|| (!ajout).then(|| p.clone())) {
+            return retenu;
+        }
+    }
+    plan_salle
+        .and_then(|p| p.poste_pour(&l.categorie, &l.code_article))
+        .map_or_else(
+            || PosteEnvoi {
+                code: POSTE_PAR_DEFAUT.to_owned(),
+                libelle: "Cuisine".to_owned(),
+                sortie: SortiePreparation::Ecran,
+            },
+            PosteEnvoi::from,
+        )
+}
+
+/// État à retenir après l'émission des bons de [`bons_differentiels`] (mêmes arguments) : les
+/// lignes courantes, chacune avec le poste qui la prépare.
+#[must_use]
+pub fn etat_envoye(
+    lignes: &[LigneAEnvoyer],
+    deja_envoye: &BTreeMap<u32, LigneAEnvoyer>,
+    plan_salle: Option<&PlanSalle>,
+) -> BTreeMap<u32, LigneAEnvoyer> {
+    lignes
+        .iter()
+        .map(|l| {
+            let avant = deja_envoye.get(&l.num);
+            let ajout = l.quantite_milli > avant.map_or(0, |e| e.quantite_milli);
+            let poste = Some(poste_d_envoi(l, avant, ajout, plan_salle));
+            (l.num, LigneAEnvoyer { poste, ..l.clone() })
+        })
+        .collect()
 }
 
 /// **Envoi différentiel** (F-RES-02, MET § 2.12.3) : compare l'état courant de la commande au
 /// dernier état envoyé et rend les bons à émettre, par poste de préparation et par nature
-/// (seules les lignes nouvelles ou modifiées partent). Ordre déterministe : poste, nature, ligne.
-/// L'appelant retient ensuite `lignes` comme nouvel état envoyé.
+/// (seules les lignes nouvelles ou modifiées partent). Une ligne déjà envoyée garde son poste
+/// quand le plan de salle change : son annulation arrive là où elle est préparée. Ordre
+/// déterministe : poste, nature, ligne. L'appelant retient ensuite [`etat_envoye`] comme nouvel
+/// état envoyé.
 #[must_use]
 pub fn bons_differentiels(
     lignes: &[LigneAEnvoyer],
     deja_envoye: &BTreeMap<u32, LigneAEnvoyer>,
     plan_salle: Option<&PlanSalle>,
 ) -> Vec<BonCalcule> {
-    let defaut = poste_par_defaut();
-    let poste = |l: &LigneAEnvoyer| -> PostePreparation {
-        plan_salle
-            .and_then(|p| p.poste_pour(&l.categorie, &l.code_article))
-            .cloned()
-            .unwrap_or_else(|| defaut.clone())
-    };
     let mut bons: BTreeMap<(String, NatureBon), BonCalcule> = BTreeMap::new();
     let mut pousser = |l: &LigneAEnvoyer, delta: i64| {
         if delta == 0 {
             return;
         }
-        let p = poste(l);
+        let p = poste_d_envoi(l, deja_envoye.get(&l.num), delta > 0, plan_salle);
         let nature = if delta > 0 {
             NatureBon::Envoi
         } else {
@@ -442,9 +500,9 @@ pub fn bons_differentiels(
         };
         bons.entry((p.code.clone(), nature))
             .or_insert_with(|| BonCalcule {
-                poste: p.code.clone(),
-                libelle_poste: p.libelle.clone(),
-                sortie: p.sortie.clone(),
+                poste: p.code,
+                libelle_poste: p.libelle,
+                sortie: p.sortie,
                 nature,
                 lignes: Vec::new(),
             })
@@ -793,6 +851,7 @@ mod tests {
             libelle: code.into(),
             categorie: cat.into(),
             quantite_milli: q,
+            poste: None,
         }
     }
 
@@ -875,6 +934,51 @@ mod tests {
         let bons = bons_differentiels(&lignes, &BTreeMap::new(), None);
         assert_eq!(bons.len(), 1);
         assert_eq!(bons[0].poste, POSTE_PAR_DEFAUT);
+    }
+
+    /// F-RES-02 : la cuisine qui prépare une ligne reçoit son annulation, même si le plan a changé
+    /// depuis l'envoi.
+    #[test]
+    fn annulation_au_poste_qui_a_recu_l_envoi() {
+        let avant = plan_demo();
+        let lignes = [l(1, "PIZZA", "PLATS", 1000)];
+        let envoye = etat_envoye(&lignes, &BTreeMap::new(), Some(&avant));
+        // Les plats passent au bar.
+        let mut apres = avant.clone();
+        apres.postes_preparation[1].categories.clear();
+        apres.postes_preparation[0].categories.push("PLATS".into());
+        let bons = bons_differentiels(&[], &envoye, Some(&apres));
+        assert_eq!(bons.len(), 1);
+        assert_eq!(
+            (bons[0].poste.as_str(), bons[0].nature),
+            ("CUISINE", NatureBon::Annulation)
+        );
+        // Une quantité augmentée reste au même poste ; une ligne nouvelle suit le nouveau plan.
+        let suite = [l(1, "PIZZA", "PLATS", 2000), l(2, "PIZZA", "PLATS", 1000)];
+        let bons = bons_differentiels(&suite, &envoye, Some(&apres));
+        let vus: Vec<_> = bons
+            .iter()
+            .map(|b| (b.poste.as_str(), b.lignes[0].num))
+            .collect();
+        assert_eq!(vus, [("BAR", 2), ("CUISINE", 1)]);
+        // Poste retiré du plan : l'annulation part encore vers lui, un ajout suit le plan.
+        apres.postes_preparation.remove(1);
+        let bons = bons_differentiels(&[], &envoye, Some(&apres));
+        assert_eq!(bons[0].poste, "CUISINE");
+        let bons = bons_differentiels(&suite, &envoye, Some(&apres));
+        assert_eq!((bons.len(), bons[0].poste.as_str()), (1, "BAR"));
+        let envoye = etat_envoye(&suite, &envoye, Some(&apres));
+        assert_eq!(
+            bons_differentiels(&[], &envoye, Some(&apres))[0].poste,
+            "BAR"
+        );
+        // État enregistré avant ce champ : il se relit, et suit le plan courant comme avant.
+        let ancien: LigneAEnvoyer = serde_json::from_str(
+            r#"{"num":1,"code_article":"PIZZA","libelle":"P","categorie":"PLATS","quantite_milli":1000}"#,
+        )
+        .unwrap();
+        let bons = bons_differentiels(&[], &BTreeMap::from([(1, ancien)]), Some(&avant));
+        assert_eq!(bons[0].poste, "CUISINE");
     }
 
     #[test]

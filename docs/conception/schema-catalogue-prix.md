@@ -1860,6 +1860,10 @@ Pour chaque ligne l (réévaluation complète à chaque modification du panier ;
                       chaque étape ; le total des remises ne dépasse jamais le brut
   Prix barré : si la règle retenue a annonce_reduction, prix_barre = prix_reference_ttc figé (regle_prix_reference
      pour l'article, l'établissement et le canal ; à défaut de ligne : pas de prix barré, et la publication l'interdit, I-CAT-23)
+     et seulement s'il dépasse strictement le prix unitaire net de toutes les remises de promotion (LEG-CAT-11).
+     Réalisé : une référence unique par article, le plus bas prix de tous les établissements visés, au poste et sur le site.
+     Saisie : refusée si le prix obtenu au début n'est pas sous la référence. Avant publication : la référence d'une
+     réduction pas encore commencée est recalculée ; une baisse demande une nouvelle version de la promotion.
 Puis : remises manuelles de ligne (remise_predefinie, droit et plafond du rôle, motif) ; puis remise de ticket
 répartie au plus fort reste (MET § 4.4).
 ```
