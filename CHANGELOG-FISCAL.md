@@ -15,6 +15,32 @@ Règles :
   (CLAUDE.md règle 10) ;
 - contrôle avant livraison : `cargo test -p tilo-version -- --ignored`.
 
+## [3.0.0] — 2026-12-22
+
+Empreinte du périmètre (SHA-512) : `c1eb10aac0dd162cccb59fb6c0156b05df37a0a252745671dac492383966b1988985f05d8112d61545808b18f0a1831947279ec54224443b1cbb4677458b39f3`
+
+Justification : `A_ETABLIR` (aucune version n'est encore certifiée). Les critères **inaltérabilité** et
+**sécurisation** sont touchés (nouvelle source scellée par le serveur) : à couvrir par la justification
+initiale.
+
+Vente en ligne (LEG-CHAMP-04, MS § 7.6). Canon et catalogue du JET inchangés : les enregistrements déjà
+scellés restent vérifiables.
+
+- Nouvelle crate `tilo-poste-virtuel` : chaque site vend dans sa chaîne `WEB-<site>`, avec ses propres
+  clés. Tentative de paiement scellée avant l'envoi du client chez le prestataire ; ticket et état
+  `PAYEE` dans la même transaction ; une commande n'a qu'un ticket ; montant payé différent : rien n'est
+  scellé ; annulation par inverse exact après remboursement accepté (LEG-INALT-05).
+- Clôtures du site (LEG-CLOT-01) : Z à minuit au fuseau du site, M et A en cascade, clôtures dues
+  rattrapées avant toute écriture datée ; un paiement sans issue diffère le Z (`CLOTURE_DIFFEREE`).
+- `tilo-store-pg` : écriture d'une source tenue par le serveur sous verrou de tête, avec les mêmes
+  contrôles que le lot d'un poste (INV-INALT-02) ; enrôlement inscrit au JET de la chaîne serveur ;
+  migration 0012 (sites, créneaux, commandes en ajout seul ; coordonnées des clients seules effaçables).
+- Nouvelle crate `tilo-carte`, extraite de la borne : même calcul de la carte, du panier et du ticket
+  pour la borne et le site. Alcool refusé en ligne.
+- `tilo-referentiel` : une liste de prix `CANAL` de code `WEB` ou `WEB-…` vise la vente en ligne.
+- `tilo-scellement` : reconstruction vérifiée d'une vente partagée avec le poste ; la journée d'une
+  tentative de paiement sans ticket reste à clore (elle bloquait la clôture mensuelle).
+
 ## [2.0.0] — 2026-12-22
 
 Empreinte du périmètre (SHA-512) : `c8a376acee157c16f036ba86a43faaf38bacf89b0590ae58ac595a8b3ab50b0ac104c34cc1f1c034ae330cfee94024e0dfdfdbdc662a949bc2b08ea246f365cb`

@@ -29,7 +29,7 @@ use tilo_domain::vente::{
 };
 
 use crate::erreurs::ErreurNoyau;
-use crate::reconstruction::{
+use tilo_scellement::reconstruction::{
     article_id, categorie_tva, code, code_taux, libelle, montant, nature_operation, regime_conso,
     unite,
 };

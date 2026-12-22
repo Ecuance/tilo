@@ -42,6 +42,7 @@ use tilo_fiscal::hachage::Empreinte512;
 use tilo_fiscal::jet::{RefOperateur, VersionLogicielle};
 use tilo_fiscal::merkle;
 use tilo_fiscal::numerotation::{Seq, SourceId, TypeEnr};
+use tilo_fiscal::paiement::PaiementTentativeCanonV1;
 use tilo_fiscal::politique::PolitiqueVerification;
 use tilo_fiscal::session::{
     Comptage, ComptageCanonV1, ContexteSession, ErreurSession, EspecesCloture, MotifFermeture,
@@ -293,6 +294,9 @@ impl<M: ModeCloture> MoteurCloture<M> {
                 ComptageCanonV1::depuis_enregistrement(e)?
                     .contexte
                     .date_metier
+            } else if *t == TypeEnr::PAIEMENT_TENTATIVE {
+                // Journée dont tous les paiements ont échoué : son Z reste dû (LEG-CLOT-01).
+                PaiementTentativeCanonV1::depuis_enregistrement(e)?.date_metier
             } else {
                 continue;
             };

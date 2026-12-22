@@ -21,6 +21,7 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 |---|---|
 | `crates/tilo-fiscal` | canon, chaînage SHA-512, double signature ML-DSA-87 + ECDSA P-384, JET, clôtures, archives, contrôles (Apache-2.0 OR MIT) |
 | `crates/tilo-domain` | montants (`rust_decimal`), TVA, remises, arrondis centralisés |
+| `crates/tilo-carte` | carte, panier et ticket calculés par `tilo-domain` depuis un jeu publié (borne et site) |
 | `crates/tilo-scellement` | pont métier → canon `TICKET`, moteur de clôtures J / M / exercice, grand total perpétuel |
 | `crates/tilo-referentiel` | référentiel versionné (catalogue, prix, taux), résolution normative |
 | `crates/tilo-store-pg` | persistance serveur en ajout seul (PostgreSQL), **migrations incluses** (rôles, `REVOKE`, triggers de blocage) |
@@ -33,6 +34,7 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 | `crates/tilo-archivage` | archive annuelle scellée, RFC 3161, dépôt WORM |
 | `crates/tilo-facturation` | canon de l'enregistrement `FACTURE` (facture sur demande et avoir), XML CII EN 16931 et PDF, préparation de l'e-reporting B2C (sans I/O) |
 | `crates/tilo-poste-noyau` | noyau du poste (ventes, corrections, clôtures, JET, version) |
+| `crates/tilo-poste-virtuel` | poste virtuel d'un site (`WEB-<site>`) : paiements, ventes en ligne, annulations, clôtures (LEG-CHAMP-04) |
 | `crates/tilo-peripheriques` | impression des tickets et duplicatas, tiroir (JET `TIROIR_OUVERT`) |
 | `crates/tilo-version` | calcul de l'empreinte du périmètre, version du noyau, détails `VERSION_LOGICIEL` |
 | `tools/tilo-verify` | vérificateur d'intégrité open source (Apache-2.0 OR MIT) |
@@ -48,7 +50,7 @@ Hors périmètre : les IHM (`apps/tilo-poste` côté React, `apps/tilo-backoffic
 le serveur MCP (`apps/tilo-mcp`), les binaires d'assemblage (`apps/tilo-serveur`) et les outils de
 simulation (`tools/tilo-simulateur`). Ils n'effectuent aucun calcul fiscal : ils appellent les crates
 du périmètre (CLAUDE.md, « Règle IHM »). Un binaire hors périmètre qui écrit dans une chaîne fiscale
-le fait exclusivement par `tilo-store-pg` ou `tilo-poste-noyau`.
+le fait exclusivement par `tilo-store-pg`, `tilo-poste-noyau` ou `tilo-poste-virtuel`.
 
 ## 3. Empreinte du périmètre
 

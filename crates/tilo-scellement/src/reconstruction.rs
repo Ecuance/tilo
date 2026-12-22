@@ -7,10 +7,12 @@
 //! numéros, remises, règlements) puis **reconverti** en canon ; la reconstruction n'est admise
 //! que si le canon obtenu est **identique** au canon stocké (tous champs). Aucune valeur
 //! fiscale n'est jamais « devinée » : en cas d'écart, la correction est refusée
-//! ([`ErreurNoyau::ReconstructionImpossible`]).
+//! ([`Erreur::Reconstruction`]).
 //!
 //! Les retours antérieurs sont rejoués dans l'ordre de la chaîne pour reconstituer le cumul
 //! (`CumulRetours`), chacun étant lui aussi vérifié contre son canon (INV-INALT-06).
+//!
+//! Partagé par le poste et le poste virtuel de vente en ligne.
 //!
 //! Limites : menus (`COMPOSITION` / `COMPOSANT`) non reconstruits.
 
@@ -29,20 +31,20 @@ use tilo_domain::vente::{
 use tilo_fiscal::ticket::{
     BaseCalcul, LigneTicket, NatureTicket, RoleLigne as RoleCanon, TicketCanonV1,
 };
-use tilo_scellement::conversion::{ContexteTicket, ticket_canon};
 
-use crate::erreurs::ErreurNoyau;
+use crate::Erreur;
+use crate::conversion::{ContexteTicket, ticket_canon};
 
-fn impossible(detail: impl Into<String>) -> ErreurNoyau {
-    ErreurNoyau::ReconstructionImpossible(detail.into())
+fn impossible(detail: impl Into<String>) -> Erreur {
+    Erreur::Reconstruction(detail.into())
 }
 
-fn valeur<T, E: core::fmt::Display>(r: Result<T, E>) -> Result<T, ErreurNoyau> {
+fn valeur<T, E: core::fmt::Display>(r: Result<T, E>) -> Result<T, Erreur> {
     r.map_err(|e| impossible(e.to_string()))
 }
 
 /// Contexte d'émission recopié depuis le canon.
-pub(crate) fn contexte_du_canon(c: &TicketCanonV1) -> ContexteTicket {
+pub fn contexte_du_canon(c: &TicketCanonV1) -> ContexteTicket {
     ContexteTicket {
         etablissement: c.etablissement.clone(),
         poste: c.poste.clone(),
@@ -62,7 +64,7 @@ pub(crate) fn contexte_du_canon(c: &TicketCanonV1) -> ContexteTicket {
 }
 
 /// Contrôle d'identité : le ticket recalculé redonne exactement le canon stocké.
-fn verifier(t: &TicketValide, canon: &TicketCanonV1) -> Result<(), ErreurNoyau> {
+fn verifier(t: &TicketValide, canon: &TicketCanonV1) -> Result<(), Erreur> {
     let recalcule = ticket_canon(t, &contexte_du_canon(canon))?;
     if recalcule == *canon {
         Ok(())
@@ -73,7 +75,8 @@ fn verifier(t: &TicketValide, canon: &TicketCanonV1) -> Result<(), ErreurNoyau> 
     }
 }
 
-pub(crate) fn article_id(texte: &str) -> Result<ArticleId, ErreurNoyau> {
+/// Identifiant d'article (UUID).
+pub fn article_id(texte: &str) -> Result<ArticleId, Erreur> {
     let hex: String = texte.chars().filter(|c| *c != '-').collect();
     if hex.len() != 32 {
         return Err(impossible(format!("identifiant d'article {texte}")));
@@ -83,7 +86,8 @@ pub(crate) fn article_id(texte: &str) -> Result<ArticleId, ErreurNoyau> {
     ))?))
 }
 
-pub(crate) fn unite(s: &str) -> Result<Unite, ErreurNoyau> {
+/// Unité de vente.
+pub fn unite(s: &str) -> Result<Unite, Erreur> {
     Ok(match s {
         "PIECE" => Unite::Piece,
         "KG" => Unite::Kg,
@@ -95,7 +99,8 @@ pub(crate) fn unite(s: &str) -> Result<Unite, ErreurNoyau> {
     })
 }
 
-pub(crate) fn nature_operation(s: &str) -> Result<NatureOperation, ErreurNoyau> {
+/// Nature d'opération (bien ou service).
+pub fn nature_operation(s: &str) -> Result<NatureOperation, Erreur> {
     Ok(match s {
         "BIEN" => NatureOperation::Bien,
         "SERVICE" => NatureOperation::Service,
@@ -103,7 +108,8 @@ pub(crate) fn nature_operation(s: &str) -> Result<NatureOperation, ErreurNoyau> 
     })
 }
 
-pub(crate) fn code_taux(s: &str) -> Result<CodeTaux, ErreurNoyau> {
+/// Code de taux.
+pub fn code_taux(s: &str) -> Result<CodeTaux, Erreur> {
     Ok(match s {
         "NORMAL" => CodeTaux::Normal,
         "INTERMEDIAIRE" => CodeTaux::Intermediaire,
@@ -119,7 +125,8 @@ pub(crate) fn code_taux(s: &str) -> Result<CodeTaux, ErreurNoyau> {
     })
 }
 
-pub(crate) fn categorie_tva(s: &str) -> Result<CategorieTvaUntdid, ErreurNoyau> {
+/// Catégorie UNTDID 5305.
+pub fn categorie_tva(s: &str) -> Result<CategorieTvaUntdid, Erreur> {
     Ok(match s {
         "S" => CategorieTvaUntdid::S,
         "Z" => CategorieTvaUntdid::Z,
@@ -132,7 +139,8 @@ pub(crate) fn categorie_tva(s: &str) -> Result<CategorieTvaUntdid, ErreurNoyau> 
     })
 }
 
-pub(crate) fn regime_conso(s: &str) -> Result<RegimeConsommation, ErreurNoyau> {
+/// Régime de consommation.
+pub fn regime_conso(s: &str) -> Result<RegimeConsommation, Erreur> {
     Ok(match s {
         "SUR_PLACE" => RegimeConsommation::SurPlace,
         "A_EMPORTER" => RegimeConsommation::AEmporter,
@@ -142,19 +150,22 @@ pub(crate) fn regime_conso(s: &str) -> Result<RegimeConsommation, ErreurNoyau> {
     })
 }
 
-pub(crate) fn code(s: &str) -> Result<Code, ErreurNoyau> {
+/// Code métier.
+pub fn code(s: &str) -> Result<Code, Erreur> {
     valeur(Code::nouveau(s))
 }
 
-pub(crate) fn libelle(s: &str) -> Result<Libelle, ErreurNoyau> {
+/// Libellé métier.
+pub fn libelle(s: &str) -> Result<Libelle, Erreur> {
     valeur(Libelle::nouveau(s))
 }
 
-pub(crate) fn montant(c: i64) -> Result<Montant, ErreurNoyau> {
+/// Montant en centimes.
+pub fn montant(c: i64) -> Result<Montant, Erreur> {
     valeur(Montant::depuis_centimes(c))
 }
 
-fn origine_prix(l: &LigneTicket) -> Result<OrigineMetier, ErreurNoyau> {
+fn origine_prix(l: &LigneTicket) -> Result<OrigineMetier, Erreur> {
     let o = &l.origine_prix;
     Ok(match o.type_origine.as_str() {
         "LISTE" => OrigineMetier::Liste {
@@ -171,7 +182,7 @@ fn origine_prix(l: &LigneTicket) -> Result<OrigineMetier, ErreurNoyau> {
 }
 
 /// Ligne résolue équivalente à une ligne de canon (valeurs recopiées).
-fn ligne_resolue(l: &LigneTicket, base: BasePrix) -> Result<LigneResolue, ErreurNoyau> {
+fn ligne_resolue(l: &LigneTicket, base: BasePrix) -> Result<LigneResolue, Erreur> {
     let role = match l.role {
         RoleCanon::Article => RoleLigne::Article,
         RoleCanon::Option => RoleLigne::Option,
@@ -229,7 +240,7 @@ fn ligne_resolue(l: &LigneTicket, base: BasePrix) -> Result<LigneResolue, Erreur
     })
 }
 
-fn reglements_saisis(c: &TicketCanonV1) -> Result<Vec<ReglementSaisi>, ErreurNoyau> {
+fn reglements_saisis(c: &TicketCanonV1) -> Result<Vec<ReglementSaisi>, Erreur> {
     c.reglements
         .iter()
         .map(|r| {
@@ -243,10 +254,10 @@ fn reglements_saisis(c: &TicketCanonV1) -> Result<Vec<ReglementSaisi>, ErreurNoy
 }
 
 /// Recalcule une **vente** à partir de son canon et vérifie l'identité du canon recalculé.
-pub(crate) fn reconstruire_vente(
+pub fn reconstruire_vente(
     canon: &TicketCanonV1,
     moyens: &MoyensPaiement,
-) -> Result<TicketValide, ErreurNoyau> {
+) -> Result<TicketValide, Erreur> {
     if canon.nature != NatureTicket::Vente {
         return Err(impossible("seule une vente se reconstruit"));
     }
@@ -329,7 +340,7 @@ pub(crate) fn reconstruire_vente(
 }
 
 /// Demandes de retour équivalentes à un canon de retour (lignes de premier niveau).
-fn demandes(c: &TicketCanonV1) -> Result<Vec<DemandeRetour>, ErreurNoyau> {
+fn demandes(c: &TicketCanonV1) -> Result<Vec<DemandeRetour>, Erreur> {
     c.lignes
         .iter()
         .filter(|l| l.parent_num.is_none())
@@ -347,12 +358,12 @@ fn demandes(c: &TicketCanonV1) -> Result<Vec<DemandeRetour>, ErreurNoyau> {
 }
 
 /// Rejoue les retours déjà scellés d'un original (dans l'ordre de la chaîne) et rend le cumul.
-pub(crate) fn cumul_retours(
+pub fn cumul_retours(
     original: &TicketValide,
     numero_original: &str,
     retours: &[&TicketCanonV1],
     moyens: &MoyensPaiement,
-) -> Result<CumulRetours, ErreurNoyau> {
+) -> Result<CumulRetours, Erreur> {
     let mut cumul = CumulRetours::nouveau();
     for r in retours {
         if r.nature != NatureTicket::Retour {

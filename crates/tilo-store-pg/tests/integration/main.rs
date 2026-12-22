@@ -11,4 +11,5 @@ mod durcissement;
 mod export;
 mod facturation;
 mod ingestion;
+mod vente_en_ligne;
 mod version;

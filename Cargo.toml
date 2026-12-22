@@ -8,6 +8,7 @@ exclude = ["references", "apps/tilo-poste"]
 default-members = [
     "crates/tilo-api-types",
     "crates/tilo-archivage",
+    "crates/tilo-carte",
     "crates/tilo-domain",
     "crates/tilo-enrolement",
     "crates/tilo-essais-pg",
@@ -15,6 +16,7 @@ default-members = [
     "crates/tilo-fiscal",
     "crates/tilo-peripheriques",
     "crates/tilo-poste-noyau",
+    "crates/tilo-poste-virtuel",
     "crates/tilo-referentiel",
     "crates/tilo-scellement",
     "crates/tilo-store-local",
@@ -44,6 +46,7 @@ publish = false
 # Crates internes
 tilo-domain = { path = "crates/tilo-domain" }
 tilo-fiscal = { path = "crates/tilo-fiscal", default-features = false }
+tilo-carte = { path = "crates/tilo-carte" }
 tilo-facturation = { path = "crates/tilo-facturation" }
 tilo-api-types = { path = "crates/tilo-api-types" }
 tilo-store-pg = { path = "crates/tilo-store-pg" }

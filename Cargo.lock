@@ -6531,6 +6531,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tilo-api-types",
+ "tilo-carte",
  "tilo-domain",
  "tilo-essais-pg",
  "tilo-fiscal",
@@ -6542,6 +6543,19 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "tilo-carte"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tilo-api-types",
+ "tilo-domain",
+ "tilo-fiscal",
+ "tilo-referentiel",
 ]
 
 [[package]]
@@ -6736,6 +6750,27 @@ dependencies = [
  "tokio",
  "tracing",
  "ts-rs",
+]
+
+[[package]]
+name = "tilo-poste-virtuel"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tilo-carte",
+ "tilo-domain",
+ "tilo-essais-pg",
+ "tilo-fiscal",
+ "tilo-referentiel",
+ "tilo-scellement",
+ "tilo-store-pg",
+ "tilo-verify",
+ "tilo-version",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -30,7 +30,6 @@ pub mod ipc_tpe;
 mod noyau;
 mod operations;
 mod peripheriques;
-mod reconstruction;
 pub mod referentiel;
 mod salle;
 pub mod services;

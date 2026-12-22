@@ -10,6 +10,8 @@
 //!   `tilo-fiscal`, génération des clôtures J / M / exercice, grand total perpétuel jamais remis à
 //!   zéro, refus d'une vente datée d'une période close (LEG-CLOT-05, INV-CLO-12), mode formation
 //!   séparé **par le type** (`MoteurCloture<Reel>` ≠ `MoteurCloture<Formation>`, CLAUDE.md règle 4).
+//! - [`reconstruction`] : ticket métier recalculé depuis son canon scellé, identité vérifiée, pour
+//!   l'annuler ou en rendre une partie (INV-INALT-05).
 //!
 //! Le scellement reste **pur** : les fonctions rendent un `EnregistrementScelle` ; l'appelant
 //! (stockage) le valide durablement, puis appelle `EtatChaine::avancer` et
@@ -18,5 +20,6 @@
 pub mod conversion;
 mod erreurs;
 pub mod moteur;
+pub mod reconstruction;
 
 pub use erreurs::Erreur;

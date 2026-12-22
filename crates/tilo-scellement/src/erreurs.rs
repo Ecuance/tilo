@@ -4,6 +4,7 @@
 use tilo_fiscal::chaine::ErreurScellement;
 use tilo_fiscal::cloture::{ErreurCloture, ErreurTotaux, IncoherenceCloture};
 use tilo_fiscal::cumul::ErreurCumul;
+use tilo_fiscal::paiement::ErreurPaiement;
 use tilo_fiscal::schema::ErreurSchema;
 use tilo_fiscal::session::ErreurSession;
 use tilo_fiscal::temps::{DateMetier, ErreurTemps};
@@ -32,6 +33,9 @@ pub enum Erreur {
     /// Canon de session refusé ou suivi des espèces incohérent (INV-CLO-14).
     #[error(transparent)]
     Session(#[from] ErreurSession),
+    /// Canon de tentative de paiement refusé.
+    #[error(transparent)]
+    Paiement(#[from] ErreurPaiement),
     /// Correction refusée par le cumul sur l'original (INV-INALT-06).
     #[error(transparent)]
     Cumul(#[from] ErreurCumul),
@@ -91,6 +95,9 @@ pub enum Erreur {
     /// Auto-vérification de la clôture produite en échec (aucune clôture n'est rendue).
     #[error("auto-vérification de la clôture en échec : {0:?}")]
     Invariant(Vec<IncoherenceCloture>),
+    /// Ticket d'origine non reconstructible à l'identique : aucune correction n'est déduite.
+    #[error("reconstruction du ticket d'origine impossible : {0}")]
+    Reconstruction(String),
 }
 
 pub(crate) fn periode_close(date: DateMetier, close: DateMetier) -> Erreur {
