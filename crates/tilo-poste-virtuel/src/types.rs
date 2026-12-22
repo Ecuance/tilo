@@ -174,6 +174,10 @@ pub enum ErreurPosteVirtuel {
     /// Mise en page du ticket.
     #[error("mise en page : {0}")]
     Rendu(#[from] tilo_peripheriques::ErreurPeripherique),
+    /// Journée hors des exercices réglés : aucun paiement n'est ouvert et aucune vente n'est
+    /// scellée tant que l'exercice qui la contient manque aux réglages (D-CLO-08).
+    #[error("exercice à régler : {0}")]
+    ExerciceNonRegle(String),
     /// Clôture d'une journée passée différée : ces paiements n'ont pas encore d'issue. Demander
     /// leur état au prestataire, sceller leur issue, puis recommencer.
     #[error("clôture du {journee} différée : paiements sans issue ({})", transactions.join(", "))]

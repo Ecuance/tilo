@@ -33,7 +33,10 @@ use tilo_store_pg::retrait_web::{IssueEncaissement, Retrait};
 use tilo_store_pg::vente_en_ligne::CommandeWeb;
 
 use crate::web::{creneau_dto, etat_dto, mode_dto};
-use crate::{EtatServeur, IdentiteClient, erreur_interne, exiger_poste_actif, maintenant, refus};
+use crate::{
+    EtatServeur, IdentiteClient, erreur_interne, erreur_registre, exiger_poste_actif, maintenant,
+    refus,
+};
 
 /// Établissement de l'URL contrôlé contre l'identité mTLS ; rend l'acteur (source du poste).
 async fn poste_autorise(
@@ -83,7 +86,7 @@ fn erreur_depot(e: &ErreurDepot) -> Response {
         ErreurDepot::Borne(m) | ErreurDepot::Restauration(m) | ErreurDepot::VenteEnLigne(m) => {
             refus(StatusCode::CONFLICT, "REFUS", m.clone())
         }
-        autre => erreur_interne(autre),
+        autre => erreur_registre(autre),
     }
 }
 

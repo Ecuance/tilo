@@ -10,9 +10,13 @@
 use std::fmt;
 
 use sqlx::{Postgres, Transaction};
+use tilo_fiscal::canon::ValeurCanonique;
 use tilo_fiscal::hachage::{Empreinte512, sha512};
+use tilo_fiscal::jet::CodeJet;
+use tilo_fiscal::temps::Horodatage;
 
-use crate::{DepotPg, ErreurDepot, donnee};
+use crate::controle::dernier_jet;
+use crate::{ChaineServeur, DepotPg, ErreurDepot, donnee};
 
 /// Empreinte SHA-512 du schéma `fiscal` et `referentiel` que produisent les migrations de cette
 /// version, sur PostgreSQL 18. À recalculer avec chaque migration qui les touche : le test
@@ -156,6 +160,9 @@ impl RapportDemarrage {
         }
     }
 }
+
+/// Longueur maximale du détail inscrit au JET ; le journal technique porte la liste entière.
+const DETAIL_MAX: usize = 1_000;
 
 /// Rôles de la session (connexion et courant) qui ont plus que le moindre privilège (INA § 3.2).
 const ROLES: &str = "SELECT r.rolname::text, m.motif FROM pg_roles r \
@@ -311,6 +318,56 @@ impl DepotPg {
             anomalies,
             empreinte_schema,
         })
+    }
+
+    /// Inscrit les anomalies du démarrage au JET de la chaîne serveur, en un seul
+    /// `ANOMALIE_INTEGRITE` (INA § 3.2 règle 3) dont la `nature` est celle de l'anomalie la plus
+    /// grave. Un redémarrage en boucle sur la même anomalie n'en ajoute pas d'autre. `false` :
+    /// rien à inscrire, déjà inscrit, ou chaîne pas encore enrôlée.
+    pub async fn inscrire_anomalies_demarrage(
+        &self,
+        serveur: &ChaineServeur,
+        rapport: &RapportDemarrage,
+        maintenant: Horodatage,
+    ) -> Result<bool, ErreurDepot> {
+        let refus = |a: &&AnomalieDemarrage| a.suite() == SuiteDemarrage::RefuserDemarrage;
+        let Some(principale) = rapport
+            .anomalies
+            .iter()
+            .find(refus)
+            .or(rapport.anomalies.first())
+        else {
+            return Ok(false);
+        };
+        if self.tete(serveur.source_id()).await?.is_none() {
+            return Ok(false);
+        }
+        let toutes: Vec<String> = rapport.anomalies.iter().map(ToString::to_string).collect();
+        let detail: String = toutes.join(" ; ").chars().take(DETAIL_MAX).collect();
+        let evenement = serveur.evenement(
+            CodeJet::AnomalieIntegrite,
+            maintenant,
+            vec![
+                ("nature", ValeurCanonique::chaine(principale.nature())),
+                (
+                    "source",
+                    ValeurCanonique::chaine(serveur.source_id().as_str()),
+                ),
+                ("detail", ValeurCanonique::chaine(&detail)),
+            ],
+        )?;
+        let mut tx = self.pool.begin().await?;
+        let mut etat = self.etat_serveur(&mut tx, serveur).await?;
+        let deja = dernier_jet(&mut tx, serveur.source_id())
+            .await?
+            .is_some_and(|d| d.code == evenement.code && d.details == evenement.details);
+        if deja {
+            return Ok(false);
+        }
+        self.jet_serveur(&mut tx, serveur, &mut etat, &evenement)
+            .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 }
 

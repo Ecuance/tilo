@@ -79,10 +79,7 @@ impl Banc {
     }
 
     pub async fn avec(delai_issue_ms: i64) -> Option<Self> {
-        let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-            eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-            return None;
-        };
+        let url = tilo_essais_pg::url_de_test()?;
         let nom = format!(
             "tilo_srv_{}_{}",
             std::process::id(),
@@ -1007,11 +1004,11 @@ async fn creneau_plein_en_cuisine_non_propose() {
         .definir_temps_preparation(&b.srv, "E01", &temps(20 * 60), &auteur(), h(MATIN))
         .await
         .unwrap();
-    // 80 minutes promises pour 14:00, 180 minutes disponibles : tout tient encore.
-    assert_eq!(b.creneaux().await, creneaux_du_jour);
+    // L'heure promise est le début du créneau : celui qui commence à l'instant n'est plus
+    // tenable. 80 minutes promises pour 13:00, 120 disponibles : les autres tiennent encore.
+    assert_eq!(b.creneaux().await, creneaux_du_jour[1..]);
     b.commander("AU_RETRAIT").await;
-    b.commander("AU_RETRAIT").await;
-    // 160 minutes promises pour 14:00 : une commande de plus avant 14:00 n'y tient pas. Les
+    // 120 minutes promises pour 13:00 : une commande de plus à 12:00 ou 13:00 n'y tient pas. Les
     // créneaux suivants restent ouverts.
     let proposes = b.creneaux().await;
     assert_eq!(proposes[0], "2027-01-04T13:00:00.000Z", "{proposes:?}");

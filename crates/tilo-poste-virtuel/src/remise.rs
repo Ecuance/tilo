@@ -29,10 +29,14 @@ const MOTIF: &str = "DEMANDE_CLIENT";
 
 impl PosteVirtuel {
     /// Vrai si le ticket `seq` de cette chaîne peut encore être remis en ligne : ni l'original ni
-    /// son duplicata, ou l'original seul, l'ont été.
+    /// son duplicata, ou l'original seul, l'ont été. Lu sans verrou : le suivi d'une commande
+    /// n'attend pas les ventes, et la remise recompte sous verrou.
     pub async fn ticket_remettable(&self, seq: u64) -> Result<bool, ErreurPosteVirtuel> {
-        let (_, m) = self.relire().await?;
-        Ok(m.remises.get(&seq).copied().unwrap_or_default() <= DUPLICATAS_MAX)
+        let n = self
+            .depot
+            .nombre_remises_ticket(self.cles.source.as_str(), seq)
+            .await?;
+        Ok(n <= DUPLICATAS_MAX)
     }
 
     /// Remet au client le ticket de sa commande, rendu depuis le canon scellé. La remise est

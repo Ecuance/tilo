@@ -25,10 +25,7 @@ use tilo_sync::{ErreurSync, FileEnvoi, FileMemoire};
 const POSTE: &str = "P-E01-P03";
 
 async fn base_neuve() -> Option<(DepotPg, sqlx::PgPool)> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let nom = format!("tilo_sync_{}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();

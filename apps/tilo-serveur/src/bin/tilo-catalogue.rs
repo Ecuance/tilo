@@ -24,6 +24,7 @@ use tilo_fiscal::auteur::{AuteurAction, OrigineAction};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_fiscal::temps::Horodatage;
+use tilo_referentiel::VersionScellee;
 use tilo_referentiel::exemple::CATALOGUE_TEST_JSON;
 use tilo_referentiel::import::FichierCatalogue;
 use tilo_store_pg::{ChaineServeur, DepotPg};
@@ -77,6 +78,15 @@ fn variable(nom: &str) -> Result<String, String> {
     std::env::var(nom).map_err(|_| format!("{nom} manquante"))
 }
 
+/// Catalogue à importer : un fichier ordinaire, pas un secret.
+fn lire_catalogue(chemin: &str) -> Result<Vec<VersionScellee>, String> {
+    let octets = std::fs::read(chemin).map_err(|e| format!("lecture de {chemin} : {e}"))?;
+    FichierCatalogue::depuis_json(&octets)
+        .and_then(|f| f.versions_scellees())
+        .map_err(|e| format!("{chemin} : {e}"))
+}
+
+/// Clé privée : refusée si d'autres comptes peuvent la lire.
 fn lire(chemin: &str) -> Result<Vec<u8>, String> {
     tilo_tls::fichiers::lire_secret(chemin.as_ref())
         .map_err(|e| format!("lecture de {chemin} : {e}"))
@@ -123,27 +133,26 @@ async fn executer(arguments: clap::ArgMatches) -> Result<String, String> {
     if nom == "exemple" {
         return Ok(CATALOGUE_TEST_JSON.trim_end().to_owned());
     }
+    // Fichier, clés, puis base : une erreur de saisie ne laisse aucune écriture.
+    let versions = match args.try_get_one::<String>("fichier") {
+        Ok(Some(chemin)) => lire_catalogue(chemin)?,
+        _ => Vec::new(),
+    };
+    let serveur = chaine_serveur()?;
     let depot = DepotPg::connecter(&variable("TILO_DATABASE_URL")?)
         .await
         .map_err(|e| e.to_string())?;
-    let serveur = chaine_serveur()?;
     depot
         .enroler_serveur(&serveur)
         .await
         .map_err(|e| e.to_string())?;
     match nom {
         "importer" => {
-            let chemin = args
-                .get_one::<String>("fichier")
-                .ok_or_else(|| "fichier attendu".to_owned())?;
             let auteur = auteur_cli(args)?;
             let validateurs: Vec<String> = args
                 .get_many::<String>("validateur")
                 .map(|v| v.cloned().collect())
                 .unwrap_or_default();
-            let versions = FichierCatalogue::depuis_json(&lire(chemin)?)
-                .and_then(|f| f.versions_scellees())
-                .map_err(|e| e.to_string())?;
             let bilan = depot
                 .importer_catalogue(&serveur, &versions, &auteur, &validateurs, maintenant()?)
                 .await

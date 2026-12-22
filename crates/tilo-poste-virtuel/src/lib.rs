@@ -33,7 +33,7 @@ use tilo_fiscal::jet::RefOperateur;
 use tilo_fiscal::paiement::{PhaseTentative, SensPaiement};
 use tilo_fiscal::politique::{PolitiqueVerification, RegistrePolitiques};
 use tilo_fiscal::signature::Signataire;
-use tilo_fiscal::temps::Horodatage;
+use tilo_fiscal::temps::{DateMetier, Horodatage};
 use tilo_fiscal::ticket::{Correction, NatureTicket, RefDocument, TicketCanonV1, TypeCorrection};
 use tilo_fiscal::trousseau::Trousseau;
 use tilo_scellement::moteur::ParametresMoteur;
@@ -172,6 +172,11 @@ impl PosteVirtuel {
         }
         let e = e.cloturer_ou_differer().await?;
         let mut e = e.0;
+        // Avant tout envoi chez le prestataire : la vente payée ne pourrait pas être scellée.
+        if let Err(refus) = e.exiger_exercice() {
+            e.valider().await?;
+            return Err(refus);
+        }
         e.appliquer_jeu(&c.etablissement, &c.jeu_hash).await?;
         let p = e
             .initier(
@@ -192,7 +197,8 @@ impl PosteVirtuel {
     ///
     /// Si la clôture d'une journée passée est différée par un autre paiement sans issue,
     /// l'acceptation est scellée seule et l'erreur [`ErreurPosteVirtuel::ClotureDifferee`] demande
-    /// de recommencer.
+    /// de recommencer. De même si l'exercice de la journée n'est pas réglé
+    /// ([`ErreurPosteVirtuel::ExerciceNonRegle`]) : la vente se scelle une fois le réglage fait.
     pub async fn sceller_vente_payee(
         &self,
         commande_id: &str,
@@ -209,6 +215,10 @@ impl PosteVirtuel {
         }
         let r = e.sceller_issue(&suivi, issue).await?;
         let mut e = e.conclure(r).await?.0;
+        if let Err(refus) = e.exiger_exercice() {
+            e.valider().await?;
+            return Err(refus);
+        }
         e.appliquer_jeu(&c.etablissement, &c.jeu_hash).await?;
         let (canon, enr) = e.sceller_ticket(ticket, None, None).await?;
         let autorisation = issue.autorisation.as_deref().unwrap_or_default();
@@ -403,18 +413,28 @@ impl PosteVirtuel {
     }
 
     /// Émet les clôtures dues à `maintenant` : à appeler à la coupure, au démarrage, puis
-    /// régulièrement. Sans effet si rien n'est dû.
+    /// régulièrement. Si rien n'est dû, n'écrit rien, pas même un changement de version : une passe
+    /// ne fait pas grossir la chaîne (INV-INALT-14 vaut avant une écriture).
     pub async fn cloturer_echeances(
         &self,
         maintenant: Horodatage,
     ) -> Result<Vec<ClotureScellee>, ErreurPosteVirtuel> {
-        let (e, faites) = self
-            .ecrire(maintenant)
-            .await?
-            .cloturer_ou_differer()
-            .await?;
+        let mut e = self.preparer(maintenant).await?;
+        if let Some(r) = e.rien_a_ecrire()? {
+            let (e, faites) = e.conclure(r).await?;
+            e.valider().await?;
+            return Ok(faites);
+        }
+        e.justifier_version().await?;
+        let (e, faites) = e.cloturer_ou_differer().await?;
         e.valider().await?;
         Ok(faites)
+    }
+
+    /// Dernier jour de l'exercice en cours si le suivant n'est pas réglé : au-delà, le site
+    /// n'encaisse plus (D-CLO-08). Lu dans la dernière mémoire connue, sans base.
+    pub fn fin_sans_suite(&self) -> Result<Option<DateMetier>, ErreurPosteVirtuel> {
+        self.memoire().fin_sans_suite()
     }
 
     /// Paiement scellé, par identifiant de transaction (notification du prestataire).

@@ -177,6 +177,7 @@ pub async fn store(
         nom: form.nom,
         telephone: form.telephone,
         origine: Some(origines.etiquette(ip)),
+        total_affiche: None,
     };
     let erreur = match api.commander(commande.clone()).await {
         Ok(creee) => {

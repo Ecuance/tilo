@@ -982,6 +982,10 @@ impl DepotPg {
             ModePaiementWeb::EnLigne => EN_PAIEMENT_MAX,
             ModePaiementWeb::AuRetrait => AU_RETRAIT_MAX,
         };
+        if du_mode.saturating_mul(5) >= max.saturating_mul(4) {
+            tracing::warn!(site = %n.site, mode = n.mode.code(), en_cours = du_mode, plafond = max,
+                "commandes non payées proches du plafond du site : vérifier qu'elles sont réelles");
+        }
         Ok(du_mode >= max || du_telephone >= PAR_TELEPHONE_MAX)
     }
 

@@ -26,7 +26,7 @@ use tower::ServiceExt as _;
 mod ticket_reel;
 
 async fn base_neuve() -> Option<DepotPg> {
-    let url = std::env::var("TILO_TEST_DATABASE_URL").ok()?;
+    let url = tilo_essais_pg::url_de_test()?;
     let nom = format!("tilo_srv_{}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
@@ -57,7 +57,6 @@ fn post(uri: &str, corps: &LotDto) -> Request<Body> {
 #[tokio::test]
 async fn synchronisation_de_bout_en_bout() {
     let Some(depot) = base_neuve().await else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test ignoré");
         return;
     };
     let source = SourceId::nouveau("P-E01-P03").unwrap();

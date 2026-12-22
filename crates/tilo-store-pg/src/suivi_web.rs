@@ -21,7 +21,7 @@ const TEXTE_MAX: usize = 100_000;
 /// Secrets de suivi délivrés au plus pour une commande : un à la création, un par renvoi.
 const SECRETS_MAX: i64 = 10;
 /// Lignes rendues au plus par une lecture.
-const PAGE: i64 = 500;
+pub const PAGE: i64 = 500;
 
 /// Textes sans lesquels le site reste fermé.
 #[derive(Clone, Debug, PartialEq, Eq)]

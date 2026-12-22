@@ -62,10 +62,7 @@ pub fn responsable() -> RefOperateur {
 }
 
 async fn base_neuve() -> Option<(DepotPg, String)> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let _garde = VERROU.lock().await;
     let nom = format!(
         "tilo_t_{}_{}",
@@ -185,6 +182,20 @@ impl Banc {
     pub async fn autre_instance(&self, build: &str, maintenant: &str) -> PosteVirtuel {
         let depot = Arc::new(DepotPg::connecter(&self.url).await.unwrap());
         ouvrir(&depot, &self.srv, &self.cles, build, maintenant).await
+    }
+
+    /// Instance dont les exercices 2028 et 2029 sont réglés.
+    pub async fn instance_jusqu_en_2029(&self, maintenant: &str) -> PosteVirtuel {
+        PosteVirtuel::ouvrir(
+            Arc::clone(&self.depot),
+            &self.srv,
+            cles(&self.cles),
+            parametres("00:00"),
+            reglages("ab", vec![exercice(2028), exercice(2029)]),
+            h(maintenant),
+        )
+        .await
+        .unwrap()
     }
 
     pub async fn publier(&self, maintenant: &str) {
@@ -499,6 +510,21 @@ pub fn cles(pkcs8: &(Vec<u8>, Vec<u8>)) -> ClesPosteVirtuel {
     }
 }
 
+fn reglages(build: &str, exercices_suivants: Vec<Exercice>) -> ReglagesPosteVirtuel {
+    ReglagesPosteVirtuel {
+        libelle: "Commande en ligne".to_owned(),
+        fuseau: Fuseau::Paris,
+        exercices_suivants,
+        prestataire: TerminalRef {
+            code: "PRESTATAIRE-1".to_owned(),
+            protocole: "SIMULE".to_owned(),
+            mode_test: true,
+        },
+        version: version(build),
+        justification_version: None,
+    }
+}
+
 pub async fn essayer_ouvrir(
     depot: &Arc<DepotPg>,
     srv: &ChaineServeur,
@@ -511,18 +537,7 @@ pub async fn essayer_ouvrir(
         srv,
         cles(pkcs8),
         parametres(coupure),
-        ReglagesPosteVirtuel {
-            libelle: "Commande en ligne".to_owned(),
-            fuseau: Fuseau::Paris,
-            exercices_suivants: vec![exercice(2028)],
-            prestataire: TerminalRef {
-                code: "PRESTATAIRE-1".to_owned(),
-                protocole: "SIMULE".to_owned(),
-                mode_test: true,
-            },
-            version: version(build),
-            justification_version: None,
-        },
+        reglages(build, vec![exercice(2028)]),
         h(maintenant),
     )
     .await
