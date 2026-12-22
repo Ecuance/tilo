@@ -14,6 +14,10 @@
 //! - `TILO_TLS_LCR_POSTES` (facultatif) : listes de révocation PEM des certificats de poste, une
 //!   par autorité, relues au redémarrage ;
 //! - `TILO_CONNEXIONS_MAX` (défaut 1024) et `TILO_CONNEXIONS_PAR_IP` (défaut 64) ;
+//! - `TILO_SITES` (facultatif) : fichier JSON des sites de vente en ligne servis par ce serveur
+//!   ([`tilo_serveur::web::config`]) ;
+//! - `TILO_ENVIRONNEMENT` : `production` (défaut) ou `developpement` ; le prestataire de paiement
+//!   simulé est refusé en production (D-FON-09) ;
 //! - `TILO_SANS_TLS=1` : HTTP clair, **développement uniquement**, refusé hors boucle locale.
 //!
 //! Les fichiers de clés privées doivent être en `0600` (ou `0640` à root) : sinon le démarrage est
@@ -33,6 +37,8 @@ use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
 use tilo_serveur::EtatServeur;
 use tilo_serveur::tls::Limites;
+use tilo_serveur::web::config::{ConfigSites, Contexte};
+use tilo_serveur::web::{self, EtatWeb};
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tracing_subscriber::EnvFilter;
 
@@ -124,6 +130,41 @@ fn limites() -> Result<Limites, String> {
     })
 }
 
+/// Seule la valeur `developpement` ouvre les composants simulés : dans le doute, production.
+fn en_production() -> Result<bool, String> {
+    match std::env::var("TILO_ENVIRONNEMENT").as_deref() {
+        Err(_) | Ok("production") => Ok(true),
+        Ok("developpement") => Ok(false),
+        Ok(autre) => Err(format!(
+            "TILO_ENVIRONNEMENT : production ou developpement attendu, « {autre} » reçu"
+        )),
+    }
+}
+
+/// Sites de vente en ligne de `TILO_SITES`, postes virtuels ouverts ; `None` : aucun.
+async fn sites(etat: &EtatServeur) -> Result<Option<EtatWeb>, String> {
+    let Ok(chemin) = std::env::var("TILO_SITES") else {
+        return Ok(None);
+    };
+    let sites = ConfigSites::lire(chemin.as_ref())?
+        .ouvrir(&Contexte {
+            depot: &etat.depot,
+            serveur: &etat.serveur,
+            siren: Siren::nouveau(&variable("TILO_SIREN")?).map_err(|e| e.to_string())?,
+            version: version_logicielle()?,
+            production: en_production()?,
+            maintenant: tilo_serveur::maintenant()?,
+        })
+        .await?;
+    tracing::info!(sites = sites.len(), "vente en ligne servie");
+    Ok(Some(EtatWeb {
+        depot: Arc::clone(&etat.depot),
+        sites: Arc::new(sites),
+        exiger_mtls: etat.exiger_mtls,
+        horloge: Arc::new(tilo_serveur::maintenant),
+    }))
+}
+
 async fn demarrer() -> Result<(), String> {
     let url = variable("TILO_DATABASE_URL")?;
     let ecoute = std::env::var("TILO_ECOUTE").unwrap_or_else(|_| "127.0.0.1:8443".to_owned());
@@ -145,6 +186,12 @@ async fn demarrer() -> Result<(), String> {
         serveur: Arc::new(serveur),
         exiger_mtls: !sans_tls,
     };
+    let web = sites(&etat).await?;
+    let mut app = tilo_serveur::routeur(etat);
+    if let Some(w) = web {
+        app = app.merge(web::routeur(w.clone()));
+        tokio::spawn(web::taches::lancer(w));
+    }
     let arret = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -154,7 +201,7 @@ async fn demarrer() -> Result<(), String> {
             return Err("TILO_SANS_TLS=1 refusé hors boucle locale".to_owned());
         }
         tracing::warn!(%ecoute, "HTTP clair sans mTLS : développement uniquement");
-        return axum::serve(ecouteur, tilo_serveur::routeur(etat))
+        return axum::serve(ecouteur, app)
             .with_graceful_shutdown(arret)
             .await
             .map_err(|e| e.to_string());
@@ -162,13 +209,7 @@ async fn demarrer() -> Result<(), String> {
     let config = Arc::new(config_tls()?);
     let limites = limites()?;
     tracing::info!(%ecoute, version = env!("CARGO_PKG_VERSION"), "serveur Tilo démarré (mTLS)");
-    tilo_serveur::tls::servir_avec(
-        ecouteur,
-        config,
-        tilo_serveur::routeur(etat),
-        arret,
-        limites,
-    )
-    .await
-    .map_err(|e| e.to_string())
+    tilo_serveur::tls::servir_avec(ecouteur, config, app, arret, limites)
+        .await
+        .map_err(|e| e.to_string())
 }

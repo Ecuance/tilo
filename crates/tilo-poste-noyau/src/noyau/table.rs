@@ -163,7 +163,7 @@ fn vue_commande(c: &CommandeTableDto) -> VueCommandeTable {
     }
 }
 
-fn reference_ticket(t: &EntreeTicket) -> RefTicketDto {
+pub(super) fn reference_ticket(t: &EntreeTicket) -> RefTicketDto {
     let r = tilo_fiscal::ticket::RefDocument::depuis_enregistrement(&t.enr);
     RefTicketDto {
         source_id: r.source_id.as_str().to_owned(),
@@ -314,18 +314,17 @@ impl Coeur {
             .map(|c| op::lien_commande_table(c))
     }
 
-    /// Après la validation d'un panier : la commande à table reprise est marquée `ENCAISSEE`
-    /// avec la référence du ticket scellé (TECH-RES-02).
+    /// Après la validation d'un panier : la commande à table, ou du site, qu'il reprenait est
+    /// encaissée avec la référence du ticket scellé (TECH-RES-02).
     pub(super) fn apres_validation_table(&mut self, id_panier: &str, vue: &VueTicket) {
-        self.solder_commande_table(
-            id_panier,
-            RefTicketDto {
-                source_id: vue.source_id.clone(),
-                seq: vue.seq,
-                numero: vue.numero.clone(),
-                hash: vue.hash.clone(),
-            },
-        );
+        let ticket = RefTicketDto {
+            source_id: vue.source_id.clone(),
+            seq: vue.seq,
+            numero: vue.numero.clone(),
+            hash: vue.hash.clone(),
+        };
+        self.solder_retrait(id_panier, &ticket);
+        self.solder_commande_table(id_panier, ticket);
     }
 
     fn solder_commande_table(&mut self, id_panier: &str, ticket: RefTicketDto) {
@@ -346,6 +345,7 @@ impl Coeur {
 
     /// Abandon du panier : la commande reste prise en charge, reprenable.
     pub(super) fn apres_abandon_table(&mut self, id_panier: &str) {
+        self.apres_abandon_retrait(id_panier);
         if self.tables.suivi.reprises.remove(id_panier).is_some() {
             self.tables.enregistrer_ou_signaler();
         }
@@ -372,7 +372,7 @@ impl Coeur {
                 self.apres_abandon_table(&id_panier);
             }
         }
-        Ok(())
+        self.reconcilier_retraits()
     }
 
     fn marquer_commande_table(
@@ -460,12 +460,23 @@ impl PosteNoyau {
 
     /// Cycle de synchronisation des commandes à table : envoie les changements en attente, dans
     /// l'ordre, puis relit la file de l'établissement. Le verrou n'est jamais tenu pendant un
-    /// échange réseau. Rend le nombre de commandes ouvertes.
+    /// échange réseau. Les commandes du site (F-WEB-03) suivent. Rend le nombre de commandes à
+    /// table ouvertes.
     pub async fn synchroniser_commandes_table(
         &self,
         client: &ClientSync,
     ) -> Result<usize, ErreurNoyau> {
         let etab = etablissement(self.source().as_str())?;
+        let n = self.synchroniser_tables(client, &etab).await?;
+        self.synchroniser_retraits(client, &etab).await?;
+        Ok(n)
+    }
+
+    async fn synchroniser_tables(
+        &self,
+        client: &ClientSync,
+        etab: &str,
+    ) -> Result<usize, ErreurNoyau> {
         // Bons de préparation pour l'écran de cuisine (F-RES-07), avant la relecture de la file.
         self.synchroniser_bons_preparation(client).await?;
         loop {
@@ -477,11 +488,11 @@ impl PosteNoyau {
                     commande_id,
                     changement,
                 } => client
-                    .changer_etat_commande_table(&etab, commande_id, changement)
+                    .changer_etat_commande_table(etab, commande_id, changement)
                     .await
                     .map(|_| ()),
                 OperationTable::DemandeTraitee { demande_id } => {
-                    client.traiter_demande_table(&etab, *demande_id).await
+                    client.traiter_demande_table(etab, *demande_id).await
                 }
             };
             match resultat {
@@ -505,7 +516,7 @@ impl PosteNoyau {
                 c.tables.enregistrer_ou_signaler();
             }
         }
-        let file = match client.file_commandes_table(&etab).await {
+        let file = match client.file_commandes_table(etab).await {
             Ok(f) => f,
             Err(e) => {
                 let message = message_operateur(&e);

@@ -9,6 +9,7 @@ use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::chaine::chronologie::horodatage_canon;
 use tilo_fiscal::cloture::{ClotureScellee, Exercice, Niveau};
 use tilo_fiscal::hachage::Empreinte512;
+use tilo_fiscal::impression::ImpressionCanonV1;
 use tilo_fiscal::jet::{CodeJet, EvenementJet, VersionLogicielle};
 use tilo_fiscal::numerotation::{SourceId, TypeEnr};
 use tilo_fiscal::paiement::{PaiementTentativeCanonV1, PhaseTentative, reference_tentative};
@@ -47,6 +48,8 @@ pub(crate) struct Memoire {
     pub(crate) version_precedente: Option<VersionPrecedente>,
     /// Dernière journée dont la clôture a été différée.
     pub(crate) differee: Option<String>,
+    /// Remises réussies de chaque ticket de la chaîne, par position (INA § 8).
+    pub(crate) remises: BTreeMap<u64, u32>,
 }
 
 impl Memoire {
@@ -65,6 +68,7 @@ impl Memoire {
             version: None,
             version_precedente: None,
             differee: None,
+            remises: BTreeMap::new(),
         })
     }
 
@@ -105,6 +109,12 @@ impl Memoire {
             self.ouvrir_exercice_suivant(enr)?;
         } else if *t == TypeEnr::PAIEMENT_TENTATIVE {
             self.observer_paiement(enr)?;
+        } else if *t == TypeEnr::IMPRESSION {
+            let i = ImpressionCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
+            if i.nature.est_remise() && i.type_document == TypeEnr::TICKET.as_str() {
+                let n = self.remises.entry(i.document.seq.get()).or_default();
+                *n = n.saturating_add(1);
+            }
         } else if *t == TypeEnr::JET {
             self.observer_jet(enr)?;
         }
@@ -153,6 +163,7 @@ impl Memoire {
             tentative: reference_tentative(enr),
             phase: t.phase,
             transaction_id: t.transaction_id.clone(),
+            journee: t.date_metier,
         };
         self.paiements.insert(
             t.transaction_id,

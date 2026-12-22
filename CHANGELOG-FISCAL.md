@@ -17,7 +17,7 @@ Règles :
 
 ## [3.0.0] — 2026-12-22
 
-Empreinte du périmètre (SHA-512) : `dbfafe1d0878df7a6f66c9394cf30c636880ff4fedfd32d8a0ecafe19130b458f0e7acd1d46e855a8762e7589306fe1013a365869d6bf64cdb765caaf9bf7d17`
+Empreinte du périmètre (SHA-512) : `7f364db257dc769b977668342ccbca531b7758421388c37d868eee202ddf4c7ef1f586f26f07e850b063c27d94d739d47a17539d75bcb20b80eda67932c5fe54`
 
 Justification : `A_ETABLIR` (aucune version n'est encore certifiée). Les critères **inaltérabilité** et
 **sécurisation** sont touchés (nouvelle source scellée par le serveur) : à couvrir par la justification
@@ -37,6 +37,13 @@ scellés restent vérifiables.
   migration 0012 (sites, créneaux, commandes en ajout seul ; coordonnées des clients seules effaçables).
 - Nouvelle crate `tilo-carte`, extraite de la borne : même calcul de la carte, du panier et du ticket
   pour la borne et le site. Alcool refusé en ligne.
+- Ticket en ligne : original puis un duplicata, inscrits (`IMPRESSION`, `ENVOI_ELECTRONIQUE`) ; au-delà,
+  refus (D-INA-06). Un paiement sans réponse du prestataire est scellé `INCONNUE` passé le délai du site,
+  ce qui libère le Z ; une acceptation apprise plus tard est scellée ensuite (D-FON-16, proposée).
+- Commande payée au retrait (D-FON-03 b) : le poste l'encaisse par un ticket de **sa** chaîne, sur
+  réservation accordée par le serveur ; le ticket cite `COMMANDE_WEB:<id>` et rien n'est scellé sur la
+  chaîne du site. Migration 0014 (non fiscale, ajout seul) : mentions, suivi, alertes, réservations.
+- Une source `WEB-<site>` n'est jamais alimentée par lot : les routes des postes la refusent.
 - Planning de préparation (non fiscal, F-RES-07) : crate `tilo-preparation` et migration 0013, dans le
   périmètre parce que `tilo-store-pg` en dépend ; paramètres inscrits au JET serveur (`PARAM_MODIFIE`),
   sans donnée nominative.

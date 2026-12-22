@@ -25,6 +25,8 @@ tilo-poste-noyau.workspace = true
 tilo-serveur.workspace = true
 # Borne de commande à table (F-RES-12) : calcul de la borne comparé à celui du poste.
 tilo-borne.workspace = true
+# Vente en ligne (F-WEB-03) : commande du site encaissée par un poste.
+tilo-carte.workspace = true
 # Back-office (bibliothèque `app`) : édition du catalogue lue par un poste.
 tilo-backoffice.workspace = true
 laravel-rust = { version = "=0.4.0", features = ["database-postgres"] }

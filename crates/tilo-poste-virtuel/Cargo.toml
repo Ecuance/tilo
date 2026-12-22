@@ -13,6 +13,7 @@ tilo-domain.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-scellement.workspace = true
 tilo-carte.workspace = true
+tilo-peripheriques.workspace = true # mise en page du ticket remis en ligne
 tilo-store-pg.workspace = true
 tilo-version.workspace = true
 thiserror.workspace = true

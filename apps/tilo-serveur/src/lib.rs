@@ -7,6 +7,7 @@
 //!   [`tilo_api_types::referentiel`] ;
 //! - commandes à table (borne de table, F-RES-12) consultées et alimentées par les postes de
 //!   l'établissement : voir [`commandes_table`] ;
+//! - vente en ligne (F-WEB-01 à F-WEB-04), réservée aux certificats `WEB-<site>` : voir [`web`] ;
 //! - `POST /v1/sources/{source_id}/lots` : ingestion d'un lot (200 accusé signé, 409 trou, 422
 //!   invalide ou fork en quarantaine, 423 source bloquée, 404 source inconnue, 403 identité TLS
 //!   différente de la source).
@@ -22,6 +23,7 @@
 pub mod commandes_table;
 mod referentiel;
 pub mod tls;
+pub mod web;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,6 +89,14 @@ pub fn routeur(etat: EtatServeur) -> Router {
             post(commandes_table::changer_etat),
         )
         .route(
+            "/v1/etablissements/{etab}/commandes-retrait",
+            get(commandes_table::file_retraits),
+        )
+        .route(
+            "/v1/etablissements/{etab}/commandes-retrait/{commande_id}/actions",
+            post(commandes_table::agir_sur_retrait),
+        )
+        .route(
             "/v1/etablissements/{etab}/demandes-table/{demande_id}/traitee",
             post(commandes_table::traiter_demande),
         )
@@ -131,6 +141,13 @@ async fn exiger_poste_actif(
     let Some(IdentiteClient(id)) = identite else {
         return Ok(()); // Sans mTLS (développement) : aucune identité à contrôler.
     };
+    if !matches!(id.nature(), NatureSource::Poste | NatureSource::Formation) {
+        return Err(refus(
+            StatusCode::FORBIDDEN,
+            "IDENTITE",
+            "route réservée aux postes",
+        ));
+    }
     let poste = match id.as_str().strip_prefix("F-") {
         Some(reste) => SourceId::nouveau(&format!("P-{reste}"))
             .map_err(|e| refus(StatusCode::FORBIDDEN, "IDENTITE", e.to_string()))?,
@@ -182,7 +199,7 @@ fn erreur_interne(e: &dyn core::fmt::Display) -> Response {
 }
 
 /// Heure serveur (NTP) : la seule horloge du protocole côté serveur (MS § 7.4).
-fn maintenant() -> Result<Horodatage, String> {
+pub fn maintenant() -> Result<Horodatage, String> {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -199,7 +216,8 @@ async fn sante(State(etat): State<EtatServeur>) -> Response {
 }
 
 /// Source de l'URL, contrôlée contre l'identité mTLS : un poste ne lit et n'alimente que sa
-/// propre chaîne (MS § 7.2 étape 1) ; seules les sources de poste et web sont synchronisées.
+/// propre chaîne (MS § 7.2 étape 1). Une source `WEB-*` est écrite par le serveur lui-même : elle
+/// n'est ni lue ni alimentée ici, même avec son certificat ([`web`]).
 fn source_autorisee(
     etat: &EtatServeur,
     texte: &str,
@@ -207,11 +225,11 @@ fn source_autorisee(
 ) -> Result<SourceId, Response> {
     let source = SourceId::nouveau(texte)
         .map_err(|e| refus(StatusCode::BAD_REQUEST, "REQUETE", e.to_string()))?;
-    if !matches!(source.nature(), NatureSource::Poste | NatureSource::Web) {
+    if !matches!(source.nature(), NatureSource::Poste) {
         return Err(refus(
             StatusCode::FORBIDDEN,
             "IDENTITE",
-            "seules les sources de poste ou web se synchronisent",
+            "seules les sources de poste se synchronisent",
         ));
     }
     match identite {

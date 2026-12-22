@@ -413,6 +413,57 @@ async fn paiement_tardif_honore_et_double_paiement_rembourse() {
         b.pv.annuler_vente(&c.commande_id, &acceptee(&remb), &demande, h(T2))
             .await;
     assert!(matches!(r, Err(ErreurPosteVirtuel::Metier(_))), "{r:?}");
+    // Remboursé, il ne retient plus la clôture ; celui de la vente ne passe pas par là.
+    for _ in 0..2 {
+        b.pv.sceller_remboursement(&c.commande_id, &acceptee(&remb), h(T2))
+            .await
+            .unwrap();
+    }
+    assert!(b.pv.paiements_en_attente().await.unwrap().is_empty());
+    let vente =
+        b.pv.initier_remboursement(&c.commande_id, &p1.transaction_id, &responsable(), h(T2))
+            .await
+            .unwrap();
+    assert!(
+        b.pv.sceller_remboursement(&c.commande_id, &acceptee(&vente), h(T2))
+            .await
+            .is_err()
+    );
+    assert_eq!(b.pv.paiements_en_attente().await.unwrap().len(), 1);
+}
+
+/// Original scellé à la première remise, un duplicata, puis un responsable (INA § 8, D-INA-06).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ticket_remis_original_puis_un_duplicata() {
+    let Some(b) = Banc::nouveau().await else {
+        return;
+    };
+    let attente = b.commander(1, T1).await;
+    assert!(matches!(
+        b.pv.remettre_ticket(&attente.commande_id, h(T1)).await,
+        Err(ErreurPosteVirtuel::TicketAbsent)
+    ));
+    let (c, vente) = b.vendre(2, T1).await;
+    let original = b.pv.remettre_ticket(&c.commande_id, h(T1)).await.unwrap();
+    assert_eq!(
+        (original.numero.as_str(), original.duplicata),
+        (vente.numero.as_str(), None)
+    );
+    assert!(original.texte.contains(&vente.numero) && !original.texte.contains("DUPLICATA"));
+    // Autre processus : le rang vient de la chaîne, pas de la mémoire.
+    let autre = b.autre_instance("ab", T2).await;
+    let double = autre.remettre_ticket(&c.commande_id, h(T2)).await.unwrap();
+    assert_eq!(double.duplicata, Some(1));
+    assert!(double.texte.contains("DUPLICATA n° 1"), "{}", double.texte);
+    assert!(matches!(
+        b.pv.remettre_ticket(&c.commande_id, h(T2)).await,
+        Err(ErreurPosteVirtuel::DuplicataResponsable(_))
+    ));
+    let suite = b.suite().await;
+    assert_eq!(
+        suite[suite.len() - 3..],
+        ["IMPRESSION", "IMPRESSION", "DUPLICATA"]
+    );
 }
 
 /// Clés étrangères, coupure autre que minuit, source d'un poste, état sans ticket : refusés.

@@ -116,6 +116,16 @@ export function creerClient(t: Transport) {
       extraire(await tilo({type: 'MARQUER_COMMANDE_TABLE', commande_id, etat}), 'COMMANDES_TABLE'),
     traiterDemandeTable: async (demande_id: number) =>
       extraire(await tilo({type: 'TRAITER_DEMANDE_TABLE', demande_id}), 'COMMANDES_TABLE'),
+    // Commandes du site à remettre au comptoir (F-WEB-03).
+    commandesRetrait: async () => extraire(await tilo({type: 'COMMANDES_RETRAIT'}), 'COMMANDES_RETRAIT'),
+    reserverRetrait: async (commande_id: string) =>
+      extraire(await tilo({type: 'RESERVER_RETRAIT', commande_id}), 'COMMANDES_RETRAIT'),
+    libererRetrait: async (commande_id: string) =>
+      extraire(await tilo({type: 'LIBERER_RETRAIT', commande_id}), 'COMMANDES_RETRAIT'),
+    encaisserRetrait: async (commande_id: string) =>
+      extraire(await tilo({type: 'ENCAISSER_RETRAIT', commande_id}), 'PANIER'),
+    remettreRetrait: async (commande_id: string) =>
+      extraire(await tilo({type: 'REMETTRE_RETRAIT', commande_id}), 'COMMANDES_RETRAIT'),
     // Service à table (F-RES-01 à 05) : plan, tables ouvertes, envoi en préparation et partage, tout
     // calculé par Rust (bons différentiels, parts au centime).
     planSalle: async () => extraire(await tilo({type: 'PLAN_SALLE'}), 'PLAN_SALLE'),

@@ -15,9 +15,12 @@
 //!   toute clôture due est faite avant une écriture datée. Un paiement sans issue diffère le Z de
 //!   sa journée ([`ErreurPosteVirtuel::ClotureDifferee`]).
 //! - **Annulation** : inverse exact, avec motif et auteur, après un remboursement accepté.
+//! - **Remise du ticket** (INA § 8) : rendu depuis le canon, tracé par un enregistrement
+//!   `IMPRESSION` scellé avant la réponse ; original, puis un seul duplicata sans responsable.
 
 mod ecriture;
 mod memoire;
+mod remise;
 mod types;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -42,7 +45,7 @@ use crate::ecriture::{Ecriture, Rattrapage};
 use crate::memoire::{Memoire, Suivi, donnee};
 pub use crate::types::{
     ClesPosteVirtuel, DemandeAnnulation, ErreurPosteVirtuel, IssuePaiement, PaiementInitie,
-    ReglagesPosteVirtuel,
+    ReglagesPosteVirtuel, TicketRemis,
 };
 
 /// Moyen de paiement des ventes en ligne.
@@ -283,6 +286,39 @@ impl PosteVirtuel {
         Ok(p)
     }
 
+    /// Scelle le remboursement accepté d'un **second paiement** : celui de la vente ne se rembourse
+    /// que par [`Self::annuler_vente`]. Sans effet s'il est déjà scellé.
+    pub async fn sceller_remboursement(
+        &self,
+        commande_id: &str,
+        issue: &IssuePaiement,
+        maintenant: Horodatage,
+    ) -> Result<(), ErreurPosteVirtuel> {
+        let mut e = self.ecrire(maintenant).await?;
+        let c = e.commande_en_ligne(commande_id).await?;
+        let suivi = e.paiement(commande_id, &issue.transaction_id)?;
+        exiger_acceptee(&suivi, SensPaiement::Remboursement, issue)?;
+        let debit = issue
+            .transaction_id
+            .rsplit_once("-R")
+            .and_then(|(d, _)| e.m.paiements.get(d))
+            .map(|s| s.paiement.tentative.numero.clone())
+            .ok_or_else(|| donnee("remboursement sans paiement d'origine"))?;
+        let vente = c
+            .ticket
+            .as_ref()
+            .ok_or_else(|| metier("commande sans vente : rien à rembourser ici"))?;
+        let enr = e.base.enregistrement(vente.seq).await?;
+        let canon = TicketCanonV1::depuis_enregistrement(&enr).map_err(donnee)?;
+        if cite(&canon, &debit) {
+            return Err(metier(
+                "paiement de la vente : son remboursement passe par l'annulation",
+            ));
+        }
+        e.sceller_issue(&suivi, issue).await?;
+        e.valider().await
+    }
+
     /// Annule une vente en ligne remboursée : issue du remboursement, ticket d'annulation (inverse
     /// exact), son miroir au JET et état `ANNULEE`, en une transaction. L'original n'est pas
     /// touché. Une vente déjà annulée rend la référence de son annulation.
@@ -453,13 +489,7 @@ impl Ecriture<'_> {
     ) -> Result<RefTicketDto, ErreurPosteVirtuel> {
         let enr = self.base.enregistrement(vente.seq).await?;
         let canon = TicketCanonV1::depuis_enregistrement(&enr).map_err(donnee)?;
-        let marque = format!("TENT:{}", suivi.paiement.tentative.numero);
-        let cite = canon.reglements.iter().any(|r| {
-            r.ref_externe
-                .as_deref()
-                .is_some_and(|x| x.split_whitespace().any(|m| m == marque))
-        });
-        if cite {
+        if cite(&canon, &suivi.paiement.tentative.numero) {
             return Ok(vente.clone());
         }
         self.sceller_issue(suivi, issue).await?;
@@ -469,6 +499,16 @@ impl Ecriture<'_> {
             transaction_id: suivi.paiement.transaction_id.clone(),
         })
     }
+}
+
+/// Le ticket est-il réglé par cette tentative ?
+fn cite(ticket: &TicketCanonV1, tentative: &str) -> bool {
+    let marque = format!("TENT:{tentative}");
+    ticket.reglements.iter().any(|r| {
+        r.ref_externe
+            .as_deref()
+            .is_some_and(|x| x.split_whitespace().any(|m| m == marque))
+    })
 }
 
 /// Issue acceptée, du bon sens et du montant exact de la tentative.

@@ -40,13 +40,13 @@ pub(crate) fn texte(s: &str) -> ValeurCanonique {
     ValeurCanonique::chaine(s)
 }
 
-fn entier(n: u64) -> Result<ValeurCanonique, ErreurPosteVirtuel> {
+pub(crate) fn entier(n: u64) -> Result<ValeurCanonique, ErreurPosteVirtuel> {
     i64::try_from(n)
         .map(ValeurCanonique::Entier)
         .map_err(donnee)
 }
 
-fn objet_document(r: &RefDocument) -> Result<ValeurCanonique, ErreurPosteVirtuel> {
+pub(crate) fn objet_document(r: &RefDocument) -> Result<ValeurCanonique, ErreurPosteVirtuel> {
     Ok(ValeurCanonique::objet([
         ("source_id", texte(r.source_id.as_str())),
         ("seq", entier(r.seq.get())?),
@@ -133,12 +133,15 @@ impl Ecriture<'_> {
         Ok(())
     }
 
-    async fn inscrire(&mut self, enr: &EnregistrementScelle) -> Result<(), ErreurPosteVirtuel> {
+    pub(crate) async fn inscrire(
+        &mut self,
+        enr: &EnregistrementScelle,
+    ) -> Result<(), ErreurPosteVirtuel> {
         self.base.inscrire(core::slice::from_ref(enr)).await?;
         self.m.observer(enr)
     }
 
-    fn evenement(&self, code: CodeJet, date: DateMetier) -> EvenementJet {
+    pub(crate) fn evenement(&self, code: CodeJet, date: DateMetier) -> EvenementJet {
         let mut ev = EvenementJet::nouveau(
             code,
             self.inst.horodatage,
@@ -151,7 +154,7 @@ impl Ecriture<'_> {
         ev
     }
 
-    async fn jet(&mut self, ev: &EvenementJet) -> Result<(), ErreurPosteVirtuel> {
+    pub(crate) async fn jet(&mut self, ev: &EvenementJet) -> Result<(), ErreurPosteVirtuel> {
         let enr = sceller_evenement(
             self.base.etat(),
             ev,

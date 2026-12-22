@@ -8,6 +8,7 @@
 use reqwest::StatusCode;
 use tilo_api_types::RefusDto;
 use tilo_api_types::commandes_table::{ChangementEtatDto, CommandeTableDto, FileCommandesTableDto};
+use tilo_api_types::web::{ActionRetraitDto, FileRetraitsDto};
 
 use crate::{ClientSync, ErreurSync, erreur_complete};
 
@@ -62,6 +63,39 @@ impl ClientSync {
             self.config.url_serveur
         );
         self.requete_table(self.http.post(url)).await.map(|_| ())
+    }
+
+    /// Commandes du site à remettre au comptoir de `etablissement` (F-WEB-03).
+    pub async fn file_retraits(&self, etablissement: &str) -> Result<FileRetraitsDto, ErreurSync> {
+        let url = format!(
+            "{}/v1/etablissements/{etablissement}/commandes-retrait",
+            self.config.url_serveur
+        );
+        let corps = self.requete_table(self.http.get(url)).await?;
+        serde_json::from_slice(&corps)
+            .map_err(|e| ErreurSync::Protocole(format!("réponse illisible : {e}")))
+    }
+
+    /// Agit sur une commande du site : réservation, encaissement, remise (idempotent).
+    pub async fn agir_sur_retrait(
+        &self,
+        etablissement: &str,
+        commande_id: &str,
+        action: &ActionRetraitDto,
+    ) -> Result<(), ErreurSync> {
+        let url = format!(
+            "{}/v1/etablissements/{etablissement}/commandes-retrait/{commande_id}/actions",
+            self.config.url_serveur
+        );
+        let corps = serde_json::to_vec(action).map_err(|e| ErreurSync::Protocole(e.to_string()))?;
+        self.requete_table(
+            self.http
+                .post(url)
+                .header("content-type", "application/json")
+                .body(corps),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Transmet des bons de préparation (cuisine, bar ; F-RES-02) à l'écran de cuisine du serveur

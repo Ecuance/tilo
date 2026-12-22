@@ -30,7 +30,9 @@ pub mod facturation;
 pub mod organisation;
 pub mod preparation;
 pub mod restauration;
+pub mod retrait_web;
 pub mod source_serveur;
+pub mod suivi_web;
 pub mod vente_en_ligne;
 
 use std::collections::BTreeMap;

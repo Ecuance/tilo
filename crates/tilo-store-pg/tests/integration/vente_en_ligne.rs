@@ -20,11 +20,11 @@ use tilo_store_pg::{ChaineServeur, DepotPg, ErreurDepot};
 use crate::commun::base_neuve;
 
 /// Lundi 2027-01-04, 09:00 à Paris.
-const MATIN: &str = "2027-01-04T08:00:00.000Z";
+pub(crate) const MATIN: &str = "2027-01-04T08:00:00.000Z";
 /// Créneau de 12:00 à 12:15 (Paris).
-const MIDI: &str = "2027-01-04T11:00:00.000Z";
+pub(crate) const MIDI: &str = "2027-01-04T11:00:00.000Z";
 
-fn h(texte: &str) -> Horodatage {
+pub(crate) fn h(texte: &str) -> Horodatage {
     Horodatage::depuis_rfc3339(texte).unwrap()
 }
 
@@ -32,7 +32,7 @@ fn cle(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
 }
 
-fn auteur() -> AuteurAction {
+pub(crate) fn auteur() -> AuteurAction {
     AuteurAction::nouveau("RESP-1", "RESPONSABLE", OrigineAction::Cli, false).unwrap()
 }
 
@@ -66,7 +66,7 @@ fn definition(capacite: u16) -> DefinitionSite {
     }
 }
 
-async fn site(depot: &DepotPg, capacite: u16) -> ChaineServeur {
+pub(crate) async fn site(depot: &DepotPg, capacite: u16) -> ChaineServeur {
     let srv = serveur();
     depot.enroler_serveur(&srv).await.unwrap();
     depot
@@ -76,7 +76,7 @@ async fn site(depot: &DepotPg, capacite: u16) -> ChaineServeur {
     srv
 }
 
-fn commande(n: u32, cafes: i64, mode: ModePaiementWeb) -> NouvelleCommandeWeb {
+pub(crate) fn commande(n: u32, cafes: i64, mode: ModePaiementWeb) -> NouvelleCommandeWeb {
     let demandes = [LigneDemandeeDto {
         code_article: "CAFE".to_owned(),
         quantite_milli: cafes * 1000,
@@ -105,7 +105,7 @@ fn commande(n: u32, cafes: i64, mode: ModePaiementWeb) -> NouvelleCommandeWeb {
     }
 }
 
-async fn creer(depot: &DepotPg, n: u32, mode: ModePaiementWeb) -> CommandeWeb {
+pub(crate) async fn creer(depot: &DepotPg, n: u32, mode: ModePaiementWeb) -> CommandeWeb {
     match depot
         .creer_commande_web(&commande(n, 1, mode))
         .await
@@ -117,7 +117,7 @@ async fn creer(depot: &DepotPg, n: u32, mode: ModePaiementWeb) -> CommandeWeb {
 }
 
 /// Places du créneau de midi.
-async fn places(depot: &DepotPg) -> u32 {
+pub(crate) async fn places(depot: &DepotPg) -> u32 {
     let jour = DateMetier::nouvelle(2027, 1, 4).unwrap();
     depot
         .creneaux_libres("SHOP1", jour, h(MATIN))
@@ -128,7 +128,7 @@ async fn places(depot: &DepotPg) -> u32 {
         .map_or(0, |c| c.places)
 }
 
-async fn nombre(depot: &DepotPg, table: &'static str) -> i64 {
+pub(crate) async fn nombre(depot: &DepotPg, table: &'static str) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM web.{table}"
     )))
@@ -493,12 +493,14 @@ async fn update_delete_truncate_interdits() {
     .fetch_all(depot.pool())
     .await
     .unwrap();
-    assert_eq!(droits.len(), 7);
+    assert_eq!(droits.len(), 12);
     for (table, supprime, reecrit, lecture) in droits {
         let client = table == "commande_client";
+        // Empreintes des secrets de suivi : sans usage pour la lecture.
+        let cachee = client || table == "commande_suivi";
         assert_eq!(
             (supprime, reecrit, lecture),
-            (client, false, !client),
+            (client, false, !cachee),
             "{table}"
         );
     }

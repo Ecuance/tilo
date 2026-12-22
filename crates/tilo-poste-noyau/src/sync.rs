@@ -192,6 +192,12 @@ pub(crate) fn operation_refusee(e: &ErreurSync) -> bool {
     statut_refus(e).is_some_and(|s| (400..500).contains(&s) && ![408, 423, 429].contains(&s))
 }
 
+/// Route inconnue du serveur (version antérieure). L'URL ne cite aucun objet : un 404 ne peut
+/// venir que de là.
+pub(crate) fn route_absente(e: &ErreurSync) -> bool {
+    statut_refus(e) == Some(404)
+}
+
 /// Message affiché à l'opérateur : cause et conduite à tenir, puis détail technique. La vente
 /// hors ligne n'est jamais arrêtée par ces refus (TECH-NUM-01).
 pub(crate) fn message_operateur(e: &ErreurSync) -> String {

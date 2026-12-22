@@ -42,10 +42,10 @@ use tilo_store_pg::borne::DemandeBorne;
 use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement};
 use tilo_sync::{ClientSync, ConfigSync};
 
-const SERVEUR: &str = "SRV-E01";
+pub(crate) const SERVEUR: &str = "SRV-E01";
 
 /// Redémarre le poste après une coupure, avec le jeu de catalogue déjà chargé.
-fn redemarrer(b: &Banc, catalogue: &Arc<CatalogueReferentiel>) -> PosteNoyau {
+pub(crate) fn redemarrer(b: &Banc, catalogue: &Arc<CatalogueReferentiel>) -> PosteNoyau {
     let services = Services {
         catalogue: catalogue.clone(),
         ..b.services()
@@ -55,7 +55,7 @@ fn redemarrer(b: &Banc, catalogue: &Arc<CatalogueReferentiel>) -> PosteNoyau {
     p
 }
 
-struct Autorite {
+pub(crate) struct Autorite {
     params: CertificateParams,
     cle: KeyPair,
     der: CertificateDer<'static>,
@@ -69,7 +69,7 @@ fn params(sans: Vec<String>, cn: &str) -> CertificateParams {
 }
 
 impl Autorite {
-    fn nouvelle(nom: &str) -> Self {
+    pub(crate) fn nouvelle(nom: &str) -> Self {
         let cle = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
         let mut p = params(Vec::new(), nom);
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -81,13 +81,13 @@ impl Autorite {
         }
     }
 
-    fn racines(&self) -> RootCertStore {
+    pub(crate) fn racines(&self) -> RootCertStore {
         let mut r = RootCertStore::empty();
         r.add(self.der.clone()).unwrap();
         r
     }
 
-    fn emettre(
+    pub(crate) fn emettre(
         &self,
         cn: &str,
         sans: Vec<String>,
@@ -102,12 +102,12 @@ impl Autorite {
     }
 }
 
-async fn base_neuve() -> Option<DepotPg> {
+pub(crate) async fn base_neuve(objet: &str) -> Option<DepotPg> {
     let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
         eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
         return None;
     };
-    let nom = format!("tilo_poste_borne_{}", std::process::id());
+    let nom = format!("tilo_poste_borne_{}{objet}", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();
     // Nom construit localement (pid) : pas d'entrée externe.
@@ -118,7 +118,7 @@ async fn base_neuve() -> Option<DepotPg> {
     Some(depot)
 }
 
-fn parametres() -> ParametresVente {
+pub(crate) fn parametres() -> ParametresVente {
     ParametresVente {
         etablissement: "E01".to_owned(),
         territoire: TerritoireTva::Metropole,
@@ -128,7 +128,7 @@ fn parametres() -> ParametresVente {
 }
 
 /// Auteur des écritures de test (LEG-INALT-02).
-fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
+pub(crate) fn auteur_test() -> tilo_fiscal::auteur::AuteurAction {
     tilo_fiscal::auteur::AuteurAction::nouveau(
         "ADMIN-1",
         "ADMIN",
@@ -169,7 +169,7 @@ fn catalogue_portees() -> tilo_referentiel::import::FichierCatalogue {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
-    let Some(depot) = base_neuve().await else {
+    let Some(depot) = base_neuve("").await else {
         return;
     };
     let b = Banc::nouveau();

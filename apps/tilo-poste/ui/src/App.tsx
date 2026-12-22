@@ -16,6 +16,7 @@ import {Paiement} from './ecrans/Paiement';
 import {Rapports} from './ecrans/Rapports';
 import {RefusDemarrage} from './ecrans/RefusDemarrage';
 import {Salle} from './ecrans/Salle';
+import {Retraits} from './ecrans/Retraits';
 import {Tables} from './ecrans/Tables';
 import {TicketRemis} from './ecrans/TicketRemis';
 import {Tickets} from './ecrans/Tickets';
@@ -34,7 +35,7 @@ import {
   type VueTicket,
 } from './ipc/contrat';
 
-type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'salle' | 'tables' | 'especes' | 'fermeture' | 'rapports' | 'z';
+type Ecran = 'vente' | 'paiement' | 'ticket' | 'tickets' | 'salle' | 'tables' | 'retraits' | 'especes' | 'fermeture' | 'rapports' | 'z';
 
 /** Racine du poste de caisse : l'état affiché est toujours celui renvoyé par Rust. */
 export function App({horsTauriAutorise = false}: {horsTauriAutorise?: boolean}) {
@@ -252,6 +253,8 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
         }}
       />
     );
+  } else if (ecran === 'retraits') {
+    contenu = <Retraits onPanier={setPanier} onEncaisser={() => setEcran('vente')} />;
   } else if (ecran === 'tables') {
     contenu = <Tables onPanier={setPanier} onEncaisser={() => setEcran('vente')} />;
   } else if (ecran === 'especes') {
@@ -297,6 +300,7 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
             {onglet('tickets', 'Tickets', session !== null)}
             {onglet('salle', 'Salle', session !== null)}
             {onglet('tables', 'Bornes', session !== null)}
+            {onglet('retraits', 'Site', session !== null)}
             {onglet('especes', 'Espèces', session !== null)}
             {onglet('fermeture', 'Fermeture', session !== null)}
             {onglet('rapports', 'Rapports')}
