@@ -44,15 +44,15 @@ Compteurs **générés** à partir des tables ci-dessous par `bun scripts/compte
 
 | Compteur | Total | Lot 1 | Lot 2 | Lot 3 |
 |---|---|---|---|---|
-| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **164** | 42 | 88 | 34 |
-| dont tranchées | **41** | 28 | 12 | 1 |
-| dont **ouvertes** | **123** | 14 | 76 | 33 |
+| Décisions du registre (§ 2.1 et § 2.4, après fusion des doublons) | **170** | 42 | 94 | 34 |
+| dont tranchées | **46** | 28 | 17 | 1 |
+| dont **ouvertes** | **124** | 14 | 77 | 33 |
 | Décisions de MS déjà tranchées (§ 2.2, hors lot) | 2 | — | — | — |
 
 | Décideur des décisions tranchées | Nombre | Décisions |
 |---|---|---|
 | utilisateur | 22 | D-CERT-04, D-STO-06, D-STO-09, D-STO-13, D-INA-01, D-INA-10, D-CLO-05, D-CLO-06, D-CLO-10, D-IHM-01, D-IHM-02, D-IHM-03, D-IHM-04, D-MET-02, D-MET-04, D-MET-09, D-MET-14, D-MET-21, D-ARB-01, D-ARB-02, D-REF-06, D-MCP-02 |
-| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 23 | D-CERT-01, D-CERT-02, D-CERT-03, D-STO-18, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-CAT-31, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07, D-RES-01, D-RES-02, D-RES-03, D-RES-04, D-RES-05 |
+| délégation IA (assistant, sur délégation explicite de l'utilisateur) | 24 | D-CERT-01, D-CERT-02, D-CERT-03, D-STO-18, D-INA-02, D-INA-04, D-INA-12, D-CLO-04, D-CLO-08, D-MET-03, D-MET-05, D-MET-06, D-MET-10, D-CAT-31, D-INT-01, D-BOR-01, D-BOR-02, D-BOR-04, D-BOR-07, D-RES-01, D-RES-02, D-RES-03, D-RES-04, D-RES-05 |
 
 <!-- compteurs:fin -->
 
@@ -265,6 +265,18 @@ Notation des dépendances : « X » = dépend de X ; « ← X » = X dépend de 
 | D-RES-06 | Restauration | Commandes ouvertes des tables | a) sur le poste propriétaire seulement (fichier JSON non fiscal par source, comme les paniers en attente), D-MET-18 a sans copie serveur en V1 ; b) copie de partage serveur | **a)** en V1 — **reste ouverte** pour b) (affichage des tables ouvertes sur tous les postes, critère de F-RES-01) | C | non | 2 | D-MET-18 | `tilo-poste-noyau` |
 
 ---
+
+### 2.5 Décisions d'exploitation du poste et du serveur (D-EXP, lot L)
+
+| ID | Domaine | Intitulé | Options | Défaut recommandé | Impact | Bloquant noyau | Lot | Dépendances | Source |
+|---|---|---|---|---|---|---|---|---|---|
+| D-EXP-01 | Exploitation | Chiffrement des sauvegardes du poste (F-ADM-04) | a) copie SQLite vérifiée dans le répertoire du poste, protégée par le système ; b) chiffrement AES-256-GCM, clé dérivée par HKDF-SHA-512 d'un secret de l'établissement ; c) b) et copie hors du poste | **a)** au MVP (l'intégrité reste prouvée par le chaînage et les signatures, la sauvegarde n'est jamais une archive) ; **b)** avant la mise en production — **reste ouverte** | S, P | non | 3 | ADR 0001 | [couverture MVP](specifications/couverture-mvp.md) |
+| D-EXP-02 | Exploitation | Fréquence et rétention des sauvegardes du poste | a) après chaque Z et à la demande, 7 conservées ; b) en plus, toutes les N heures | **Tranché le 2026-12-22 (délégation) : a)** ; la purge ne touche que des copies, jamais la base | P | non | 2 | D-EXP-01 | crates/tilo-poste-noyau/src/noyau/exploitation.rs |
+| D-EXP-03 | Exploitation | Période de la vérification d'intégrité (F-FIS-06) | a) poste toutes les 4 h, serveur par l'outil `integrite_controler` planifié chaque jour ; b) tâche serveur intégrée | **a)** au MVP ; b) avec la supervision (F-ADM-05) — **reste ouverte** pour le serveur | S | non | 2 | F-ADM-05 | apps/tilo-poste/src-tauri/src/service.rs |
+| D-EXP-04 | Sécurité | Délai de verrouillage automatique du poste (F-SEC-03) | a) 3 min fixes ; b) paramètre d'établissement | **a)** au MVP ; b) avec les paramètres d'établissement — **reste ouverte** | métier | non | 2 | — | apps/tilo-poste/ui/src/App.tsx |
+| D-EXP-05 | Exploitation | Plancher de restauration du poste (F-ADM-04, TECH-HORO-01) | a) restauration refusée sous le dernier accusé du serveur et sous une base courante lisible plus longue ; b) restauration libre tracée | **Tranché le 2026-12-22 (délégation) : a)** ; les enregistrements postérieurs à la sauvegarde et jamais accusés sont perdus et le JET `RESTAURATION` le consigne ; responsable exigé | C, S | non | 2 | — | crates/tilo-store-local/src/sauvegarde.rs |
+| D-EXP-06 | Inaltérabilité | Forme de l'ancrage externe (F-FIS-15) | a) document `TILO-ANCRAGE/1` horodaté RFC 3161 et déposé en WORM, contrôlé par `tilo-verify export --ancrage` ; b) en plus, enregistrement `ANCRAGE` de `SRV-A` avec racine Merkle des têtes et des clôtures du jour (MS § 3.4.6) | **a)** livré ; **b)** reste à faire (changement de canon `SRV-A`, nouvelle justification à évaluer) — **reste ouverte** | C, S | non | 3 | D-A07 | crates/tilo-archivage/src/ancrage.rs |
+| D-EXP-07 | Formats | Heure d'été du poste (F-ACC-06) | a) règle de l'Union européenne codée pour les fuseaux de l'Union, décalage fixe ailleurs (outre-mer) ; b) base IANA embarquée | **a)** (règle stable depuis la directive 2000/84/CE) ; b) si la suppression du changement d'heure est adoptée — **reste ouverte** | métier | non | 3 | — | crates/tilo-poste-noyau/src/services.rs |
 
 ## 3. Doublons et décisions liées fusionnés
 

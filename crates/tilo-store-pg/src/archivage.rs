@@ -125,6 +125,30 @@ pub struct DonneesArchive {
 }
 
 impl DepotPg {
+    /// Têtes de toutes les chaînes réelles (`fiscal.tete_chaine`), triées par source : matière
+    /// de l'ancrage externe périodique (F-FIS-15). Le mode école n'est jamais ancré (règle 4).
+    pub async fn tetes_chaines(&self) -> Result<Vec<(SourceId, Seq, Empreinte512)>, ErreurDepot> {
+        let lignes = sqlx::query(
+            "SELECT source_id, dernier_seq, dernier_hash FROM fiscal.tete_chaine \
+             WHERE dernier_seq > 0 ORDER BY source_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut tetes = Vec::new();
+        for l in lignes {
+            let id: String = l.try_get("source_id")?;
+            let source = SourceId::nouveau(&id).map_err(donnee)?;
+            if source.mode() != tilo_fiscal::domaine::Mode::Reel {
+                continue;
+            }
+            let seq: i64 = l.try_get("dernier_seq")?;
+            let seq = Seq::depuis_lecture(vers_u64(seq)?).map_err(donnee)?;
+            let hash: Vec<u8> = l.try_get("dernier_hash")?;
+            tetes.push((source, seq, empreinte(&hash)?));
+        }
+        Ok(tetes)
+    }
+
     /// Archive d'exercice (`A`) la plus récente de `SRV-A`, s'il en existe une.
     async fn archive_precedente(
         &self,

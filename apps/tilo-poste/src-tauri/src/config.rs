@@ -12,7 +12,7 @@ use tilo_fiscal::cloture::{Exercice, ParametresCloture};
 use tilo_fiscal::numerotation::{Siren, SourceId};
 use tilo_fiscal::temps::DateMetier;
 use tilo_fiscal::ticket::Etablissement;
-use tilo_poste_noyau::HorlogeSysteme;
+use tilo_poste_noyau::{HorlogeFuseau, RegleHeureEte};
 
 use crate::erreurs::ErreurDemarrage;
 
@@ -180,7 +180,8 @@ pub struct ConfigFichier {
     pub exercices_suivants: Vec<ExerciceFichier>,
     /// Fuseau recopié dans les Z (`Europe/Paris`).
     pub fuseau: String,
-    /// Décalage local fixe en minutes (limite connue de `HorlogeSysteme` : pas d'heure d'été).
+    /// Décalage local d'hiver en minutes ; l'heure d'été est appliquée selon `fuseau`
+    /// (`Europe/Paris` : règle de l'Union européenne, F-ACC-06).
     pub decalage_minutes: i16,
     /// Heure de coupure de la journée commerciale (`HH:MM`) ; c'est aussi l'heure du Z
     /// automatique (D-CLO-01).
@@ -368,10 +369,12 @@ impl ConfigFichier {
         Ok(h * 60 + m)
     }
 
-    /// Horloge système selon le décalage et la coupure configurés.
-    pub fn horloge(&self) -> Result<HorlogeSysteme, String> {
-        Ok(HorlogeSysteme {
-            tz_min: self.decalage_minutes,
+    /// Horloge système selon le fuseau (heure d'été), le décalage d'hiver et la coupure
+    /// configurés (F-ACC-06).
+    pub fn horloge(&self) -> Result<HorlogeFuseau, String> {
+        Ok(HorlogeFuseau {
+            tz_hiver_min: self.decalage_minutes,
+            heure_ete: RegleHeureEte::du_fuseau(&self.fuseau),
             coupure_min: self.coupure_minutes()?,
         })
     }

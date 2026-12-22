@@ -620,6 +620,17 @@ impl<M: ModeCloture> Chaine<M> {
         self.lot(|lot| lot.ecrire_jet(ev, meta))
     }
 
+    /// Recul de `candidat` par rapport au dernier enregistrement, au-delà de la tolérance de la
+    /// politique (INV-INALT-09, TECH-HORO-01).
+    pub(crate) fn horloge_en_recul(&self, candidat: Horodatage) -> Option<ReculHorloge> {
+        controler_horodatage(
+            self.dernier_horodatage,
+            candidat,
+            self.politique.tolerance_horloge_ms(),
+        )
+        .err()
+    }
+
     /// Tête de la chaîne (genèse si vide).
     pub(crate) fn tete(&self) -> Result<VueTete, ErreurNoyau> {
         let etat = self

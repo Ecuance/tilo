@@ -55,4 +55,8 @@ bloque: string | null,
  * Journée commerciale réelle antérieure à aujourd'hui dont le Z n'est pas fait (Z de
  * secours à produire, CL § 5.2) : à afficher « Journée du … non clôturée ».
  */
-journee_non_cloturee: string | null, };
+journee_non_cloturee: string | null, 
+/**
+ * Caisse verrouillée (F-SEC-03) : panier conservé, déverrouillage par `CONNEXION`.
+ */
+verrouille: boolean, };

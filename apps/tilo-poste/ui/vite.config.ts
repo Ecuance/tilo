@@ -20,5 +20,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // Écrans complets (Astryx) : marges larges pour rester stable quand la machine compile en
+    // parallèle (plusieurs agents) ; un test lent n'est pas relancé (CLAUDE.md).
+    testTimeout: 30_000,
   },
 });

@@ -327,6 +327,7 @@ impl PosteNoyau {
     /// Rapport X du mode courant (non fiscal, sans remise à zéro) : JET `RAPPORT_X` puis, si
     /// demandé, impression ; un échec de l'imprimante est tracé (`PERIPHERIQUE_ERREUR`) et
     /// signalé dans la vue, sans erreur.
+    // F-SES-05 : Rapport X.
     pub fn rapport_x(&self, imprimer: bool) -> Result<VueRapportX, ErreurNoyau> {
         let _file = self
             .peripheriques

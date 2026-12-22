@@ -83,6 +83,7 @@ impl MoyensPaiement {
 
 /// Règlement saisi (avant calcul du rendu).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+// F-PAI-03 : CB par TPE autonome.
 pub struct ReglementSaisi {
     /// Code du moyen.
     pub moyen: Code,
@@ -114,6 +115,7 @@ impl Reglement {
     }
 }
 
+// F-PAI-02 : Paiement fractionné.
 fn figer(saisis: &[ReglementSaisi]) -> Vec<Reglement> {
     saisis
         .iter()
@@ -134,6 +136,7 @@ fn figer(saisis: &[ReglementSaisi]) -> Vec<Reglement> {
 ///   partant du dernier règlement saisi, sans dépasser l'apport des espèces (I-VEN-07) ;
 /// - total < 0 (correction) : montants < 0 sur des moyens `remboursement_autorise`,
 ///   remboursement **exact**, aucun rendu.
+// F-PAI-01 : Espèces et rendu.
 pub fn calculer_rendu(
     total: Montant,
     saisis: &[ReglementSaisi],

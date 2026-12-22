@@ -150,6 +150,31 @@ Signature des images : les images ne sont **pas signées** pour l'instant. La si
 suivie par la décision ouverte **D-DEP-01** ([registre](../decisions-ouvertes.md)), à rapprocher
 de D-IHM-06. Les attestations de provenance et le SBOM ne remplacent pas une signature.
 
+## Sauvegarde et restauration du serveur (F-ADM-04)
+
+La sauvegarde protège contre la perte du serveur ; elle n'est **jamais** une archive fiscale
+(l'archive annuelle scellée reste l'unique preuve à conserver 10 ans, CLAUDE.md règles 6 et 7).
+
+1. **Sauvegarde continue** : archivage des WAL et sauvegarde de base périodique de PostgreSQL
+   18 par un outil générique (pgBackRest, ou `pg_basebackup` + `archive_command`), dépôt
+   chiffré AES-256 hors du serveur (D-EXP-01), sauvegarde complète au moins hebdomadaire.
+2. **Test mensuel de restauration** sur une instance isolée, suivi des contrôles du point 4.
+3. **Restauration** : serveur et back-office arrêtés, restauration de la dernière sauvegarde
+   cohérente (point dans le temps le plus récent), **jamais** de modification manuelle des
+   tables du schéma `fiscal`.
+4. **Vérification avant remise en service** (rien n'est rouvert tant qu'elle échoue) :
+   - export de contrôle puis `tilo-verify export <répertoire> --ancrage <dernier ancrage>` :
+     code 1 `ANCRAGE_TRONCATURE` signifie que la restauration a perdu des enregistrements
+     déjà ancrés (le dernier ancrage, horodaté RFC 3161, est relu dans le seau WORM) ;
+   - ou l'outil MCP `integrite_controler`, puis `ancrage_produire` pour un nouvel ancrage.
+5. **Postes** : ils détiennent la suite de leurs chaînes. Une restauration serveur antérieure
+   à des lots déjà accusés crée un écart que l'ingestion refuse (trou) et inscrit au JET ; la
+   resynchronisation à partir de la tête serveur reste à outiller (voir
+   [couverture MVP](../specifications/couverture-mvp.md), F-ADM-04).
+6. **Traçabilité** : consigner la restauration (date, point restauré, opérateur, résultat de
+   `tilo-verify`) dans le registre d'exploitation ; l'événement JET `RESTAURATION` côté
+   serveur reste à implémenter.
+
 ## Variables d'environnement
 
 Celles de chaque application, documentées dans leur README :

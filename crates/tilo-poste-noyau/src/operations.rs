@@ -288,6 +288,7 @@ pub(crate) fn jet<M: ModeCloture>(
 
 /// `VERSION_LOGICIEL` : justifie un changement de version logicielle dans la chaîne
 /// (INV-INALT-14, CLAUDE.md règle 10).
+// F-FIS-14 : Version logicielle tracée.
 pub(crate) fn justifier_version<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
@@ -326,6 +327,7 @@ fn session_ouverte<M: ModeCloture>(c: &Chaine<M>) -> Result<RefSession, ErreurNo
 }
 
 /// Ouverture d'une session de caisse avec fond compté (CL § 3.4, INV-CLO-14).
+// F-SES-01 : Ouverture de session avec fond.
 pub(crate) fn ouvrir_session<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
@@ -516,6 +518,7 @@ pub(crate) fn fermer_session<M: ModeCloture>(
 
 /// Scelle un ticket validé (vente ou correction) et le stocke atomiquement ; il entre de fait
 /// dans la file d'envoi (outbox = base locale, MS § 3.7).
+// F-ENC-11 : Validation atomique du ticket.
 pub(crate) fn vendre<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
@@ -650,6 +653,7 @@ fn miroir_contre_passation<M: ModeCloture>(
     lot.ecrire_jet(&ev, &x.meta())
 }
 
+// F-COR-01 : Annulation totale.
 fn correction<M: ModeCloture>(
     c: &Chaine<M>,
     x: &Ctx<'_>,
@@ -683,6 +687,7 @@ fn correction<M: ModeCloture>(
 
 /// Annulation totale : contre-passation exacte, nouvelle écriture qui référence l'original
 /// (LEG-INALT-02, INV-INALT-05/06). Jamais de suppression.
+// F-COR-02 : Retour partiel ligne à ligne.
 pub(crate) fn annuler<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,
@@ -761,6 +766,7 @@ pub(crate) fn demande_retour(num: u32, quantite_milli: i64) -> Result<DemandeRet
 /// - M en cascade le dernier jour du mois ; sinon la M est **différée** et émise par le
 ///   rattrapage à la première action du mois suivant, même si le dernier jour n'a pas de Z.
 ///   `cascade_mensuelle` (compatibilité IPC) force (`true`) ou interdit (`false`) la M immédiate.
+// F-SES-06 : Z de source journalier.
 pub(crate) fn cloture_z<M: ModeCloture>(
     c: &mut Chaine<M>,
     x: &Ctx<'_>,

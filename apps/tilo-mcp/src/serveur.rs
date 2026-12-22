@@ -28,7 +28,7 @@ use crate::parametres::{
     PropositionRegleTva, PropositionTaux, Publication, RefusPropositions, ReservationCategorie,
     Seuil, SourceFacultative, ValidationPropositions, VerificationArchive,
 };
-use crate::{consultation, diagnostic, gestion, organisation};
+use crate::{consultation, diagnostic, gestion, justification, organisation};
 
 /// Instructions données à l'agent à l'initialisation.
 pub const INSTRUCTIONS: &str = "Serveur d'administration de Tilo (caisse conforme CGI art. 286 I 3° bis). \
@@ -936,6 +936,41 @@ impl ServeurMcp {
         Parameters(p): Parameters<ProductionArchive>,
     ) -> Result<CallToolResult, ErrorData> {
         self.executer("archive_produire", move |c| gestion::archive_produire(c, p))
+            .await
+    }
+
+    /// Ancre les têtes de toutes les chaînes (F-FIS-15) : document TILO-ANCRAGE/1 horodaté
+    /// RFC 3161, déposé en WORM si configuré ; à appeler chaque jour (tâche planifiée).
+    #[tool(
+        name = "ancrage_produire",
+        annotations(
+            title = "Ancrer les têtes de chaîne",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn ancrage_produire(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("ancrage_produire", gestion::ancrage_produire)
+            .await
+    }
+
+    /// Dossier de justification fiscale (F-FIS-20) : version et empreinte du périmètre fiscal,
+    /// fichiers du périmètre, CHANGELOG-FISCAL, matrice de traçabilité, contrôle d'intégrité,
+    /// avec un manifeste SHA-512.
+    #[tool(
+        name = "dossier_justification",
+        annotations(
+            title = "Dossier de justification",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn dossier_justification(&self) -> Result<CallToolResult, ErrorData> {
+        self.executer("dossier_justification", justification::dossier)
             .await
     }
 

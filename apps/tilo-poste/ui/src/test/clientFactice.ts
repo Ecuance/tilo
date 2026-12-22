@@ -68,6 +68,7 @@ export function etatPoste(modif: Partial<EtatPoste> = {}): EtatPoste {
     derniere_erreur_sync: null,
     bloque: null,
     journee_non_cloturee: null,
+    verrouille: false,
     ...modif,
   };
 }
@@ -93,6 +94,7 @@ export function demarrage(modif: Partial<VueDemarrage> = {}): VueDemarrage {
       ],
       synchronisation: {active: false, demarree: false, url_serveur: null, erreur: null},
     },
+    sauvegarde_disponible: null,
     ...modif,
   };
 }

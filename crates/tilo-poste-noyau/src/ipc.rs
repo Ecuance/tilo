@@ -8,6 +8,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+mod exploitation;
+pub use exploitation::{
+    MotifVerrouillageDto, VueFichierSauvegarde, VueHeureCorrigee, VueSauvegarde,
+    VueVerificationIntegrite,
+};
+
 /// Mode d'exploitation affiché.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -139,6 +145,30 @@ pub enum Requete {
     },
     /// Déconnexion (JET `DECONNEXION`).
     Deconnexion,
+    /// Verrouillage de la caisse sans perte du panier (F-SEC-03, JET `DECONNEXION`).
+    Verrouiller {
+        /// Motif (demande de l'opérateur ou inactivité).
+        motif: MotifVerrouillageDto,
+    },
+    /// Changement rapide d'opérateur (F-SEC-03, `DECONNEXION` puis `CONNEXION`), panier
+    /// conservé.
+    ChangerOperateur {
+        /// Identifiant du nouvel opérateur.
+        operateur_id: String,
+        /// PIN (jamais journalisé).
+        pin: String,
+    },
+    /// Correction de l'heure confirmée par un responsable (TECH-HORO-01, `HEURE_CORRIGEE`).
+    CorrigerHeure {
+        /// Responsable.
+        responsable_id: String,
+        /// PIN du responsable.
+        pin: String,
+    },
+    /// Sauvegarde vérifiée des bases du poste (F-ADM-04).
+    Sauvegarder,
+    /// Vérification d'intégrité complète des bases du poste (F-FIS-06).
+    VerifierIntegrite,
     /// Ouverture d'une session de caisse avec fond compté.
     OuvrirSession {
         /// Fond de caisse.
@@ -746,6 +776,9 @@ pub struct EtatPoste {
     /// secours à produire, CL § 5.2) : à afficher « Journée du … non clôturée ».
     #[serde(default)]
     pub journee_non_cloturee: Option<String>,
+    /// Caisse verrouillée (F-SEC-03) : panier conservé, déverrouillage par `CONNEXION`.
+    #[serde(default)]
+    pub verrouille: bool,
 }
 
 /// Réponse du noyau. Sérialisée `{"type": "...", "donnees": ...}`.
@@ -759,6 +792,12 @@ pub enum Reponse {
     Etat(Box<EtatPoste>),
     /// Opérateur connecté.
     Operateur(VueOperateur),
+    /// Sauvegarde vérifiée (F-ADM-04).
+    Sauvegarde(VueSauvegarde),
+    /// Heure corrigée (TECH-HORO-01).
+    HeureCorrigee(VueHeureCorrigee),
+    /// Vérification d'intégrité (F-FIS-06).
+    VerificationIntegrite(VueVerificationIntegrite),
     /// Session ouverte (après ouverture ou mouvement).
     Session(VueSession),
     /// Panier.

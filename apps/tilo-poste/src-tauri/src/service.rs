@@ -4,7 +4,7 @@
 //! écriture fiscale (évaluations, journal des tickets émis).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
 use tilo_domain::reglement::{MoyensPaiement, ReglementSaisi, calculer_rendu};
@@ -15,12 +15,17 @@ use tilo_poste_noyau::ipc::{
     ComptageDto, FiltreTicketsDto, LigneRetourDto, ReglementDto, Reponse, Requete, VueTicket,
 };
 use tilo_poste_noyau::{
-    ConfigPoste, ErreurIpc, Horloge, OrigineClotureAuto, PosteNoyau, Services, TacheClotureAuto,
-    TacheSync,
+    ConfigPoste, DemandeRestauration, ErreurIpc, Horloge, OrigineClotureAuto, PosteNoyau, Services,
+    TacheClotureAuto, TacheSync, TacheVerification, base_intacte, derniere_sauvegarde,
+    restaurer_poste,
 };
 
 /// Période du contrôle du Z automatique (précision du Z après l'heure de coupure).
 const PERIODE_CLOTURES_AUTO: Duration = Duration::from_secs(60);
+
+/// Période de la vérification d'intégrité complète des bases du poste (F-FIS-06) ; elle ne peut
+/// pas être désactivée sur des données réelles.
+const PERIODE_VERIFICATION_INTEGRITE: Duration = Duration::from_secs(4 * 3600);
 
 use crate::config::ConfigFichier;
 use crate::contrat::{
@@ -42,6 +47,9 @@ pub struct OptionsDemarrage {
     /// Démarrer le contrôle périodique du Z automatique (si `z_automatique` est configuré) ;
     /// le contrôle au démarrage (Z de secours) a lieu dans tous les cas.
     pub clotures_automatiques: bool,
+    /// Démarrer la vérification d'intégrité périodique (F-FIS-06) ; la vérification complète au
+    /// démarrage a lieu dans tous les cas.
+    pub verifications_periodiques: bool,
 }
 
 impl core::fmt::Debug for OptionsDemarrage {
@@ -60,6 +68,7 @@ impl OptionsDemarrage {
         OptionsDemarrage {
             synchronisation: true,
             clotures_automatiques: true,
+            verifications_periodiques: true,
             ..Self::default()
         }
     }
@@ -73,20 +82,30 @@ struct Poste {
     sync: Mutex<Option<TacheSync>>,
     /// Contrôle périodique du Z automatique (CL § 5.2).
     clotures_auto: Mutex<Option<TacheClotureAuto>>,
+    /// Vérification d'intégrité périodique (F-FIS-06).
+    verifications: Mutex<Option<TacheVerification>>,
 }
 
-/// Service géré par Tauri : poste démarré, ou refus de démarrer (poste bloqué).
-pub struct ServicePoste {
-    repertoire: PathBuf,
+/// État du service : poste démarré ou refus, et informations lues.
+struct Interne {
     infos: Option<VueInfosPoste>,
     etat: Result<Poste, ErreurIpc>,
+}
+
+/// Service géré par Tauri : poste démarré, ou refus de démarrer (poste bloqué). Un refus pour
+/// recul d'horloge ou base altérée peut être levé par un responsable (heure confirmée,
+/// restauration de la dernière sauvegarde vérifiée) : le poste redémarre alors sur place.
+pub struct ServicePoste {
+    repertoire: PathBuf,
+    options: OptionsDemarrage,
+    interne: RwLock<Interne>,
 }
 
 impl core::fmt::Debug for ServicePoste {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ServicePoste")
             .field("repertoire", &self.repertoire)
-            .field("pret", &self.etat.is_ok())
+            .field("pret", &self.interne.read().is_ok_and(|i| i.etat.is_ok()))
             .finish_non_exhaustive()
     }
 }
@@ -116,8 +135,11 @@ impl ServicePoste {
         tracing::error!(erreur = %e, "démarrage du poste refusé");
         ServicePoste {
             repertoire,
-            infos: None,
-            etat: Err(e.into()),
+            options: OptionsDemarrage::default(),
+            interne: RwLock::new(Interne {
+                infos: None,
+                etat: Err(e.into()),
+            }),
         }
     }
 
@@ -127,28 +149,55 @@ impl ServicePoste {
     /// un refus (base altérée, configuration, clés) est conservé et renvoyé à chaque commande.
     #[must_use]
     pub fn demarrer(repertoire: &Path, options: OptionsDemarrage) -> Self {
+        let interne = Self::lancer(repertoire, &options, None);
+        ServicePoste {
+            repertoire: repertoire.to_path_buf(),
+            options,
+            interne: RwLock::new(interne),
+        }
+    }
+
+    fn lancer(
+        repertoire: &Path,
+        options: &OptionsDemarrage,
+        correction_heure: Option<(&str, &str)>,
+    ) -> Interne {
         let mut infos = None;
-        let etat = Self::demarrer_poste(repertoire, &options, &mut infos).map_err(ErreurIpc::from);
+        let etat = Self::demarrer_poste(repertoire, options, &mut infos, correction_heure)
+            .map_err(ErreurIpc::from);
         if let Err(e) = &etat {
             tracing::error!(code = %e.code, message = %e.message, "démarrage du poste refusé");
         }
-        ServicePoste {
-            repertoire: repertoire.to_path_buf(),
-            infos,
-            etat,
+        Interne { infos, etat }
+    }
+
+    fn aujourd_hui(
+        options: &OptionsDemarrage,
+    ) -> Result<tilo_poste_noyau::InstantPoste, ErreurIpc> {
+        let defaut = tilo_poste_noyau::HorlogeFuseau {
+            tz_hiver_min: 60,
+            heure_ete: tilo_poste_noyau::RegleHeureEte::UnionEuropeenne,
+            coupure_min: 240,
+        };
+        match &options.horloge {
+            Some(h) => h.maintenant(),
+            None => defaut.maintenant(),
         }
+        .map_err(ErreurIpc::from)
     }
 
     fn demarrer_poste(
         repertoire: &Path,
         options: &OptionsDemarrage,
         infos: &mut Option<VueInfosPoste>,
+        correction_heure: Option<(&str, &str)>,
     ) -> Result<Poste, ErreurDemarrage> {
         std::fs::create_dir_all(repertoire)
             .map_err(|e| ErreurDemarrage::Repertoire(format!("{} : {e}", repertoire.display())))?;
         let chemin_cfg = repertoire.join(crate::config::NOM_FICHIER);
-        let defaut = tilo_poste_noyau::HorlogeSysteme {
-            tz_min: 60,
+        let defaut = tilo_poste_noyau::HorlogeFuseau {
+            tz_hiver_min: 60,
+            heure_ete: tilo_poste_noyau::RegleHeureEte::UnionEuropeenne,
             coupure_min: 240,
         };
         let aujourd_hui = match &options.horloge {
@@ -232,7 +281,13 @@ impl ServicePoste {
             signataires: Arc::new(cles::charger_ou_generer(repertoire, "reel")?),
             signataires_formation: Arc::new(cles::charger_ou_generer(repertoire, "formation")?),
         };
-        let noyau = PosteNoyau::demarrer(config, services)?;
+        let noyau = match correction_heure {
+            // TECH-HORO-01 : heure confirmée par un responsable (HEURE_CORRIGEE avant DEMARRAGE).
+            Some((responsable_id, pin)) => {
+                PosteNoyau::demarrer_avec_correction_heure(config, services, responsable_id, pin)?
+            }
+            None => PosteNoyau::demarrer(config, services)?,
+        };
         // Imprimante ESC/POS et tiroir-caisse (simulés par défaut, `peripheriques` du fichier).
         let peripheriques =
             tilo_poste_noyau::Peripheriques::depuis_config(fichier.peripheriques.clone())
@@ -286,23 +341,94 @@ impl ServicePoste {
                 }));
             }
         }
+        // Vérification d'intégrité périodique (F-FIS-06), en plus de celle du démarrage.
+        let verifications = options.verifications_periodiques.then(|| {
+            let n = noyau.clone();
+            tauri::async_runtime::block_on(async move {
+                n.demarrer_verifications_periodiques(PERIODE_VERIFICATION_INTEGRITE)
+            })
+        });
         Ok(Poste {
             noyau,
             moyens,
             operateurs: developpement::operateurs(),
             sync: Mutex::new(tache),
             clotures_auto: Mutex::new(clotures_auto),
+            verifications: Mutex::new(verifications),
         })
     }
 
-    fn poste(&self) -> Result<&Poste, ErreurIpc> {
-        self.etat.as_ref().map_err(Clone::clone)
+    fn lire(&self) -> Result<RwLockReadGuard<'_, Interne>, ErreurIpc> {
+        self.interne
+            .read()
+            .map_err(|_| erreur("VERROU", "verrou interne empoisonné"))
+    }
+
+    /// Redémarre le poste refusé, après une levée de blocage par un responsable.
+    fn relancer(&self, correction_heure: Option<(&str, &str)>) -> Result<VueDemarrage, ErreurIpc> {
+        let mut g = self
+            .interne
+            .write()
+            .map_err(|_| erreur("VERROU", "verrou interne empoisonné"))?;
+        if g.etat.is_ok() {
+            return Err(erreur("INTERDIT", "le poste est déjà démarré"));
+        }
+        *g = Self::lancer(&self.repertoire, &self.options, correction_heure);
+        drop(g);
+        Ok(self.demarrage())
+    }
+
+    /// Restaure la dernière sauvegarde vérifiée de chaque base altérée ou illisible (F-ADM-04),
+    /// sur accord d'un responsable, puis redémarre (JET RESTAURATION au démarrage).
+    fn restaurer(&self, responsable_id: &str, pin: &str) -> Result<VueDemarrage, ErreurIpc> {
+        if self.lire()?.etat.is_ok() {
+            return Err(erreur("INTERDIT", "le poste est déjà démarré"));
+        }
+        let inst = Self::aujourd_hui(&self.options)?;
+        let fichier = ConfigFichier::charger_ou_creer(&self.repertoire, inst.date_metier)
+            .map_err(ErreurIpc::from)?;
+        let auth = developpement::authentificateur();
+        let mut restaurees = 0;
+        for source in [fichier.source(), fichier.source_formation()] {
+            let source = source.map_err(|e| erreur("CONFIGURATION", e))?;
+            if base_intacte(&self.repertoire, &source) {
+                continue;
+            }
+            let Some(sauvegarde) = derniere_sauvegarde(&self.repertoire, &source) else {
+                return Err(erreur(
+                    "SAUVEGARDE_ABSENTE",
+                    format!("aucune sauvegarde de la base {source}"),
+                ));
+            };
+            restaurer_poste(
+                &DemandeRestauration {
+                    repertoire: &self.repertoire,
+                    source: &source,
+                    sauvegarde: &sauvegarde,
+                    plancher: &[],
+                    maintenant_ms: inst.horodatage.ms_unix(),
+                },
+                &auth,
+                responsable_id,
+                pin,
+            )
+            .map_err(ErreurIpc::from)?;
+            restaurees += 1;
+        }
+        if restaurees == 0 {
+            return Err(erreur(
+                "INTERDIT",
+                "aucune base à restaurer : les bases sont intègres",
+            ));
+        }
+        self.relancer(None)
     }
 
     /// Exécute une requête du noyau (commande `tilo`). `ARRET` est réservé à l'application
     /// (fermeture de la fenêtre).
     pub fn traiter(&self, requete: Requete) -> Result<Reponse, ErreurIpc> {
-        let p = self.poste()?;
+        let g = self.lire()?;
+        let p = g.etat.as_ref().map_err(Clone::clone)?;
         if matches!(requete, Requete::Arret) {
             return Err(erreur(
                 "INTERDIT",
@@ -322,12 +448,34 @@ impl ServicePoste {
 
     /// Exécute une requête de l'application (commande `poste`), sans écriture fiscale.
     pub fn traiter_poste(&self, requete: RequetePoste) -> Result<ReponsePoste, ErreurIpc> {
-        if matches!(requete, RequetePoste::Demarrage) {
-            return Ok(ReponsePoste::Demarrage(Box::new(self.demarrage())));
+        match &requete {
+            RequetePoste::Demarrage => {
+                return Ok(ReponsePoste::Demarrage(Box::new(self.demarrage())));
+            }
+            RequetePoste::CorrigerHeureDemarrage {
+                responsable_id,
+                pin,
+            } => {
+                let v = self.relancer(Some((responsable_id, pin)))?;
+                return Ok(ReponsePoste::Demarrage(Box::new(v)));
+            }
+            RequetePoste::RestaurerSauvegarde {
+                responsable_id,
+                pin,
+            } => {
+                let v = self.restaurer(responsable_id, pin)?;
+                return Ok(ReponsePoste::Demarrage(Box::new(v)));
+            }
+            _ => {}
         }
-        let p = self.poste()?;
+        let g = self.lire()?;
+        let p = g.etat.as_ref().map_err(Clone::clone)?;
         Ok(match requete {
-            RequetePoste::Demarrage => ReponsePoste::Demarrage(Box::new(self.demarrage())),
+            RequetePoste::Demarrage
+            | RequetePoste::CorrigerHeureDemarrage { .. }
+            | RequetePoste::RestaurerSauvegarde { .. } => {
+                return Err(erreur("INTERDIT", "requête de démarrage"));
+            }
             RequetePoste::Operateurs => ReponsePoste::Operateurs(p.operateurs.clone()),
             RequetePoste::Articles {
                 categorie,
@@ -354,19 +502,44 @@ impl ServicePoste {
     /// État de démarrage.
     #[must_use]
     pub fn demarrage(&self) -> VueDemarrage {
+        let (pret, refus, infos) = match self.interne.read() {
+            Ok(g) => (
+                g.etat.is_ok(),
+                g.etat.as_ref().err().cloned(),
+                g.infos.clone(),
+            ),
+            Err(_) => (
+                false,
+                Some(erreur("VERROU", "verrou interne empoisonné")),
+                None,
+            ),
+        };
+        // Dernière sauvegarde vérifiée de la base réelle, proposée au responsable en cas de refus.
+        let sauvegarde_disponible = refus
+            .as_ref()
+            .and(infos.as_ref())
+            .and_then(|i| tilo_fiscal::numerotation::SourceId::nouveau(&i.source).ok())
+            .and_then(|s| derniere_sauvegarde(&self.repertoire, &s))
+            .map(|p| p.display().to_string());
         VueDemarrage {
             version_contrat: VERSION_CONTRAT,
-            pret: self.etat.is_ok(),
-            refus: self.etat.as_ref().err().cloned(),
+            pret,
+            refus,
             repertoire: self.repertoire.display().to_string(),
-            infos: self.infos.clone(),
+            infos,
+            sauvegarde_disponible,
         }
     }
 
     /// Arrêt propre : synchronisation arrêtée, puis JET `ARRET` (sans lui, le prochain
     /// démarrage signale un arrêt anormal).
     pub fn arreter(&self) {
-        let Ok(p) = self.poste() else { return };
+        let Ok(g) = self.lire() else { return };
+        let Ok(p) = g.etat.as_ref() else { return };
+        let verifications = p.verifications.lock().ok().and_then(|mut s| s.take());
+        if let Some(t) = verifications {
+            tauri::async_runtime::block_on(t.arreter());
+        }
         let clotures = p.clotures_auto.lock().ok().and_then(|mut s| s.take());
         if let Some(t) = clotures {
             tauri::async_runtime::block_on(t.arreter());

@@ -544,6 +544,7 @@ fn mentions_legales(r: &mut Redacteur, t: &TicketCanonV1, document: &RefDocument
     }
 }
 
+// F-FIS-16 : Mentions légales et de certification.
 fn qr(r: &mut Redacteur, document: &RefDocument) {
     // Jamais de QR de vérification réel en formation (CL § 12.2).
     if r.formation {
@@ -559,6 +560,7 @@ fn qr(r: &mut Redacteur, document: &RefDocument) {
 }
 
 /// Met en page un ticket scellé selon un gabarit validé.
+// F-PER-01 : Imprimante ticket ESC/POS.
 pub fn rendre_ticket(
     ticket: &TicketCanonV1,
     document: &RefDocument,

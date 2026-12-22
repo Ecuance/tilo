@@ -2,6 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {Badge, Banner, Button, Dialog, Heading, HStack, Text, TextInput, Theme, VStack} from '@astryxdesign/core';
 import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 
+import {AccordResponsable} from './composants/AccordResponsable';
 import {BandeauDeveloppement} from './composants/BandeauDeveloppement';
 import {BandeauFormation} from './composants/BandeauFormation';
 import {Erreur} from './composants/Erreur';
@@ -82,11 +83,16 @@ function Demarrage() {
       <RefusDemarrage
         refus={demarrage.refus ?? {code: 'INATTENDUE', message: 'Poste non démarré.'}}
         repertoire={demarrage.repertoire}
+        sauvegardeDisponible={demarrage.sauvegarde_disponible}
+        onRedemarre={setDemarrage}
       />
     );
   }
   return <Poste demarrage={demarrage} />;
 }
+
+/** Délai d'inactivité avant le verrouillage automatique de la caisse (F-SEC-03). */
+export const DELAI_VERROUILLAGE_MS = 3 * 60 * 1000;
 
 const PANIER_VIDE: VuePanier = {
   mode: 'REEL',
@@ -111,6 +117,7 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
   const [ticket, setTicket] = useState<VueTicket | null>(null);
   const [formation, setFormation] = useState(false);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
+  const [confirmerHeure, setConfirmerHeure] = useState(false);
 
   const rafraichir = useCallback(async () => {
     try {
@@ -122,6 +129,29 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
       setErreur(versErreur(e));
     }
   }, [client]);
+
+  // F-SEC-03 : verrouillage automatique après inactivité ; le panier est conservé par Rust.
+  const connecte = etat?.operateur != null;
+  useEffect(() => {
+    if (!connecte) return undefined;
+    let minuterie = window.setTimeout(verrouillerInactif, DELAI_VERROUILLAGE_MS);
+    function verrouillerInactif() {
+      client
+        .verrouiller('INACTIVITE')
+        .catch((e: unknown) => setErreur(versErreur(e)))
+        .finally(() => void rafraichir());
+    }
+    const activite = () => {
+      window.clearTimeout(minuterie);
+      minuterie = window.setTimeout(verrouillerInactif, DELAI_VERROUILLAGE_MS);
+    };
+    const evenements = ['pointerdown', 'keydown'] as const;
+    evenements.forEach((e) => window.addEventListener(e, activite));
+    return () => {
+      window.clearTimeout(minuterie);
+      evenements.forEach((e) => window.removeEventListener(e, activite));
+    };
+  }, [client, connecte, rafraichir]);
 
   useEffect(() => {
     void rafraichir();
@@ -163,7 +193,22 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
 
   let contenu;
   if (!etat.operateur) {
-    contenu = <Connexion operateurs={operateurs} onConnecte={() => void rafraichir()} />;
+    contenu = (
+      <>
+        {etat.verrouille && (
+          <Banner
+            status="info"
+            title="Caisse verrouillée"
+            description={
+              etat.lignes_panier > 0
+                ? `Le panier en cours (${etat.lignes_panier} ligne(s)) est conservé : connectez-vous pour le reprendre.`
+                : 'Connectez-vous pour reprendre la vente.'
+            }
+          />
+        )}
+        <Connexion operateurs={operateurs} onConnecte={() => void rafraichir()} />
+      </>
+    );
   } else if (ecran === 'z') {
     contenu = <ClotureZ onCloture={() => void rafraichir()} />;
   } else if (ecran === 'rapports') {
@@ -276,6 +321,14 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
           ))}
         {etat.operateur && (
           <Button
+            label="Verrouiller"
+            className="tactile"
+            variant="ghost"
+            clickAction={() => action(() => client.verrouiller('OPERATEUR'))}
+          />
+        )}
+        {etat.operateur && (
+          <Button
             label="Déconnexion"
             className="tactile"
             variant="ghost"
@@ -295,8 +348,30 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
           />
         )}
         <Erreur erreur={erreur} onFermer={() => setErreur(null)} />
+        {erreur?.code === 'HORLOGE_RECULEE' && (
+          <Button
+            label="Confirmer l'heure actuelle (responsable)"
+            variant="secondary"
+            className="tactile"
+            onClick={() => setConfirmerHeure(true)}
+          />
+        )}
         {contenu}
       </main>
+      {confirmerHeure && (
+        <AccordResponsable
+          titre="Confirmer l'heure actuelle"
+          description="Le responsable confirme l'heure affichée par le poste. Aucun enregistrement n'est modifié ; la confirmation est inscrite au journal (HEURE_CORRIGEE)."
+          libelleAction="Confirmer"
+          onFermer={() => setConfirmerHeure(false)}
+          onAccord={async (a) => {
+            await client.corrigerHeure(a.responsable_id, a.pin);
+            setConfirmerHeure(false);
+            setErreur(null);
+            await rafraichir();
+          }}
+        />
+      )}
       {formation && (
         <DialogueFormation
           responsables={operateurs.filter((o) => o.role === 'RESPONSABLE')}

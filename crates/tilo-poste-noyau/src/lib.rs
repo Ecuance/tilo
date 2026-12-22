@@ -42,12 +42,16 @@ pub use noyau::{
     CommandeTiroir, MOYEN_CB, OrigineClotureAuto, PermisTiroir, SEUIL_TIROIR_SESSION,
     TacheClotureAuto, reference_reglement,
 };
+pub use noyau::{
+    DemandeRestauration, REPERTOIRE_SAUVEGARDES, SAUVEGARDES_CONSERVEES, TacheVerification,
+    base_intacte, derniere_sauvegarde, restaurer_poste,
+};
 pub use peripheriques::Peripheriques;
 pub use referentiel::CatalogueReferentiel;
 pub use services::{
     Authentificateur, AuthentificateurMemoire, Catalogue, CatalogueFixe, ConfigPoste, Horloge,
-    HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur, RoleOperateur,
-    Services, SignatairesLogiciels,
+    HorlogeFuseau, HorlogeManuelle, HorlogeSysteme, InstantPoste, JeuSignataires, Operateur,
+    RegleHeureEte, RoleOperateur, Services, SignatairesLogiciels,
 };
 pub use sync::{FileOutbox, TacheSync};
 /// Pilotes des périphériques (configuration, transports, rendu ESC/POS).

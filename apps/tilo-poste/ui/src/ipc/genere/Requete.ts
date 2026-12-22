@@ -6,6 +6,7 @@ import type { FiltreTicketsDto } from "./FiltreTicketsDto";
 import type { LigneRetourDto } from "./LigneRetourDto";
 import type { ModePartageDto } from "./ModePartageDto";
 import type { MotifTiroirDto } from "./MotifTiroirDto";
+import type { MotifVerrouillageDto } from "./MotifVerrouillageDto";
 import type { NatureMouvementDto } from "./NatureMouvementDto";
 import type { PartScissionDto } from "./PartScissionDto";
 import type { ReglementDto } from "./ReglementDto";
@@ -22,7 +23,27 @@ operateur_id: string,
 /**
  * PIN (jamais journalisé).
  */
-pin: string, } | { "type": "DECONNEXION" } | { "type": "OUVRIR_SESSION", 
+pin: string, } | { "type": "DECONNEXION" } | { "type": "VERROUILLER", 
+/**
+ * Motif (demande de l'opérateur ou inactivité).
+ */
+motif: MotifVerrouillageDto, } | { "type": "CHANGER_OPERATEUR", 
+/**
+ * Identifiant du nouvel opérateur.
+ */
+operateur_id: string, 
+/**
+ * PIN (jamais journalisé).
+ */
+pin: string, } | { "type": "CORRIGER_HEURE", 
+/**
+ * Responsable.
+ */
+responsable_id: string, 
+/**
+ * PIN du responsable.
+ */
+pin: string, } | { "type": "SAUVEGARDER" } | { "type": "VERIFIER_INTEGRITE" } | { "type": "OUVRIR_SESSION", 
 /**
  * Fond de caisse.
  */

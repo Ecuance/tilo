@@ -77,6 +77,23 @@ pub enum RequetePoste {
         /// Numéro.
         numero: String,
     },
+    /// Démarrage refusé pour recul d'horloge (TECH-HORO-01) : un responsable confirme l'heure
+    /// actuelle du poste (`HEURE_CORRIGEE`, aucune date réécrite), puis le poste redémarre.
+    CorrigerHeureDemarrage {
+        /// Responsable.
+        responsable_id: String,
+        /// PIN du responsable (jamais journalisé).
+        pin: String,
+    },
+    /// Démarrage refusé (base altérée ou illisible) : restauration de la dernière sauvegarde
+    /// vérifiée sur accord d'un responsable (F-ADM-04), refusée si elle ferait reculer un
+    /// compteur ; JET `RESTAURATION` au redémarrage.
+    RestaurerSauvegarde {
+        /// Responsable.
+        responsable_id: String,
+        /// PIN du responsable (jamais journalisé).
+        pin: String,
+    },
 }
 
 /// Moyen de paiement affiché.
@@ -145,6 +162,9 @@ pub struct VueDemarrage {
     pub repertoire: String,
     /// Informations du poste.
     pub infos: Option<VueInfosPoste>,
+    /// Dernière sauvegarde vérifiée de la base réelle, si le démarrage est refusé (F-ADM-04).
+    #[serde(default)]
+    pub sauvegarde_disponible: Option<String>,
 }
 
 /// Opérateur proposé à la connexion (jamais de PIN).

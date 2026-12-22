@@ -13,6 +13,11 @@ export type {ErreurIpc} from './genere/ErreurIpc';
 export type {EtatPoste} from './genere/EtatPoste';
 export type {FiltreTicketsDto} from './genere/FiltreTicketsDto';
 export type {MotifTiroirDto} from './genere/MotifTiroirDto';
+export type {MotifVerrouillageDto} from './genere/MotifVerrouillageDto';
+export type {VueFichierSauvegarde} from './genere/VueFichierSauvegarde';
+export type {VueHeureCorrigee} from './genere/VueHeureCorrigee';
+export type {VueSauvegarde} from './genere/VueSauvegarde';
+export type {VueVerificationIntegrite} from './genere/VueVerificationIntegrite';
 export type {PageTickets} from './genere/PageTickets';
 export type {LigneRetourDto} from './genere/LigneRetourDto';
 export type {NatureMouvementDto} from './genere/NatureMouvementDto';
@@ -121,6 +126,8 @@ export const TITRES_ERREURS: Record<string, string> = {
   REPERTOIRE: 'Répertoire de données inaccessible',
   CLES: 'Clés de signature indisponibles',
   VERSION: 'Version logicielle indéterminée',
+  SAUVEGARDE: 'Sauvegarde ou restauration refusée',
+  SAUVEGARDE_ABSENTE: 'Aucune sauvegarde disponible',
   REPONSE_INATTENDUE: 'Réponse inattendue',
   INATTENDUE: 'Erreur inattendue',
 };

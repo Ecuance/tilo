@@ -28,6 +28,7 @@ pub mod erreurs;
 pub mod gestion;
 #[cfg(feature = "http")]
 pub mod http;
+pub mod justification;
 pub mod organisation;
 pub mod parametres;
 pub mod qr;

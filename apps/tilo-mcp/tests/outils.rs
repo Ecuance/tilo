@@ -293,6 +293,9 @@ async fn un_lecteur_consulte_et_ne_peut_rien_ecrire(app: Application) {
             "archive_produire",
             json!({ "debut": "2026-01-01", "fin": "2026-12-31", "raison_sociale": "X", "confirmer": true }),
         ),
+        // F-FIS-15, F-FIS-20 : droits ARCHIVE_GERER et EXPORT_CONTROLE exigés.
+        ("ancrage_produire", json!({})),
+        ("dossier_justification", json!({})),
     ] {
         let (err, v) = appeler(&client, outil, args).await;
         assert!(err, "{outil} aurait dû être refusé");

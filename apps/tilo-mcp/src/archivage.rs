@@ -46,10 +46,37 @@ pub struct ArchiveProduiteMcp {
 pub type Production<'a> =
     Pin<Box<dyn Future<Output = Result<ArchiveProduiteMcp, String>> + Send + 'a>>;
 
+/// Ancrage externe produit (F-FIS-15).
+#[derive(Clone, Debug, Serialize)]
+pub struct AncrageProduitMcp {
+    /// Document `TILO-ANCRAGE/1` écrit.
+    pub chemin: PathBuf,
+    /// Jeton RFC 3161 écrit à côté (`.tsr`).
+    pub chemin_jeton: PathBuf,
+    /// SHA-512 du document (empreinte horodatée).
+    pub empreinte: String,
+    /// Date du jeton d'horodatage.
+    pub date_tsa: String,
+    /// Nombre de chaînes ancrées.
+    pub sources: usize,
+    /// Objets déposés dans le seau WORM (vide si aucun stockage n'est configuré).
+    pub depots: Vec<String>,
+}
+
+/// Résultat asynchrone d'un ancrage.
+pub type ProductionAncrage<'a> =
+    Pin<Box<dyn Future<Output = Result<AncrageProduitMcp, String>> + Send + 'a>>;
+
 /// Producteur d'archives.
 pub trait Archivage: Send + Sync {
     /// Produit, vérifie, écrit et inscrit l'archive de l'exercice demandé.
     fn produire(&self, demande: DemandeArchive) -> Production<'_>;
+
+    /// Ancre les têtes de chaîne du registre (F-FIS-15) : document horodaté RFC 3161, écrit
+    /// puis déposé en WORM si un stockage est configuré.
+    fn ancrer(&self) -> ProductionAncrage<'_> {
+        Box::pin(async { Err("ancrage externe non disponible dans ce binaire".to_owned()) })
+    }
 }
 
 /// Archivage non disponible (fonctionnalité `archivage` absente ou non configurée).
@@ -58,6 +85,11 @@ pub struct ArchivageIndisponible(pub String);
 
 impl Archivage for ArchivageIndisponible {
     fn produire(&self, _demande: DemandeArchive) -> Production<'_> {
+        let motif = self.0.clone();
+        Box::pin(async move { Err(motif) })
+    }
+
+    fn ancrer(&self) -> ProductionAncrage<'_> {
         let motif = self.0.clone();
         Box::pin(async move { Err(motif) })
     }
@@ -98,7 +130,10 @@ mod reel {
     use tilo_fiscal::temps::DateMetier;
     use tilo_store_pg::{ChaineServeur, DepotPg};
 
-    use super::{Archivage, ArchiveProduiteMcp, DemandeArchive, Production};
+    use super::{
+        AncrageProduitMcp, Archivage, ArchiveProduiteMcp, DemandeArchive, Production,
+        ProductionAncrage,
+    };
 
     /// Producteur réel.
     pub struct ArchivageTilo;
@@ -183,6 +218,66 @@ mod reel {
                     retain_until: a.retain_until.en_texte(),
                     seq: a.enregistrement.en_tete.seq.get(),
                     verdict: format!("{:?}", a.rapport.verdict),
+                })
+            })
+        }
+
+        fn ancrer(&self) -> ProductionAncrage<'_> {
+            Box::pin(async move {
+                use tilo_archivage::ancrage::{ancrer_registre, deposer_ancrage};
+                use tilo_archivage::retention::{ANNEES_CONSERVATION, ajouter_annees};
+                use tilo_archivage::s3::{ClientS3, ConfigS3, IdentifiantsS3};
+
+                let depot = DepotPg::connecter(&variable("TILO_DATABASE_URL")?)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let http = reqwest::Client::builder()
+                    .no_proxy()
+                    .timeout(std::time::Duration::from_secs(120))
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let tsa = ClientTsa::nouveau(&variable("TILO_ARCHIVE_TSA_URL")?, http.clone());
+                let sortie =
+                    std::path::PathBuf::from(variable("TILO_ARCHIVE_SORTIE")?).join("ancrages");
+                let maintenant =
+                    app::services::registre::maintenant().map_err(|e| e.to_string())?;
+                let p = ancrer_registre(&depot, &tsa, &sortie, maintenant)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                // Dépôt WORM si le seau est configuré (mêmes variables que tilo-archivage).
+                let mut depots = Vec::new();
+                if std::env::var("TILO_S3_SEAU").is_ok_and(|s| !s.is_empty()) {
+                    let config = ConfigS3 {
+                        point_acces: variable("TILO_S3_POINT_ACCES")?,
+                        seau: variable("TILO_S3_SEAU")?,
+                        prefixe: std::env::var("TILO_S3_PREFIXE").unwrap_or_default(),
+                        identifiants: IdentifiantsS3 {
+                            cle_acces: variable("TILO_S3_CLE_ACCES")?,
+                            secret: variable("TILO_S3_SECRET")?,
+                            region: variable("TILO_S3_REGION")?,
+                        },
+                    };
+                    let s3 = ClientS3::nouveau(config, http).map_err(|e| e.to_string())?;
+                    let jour = maintenant.en_rfc3339();
+                    let jour = DateMetier::depuis_texte(jour.get(..10).unwrap_or_default())
+                        .map_err(|e| e.to_string())?;
+                    // Conservation : 10 ans plus un an de marge (règle 6).
+                    let fin =
+                        ajouter_annees(jour, ANNEES_CONSERVATION + 1).map_err(|e| e.to_string())?;
+                    for r in deposer_ancrage(&s3, &p, fin, maintenant)
+                        .await
+                        .map_err(|e| e.to_string())?
+                    {
+                        depots.push(r.cle);
+                    }
+                }
+                Ok(AncrageProduitMcp {
+                    sources: p.ancrage.tetes().len(),
+                    empreinte: p.empreinte.en_hex(),
+                    date_tsa: p.date_tsa,
+                    chemin: p.chemin,
+                    chemin_jeton: p.chemin_jeton,
+                    depots,
                 })
             })
         }

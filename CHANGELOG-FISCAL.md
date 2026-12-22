@@ -17,7 +17,7 @@ Règles :
 
 ## [1.0.0] — 2026-12-21
 
-Empreinte du périmètre (SHA-512) : `f937f6b8b8b098fecfb0b66c245c0c1a266328cf71b941a64bd788093474645f88ef56abf178790a2740ea9cfb5d4e339c2355e83ecc08b7afe275b7d5c62afb`
+Empreinte du périmètre (SHA-512) : `95fea43b51fb0f2e5f7005f864e1c40a4c821374872cc8f12a66dca7c3c9be76338c81a97d6d1a7d21b210fcc7c7c68653220e5033e3e82db38d7581959d0963`
 
 Justification : `A_ETABLIR` (certificat visé : LNE, ADR 0003, D-CERT-01 et D-CERT-02 ; aucune version
 n'est encore certifiée).
@@ -47,6 +47,12 @@ Première version identifiée du noyau fiscal (`canon_v = 1` non figé, `CANON_V
   scellée avant l'envoi au TPE, issue ensuite), reprise sans double débit, contrôle
   `PAIEMENT_INCOHERENT` de `tilo-verify`, crate `tilo-tpe` au périmètre ; aucune donnée de carte
   sensible conservée. Critères touchés : **inaltérabilité** et **sécurisation**.
+- Restauration (F-RES-01 à 07) : plan de salle, bons de préparation différentiels, partage
+  d'addition au centime, migration `0007_restauration` en ajout seul ; aucun critère touché.
+- Exploitation du poste : sauvegardes vérifiées et restauration bornée par le dernier accusé
+  serveur (JET `RESTAURATION`), `HEURE_CORRIGEE`, vérification d'intégrité périodique,
+  ancrage externe des têtes de chaîne (RFC 3161, WORM) et `tilo-verify export --ancrage`,
+  heure d'été UE pour la coupure journalière. Critères touchés : **inaltérabilité** et **archivage**.
 - Chronologie des chaînes (TECH-HORO-01, INV-INALT-09) : toute écriture antidatée au-delà de la
   tolérance de la politique est refusée au poste (`HORLOGE_RECULEE`, JET `HORLOGE_ANOMALIE`,
   blocage jusqu'au retour de l'horloge, aucune date corrigée), rejetée et mise en quarantaine à

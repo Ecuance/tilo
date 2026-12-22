@@ -114,6 +114,9 @@ pub enum ErreurStoreLocal {
     /// Écriture de l'export de contrôle impossible (fichier existant, disque…).
     #[error("export de contrôle : {0}")]
     Export(String),
+    /// Sauvegarde ou restauration refusée (copie non vérifiée, recul, divergence, F-ADM-04).
+    #[error("sauvegarde : {0}")]
+    Sauvegarde(String),
 }
 
 pub(crate) fn donnee(detail: impl ToString) -> ErreurStoreLocal {

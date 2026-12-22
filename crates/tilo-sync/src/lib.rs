@@ -187,6 +187,7 @@ impl ClientSync {
     /// Envoie, dans l'ordre, tous les enregistrements non acquittés de la file ; chaque accusé
     /// est vérifié puis enregistré dans la file. S'arrête quand la file est vide (succès) ou sur
     /// une erreur typée.
+    // F-SYN-02 : Synchronisation append-only idempotente.
     pub async fn synchroniser<F: FileEnvoi>(&self, file: &F) -> Result<BilanSync, ErreurSync> {
         let source = file.source().clone();
         let mut bilan = BilanSync::default();

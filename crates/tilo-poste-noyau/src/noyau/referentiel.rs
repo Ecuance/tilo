@@ -248,6 +248,7 @@ impl PosteNoyau {
     /// Applique un jeu téléchargé : complète les canons par ceux du cache, vérifie tout, puis
     /// enregistre, journalise et bascule. Un jeu refusé laisse le jeu précédent en vigueur et
     /// est inscrit au JET (`ANOMALIE_INTEGRITE`).
+    // F-SYN-05 : Distribution du référentiel.
     pub fn appliquer_referentiel(
         &self,
         catalogue: &CatalogueReferentiel,

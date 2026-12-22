@@ -14,6 +14,7 @@ import type {
   LigneRetourDto,
   ModePartageDto,
   MotifTiroirDto,
+  MotifVerrouillageDto,
   NatureMouvementDto,
   PartScissionDto,
   ReglementDto,
@@ -55,11 +56,28 @@ export function creerClient(t: Transport) {
       extraire(await poste({type: 'EVALUER_RETOUR', numero, lignes}), 'MONTANT'),
     tickets: async () => extraire(await poste({type: 'TICKETS'}), 'TICKETS'),
     ticket: async (numero: string) => extraire(await poste({type: 'TICKET', numero}), 'TICKET'),
+    // Démarrage refusé : heure confirmée par un responsable (TECH-HORO-01, HEURE_CORRIGEE) ou
+    // restauration de la dernière sauvegarde vérifiée (F-ADM-04, JET RESTAURATION) ; Rust
+    // vérifie le PIN et le rôle, puis redémarre le poste.
+    corrigerHeureDemarrage: async (responsable_id: string, pin: string) =>
+      extraire(await poste({type: 'CORRIGER_HEURE_DEMARRAGE', responsable_id, pin}), 'DEMARRAGE'),
+    restaurerSauvegarde: async (responsable_id: string, pin: string) =>
+      extraire(await poste({type: 'RESTAURER_SAUVEGARDE', responsable_id, pin}), 'DEMARRAGE'),
 
     etat: async () => extraire(await tilo({type: 'ETAT'}), 'ETAT'),
     connexion: async (operateur_id: string, pin: string) =>
       extraire(await tilo({type: 'CONNEXION', operateur_id, pin}), 'OPERATEUR'),
     deconnexion: async () => extraire(await tilo({type: 'DECONNEXION'}), 'OK'),
+    // Verrouillage sans perte du panier et changement rapide d'opérateur (F-SEC-03).
+    verrouiller: async (motif: MotifVerrouillageDto) => extraire(await tilo({type: 'VERROUILLER', motif}), 'OK'),
+    changerOperateur: async (operateur_id: string, pin: string) =>
+      extraire(await tilo({type: 'CHANGER_OPERATEUR', operateur_id, pin}), 'OPERATEUR'),
+    // Heure confirmée par un responsable quand l'horloge a reculé (TECH-HORO-01).
+    corrigerHeure: async (responsable_id: string, pin: string) =>
+      extraire(await tilo({type: 'CORRIGER_HEURE', responsable_id, pin}), 'HEURE_CORRIGEE'),
+    // Sauvegarde vérifiée (F-ADM-04) et vérification d'intégrité (F-FIS-06) à la demande.
+    sauvegarder: async () => extraire(await tilo({type: 'SAUVEGARDER'}), 'SAUVEGARDE'),
+    verifierIntegrite: async () => extraire(await tilo({type: 'VERIFIER_INTEGRITE'}), 'VERIFICATION_INTEGRITE'),
     ouvrirSession: async (fond: ComptageDto) =>
       extraire(await tilo({type: 'OUVRIR_SESSION', fond}), 'SESSION'),
     panier: async () => extraire(await tilo({type: 'PANIER'}), 'PANIER'),

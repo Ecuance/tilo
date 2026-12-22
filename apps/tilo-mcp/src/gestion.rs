@@ -987,6 +987,19 @@ pub async fn compte_reactiver(ctx: Contexte, p: EtatCompte) -> Result<Value, Err
 // Archives
 // ---------------------------------------------------------------------------------------------
 
+/// Ancrage externe des têtes de chaîne (F-FIS-15) : document TILO-ANCRAGE/1 horodaté RFC 3161
+/// et déposé en WORM ; contrôle hors ligne par `tilo-verify export --ancrage`.
+pub async fn ancrage_produire(ctx: Contexte) -> Result<Value, ErreurOutil> {
+    ctx.exiger(Droit::ArchiveGerer)?;
+    let a = ctx
+        .archivage
+        .ancrer()
+        .await
+        .map_err(ErreurOutil::Indisponible)?;
+    tracing::info!(auteur = %ctx.auteur(), empreinte = %a.empreinte, "MCP : ancrage produit");
+    serde_json::to_value(&a).map_err(|e| ErreurOutil::Technique(e.to_string()))
+}
+
 /// Produit l'archive d'un exercice terminé (confirmation exigée).
 pub async fn archive_produire(ctx: Contexte, p: ProductionArchive) -> Result<Value, ErreurOutil> {
     ctx.exiger(Droit::ArchiveGerer)?;
