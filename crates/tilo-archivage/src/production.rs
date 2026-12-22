@@ -6,6 +6,11 @@
 //! L'archive est vérifiée par `tilo-verify` (même code que le contrôleur) **avant** son
 //! inscription : une archive non conforme n'est jamais inscrite ni déposée. Aucun fichier existant
 //! n'est écrasé (création exclusive), aucun objet du seau n'est remplacé (`If-None-Match: *`).
+//!
+//! Les fichiers sont écrits dans un répertoire de travail `.en-cours-<empreinte>` de la sortie et
+//! ne prennent leur nom définitif qu'**après** l'inscription : un ZIP `archive-…-A-….zip` est
+//! toujours une archive inscrite. Une publication interrompue entre les deux est reprise au
+//! passage suivant ([`reprendre_publications`]) ; un dépôt interrompu se relance tel quel.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -28,13 +33,14 @@ use tilo_store_pg::archivage::{
 };
 use tilo_store_pg::{ChaineServeur, DepotPg};
 use tilo_verify::archive::{Compagnons, OptionsArchive, chemins, nombre_lignes, verifier_archive};
+use tilo_verify::horodatage::verifier_jeton;
 use tilo_verify::rapport::Rapport;
 use tilo_verify::zip::lire_zip;
 
 use crate::contenu::{Description, fichiers};
-use crate::retention::{date_object_lock, fin_retention};
+use crate::retention::fin_retention;
 use crate::s3::ClientS3;
-use crate::tsa::Horodateur;
+use crate::tsa::{Horodateur, controler_motif, exiger_certificats, exiger_origine};
 use crate::zipw::ecrire_zip;
 use crate::{ErreurArchivage, io};
 
@@ -61,8 +67,15 @@ pub struct ParametresArchive {
     /// Codes des destinations prévues (ex. `S3_COMPLIANCE`, `LOCAL` ; majuscules, chiffres et
     /// `_`), inscrits dans l'enregistrement `ARCHIVE`.
     pub destinations: Vec<String>,
-    /// SHA-512 des certificats de TSA reconnus (contrôle du jeton avant inscription).
+    /// SHA-512 des certificats de TSA reconnus (contrôle du jeton avant inscription) ; au moins
+    /// un, sauf `derogation_tsa`.
     pub tsa_certificats: BTreeSet<Empreinte512>,
+    /// Motif pour accepter des jetons dont l'origine n'est pas établie (signature de la TSA non
+    /// vérifiable, aucun certificat reconnu) ; inscrit dans `ARCHIVE_DEMANDEE`.
+    pub derogation_tsa: Option<String>,
+    /// Motif pour archiver malgré des sources incomplètes (AR § 4.2) ; inscrit avec leur liste
+    /// dans `ARCHIVE_DEMANDEE`.
+    pub derogation_sources: Option<String>,
     /// Répertoire de sortie (créé au besoin ; aucun fichier n'y est écrasé).
     pub sortie: PathBuf,
     /// Binaires de `tilo-verify` à embarquer sous `outils/` (`tilo-verify-<version>-<cible>`,
@@ -201,6 +214,19 @@ pub async fn produire_archive<H: Horodateur>(
             "exercice invalide ou non terminé : archive refusée".to_owned(),
         ));
     }
+    if let Some(m) = &p.derogation_sources {
+        controler_motif(m)?;
+    }
+    exiger_certificats(&p.tsa_certificats, p.derogation_tsa.as_deref())?;
+    let reprises = reprendre_publications(depot, serveur, &p.sortie).await?;
+    if let Some(r) = reprises.iter().find(|r| r.exercice == p.exercice) {
+        return Err(ErreurArchivage::Configuration(format!(
+            "l'archive de cet exercice était déjà inscrite ; sa publication interrompue vient \
+             d'être achevée : {}",
+            r.chemin.display()
+        )));
+    }
+    let incompletes = depot.sources_incompletes(srv_a, p.exercice).await?;
     let mut details = vec![
         ("nature", ch(NATURE_EXERCICE)),
         ("exercice_debut", ch(&p.exercice.0.en_texte())),
@@ -210,10 +236,40 @@ pub async fn produire_archive<H: Horodateur>(
     if let Some(o) = &p.operateur {
         details.push(("operateur", ch(o)));
     }
+    if let Some(m) = &p.derogation_tsa {
+        details.push(("derogation_tsa", ch(m)));
+    }
+    if let Some(m) = &p.derogation_sources {
+        details.push(("derogation_sources", ch(m)));
+        details.push((
+            "sources_incompletes",
+            ValeurCanonique::Tableau(
+                incompletes
+                    .iter()
+                    .map(|s| ch(&format!("{} : {}", s.source_id, s.motif)))
+                    .collect(),
+            ),
+        ));
+    }
     let demande = depot
         .jet_archive(serveur, CodeJet::ArchiveDemandee, maintenant, details)
         .await?;
-    match etapes(depot, serveur, horodateur, p, maintenant, &demande).await {
+    let resultat = if incompletes.is_empty() || p.derogation_sources.is_some() {
+        etapes(depot, serveur, horodateur, p, maintenant, &demande).await
+    } else {
+        let liste: Vec<String> = incompletes
+            .iter()
+            .map(|s| format!("{} ({})", s.source_id, s.motif))
+            .collect();
+        Err((
+            "PRECONDITIONS",
+            ErreurArchivage::Contenu(format!(
+                "exercice incomplet, archive refusée : {}",
+                liste.join(" ; ")
+            )),
+        ))
+    };
+    match resultat {
         Ok(a) => Ok(a),
         Err((etape, e)) => {
             let echec = depot
@@ -411,18 +467,31 @@ async fn etapes<H: Horodateur>(
     )
     .map_err(|e| ("VERIFICATION", ErreurArchivage::Verification(e.to_string())))?;
     exiger_conforme(&rapport, &nom).map_err(|e| ("VERIFICATION", e))?;
+    if p.derogation_tsa.is_none() {
+        for (jeton, empreinte) in [
+            (&jeton_manifeste, &manifeste_sha512),
+            (&jeton_zip, &zip_sha512),
+        ] {
+            let j = verifier_jeton(jeton, empreinte, None)
+                .map_err(|e| ("HORODATAGE", ErreurArchivage::Horodatage(e.to_string())))?;
+            exiger_origine(&j, &p.tsa_certificats).map_err(|e| ("HORODATAGE", e))?;
+        }
+    }
 
-    // Écriture exclusive (jamais d'écrasement).
+    // Écriture exclusive dans le répertoire de travail ; nom définitif après l'inscription.
     let ecriture = |e: ErreurArchivage| ("ECRITURE", e);
-    std::fs::create_dir_all(&p.sortie).map_err(|e| ecriture(io(&p.sortie, e)))?;
-    let chemin = p.sortie.join(&nom);
-    let compagnons = [
+    let fichiers_archive = [
         (format!("{nom}.sha512"), ligne.into_bytes()),
         (format!("{nom}.sig"), sceau_octets),
         (format!("{nom}.tsr"), jeton_zip.clone()),
         (format!("{nom}.ers.1"), preuve),
+        (nom.clone(), zip),
     ];
-    for (n, _) in &compagnons {
+    let travail = p.sortie.join(format!(
+        "{PREFIXE_TRAVAIL}{}",
+        zip_sha512.en_hex().get(..32).unwrap_or_default()
+    ));
+    for (n, _) in &fichiers_archive {
         let c = p.sortie.join(n);
         if c.exists() {
             return Err(ecriture(ErreurArchivage::Configuration(format!(
@@ -431,10 +500,12 @@ async fn etapes<H: Horodateur>(
             ))));
         }
     }
-    ecrire_nouveau(&chemin, &zip).map_err(ecriture)?;
-    for (n, o) in &compagnons {
-        ecrire_nouveau(&p.sortie.join(n), o).map_err(ecriture)?;
+    std::fs::create_dir_all(&travail).map_err(|e| ecriture(io(&travail, e)))?;
+    for (n, o) in &fichiers_archive {
+        ecrire_nouveau(&travail.join(n), o).map_err(ecriture)?;
     }
+    synchroniser(&travail);
+    synchroniser(&p.sortie);
 
     // Inscription : enregistrement ARCHIVE + miroir JET, une transaction de SRV-A.
     let canon = ArchiveCanonV1::depuis_manifeste(
@@ -459,6 +530,7 @@ async fn etapes<H: Horodateur>(
         .inscrire_archive(serveur, &canon, plan.rang)
         .await
         .map_err(|e| ("INSCRIPTION", e.into()))?;
+    let chemin = publier(&travail, &p.sortie, &nom).map_err(|e| ("PUBLICATION", e))?;
     tracing::info!(%nom, "archive d'exercice produite, vérifiée et inscrite");
     Ok(ArchiveProduite {
         nom,
@@ -470,6 +542,107 @@ async fn etapes<H: Horodateur>(
         enregistrement,
         rapport,
     })
+}
+
+/// Préfixe des répertoires de travail (archives pas encore publiées).
+const PREFIXE_TRAVAIL: &str = ".en-cours-";
+
+/// Rend durables les entrées d'un répertoire (au mieux : tous les systèmes ne le permettent pas).
+fn synchroniser(dossier: &Path) {
+    if let Ok(d) = std::fs::File::open(dossier)
+        && let Err(e) = d.sync_all()
+    {
+        tracing::debug!(dossier = %dossier.display(), erreur = %e, "répertoire non synchronisé");
+    }
+}
+
+/// Donne leur nom définitif aux fichiers d'une archive **inscrite**, ZIP en dernier. Un fichier
+/// définitif existant n'est jamais écrasé : identique, il est gardé ; différent, c'est une erreur.
+/// Seul le nom de travail d'un fichier publié est retiré.
+fn publier(travail: &Path, sortie: &Path, nom: &str) -> Result<PathBuf, ErreurArchivage> {
+    let mut noms: Vec<String> = std::fs::read_dir(travail)
+        .map_err(|e| io(travail, e))?
+        .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_, _>>()
+        .map_err(|e| io(travail, e))?;
+    noms.sort_by_key(|n| n == nom);
+    for n in noms {
+        let (de, vers) = (travail.join(&n), sortie.join(&n));
+        // Lien physique : création exclusive et atomique ; copie exclusive si non pris en charge.
+        if std::fs::hard_link(&de, &vers).is_err() {
+            let octets = lire_fichier(&de)?;
+            if vers.exists() {
+                if lire_fichier(&vers)? != octets {
+                    return Err(ErreurArchivage::Configuration(format!(
+                        "{} existe déjà avec un autre contenu : jamais écrasé",
+                        vers.display()
+                    )));
+                }
+            } else {
+                ecrire_nouveau(&vers, &octets)?;
+            }
+        }
+        synchroniser(sortie);
+        std::fs::remove_file(&de).map_err(|e| io(&de, e))?;
+    }
+    std::fs::remove_dir(travail).map_err(|e| io(travail, e))?;
+    Ok(sortie.join(nom))
+}
+
+/// Archive dont la publication interrompue a été achevée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicationReprise {
+    /// Chemin définitif du ZIP.
+    pub chemin: PathBuf,
+    /// Exercice archivé.
+    pub exercice: (DateMetier, DateMetier),
+}
+
+/// Achève la publication des archives **inscrites** dans `SRV-A` mais restées dans un répertoire
+/// de travail de `sortie` (arrêt entre l'inscription et le nom définitif). Un répertoire dont
+/// l'archive n'est pas inscrite est laissé tel quel et signalé : il n'est jamais publié.
+pub async fn reprendre_publications(
+    depot: &DepotPg,
+    serveur: &ChaineServeur,
+    sortie: &Path,
+) -> Result<Vec<PublicationReprise>, ErreurArchivage> {
+    let mut reprises = Vec::new();
+    if !sortie.is_dir() {
+        return Ok(reprises);
+    }
+    let mut dossiers: Vec<PathBuf> = std::fs::read_dir(sortie)
+        .map_err(|e| io(sortie, e))?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(PREFIXE_TRAVAIL))
+        .map(|e| e.path())
+        .collect();
+    dossiers.sort();
+    for d in dossiers {
+        let zip = std::fs::read_dir(&d)
+            .map_err(|e| io(&d, e))?
+            .flatten()
+            .map(|e| e.path())
+            .find(|c| c.extension().is_some_and(|x| x == "zip"));
+        let inscrite = match &zip {
+            Some(z) => {
+                depot
+                    .archive_inscrite(source_serveur(serveur), sha512(&lire_fichier(z)?))
+                    .await?
+            }
+            None => None,
+        };
+        if let Some(a) = inscrite {
+            let chemin = publier(&d, sortie, &a.nom)?;
+            tracing::warn!(chemin = %chemin.display(), "publication d'archive interrompue, achevée");
+            reprises.push(PublicationReprise {
+                chemin,
+                exercice: a.exercice,
+            });
+        } else {
+            tracing::warn!(dossier = %d.display(), "archive non inscrite, laissée hors publication");
+        }
+    }
+    Ok(reprises)
 }
 
 /// Dépôt effectué et vérifié.
@@ -488,9 +661,11 @@ fn lire_fichier(chemin: &Path) -> Result<Vec<u8>, ErreurArchivage> {
 }
 
 /// Dépose l'archive `chemin_zip` et ses compagnons (`.sha512`, `.sig`, `.tsr`, `.ers.<n>`) sur le
-/// stockage WORM, relit chaque
-/// objet (mode `COMPLIANCE`, rétention, taille, SHA-512 du ZIP) et inscrit `ARCHIVE_DEPOSEE`
-/// puis `ARCHIVE_VERIFIEE` (ou `ARCHIVE_ECHEC`). L'archive est vérifiée localement avant.
+/// stockage WORM, relit chaque objet (mode `COMPLIANCE`, rétention, SHA-512) et inscrit
+/// `ARCHIVE_DEPOSEE` puis `ARCHIVE_VERIFIEE` (ou `ARCHIVE_ECHEC`). L'archive est vérifiée
+/// localement avant, et doit être inscrite dans `SRV-A`. Un dépôt interrompu se relance : les
+/// objets déjà présents ne sont acceptés que s'ils sont identiques et conformes
+/// ([`ClientS3::deposer_ou_reprendre`]).
 pub async fn deposer_archive(
     depot: &DepotPg,
     serveur: &ChaineServeur,
@@ -513,6 +688,7 @@ pub async fn deposer_archive(
                 .map_err(|e| ErreurArchivage::Verification(e.to_string()))
         })?;
     let nom = manifeste.nom.clone();
+    exiger_inscrite(depot, serveur, &zip, &nom).await?;
     let mut objets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for suffixe in [".sha512", ".sig", ".tsr"] {
         let mut c = chemin_zip.as_os_str().to_owned();
@@ -528,25 +704,30 @@ pub async fn deposer_archive(
     }
     let zip_sha512 = sha512(&zip);
     objets.insert(nom.clone(), zip);
-    let resultat = deposer_et_relire(
-        s3,
-        &objets,
-        &nom,
-        zip_sha512,
-        manifeste.retain_until,
-        maintenant,
-    )
-    .await;
+    let mut repris: i64 = 0;
+    let mut resultat = Ok(());
+    for (n, o) in &objets {
+        match s3
+            .deposer_ou_reprendre(n, o, manifeste.retain_until, maintenant)
+            .await
+        {
+            Ok(r) => repris = repris.saturating_add(i64::from(r)),
+            Err(e) => {
+                resultat = Err(e);
+                break;
+            }
+        }
+    }
     let destinations: Vec<String> = objets.keys().map(|n| s3.destination(n)).collect();
     match resultat {
-        Err((etape, e)) => {
+        Err(e) => {
             if let Err(e2) = depot
                 .jet_archive(
                     serveur,
                     CodeJet::ArchiveEchec,
                     maintenant,
                     vec![
-                        ("etape", ch(etape)),
+                        ("etape", ch("DEPOT")),
                         ("nom", ch(&nom)),
                         ("motif", ch(&motif(&e))),
                     ],
@@ -575,6 +756,8 @@ pub async fn deposer_archive(
                                 i64::try_from(objets.len()).unwrap_or(i64::MAX),
                             ),
                         ),
+                        // Objets déjà au seau, constatés identiques (reprise d'un dépôt).
+                        ("objets_repris", ValeurCanonique::Entier(repris)),
                     ],
                 )
                 .await?;
@@ -599,44 +782,22 @@ pub async fn deposer_archive(
     }
 }
 
-async fn deposer_et_relire(
-    s3: &ClientS3,
-    objets: &BTreeMap<String, Vec<u8>>,
-    nom_zip: &str,
-    zip_sha512: Empreinte512,
-    retain_until: DateMetier,
-    maintenant: Horodatage,
-) -> Result<(), (&'static str, ErreurArchivage)> {
-    for (n, o) in objets {
-        s3.deposer(n, o, retain_until, maintenant)
-            .await
-            .map_err(|e| ("DEPOT", e))?;
-    }
-    let attendu = date_object_lock(retain_until).map_err(|e| ("RELECTURE", e))?;
-    let relecture = |d: String| ("RELECTURE", ErreurArchivage::Depot(d));
-    for (n, o) in objets {
-        let etat = s3.etat(n, maintenant).await.map_err(|e| ("RELECTURE", e))?;
-        if etat.mode_verrou.as_deref() != Some("COMPLIANCE") {
-            return Err(relecture(format!("{n} : verrou COMPLIANCE absent")));
-        }
-        let retenu = etat.retenu_jusqu_au.unwrap_or_default();
-        if retenu.get(..10).unwrap_or_default() < attendu.get(..10).unwrap_or_default() {
-            return Err(relecture(format!(
-                "{n} : rétention {retenu} inférieure à {attendu}"
-            )));
-        }
-        if u64::try_from(o.len()).ok() != Some(etat.taille) {
-            return Err(relecture(format!("{n} : taille relue différente")));
-        }
-    }
-    let relu = s3
-        .lire(nom_zip, maintenant)
-        .await
-        .map_err(|e| ("RELECTURE", e))?;
-    if sha512(&relu) != zip_sha512 {
-        return Err(relecture(format!("{nom_zip} : SHA-512 relu différent")));
-    }
-    Ok(())
+/// Refuse un ZIP qui n'est pas scellé par un enregistrement `ARCHIVE` de `SRV-A`.
+pub(crate) async fn exiger_inscrite(
+    depot: &DepotPg,
+    serveur: &ChaineServeur,
+    zip: &[u8],
+    nom: &str,
+) -> Result<(), ErreurArchivage> {
+    depot
+        .archive_inscrite(source_serveur(serveur), sha512(zip))
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| {
+            ErreurArchivage::Verification(format!(
+                "{nom} : aucune archive de cette empreinte inscrite dans SRV-A, dépôt refusé"
+            ))
+        })
 }
 
 #[cfg(test)]

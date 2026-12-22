@@ -256,6 +256,10 @@ pub struct LigneFacture {
     pub categorie_tva: String,
     /// Code de motif d'exonération (VATEX), le cas échéant.
     pub vatex: Option<String>,
+    /// Mention légale recopiée du ticket (motif d'exonération : LEG-EINV-05), le cas échéant.
+    /// Champ omis du canon quand il est absent : une facture scellée avant son ajout garde les
+    /// mêmes octets.
+    pub mention: Option<String>,
     /// Montants nets (HT, TVA, TTC).
     pub montants: Montants,
 }
@@ -384,6 +388,21 @@ pub(crate) fn somme_tva(tva: &[TvaFacture]) -> Result<Montants, ErreurFacture> {
 }
 
 impl FactureCanonV1 {
+    /// Mentions de TVA distinctes des lignes d'un groupe de la ventilation, séparées par « ; »
+    /// (`None` si aucune ligne n'en porte).
+    #[must_use]
+    pub fn mentions_tva(&self, groupe: &TvaFacture) -> Option<String> {
+        let mentions: BTreeSet<&str> = self
+            .lignes
+            .iter()
+            .filter(|l| {
+                l.taux_tva_bp == groupe.taux_tva_bp && l.categorie_tva == groupe.categorie_tva
+            })
+            .filter_map(|l| l.mention.as_deref())
+            .collect();
+        (!mentions.is_empty()).then(|| mentions.into_iter().collect::<Vec<_>>().join(" ; "))
+    }
+
     /// Contrôles de cohérence (avant scellement, et à la relecture).
     pub fn valider(&self) -> Result<(), ErreurFacture> {
         let avoir = self.nature == NatureFacture::Avoir;
@@ -500,6 +519,11 @@ impl FactureCanonV1 {
                 "code VATEX",
             )?;
             exiger(
+                l.mention.as_deref().is_none_or(|m| texte_ok(m, TEXTE_MAX)),
+                "LEG-EINV-05",
+                "mention de TVA",
+            )?;
+            exiger(
                 l.montants.ht.checked_add(l.montants.tva) == Some(l.montants.ttc),
                 "INV-04",
                 "ligne : TTC ≠ HT + TVA",
@@ -607,6 +631,7 @@ impl FactureCanonV1 {
                     .ent("taux_tva_bp", i64::from(l.taux_tva_bp))
                     .ch("categorie_tva", &l.categorie_tva)
                     .opt_ch("vatex", l.vatex.as_deref())
+                    .opt_ch("mention", l.mention.as_deref())
                     .montants(&l.montants)
                     .fin()
             })
@@ -766,6 +791,7 @@ impl FactureCanonV1 {
                     taux_tva_bp: l.naturel("taux_tva_bp")?,
                     categorie_tva: l.chaine("categorie_tva")?,
                     vatex: l.chaine_opt("vatex")?,
+                    mention: l.chaine_opt("mention")?,
                     montants: l.montants()?,
                 };
                 l.terminer()?;

@@ -460,6 +460,68 @@ fn controle_br_co_17() {
     assert!(av.iter().all(|a| a.regle == "BR-CO-17"), "{av:?}");
 }
 
+/// Facture d'une prestation exonérée (catégorie `E`, taux nul).
+fn facture_exoneree(vatex: Option<&str>, mention: Option<&str>) -> FactureCanonV1 {
+    let mut l = ligne(1, "Prestation", 0, 5000, 1, "SERVICE");
+    let x = l.taux.as_mut().unwrap();
+    x.categorie_tva = "E".to_owned();
+    x.vatex = vatex.map(str::to_owned);
+    x.mention = mention.map(str::to_owned);
+    let t = ticket("P-E01-P01", 15, NatureTicket::Vente, vec![l]);
+    construire_facture(demande(vec![a_facturer(t, 3)])).unwrap()
+}
+
+/// LEG-EINV-05 : le motif d'exonération du ticket figure dans le canon, le XML et le PDF, et se
+/// conserve dans l'avoir.
+#[test]
+fn mention_exoneration_reprise() {
+    const MENTION: &str = "TVA non applicable, art. 293 B du CGI";
+    let f = facture_exoneree(Some("VATEX-FR-FRANCHISE"), Some(MENTION));
+    let canon = f.canoniser().unwrap();
+    assert!(String::from_utf8_lossy(&canon).contains(MENTION));
+    assert_eq!(FactureCanonV1::depuis_canon(&canon).unwrap(), f);
+    let xml = generer_cii(&f);
+    assert!(
+        xml.contains(&format!(
+            "<ram:ExemptionReason>{MENTION}</ram:ExemptionReason>"
+        )),
+        "{xml}"
+    );
+    let pdf = String::from_utf8_lossy(&generer_pdf(&f, &xml)).replace(&xml, "");
+    assert!(pdf.contains(MENTION));
+    assert!(pdf.contains("VATEX-FR-FRANCHISE"));
+    assert!(controler_en16931(&f).is_empty());
+
+    let avoir = construire_avoir(DemandeAvoir {
+        origine: f.clone(),
+        origine_source_id: SourceId::nouveau("SRV-E01").unwrap(),
+        origine_seq: Seq::depuis_lecture(4).unwrap(),
+        origine_hash: Empreinte512::depuis_octets([7; 64]),
+        numero: "SRV-E01-00000002".to_owned(),
+        date_emission: f.date_emission,
+        horodatage: f.horodatage,
+        motif: "Erreur".to_owned(),
+        auteur: auteur(),
+        version_logicielle: version(),
+    })
+    .unwrap();
+    assert!(generer_cii(&avoir).contains(MENTION));
+}
+
+/// Une facture scellée avant l'ajout de la mention (champ absent) se relit et se ré-encode à
+/// l'identique ; l'absence de motif est signalée, jamais bloquante (le ticket est déjà scellé).
+#[test]
+fn facture_sans_mention_canon_inchange() {
+    let f = facture_exoneree(None, None);
+    let canon = f.canoniser().unwrap();
+    assert!(!String::from_utf8_lossy(&canon).contains("\"mention\""));
+    let relue = FactureCanonV1::depuis_canon(&canon).unwrap();
+    relue.valider().unwrap();
+    assert_eq!(relue.canoniser().unwrap(), canon);
+    let av = controler_en16931(&f);
+    assert!(av.iter().any(|a| a.regle == "BR-E-10"), "{av:?}");
+}
+
 #[test]
 fn pdf_lisible_avec_xml_joint() {
     let f = facture_exemple();

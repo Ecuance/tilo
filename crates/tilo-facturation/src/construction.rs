@@ -120,10 +120,10 @@ pub fn construire_facture(d: DemandeFacture) -> Result<FactureCanonV1, ErreurFac
                     format!("ticket {} : ligne sans taux", t.numero),
                 )
             })?;
-            let (categorie_tva, vatex) = match &l.taux {
-                Some(x) => (x.categorie_tva.clone(), x.vatex.clone()),
-                None if taux_tva_bp > 0 => ("S".to_owned(), None),
-                None => ("Z".to_owned(), None),
+            let (categorie_tva, vatex, mention) = match &l.taux {
+                Some(x) => (x.categorie_tva.clone(), x.vatex.clone(), x.mention.clone()),
+                None if taux_tva_bp > 0 => ("S".to_owned(), None, None),
+                None => ("Z".to_owned(), None, None),
             };
             ttc_lignes = ttc_lignes
                 .checked_add(l.net.ttc)
@@ -140,6 +140,7 @@ pub fn construire_facture(d: DemandeFacture) -> Result<FactureCanonV1, ErreurFac
                 taux_tva_bp,
                 categorie_tva,
                 vatex,
+                mention,
                 montants: l.net,
             });
         }

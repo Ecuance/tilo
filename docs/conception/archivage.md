@@ -139,7 +139,7 @@ Une archive est définie par sa **couverture**, liste de triplets `(source_id, s
 
 Conséquence : le **périmètre** d'une archive est par construction **toute la chaîne** de chaque source (ventes, annulations, retours, factures, tentatives de paiement, impressions et duplicatas, sessions, mouvements d'espèces, comptages, clôtures, JET, lots d'ingestion, ancrages, politiques, exports, archives précédentes). Aucun type ne peut être oublié par une requête (leçons TiBillet : chèque à zéro, ventes des tireuses absentes ; leçon générale : périmètres de rapport divergents).
 
-**Contrôle de complétude à la génération** (bloquant) : pour chaque source, Σ des intervalles couverts par les clôtures incluses = couverture ; aucune source enrôlée active sur la période n'est absente (sinon : source manquante listée et archive refusée, sauf événement `PERTE_DONNEES` ou retrait de poste au JET) ; Σ des totaux des enregistrements = totaux des clôtures (moteur unique, MS § 8.4).
+**Contrôle de complétude à la génération** (bloquant) : pour chaque source, Σ des intervalles couverts par les clôtures incluses = couverture ; aucune source enrôlée active sur la période n'est absente (sinon : source manquante listée et archive refusée, sauf événement `PERTE_DONNEES` ou retrait de poste au JET) ; Σ des totaux des enregistrements = totaux des clôtures (moteur unique, MS § 8.4). **Mise en œuvre** (`DepotPg::sources_incompletes`) : une source `POSTE` ou `WEB` enrôlée au plus tard à la fin de l'exercice, ou qui y a écrit, est incomplète si une vente ou un mouvement d'espèces suit sa dernière clôture, ou si le registre n'a ni enregistrement postérieur à l'exercice ni clôture du dernier jour (la chaîne étant sans trou, l'un ou l'autre prouve que ce qui précède est reçu). Dérogation possible sur motif, inscrite avec la liste des sources dans `ARCHIVE_DEMANDEE` (`derogation_sources`, `sources_incompletes`).
 
 ### 4.3 Mode école
 
@@ -510,7 +510,7 @@ L'**état courant** est dans une table technique mutable (`technique.archive_tac
 
 **Échec du JET** (INA § 7.2, TECH-JET-02) : si un JET de cette procédure (`ARCHIVE_DEMANDEE`, `ARCHIVE`, `ARCHIVE_DEPOSEE`…) ne peut pas être scellé, l'étape correspondante n'a pas lieu (génération, enregistrement, export et purge bloqués) ; l'encaissement n'est pas bloqué (§ 12.4).
 
-Une archive générée n'est **jamais régénérée sous le même nom** : en cas d'échec après l'étape 6, on reprend les dépôts ; une archive invalide est **remplacée** par une nouvelle (nouveau `num_doc`) qui cite l'ancienne et le motif (JET `ARCHIVE_ECHEC`), l'ancienne restant tracée.
+Une archive générée n'est **jamais régénérée sous le même nom** : en cas d'échec après l'étape 6, on reprend les dépôts (un objet déjà au seau n'est accepté que s'il est identique, en `COMPLIANCE` et retenu assez longtemps ; jamais écrasé) ; les fichiers ne prennent leur nom définitif qu'après l'étape 6, et seule une archive inscrite se dépose ; une archive invalide est **remplacée** par une nouvelle (nouveau `num_doc`) qui cite l'ancienne et le motif (JET `ARCHIVE_ECHEC`), l'ancienne restant tracée.
 
 ### 11.3 Codes JET utilisés
 

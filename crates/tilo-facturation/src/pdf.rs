@@ -14,7 +14,7 @@
 
 use std::fmt::Write as _;
 
-use crate::cii::NOM_FICHIER;
+use crate::cii::{NOM_FICHIER, motif_exoneration};
 use crate::facture::{FactureCanonV1, NatureFacture};
 use crate::montants::{euros_fr, quantite, taux};
 
@@ -296,6 +296,16 @@ fn mise_en_page(f: &FactureCanonV1) -> Mise {
         m.droite(x_ht, false, 9, &montant(t.montants.ht));
         m.droite(x_ttc, false, 9, &montant(t.montants.ttc));
         m.saut(INTERLIGNE);
+        // Motif d'exonération ou autre mention de TVA du ticket (LEG-EINV-05).
+        let motif = motif_exoneration(&t.categorie_tva);
+        if let Some(mention) = f.mentions_tva(t).or_else(|| motif.map(str::to_owned)) {
+            let code = t
+                .vatex
+                .as_ref()
+                .map(|v| format!(" ({v})"))
+                .unwrap_or_default();
+            m.paragraphe(9, &format!("{mention}{code}"), 100);
+        }
     }
     m.saut(4);
     for (lib, v, gras) in [

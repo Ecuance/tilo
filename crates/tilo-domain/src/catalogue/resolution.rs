@@ -550,6 +550,29 @@ fn libelle_et_categorie(
     ))
 }
 
+/// Prix unitaire de liste et promotions d'une ligne simple, **sans** résoudre le taux : c'est le
+/// prix pratiqué au sens du prix de référence d'une réduction (LEG-CAT-11). Un prix TTC ne dépend
+/// ni du territoire de TVA ni du régime de consommation (LEG-CAT-08). Mêmes règles que
+/// [`resoudre_ligne`] ; la saisie d'un prix est ignorée.
+pub fn prix_pratique(
+    cat: &InstantaneCatalogue,
+    ctx: &ContexteVente,
+    dem: &DemandeLigne,
+) -> Result<(PrixResolu, Vec<RemiseAppliquee>), ErreurResolution> {
+    let a = article_vendable(cat, ctx, dem.article)?;
+    if !matches!(
+        a.nature,
+        NatureArticle::Standard | NatureArticle::BonUnique | NatureArticle::Option
+    ) {
+        return Err(ErreurResolution::NatureNonVendable(a.id));
+    }
+    verifier_quantite(a, dem.quantite)?;
+    let prix = prix_catalogue(cat, ctx, a, dem.quantite, &dem.instant)?;
+    let brut = calcul::brut(prix.pu, dem.quantite)?;
+    let (remises, _) = appliquer_promotions(cat, ctx, a, dem, brut)?;
+    Ok((prix, remises))
+}
+
 /// Résout une ligne simple (article `STANDARD`, `OPTION` ou `BON_UNIQUE`) : prix, promotions,
 /// taux. Rôle `ARTICLE` (ou `OPTION` pour un article option). Les menus passent par
 /// [`resoudre_composition`].

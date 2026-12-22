@@ -202,6 +202,8 @@ mod reel {
                     justification: None,
                     destinations: vec!["LOCAL".to_owned()],
                     tsa_certificats,
+                    derogation_tsa: None,
+                    derogation_sources: None,
                     sortie: variable("TILO_ARCHIVE_SORTIE")?.into(),
                     binaires: Vec::new(),
                 };

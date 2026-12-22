@@ -98,10 +98,52 @@ fn part(r: i64, poids: &[i64; 2]) -> Result<i64, ErreurCalcul> {
         .ok_or(ErreurCalcul::RepartitionImpossible)
 }
 
-fn part_montant(total: Montant, deja: Montant, poids: &[i64; 2]) -> Result<Montant, ErreurCalcul> {
-    let restant = total.checked_sub(deja)?;
+fn part_montant(restant: Montant, poids: &[i64; 2]) -> Result<Montant, ErreurCalcul> {
     Montant::depuis_centimes(part(restant.centimes(), poids)?)
         .map_err(|_| ErreurCalcul::Depassement)
+}
+
+/// Plafonne les réductions d'un retour (`parts` : remises de ligne puis parts de remise de ticket)
+/// au brut retourné et au net restant de l'original.
+///
+/// Le brut et chaque réduction sont répartis séparément au plus fort reste : leurs arrondis
+/// peuvent se cumuler, si bien que les réductions dépassent le brut d'un centime ou plus (retour
+/// refusé à tort), ou que le net remboursé dépasse le net restant (solde impossible à retourner,
+/// INV-INALT-06). Dans ces seuls cas, la réduction fautive est ajustée pour que le net après
+/// chaque étape reste entre zéro et ce qu'il restait de l'original à la même étape. Une
+/// répartition déjà correcte n'est **jamais** modifiée (MET § 4.4).
+fn plafonner(
+    (brut, brut_restant): (i64, i64),
+    parts: &mut [i64],
+    restants: &[i64],
+    nb_remises: usize,
+) -> Result<(), ErreurCalcul> {
+    // Premier passage : la répartition est-elle correcte ? Les remises de ligne ne sont
+    // contrôlées qu'ensemble, comme à la vente ; les parts de ticket, une à une.
+    let (mut net, mut plafond) = (brut, brut_restant);
+    let mut correcte = true;
+    for (i, (p, r)) in parts.iter().zip(restants).enumerate() {
+        net = net.checked_sub(*p).ok_or(ErreurCalcul::Depassement)?;
+        plafond = plafond.checked_sub(*r).ok_or(ErreurCalcul::Depassement)?;
+        if i.saturating_add(1) >= nb_remises {
+            correcte &= (0..=plafond).contains(&net);
+        }
+    }
+    if correcte {
+        return Ok(());
+    }
+    let (mut net, mut plafond) = (brut, brut_restant);
+    for (p, r) in parts.iter_mut().zip(restants) {
+        plafond = plafond.checked_sub(*r).ok_or(ErreurCalcul::Depassement)?;
+        let apres = net
+            .checked_sub(*p)
+            .ok_or(ErreurCalcul::Depassement)?
+            .min(plafond)
+            .max(0);
+        *p = net.checked_sub(apres).ok_or(ErreurCalcul::Depassement)?;
+        net = apres;
+    }
+    Ok(())
 }
 
 fn negatif_ligne(mut l: LigneTicket) -> LigneTicket {
@@ -298,24 +340,42 @@ impl TicketValide {
                 &w,
             )?)
             .map_err(|_| ErreurCalcul::Depassement)?;
-            let brut = part_montant(l.brut, c.brut, &w)?;
-            let mut remises = Vec::with_capacity(l.remises.len());
+            let brut_restant = l.brut.checked_sub(c.brut)?;
+            let brut = part_montant(brut_restant, &w)?;
+            // Réductions restantes de l'original : remises de ligne, puis parts de ticket.
+            let deja = |v: &[Montant], i: usize| v.get(i).copied().unwrap_or(Montant::ZERO);
+            let mut restants = Vec::new();
             for (i, r) in l.remises.iter().enumerate() {
-                let deja = c.remises.get(i).copied().unwrap_or(Montant::ZERO);
-                remises.push(RemiseAppliquee {
+                restants.push(r.montant.checked_sub(deja(&c.remises, i))?.centimes());
+            }
+            for (i, p) in l.parts_remise_ticket.iter().enumerate() {
+                restants.push(p.checked_sub(deja(&c.parts, i))?.centimes());
+            }
+            let mut reductions = restants
+                .iter()
+                .map(|r| part(*r, &w))
+                .collect::<Result<Vec<_>, _>>()?;
+            plafonner(
+                (brut.centimes(), brut_restant.centimes()),
+                &mut reductions,
+                &restants,
+                l.remises.len(),
+            )?;
+            let mut reductions = reductions
+                .into_iter()
+                .map(|c| Montant::depuis_centimes(c).map_err(|_| ErreurCalcul::Depassement))
+                .collect::<Result<Vec<_>, _>>()?;
+            let parts = reductions.split_off(l.remises.len());
+            let remises = l
+                .remises
+                .iter()
+                .zip(reductions)
+                .map(|(r, montant)| RemiseAppliquee {
                     origine: r.origine.clone(),
                     libelle: r.libelle.clone(),
-                    montant: part_montant(r.montant, deja, &w)?,
-                });
-            }
-            let mut parts = Vec::with_capacity(l.parts_remise_ticket.len());
-            for (i, p) in l.parts_remise_ticket.iter().enumerate() {
-                parts.push(part_montant(
-                    *p,
-                    c.parts.get(i).copied().unwrap_or(Montant::ZERO),
-                    &w,
-                )?);
-            }
+                    montant,
+                })
+                .collect();
             let num = u32::try_from(sources.len())
                 .map_err(|_| ErreurCalcul::Depassement)?
                 .saturating_add(1);

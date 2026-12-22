@@ -18,13 +18,16 @@
 
 use std::collections::BTreeSet;
 
-use tilo_domain::catalogue::{Canal, OriginePrix, RegimeConsommation, TerritoireTva};
+use tilo_domain::catalogue::{
+    Canal, DemandeLigne, RegimeConsommation, SaisiePrix, TerritoireTva, prix_pratique,
+};
+use tilo_domain::erreurs::ErreurResolution;
 use tilo_domain::identifiants::ArticleId;
 use tilo_domain::valeurs::{BasePrix, Quantite};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
 
 use crate::erreurs::{ErreurCatalogue, format};
-use crate::instantane::{ParametresVente, instant_ligne, resoudre};
+use crate::instantane::{ParametresVente, contexte, instant_ligne};
 use crate::jeu::{JeuCatalogue, VersionScellee};
 use crate::modele::{Contenu, Domaine, PeriodePrix, PeriodeTaux, date, instant_ms, uuid};
 
@@ -273,6 +276,7 @@ pub fn prix_reference_30j(
     let unite = Quantite::depuis_milliemes(1000).map_err(|e| format(e.to_string()))?;
     let mut minimum: Option<i64> = None;
     for etab in etablissements {
+        // Territoire et régime sans effet : `prix_pratique` ne résout pas le taux de TVA.
         let parametres = ParametresVente {
             etablissement: etab.clone(),
             territoire: TerritoireTva::Metropole,
@@ -285,37 +289,40 @@ pub fn prix_reference_30j(
             if selection.versions().is_empty() {
                 continue;
             }
-            // Un instantané impossible ou un article absent à cet instant : rien de pratiqué.
-            let Ok(calcule) = jeu.instantane(&selection, etab) else {
-                continue;
+            // Jeu incohérent à cet instant : jamais publié (`verifier_coherence`), rien de
+            // pratiqué. Toute autre erreur remonte : un prix omis fausserait le minimum.
+            let calcule = match jeu.instantane(&selection, etab) {
+                Err(ErreurCatalogue::Incoherent(_)) => continue,
+                r => r?,
             };
-            let Some(code) = calcule
-                .par_code
-                .iter()
-                .find(|(_, id)| **id == cible)
-                .map(|(c, _)| c.clone())
-            else {
-                continue;
+            let demande = DemandeLigne {
+                article: cible,
+                quantite: unite,
+                instant: instant_ligne(t, 0, d)?,
+                regime_ligne: None,
+                saisie: SaisiePrix::Catalogue,
             };
-            let Ok(ligne) = resoudre(&calcule, &parametres, &code, unite, instant_ligne(t, 0, d)?)
-            else {
-                continue;
-            };
-            if !matches!(ligne.prix.origine, OriginePrix::Liste { .. }) {
-                continue;
-            }
-            if ligne.prix.base != BasePrix::Ttc {
+            let (prix, remises) =
+                match prix_pratique(&calcule.instantane, &contexte(&parametres), &demande) {
+                    // Article absent, retiré, réservé ailleurs ou sans prix : rien de pratiqué.
+                    Err(
+                        ErreurResolution::ArticleInconnu(_)
+                        | ErreurResolution::ArticleRetire(_)
+                        | ErreurResolution::NonDiffuse(_)
+                        | ErreurResolution::ArticleSansPrix(_),
+                    ) => continue,
+                    r => r?,
+                };
+            if prix.base != BasePrix::Ttc {
                 return Err(format(
                     "prix de référence : liste HT non prise en charge (MVP)",
                 ));
             }
-            let remises = ligne
-                .remises
+            let remises = remises
                 .iter()
                 .try_fold(0i64, |s, r| s.checked_add(r.montant.centimes()))
                 .ok_or_else(|| format("remises hors plage"))?;
-            let net = ligne
-                .prix
+            let net = prix
                 .pu
                 .centimes()
                 .checked_sub(remises)
