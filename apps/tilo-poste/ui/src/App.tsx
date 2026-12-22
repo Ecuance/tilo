@@ -304,7 +304,11 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
           </nav>
         )}
         <span className="espace" />
-        <IndicateurSynchro etat={etat} infos={infos} />
+        <IndicateurSynchro
+          etat={etat}
+          infos={infos}
+          onRelancer={() => action(() => client.relancerSynchronisation())}
+        />
         {etat.operateur && (
           <Badge variant={responsable ? 'purple' : 'neutral'} label={etat.operateur.nom_affiche} />
         )}
@@ -339,6 +343,20 @@ function Poste({demarrage}: {demarrage: VueDemarrage}) {
       <main className="poste-contenu">
         {etat.bloque && (
           <Banner status="error" title="Poste bloqué : redémarrage requis" description={etat.bloque} />
+        )}
+        {etat.erreur_referentiel && (
+          <Banner
+            status="warning"
+            title="Mise à jour du catalogue refusée : vente avec le dernier catalogue appliqué"
+            description={etat.erreur_referentiel}
+          />
+        )}
+        {etat.sync_suspendue && (
+          <Banner
+            status="warning"
+            title="Envoi au serveur suspendu : la vente continue, prévenir un responsable"
+            description={etat.sync_suspendue}
+          />
         )}
         {etat.journee_non_cloturee && (
           <Banner

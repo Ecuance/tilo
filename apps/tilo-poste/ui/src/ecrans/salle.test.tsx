@@ -129,6 +129,76 @@ describe('Service à table (F-RES-01 à F-RES-05)', () => {
     );
   });
 
+  it('TPE intégré : chaque part par carte passe par le terminal, un refus ne perd pas les parts payées (F-PAI-04)', async () => {
+    const terminal = {integre: true, code: 'TPE-1', protocole: 'SIMULE', mode_test: true};
+    let envois = 0;
+    const {client, tilo} = transportFactice({
+      tilo: (r) => {
+        if (r.type === 'PLAN_SALLE') return {type: 'PLAN_SALLE', donnees: plan};
+        if (r.type === 'OUVRIR_TABLE') return {type: 'TABLE', donnees: table};
+        if (r.type === 'CALCULER_PARTAGE')
+          return {type: 'PARTAGE', donnees: {mode: 'PARTS_EGALES', total: 860, parts: [430, 430]}};
+        if (r.type !== 'TPE') return undefined;
+        if (r.action.action !== 'PAYER')
+          return {type: 'TPE', donnees: {terminal, paiement: null, reconciliations: [], tentatives: []}};
+        envois += 1;
+        const accepte = envois !== 2;
+        return {
+          type: 'TPE',
+          donnees: {
+            terminal,
+            reconciliations: [],
+            tentatives: [],
+            paiement: {
+              statut: accepte ? 'ACCEPTE' : 'REFUSE',
+              transaction_id: `TX${envois}`,
+              tentative: `T${envois}`,
+              montant: 430,
+              moyen: 'CB',
+              autorisation: accepte ? `S${envois}` : null,
+              reference_reglement: accepte ? `AUT:S${envois} TENT:T${envois}` : null,
+              message: accepte ? 'Paiement accepté' : 'Paiement refusé : provision',
+              ticket_cb: [],
+            },
+          },
+        };
+      },
+    });
+    render(
+      <ClientContext.Provider value={client}>
+        <Theme theme={neutralTheme} mode="light">
+          <Salle
+            moyens={[{code: 'CB', libelle: 'Carte bancaire', rendu_autorise: false}]}
+            onPanier={vi.fn()}
+            onAjouter={vi.fn()}
+            onEncaisser={vi.fn()}
+            onTicket={vi.fn()}
+          />
+        </Theme>
+      </ClientContext.Provider>,
+    );
+    await userEvent.click(await screen.findByRole('button', {name: /T2 · 2 couv/}));
+    await userEvent.click(await screen.findByRole('button', {name: 'Parts égales'}));
+    const encaisser = await screen.findByRole('button', {name: 'Encaisser en 2 règlements'});
+    await userEvent.click(encaisser);
+    expect(await screen.findByText('Part 2 : Paiement refusé : provision')).toBeInTheDocument();
+    expect(tilo.mock.calls.some(([r]) => r.type === 'VALIDER')).toBe(false);
+    expect(screen.getByText('Payée par carte')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', {name: 'Encaisser en 2 règlements'}));
+    await waitFor(() =>
+      expect(tilo).toHaveBeenCalledWith({
+        type: 'VALIDER',
+        reglements: [
+          {moyen: 'CB', montant: 430, ref_externe: 'AUT:S1 TENT:T1'},
+          {moyen: 'CB', montant: 430, ref_externe: 'AUT:S3 TENT:T3'},
+        ],
+        commande: 'P-E01-P01-TABLE-1-1',
+      }),
+    );
+    expect(envois).toBe(3);
+  });
+
   it('ouvre une table libre avec ses couverts', async () => {
     const {client, tilo} = transportFactice({
       tilo: (r) => {

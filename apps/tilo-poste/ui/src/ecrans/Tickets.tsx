@@ -3,6 +3,7 @@ import {Button, Card, Dialog, Heading, HStack, Text, TextInput, VStack} from '@a
 
 import {Erreur} from '../composants/Erreur';
 import {TicketImprime} from '../composants/TicketImprime';
+import {PaiementCarte} from './PaiementCarte';
 import {analyserMilliemes, formaterCentimes, formaterHorodatage, formaterQuantite} from '../format/montant';
 import {useClient} from '../ipc/ClientContext';
 import {
@@ -198,6 +199,8 @@ function DialogueCorrection({
   // Quantités retournées saisies par ligne (texte), converties en millièmes sans flottant.
   const [saisies, setSaisies] = useState<Record<number, string>>({});
   const [evaluation, setEvaluation] = useState<VueEvaluationRetour | null>(null);
+  const [enCours, setEnCours] = useState(false);
+  const [versionTpe, setVersionTpe] = useState(0);
   const [erreur, setErreur] = useState<ErreurIpc | null>(null);
 
   const demandes: LigneRetourDto[] = [];
@@ -231,8 +234,11 @@ function DialogueCorrection({
   const remboursement = demandes.length > 0 && !saisieInvalide && evaluation ? evaluation.remboursement : null;
   const retournees = demandes;
 
+  // TPE intégré : Rust demande le crédit au terminal avant de sceller la correction ; un crédit
+  // non obtenu n'enregistre rien et sa reprise est proposée sous l'erreur (F-PAI-04).
   const valider = async () => {
     setErreur(null);
+    setEnCours(true);
     const texte = motif.trim();
     try {
       if (nature === 'annulation') {
@@ -250,6 +256,9 @@ function DialogueCorrection({
       }
     } catch (e) {
       setErreur(versErreur(e));
+      setVersionTpe((v) => v + 1);
+    } finally {
+      setEnCours(false);
     }
   };
 
@@ -290,7 +299,9 @@ function DialogueCorrection({
             ))}
           </div>
         )}
+        {enCours && <Text role="status">Correction en cours : suivre les indications du TPE s'il s'allume…</Text>}
         <Erreur erreur={erreur} />
+        {versionTpe > 0 && <PaiementCarte key={versionTpe} montant={null} />}
         <HStack gap={2} justify="end">
           <Button label="Fermer" variant="secondary" onClick={onFermer} />
           <Button

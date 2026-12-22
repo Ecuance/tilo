@@ -257,7 +257,7 @@ impl Coeur {
     /// responsable à citer, `None` s'il n'est pas exigé ou si l'opérateur est lui-même
     /// responsable (le canon exige un responsable distinct de l'opérateur).
     pub(super) fn autoriser_duplicata(
-        &self,
+        &mut self,
         operateur: &Operateur,
         rang: u32,
         autorisation: Option<AutorisationDto>,
@@ -274,16 +274,7 @@ impl Coeur {
                  d'un même document (D-INA-06)"
             )));
         };
-        let r = self
-            .services
-            .authentificateur
-            .verifier(&a.responsable_id, &a.pin)
-            .ok_or(ErreurNoyau::AuthentificationRefusee)?;
-        if r.role != RoleOperateur::Responsable {
-            return Err(ErreurNoyau::Habilitation(
-                "le duplicata exige l'accord d'un responsable".to_owned(),
-            ));
-        }
+        let r = self.accord_responsable("duplicata", &a.responsable_id, &a.pin)?;
         Ok((r.id != operateur.id).then_some(r))
     }
 

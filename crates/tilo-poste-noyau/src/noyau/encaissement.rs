@@ -29,16 +29,12 @@ use crate::chaine::Chaine;
 use crate::erreurs::{ErreurNoyau, metier};
 use crate::ipc::{AutorisationDto, VuePanier, VuePanierAttente, VueSoldeAvoir, VueTicket};
 use crate::operations::{self as op, Ctx, entier};
-use crate::services::RoleOperateur;
 use crate::vues::{code_regime, regime_depuis_code, vue_ticket};
 
 /// Moyen de paiement qui **émet** un bon d'avoir (montant négatif sur un retour).
 pub const MOYEN_AVOIR_EMIS: &str = "AVOIR_EMIS";
 /// Moyen de paiement qui **utilise** un bon d'avoir (référence externe : numéro du retour).
 pub const MOYEN_AVOIR_UTILISE: &str = "AVOIR_UTILISE";
-
-/// Nombre de validations retenues pour l'idempotence (F-ENC-16).
-const VALIDATIONS_RETENUES: usize = 64;
 
 /// Longueur maximale d'un nom de panier en attente.
 const NOM_MAX: usize = 60;
@@ -71,7 +67,10 @@ fn bilan_bon<M: ModeCloture>(c: &Chaine<M>, numero: &str) -> Result<(i64, i64), 
         .tickets
         .values()
         .flat_map(|e| e.canon.reglements.iter())
-        .filter(|r| r.moyen == MOYEN_AVOIR_UTILISE && r.ref_externe.as_deref() == Some(numero))
+        .filter(|r| {
+            r.moyen == MOYEN_AVOIR_UTILISE
+                && r.ref_externe.as_deref().map(str::trim) == Some(numero)
+        })
         .try_fold(0i64, |acc, r| acc.checked_add(r.montant))
         .ok_or_else(|| ErreurNoyau::Donnee("utilisations du bon hors plage".to_owned()))?;
     Ok((emis, utilise))
@@ -170,57 +169,90 @@ impl Coeur {
         if self.panier.as_ref().is_some_and(|p| p.commande == commande) {
             return Ok(None);
         }
-        let numero = self
-            .validations
-            .iter()
-            .find(|(c, _)| c == commande)
-            .map(|(_, n)| n.clone())
-            .ok_or_else(|| {
-                ErreurNoyau::Interdit(format!(
-                    "le panier {commande} n'est pas le panier en cours et n'a pas été validé"
-                ))
-            })?;
+        // Le lien écrit dans la transaction du ticket fait foi, même après un redémarrage.
+        let lien = op::lien_panier(commande);
         let entree = match self.mode {
-            Mode::Reel => self.reel.tickets.get(&numero),
-            Mode::Formation => self.formation.tickets.get(&numero),
+            Mode::Reel => self.reel.ticket_encaisse(&lien)?,
+            Mode::Formation => self.formation.ticket_encaisse(&lien)?,
         }
-        .ok_or_else(|| ErreurNoyau::DocumentInconnu(numero.clone()))?;
+        .ok_or_else(|| {
+            ErreurNoyau::Interdit(format!(
+                "le panier {commande} n'est pas le panier en cours et n'a pas été validé"
+            ))
+        })?;
         Ok(Some(vue_ticket(&entree.enr, &entree.canon, &[])))
     }
 
-    /// Retient une validation réussie (idempotence, liste bornée).
-    pub(super) fn retenir_validation(&mut self, commande: String, numero: &str) {
-        if self.validations.len() >= VALIDATIONS_RETENUES {
-            self.validations.pop_front();
+    /// Retire de l'attente un panier soldé ou abandonné. Un échec d'écriture est rattrapé au
+    /// démarrage pour un panier encaissé ([`Coeur::reconcilier_etats_de_travail`]).
+    pub(super) fn oublier_attente(&mut self, id: &str) {
+        if let Err(e) = self.attente_mut().retirer(id) {
+            tracing::warn!(erreur = %e, "fichier des paniers en attente non réécrit");
         }
-        self.validations.push_back((commande, numero.to_owned()));
     }
 
-    /// Accord d'un responsable pour une opération sensible d'un caissier (F-SEC-04) ; rend
-    /// l'erreur d'habilitation si l'accord manque ou n'émane pas d'un responsable.
-    fn exiger_responsable(
-        &self,
-        operation: &str,
-        autorisation: Option<AutorisationDto>,
-    ) -> Result<(), ErreurNoyau> {
-        let op = self.exiger_operateur()?;
-        if op.role == RoleOperateur::Responsable {
-            return Ok(());
+    /// Avant de remplacer le panier en cours : un panier repris puis vidé ligne à ligne (chaque
+    /// retrait est au JET) quitte aussi l'attente.
+    pub(super) fn oublier_panier_vide(&mut self) {
+        if let Some(id) = self
+            .panier
+            .as_ref()
+            .filter(|p| p.panier.lignes().is_empty())
+            .map(|p| p.commande.clone())
+        {
+            self.oublier_attente(&id);
+            self.apres_abandon_table(&id);
         }
-        let a = autorisation.ok_or_else(|| {
-            ErreurNoyau::Habilitation(format!("{operation} : l'accord d'un responsable est exigé"))
-        })?;
-        let r = self
-            .services
-            .authentificateur
-            .verifier(&a.responsable_id, &a.pin)
-            .ok_or(ErreurNoyau::AuthentificationRefusee)?;
-        if r.role != RoleOperateur::Responsable {
-            return Err(ErreurNoyau::Habilitation(format!(
-                "{operation} : l'accord doit venir d'un responsable"
-            )));
+    }
+
+    /// Au démarrage : met les états de travail (attente, tables, commandes de borne) en accord
+    /// avec la chaîne, qui fait foi. Ce qui est encaissé en est retiré ; une part de table non
+    /// encaissée est rendue à sa table.
+    pub(super) fn reconcilier_etats_de_travail(&mut self) -> Result<(), ErreurNoyau> {
+        fn reconcilier<M: ModeCloture>(
+            c: &Chaine<M>,
+            attente: &mut RegistreAttente,
+            salle: &mut crate::salle::RegistreSalle,
+        ) -> Result<(), ErreurNoyau> {
+            let mut soldes = Vec::new();
+            for p in &attente.paniers {
+                if c.encaisse(&op::lien_panier(&p.id))? {
+                    soldes.push(p.id.clone());
+                }
+            }
+            for id in &soldes {
+                attente.retirer(id)?;
+            }
+            let mut change = false;
+            let mut restantes = Vec::with_capacity(salle.commandes.len());
+            for mut t in std::mem::take(&mut salle.commandes) {
+                if let Some(part) = &t.part_en_cours {
+                    change = true;
+                    if c.encaisse(&op::lien_panier(&part.id))? {
+                        t.part_en_cours = None;
+                    } else {
+                        t.annuler_part();
+                    }
+                }
+                if c.encaisse(&op::lien_panier(&t.id))? {
+                    change = true;
+                } else {
+                    restantes.push(t);
+                }
+            }
+            salle.commandes = restantes;
+            if change {
+                salle.enregistrer()?;
+            }
+            Ok(())
         }
-        Ok(())
+        reconcilier(&self.reel, &mut self.attente_reel, &mut self.salle_reel)?;
+        reconcilier(
+            &self.formation,
+            &mut self.attente_formation,
+            &mut self.salle_formation,
+        )?;
+        self.reconcilier_commandes_table()
     }
 
     fn modifier_prix(
@@ -243,8 +275,7 @@ impl Coeur {
 
     fn vues_attente(&self) -> Vec<VuePanierAttente> {
         self.attente()
-            .paniers
-            .iter()
+            .visibles()
             .map(|p| VuePanierAttente {
                 id: p.id.clone(),
                 nom: p.nom.clone(),
@@ -263,7 +294,7 @@ impl Coeur {
     ) -> Result<Vec<VuePanierAttente>, ErreurNoyau> {
         let operateur = self.exiger_operateur()?.id.clone();
         self.sans_table_active()?;
-        if self.attente().paniers.len() >= MAX_PANIERS_ATTENTE {
+        if self.attente().visibles().count() >= MAX_PANIERS_ATTENTE {
             return Err(ErreurNoyau::Interdit(format!(
                 "{MAX_PANIERS_ATTENTE} paniers déjà en attente : en reprendre ou en abandonner un"
             )));
@@ -285,11 +316,7 @@ impl Coeur {
             },
         )?;
         let registre = self.attente_mut();
-        registre.paniers.push(fige);
-        if let Err(e) = registre.enregistrer() {
-            registre.paniers.pop();
-            return Err(e);
-        }
+        registre.deposer(fige)?;
         self.panier = None;
         self.regime_ticket = None;
         Ok(self.vues_attente())
@@ -297,9 +324,7 @@ impl Coeur {
 
     fn position_attente(&self, id: &str) -> Result<usize, ErreurNoyau> {
         self.attente()
-            .paniers
-            .iter()
-            .position(|p| p.id == id)
+            .position_visible(id)
             .ok_or_else(|| ErreurNoyau::Metier(format!("panier en attente {id} inconnu")))
     }
 
@@ -333,12 +358,10 @@ impl Coeur {
                 ErreurNoyau::Donnee(format!("régime {code} du panier en attente"))
             })?),
         };
-        let registre = self.attente_mut();
-        let retire = registre.paniers.remove(i);
-        if let Err(e) = registre.enregistrer() {
-            registre.paniers.insert(i, retire);
-            return Err(e);
-        }
+        self.oublier_panier_vide();
+        // Le panier reste dans le fichier jusqu'à son encaissement ou son abandon : une coupure
+        // ne le perd pas. Il est seulement masqué tant qu'il est repris.
+        self.attente_mut().repris = Some(id.to_owned());
         self.panier = Some(PanierEnCours {
             panier,
             commande: attente.id,
@@ -379,16 +402,14 @@ impl Coeur {
         ];
         // LEG-INALT-03 : l'abandon d'un panier non vide laisse une trace scellée.
         dans_chaine!(self, c => op::jet(c, &x, CodeJet::VenteAbandonnee, details))?;
-        let registre = self.attente_mut();
-        registre.paniers.remove(i);
-        if let Err(e) = registre.enregistrer() {
-            tracing::warn!(erreur = %e, "panier abandonné : fichier d'attente non réécrit");
-        }
+        self.oublier_attente(&commande);
+        self.apres_abandon_table(&commande);
         Ok(self.vues_attente())
     }
 
     fn solde_avoir(&self, numero: &str) -> Result<VueSoldeAvoir, ErreurNoyau> {
         self.exiger_operateur()?;
+        let numero = numero.trim();
         match self.mode {
             Mode::Reel => solde(&self.reel, numero),
             Mode::Formation => solde(&self.formation, numero),

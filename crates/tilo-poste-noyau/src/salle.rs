@@ -58,6 +58,42 @@ pub(crate) struct CommandeSalle {
     /// Nombre de parts déjà scindées (identifiants des paniers de part).
     #[serde(default)]
     pub(crate) parts: u32,
+    /// Part détachée, chargée dans le panier et pas encore encaissée : conservée avec la
+    /// commande d'origine pour être rendue à la table après une coupure (F-RES-04).
+    #[serde(default)]
+    pub(crate) part_en_cours: Option<PartEnCours>,
+}
+
+/// Part en cours de partage par article.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PartEnCours {
+    /// Identifiant du panier de la part.
+    pub(crate) id: String,
+    /// Commande avant le partage.
+    avant: Box<CommandeSalle>,
+}
+
+impl CommandeSalle {
+    /// Détache une part : `self` devient la commande sans elle.
+    pub(crate) fn detacher_part(&mut self, id: String, mut reste: CommandeSalle) {
+        reste.part_en_cours = Some(PartEnCours {
+            id,
+            avant: Box::new(self.clone()),
+        });
+        *self = reste;
+    }
+
+    /// Rend à la table les lignes de la part en cours. La table actuelle est conservée
+    /// (transfert pendant le partage), et le compteur de parts ne recule pas : un identifiant de
+    /// panier n'est jamais réutilisé.
+    pub(crate) fn annuler_part(&mut self) {
+        if let Some(p) = self.part_en_cours.take() {
+            let (table, parts) = (std::mem::take(&mut self.table), self.parts);
+            *self = *p.avant;
+            self.table = table;
+            self.parts = parts;
+        }
+    }
 }
 
 /// Événement du journal de service (non fiscal).
@@ -126,7 +162,7 @@ impl RegistreSalle {
         }
     }
 
-    /// Réécrit le fichier atomiquement (temporaire puis renommage).
+    /// Réécrit le fichier de façon atomique et durable (fichier et répertoire synchronisés).
     pub(crate) fn enregistrer(&self) -> Result<(), ErreurNoyau> {
         let f = FichierSalle {
             format: FORMAT,
@@ -137,12 +173,7 @@ impl RegistreSalle {
         };
         let octets = serde_json::to_vec_pretty(&f)
             .map_err(|e| ErreurNoyau::Donnee(format!("commandes de table : {e}")))?;
-        let tmp = self.chemin.with_extension("json.tmp");
-        let ecrire = || -> std::io::Result<()> {
-            std::fs::write(&tmp, &octets)?;
-            std::fs::rename(&tmp, &self.chemin)
-        };
-        ecrire()
+        tilo_store_local::ecrire_durable(&self.chemin, &octets)
             .map_err(|e| ErreurNoyau::Donnee(format!("commandes de table non enregistrées : {e}")))
     }
 
@@ -203,6 +234,7 @@ mod tests {
             rang_bons: 0,
             couverts_lignes: BTreeMap::new(),
             parts: 0,
+            part_en_cours: None,
         });
         for i in 0..(JOURNAL_MAX + 3) {
             r.tracer("2026-12-22T12:00:00Z", "OP1", "ENVOI", format!("{i}"));

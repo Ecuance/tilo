@@ -44,6 +44,17 @@ use tilo_sync::{ClientSync, ConfigSync};
 
 const SERVEUR: &str = "SRV-E01";
 
+/// Redémarre le poste après une coupure, avec le jeu de catalogue déjà chargé.
+fn redemarrer(b: &Banc, catalogue: &Arc<CatalogueReferentiel>) -> PosteNoyau {
+    let services = Services {
+        catalogue: catalogue.clone(),
+        ..b.services()
+    };
+    let p = PosteNoyau::demarrer(b.config(), services).unwrap();
+    p.connecter("OP-1", "1234").unwrap();
+    p
+}
+
 struct Autorite {
     params: CertificateParams,
     cle: KeyPair,
@@ -389,9 +400,33 @@ async fn commande_a_table_reprise_et_encaissee_par_le_poste_pg() {
         .unwrap();
     assert_eq!(prise.etat, EtatCommandeTable::PriseEnCharge);
 
+    // Mise en attente : le lien suit le panier, la commande n'est pas reprenable une 2e fois.
+    let attente = p.mettre_en_attente(None).unwrap()[0].id.clone();
+    assert!(matches!(
+        p.reprendre_commande_table(&commande.commande_id),
+        Err(ErreurNoyau::Interdit(_))
+    ));
+    // Coupure : le lien est relu avec le panier en attente.
+    drop(p);
+    let p = redemarrer(&b, &catalogue);
+    p.synchroniser_commandes_table(&client_poste).await.unwrap();
+    assert!(matches!(
+        p.reprendre_commande_table(&commande.commande_id),
+        Err(ErreurNoyau::Interdit(_))
+    ));
+    p.reprendre_panier(&attente).unwrap();
+    let suivi = b.dir.path().join(format!("commandes-table-{POSTE}.json"));
+    let avant_encaissement = std::fs::read(&suivi).unwrap();
+
     // Encaissement : ticket fiscal chaîné et signé, cité par la commande (TECH-RES-02).
     let ticket = p.valider(&[cb(calcule.total_ttc)]).unwrap();
     assert_eq!(ticket.totaux.ttc, calcule.total_ttc);
+    // Coupure entre le ticket et l'écriture du suivi : l'encaissement est retrouvé dans la
+    // base, la commande n'est ni reproposée ni oubliée.
+    drop(p);
+    std::fs::write(&suivi, avant_encaissement).unwrap();
+    let p = redemarrer(&b, &catalogue);
+    assert_eq!(p.commandes_table().unwrap().en_attente_envoi, 1);
     p.traiter_demande_table(demande.demande_id).unwrap();
     p.synchroniser_commandes_table(&client_poste).await.unwrap();
     let encaissee = depot

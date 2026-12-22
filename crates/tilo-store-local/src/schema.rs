@@ -13,7 +13,7 @@ use tilo_fiscal::hachage::sha512;
 use crate::erreurs::ErreurStoreLocal;
 
 /// Dernière version de schéma connue du logiciel.
-pub const VERSION_SCHEMA: i64 = 1;
+pub const VERSION_SCHEMA: i64 = 2;
 
 /// `PRAGMA application_id` d'une base réelle (« TILO »).
 pub const APPLICATION_ID_REEL: i32 = 0x5449_4C4F;
@@ -197,7 +197,10 @@ fn triggers_ajout_seul() -> String {
 /// Texte SQL de chaque migration, par version croissante (indice 0 = version 1).
 #[must_use]
 pub fn migrations() -> Vec<String> {
-    vec![format!("{MIGRATION_1}\n{}", triggers_ajout_seul())]
+    vec![
+        format!("{MIGRATION_1}\n{}", triggers_ajout_seul()),
+        crate::encaissements::MIGRATION_ENCAISSEMENT.to_owned(),
+    ]
 }
 
 pub(crate) fn maintenant_ms() -> i64 {

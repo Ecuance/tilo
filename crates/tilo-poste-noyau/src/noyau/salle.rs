@@ -27,7 +27,7 @@ use tilo_peripheriques::rendu::preparation::{
     BonImprimable, LigneBonImprimable, rendre_bon_preparation,
 };
 use tilo_peripheriques::transport::{DELAI_DEFAUT, Transport, TransportTcp};
-use tilo_sync::{ClientSync, ErreurSync};
+use tilo_sync::ClientSync;
 
 use super::{Coeur, PanierEnCours, PosteNoyau, table};
 use crate::attente::{
@@ -39,6 +39,7 @@ use crate::ipc::{
     VueLigneBon, VuePartage, VuePlanSalle, VueTable, VueTableOuverte, VueTableSalle, VueZone,
 };
 use crate::salle::{CommandeSalle, MAX_COMMANDES_SALLE, RegistreSalle};
+use crate::sync::{message_operateur, operation_refusee};
 use crate::vues::{code_regime, regime_depuis_code};
 
 /// Bons transmis au serveur par requête.
@@ -52,13 +53,9 @@ const JOURNAL_VUE: usize = 20;
 pub(crate) enum TableActive {
     /// La commande de la table entière.
     Table { table: String, panier: String },
-    /// Une part en cours de partage par article ; `avant` restaure la commande si le partage est
-    /// annulé.
-    Part {
-        table: String,
-        panier: String,
-        avant: Box<CommandeSalle>,
-    },
+    /// Une part en cours de partage par article ; la commande d'origine est conservée dans le
+    /// registre ([`CommandeSalle::annuler_part`]).
+    Part { table: String, panier: String },
 }
 
 impl TableActive {
@@ -419,6 +416,7 @@ impl Coeur {
                     rang_bons: 0,
                     couverts_lignes: BTreeMap::new(),
                     parts: 0,
+                    part_en_cours: None,
                 });
                 reg.tracer(
                     &le,
@@ -433,6 +431,7 @@ impl Coeur {
                 (id, Panier::nouveau(BasePrix::Ttc), None)
             }
         };
+        self.oublier_panier_vide();
         self.panier = Some(PanierEnCours {
             panier,
             commande: id.clone(),
@@ -453,10 +452,11 @@ impl Coeur {
             .ok_or_else(|| ErreurNoyau::Metier("aucune table ouverte dans le panier".to_owned()))?;
         let le = self.maintenant()?.horodatage.en_rfc3339();
         match active {
-            TableActive::Part { table, avant, .. } => {
+            TableActive::Part { table, .. } => {
                 let reg = self.salle_mut();
+                let avant = reg.commandes.clone();
                 if let Some(c) = reg.commande_mut(&table) {
-                    *c = *avant;
+                    c.annuler_part();
                 }
                 reg.tracer(
                     &le,
@@ -464,7 +464,10 @@ impl Coeur {
                     "PARTAGE",
                     format!("table {table} : partage annulé"),
                 );
-                reg.enregistrer()?;
+                if let Err(e) = reg.enregistrer() {
+                    reg.commandes = avant;
+                    return Err(e);
+                }
             }
             TableActive::Table { table, .. } => {
                 let fige = self.figer_courant(&table)?;
@@ -845,6 +848,7 @@ impl Coeur {
         let panier_part = rejouer(&part)?;
         let mut avant = c.clone();
         avant.panier = Some(fige);
+        let initiale = c.clone();
         let restantes = quantites(&reste);
         let mut nouvelle = c;
         nouvelle.parts = nouvelle.parts.saturating_add(1);
@@ -865,7 +869,8 @@ impl Coeur {
         let le = self.maintenant()?.horodatage.en_rfc3339();
         let reg = self.salle_mut();
         if let Some(x) = reg.commande_mut(&table) {
-            *x = nouvelle;
+            *x = avant;
+            x.detacher_part(id_part.clone(), nouvelle);
         }
         reg.tracer(
             &le,
@@ -875,7 +880,7 @@ impl Coeur {
         );
         if let Err(e) = reg.enregistrer() {
             if let Some(x) = reg.commande_mut(&table) {
-                *x = avant;
+                *x = initiale;
             }
             return Err(e);
         }
@@ -886,7 +891,6 @@ impl Coeur {
         self.salle_active = Some(TableActive::Part {
             table,
             panier: id_part,
-            avant: Box::new(avant),
         });
         self.vue_table()
     }
@@ -937,7 +941,10 @@ impl Coeur {
                     format!("table {table} encaissée et libérée"),
                 );
             }
-            TableActive::Part { table, panier, .. } => {
+            TableActive::Part { table, panier } => {
+                if let Some(c) = self.salle_mut().commande_mut(&table) {
+                    c.part_en_cours = None;
+                }
                 self.tracer_fin(
                     "ENCAISSEMENT",
                     format!("table {table} : part {panier} encaissée"),
@@ -1072,11 +1079,13 @@ impl PosteNoyau {
             match client.envoyer_bons_preparation(&etab, &lot).await {
                 Ok(_) => {}
                 // Refus définitif (lot invalide) : abandonné, l'écran de cuisine n'est pas fiscal.
-                Err(ErreurSync::Protocole(motif)) => {
-                    tracing::warn!(%motif, "bons de préparation refusés par le serveur");
+                Err(e) if operation_refusee(&e) => {
+                    tracing::warn!(motif = %e, "bons de préparation refusés par le serveur");
                 }
                 Err(e) => {
-                    return Err(ErreurNoyau::Metier(format!("bons de préparation : {e}")));
+                    let message = format!("bons de préparation : {}", message_operateur(&e));
+                    self.verrou()?.tables.erreur = Some(message.clone());
+                    return Err(ErreurNoyau::Metier(message));
                 }
             }
             let ids: BTreeSet<&str> = lot.iter().map(|b| b.bon_id.as_str()).collect();

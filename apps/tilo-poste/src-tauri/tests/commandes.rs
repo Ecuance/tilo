@@ -34,6 +34,10 @@ struct Poste {
 
 impl Poste {
     fn demarrer(dir: &Path) -> Self {
+        Self::demarrer_avec(dir, options())
+    }
+
+    fn demarrer_avec(dir: &Path, options: OptionsDemarrage) -> Self {
         let app = mock_builder()
             .invoke_handler(tauri::generate_handler![
                 tilo_poste::contrat::tilo,
@@ -41,7 +45,7 @@ impl Poste {
             ])
             .build(tauri::generate_context!())
             .unwrap();
-        app.manage(ServicePoste::demarrer(dir, options()));
+        app.manage(ServicePoste::demarrer(dir, options));
         let fenetre = WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
@@ -548,4 +552,77 @@ fn grille_duplicata_rapport_x_et_clotures() {
     let d = p.tilo(json!({"type": "IMPRIMER_CLOTURE", "seq": seq, "motif": "CONTROLE"}));
     assert_eq!(d["donnees"]["rang"], 1);
     p._app.state::<ServicePoste>().arreter();
+}
+
+/// Horloge qui retient les fils d'exécution qui la consultent.
+#[derive(Debug, Default)]
+struct HorlogeEspionne(std::sync::Mutex<Vec<std::thread::ThreadId>>);
+
+impl tilo_poste_noyau::Horloge for HorlogeEspionne {
+    fn maintenant(&self) -> Result<tilo_poste_noyau::InstantPoste, tilo_poste_noyau::ErreurNoyau> {
+        self.0.lock().unwrap().push(std::thread::current().id());
+        Ok(instant("2027-01-04", 10))
+    }
+}
+
+/// Une commande longue (TPE, vérification d'intégrité) ne s'exécute jamais sur le fil de la
+/// fenêtre, qui resterait figée.
+#[test]
+fn commandes_hors_du_fil_de_l_interface() {
+    let dir = tempfile::tempdir().unwrap();
+    let horloge = std::sync::Arc::new(HorlogeEspionne::default());
+    let p = Poste::demarrer_avec(
+        dir.path(),
+        OptionsDemarrage {
+            horloge: Some(horloge.clone()),
+            ..options()
+        },
+    );
+    horloge.0.lock().unwrap().clear();
+    p.appeler(
+        "tilo",
+        json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}),
+    )
+    .unwrap();
+    let fils = horloge.0.lock().unwrap().clone();
+    assert!(!fils.is_empty());
+    assert!(!fils.contains(&std::thread::current().id()));
+}
+
+/// F-ADM-04, TECH-NUM-01 : sans dernier numéro acquitté connu, la restauration demande un accord
+/// explicite ; une base supprimée se restaure par la même voie.
+#[test]
+fn restauration_sans_plancher_connu_sur_accord_explicite() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let s = ServicePoste::demarrer(dir.path(), options());
+        requete(
+            &s,
+            json!({"type": "CONNEXION", "operateur_id": "CAISSE-1", "pin": "1234"}),
+        );
+        requete(&s, json!({"type": "SAUVEGARDER"}));
+        s.arreter();
+    }
+    let base = dir.path().join("fiscal-P-E01-P01.db");
+    std::fs::write(&base, b"illisible").unwrap();
+    let s = ServicePoste::demarrer(dir.path(), options());
+    assert!(!s.demarrage().pret);
+    let restaurer = |accord: Option<bool>| {
+        let mut r =
+            json!({"type": "RESTAURER_SAUVEGARDE", "responsable_id": "RESP-1", "pin": "9876"});
+        if let Some(a) = accord {
+            r["accepte_plancher_inconnu"] = json!(a);
+        }
+        s.traiter_poste(serde_json::from_value(r).unwrap())
+    };
+    assert_eq!(restaurer(None).unwrap_err().code, "PLANCHER_INCONNU");
+    assert_eq!(std::fs::read(&base).unwrap(), b"illisible");
+    restaurer(Some(true)).unwrap();
+    assert!(s.demarrage().pret, "{:?}", s.demarrage().refus);
+    // Synchronisation non démarrée : la relance est refusée, pas ignorée.
+    let e = s
+        .traiter_poste(serde_json::from_value(json!({"type": "RELANCER_SYNCHRONISATION"})).unwrap())
+        .unwrap_err();
+    assert_eq!(e.code, "INTERDIT");
+    s.arreter();
 }

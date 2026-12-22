@@ -69,6 +69,8 @@ export function etatPoste(modif: Partial<EtatPoste> = {}): EtatPoste {
     bloque: null,
     journee_non_cloturee: null,
     verrouille: false,
+    sync_suspendue: null,
+    erreur_referentiel: null,
     ...modif,
   };
 }
@@ -155,6 +157,8 @@ export function transportFactice(options: {
             {id: 'RESP-1', nom_affiche: 'Dominique', role: 'RESPONSABLE'},
           ],
         };
+      case 'RELANCER_SYNCHRONISATION':
+        return {type: 'OK'};
       case 'TICKETS':
         return {type: 'TICKETS', donnees: []};
       case 'EVALUER_COMPTAGE':

@@ -497,6 +497,10 @@ impl StoreLocal {
         Ok(store)
     }
 
+    pub(crate) const fn politiques(&self) -> &RegistrePolitiques {
+        &self.politiques
+    }
+
     /// Mode de la base.
     #[must_use]
     pub const fn mode(&self) -> Mode {
@@ -505,7 +509,7 @@ impl StoreLocal {
 
     /// Contrôles structurels : `application_id`, mode inscrit, `quick_check`, clés étrangères,
     /// empreinte du schéma (triggers compris).
-    fn controler_base(&self) -> Result<(), ErreurStoreLocal> {
+    pub(crate) fn controler_base(&self) -> Result<(), ErreurStoreLocal> {
         let app_id: i32 = self
             .conn
             .pragma_query_value(None, "application_id", |r| r.get(0))?;
@@ -725,13 +729,12 @@ impl StoreLocal {
         Ok(trousseau)
     }
 
-    /// Vérifie une source sans lever d'erreur sur les anomalies de chaîne : genèse recalculée,
-    /// chaîne complète (`tilo_fiscal::chaine::verifier_chaine`, double signature vérifiée par
-    /// `aws-lc-rs` **et** RustCrypto), tête attendue = dernier accusé s'il couvre la tête.
-    pub fn verifier_source(
+    /// Départ de la vérification d'une source : genèse recalculée et comparée, trousseau des clés
+    /// qu'elle engage.
+    pub(crate) fn depart_verification(
         &self,
         source: &SourceId,
-    ) -> Result<RapportVerification, ErreurStoreLocal> {
+    ) -> Result<(EtatChaine, Trousseau), ErreurStoreLocal> {
         let ligne = lire_source(&self.conn, source)?;
         let attendue = genese(&ParametresGenese {
             siren: Siren::nouveau(&ligne.siren).map_err(donnee)?,
@@ -751,6 +754,20 @@ impl StoreLocal {
             }));
         }
         let trousseau = self.trousseau_source(source, &ligne)?;
+        Ok((
+            EtatChaine::depuis_genese(source.clone(), attendue),
+            trousseau,
+        ))
+    }
+
+    /// Vérifie une source sans lever d'erreur sur les anomalies de chaîne : genèse recalculée,
+    /// chaîne complète (`tilo_fiscal::chaine::verifier_chaine`, double signature vérifiée par
+    /// `aws-lc-rs` **et** RustCrypto), tête attendue = dernier accusé s'il couvre la tête.
+    pub fn verifier_source(
+        &self,
+        source: &SourceId,
+    ) -> Result<RapportVerification, ErreurStoreLocal> {
+        let (depart, trousseau) = self.depart_verification(source)?;
         // MVP : chaîne complète (la conception demande au moins depuis le dernier Z).
         let enregistrements = lire_enregistrements(&self.conn, source, 1, usize::MAX)?;
         let croises = verificateurs_croises();
@@ -761,7 +778,6 @@ impl StoreLocal {
             trousseau: &trousseau,
             verificateurs: &verificateurs,
         };
-        let depart = EtatChaine::depuis_genese(source.clone(), attendue);
         Ok(verifier_chaine(&depart, &enregistrements, &contexte, None))
     }
 
@@ -781,6 +797,12 @@ impl StoreLocal {
             }
             rapports.push(rapport);
         }
+        self.controler_accuses()?;
+        Ok(rapports)
+    }
+
+    /// Chaque accusé cite un enregistrement local identique (ni recul, ni divergence).
+    pub(crate) fn controler_accuses(&self) -> Result<(), ErreurStoreLocal> {
         let incoherents: i64 = self.conn.query_row(
             "SELECT count(*) FROM accuse a LEFT JOIN enregistrement e \
              ON e.source_id = a.source_id AND e.seq = a.seq_fin \
@@ -793,6 +815,6 @@ impl StoreLocal {
                 "{incoherents} accusé(s) sans enregistrement local identique (recul ou divergence)"
             ))));
         }
-        Ok(rapports)
+        Ok(())
     }
 }

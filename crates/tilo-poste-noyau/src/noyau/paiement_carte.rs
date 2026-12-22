@@ -17,6 +17,10 @@
 //! ([`Coeur::controler_reglements_tpe`]). Sans TPE branché, le poste reste en TPE autonome
 //! (D-TPE-01) : le règlement CB est saisi avec sa référence facultative.
 //!
+//! Tant qu'une tentative n'a pas d'issue, **aucun nouvel envoi** n'est fait et son panier n'est pas
+//! encaissable. Un **crédit** n'est jamais libre : il est demandé par l'annulation ou le retour
+//! d'un ticket, avant le scellement de la correction, et relié à elle dans la même transaction.
+//!
 //! Mode formation : le TPE réel n'est **jamais** sollicité ; un TPE simulé de test répond
 //! (aucun débit réel), les tentatives sont scellées dans la chaîne de formation (CLAUDE.md
 //! règle 4). Aucune donnée de carte sensible n'est conservée (TECH-PAI-01).
@@ -43,10 +47,11 @@ use tilo_tpe::{
 use super::{Coeur, PosteNoyau};
 use crate::chaine::Chaine;
 use crate::erreurs::{ErreurNoyau, donnee};
+use crate::ipc::AutorisationDto;
 use crate::ipc_tpe::{
     ActionTpe, StatutPaiementCarte, VuePaiementCarte, VueTentativeCarte, VueTerminal, VueTpe,
 };
-use crate::operations::Ctx;
+use crate::operations::{self as op, Ctx};
 use crate::services::Operateur;
 
 /// Moyen électronique par défaut.
@@ -104,10 +109,36 @@ impl Suivi {
     }
 }
 
+/// Objet d'une présentation au TPE.
+enum ObjetPaiement<'a> {
+    /// Débit pour le panier en cours.
+    Vente,
+    /// Crédit pour la correction du ticket cité (jamais de crédit libre).
+    Remboursement { ticket: &'a str },
+}
+
+/// Crédit obtenu au TPE pour une correction.
+#[derive(Clone, Debug)]
+pub(super) struct CreditCarte {
+    /// Numéro de la tentative.
+    pub(super) tentative: String,
+    /// Référence à porter par le règlement.
+    pub(super) reference: String,
+    moyen: String,
+    montant: i64,
+}
+
+impl CreditCarte {
+    /// Vrai pour le règlement négatif de même moyen et de même montant.
+    pub(super) fn correspond(&self, moyen: &str, montant: i64) -> bool {
+        self.moyen == moyen && self.montant.checked_neg() == Some(montant)
+    }
+}
+
 type Index = BTreeMap<String, Suivi>;
 
-/// Tentatives sans issue d'un mode et terminal qui les interrogera.
-type EnSuspens = (Mode, Arc<dyn TerminalPaiement>, Vec<String>);
+/// Tentatives sans issue d'un mode (transaction, montant) et terminal qui les interrogera.
+type EnSuspens = (Mode, Arc<dyn TerminalPaiement>, Vec<(String, i64)>);
 
 /// État du TPE intégré tenu par le cœur du poste.
 pub(crate) struct EtatTpe {
@@ -180,6 +211,28 @@ fn index_pret<'i, M: ModeCloture>(
         .ok_or_else(|| ErreurNoyau::Donnee("index des tentatives indisponible".to_owned()))
 }
 
+/// Vrai si le crédit accepté `s` est déjà relié à une correction scellée.
+fn credit_utilise<M: ModeCloture>(c: &Chaine<M>, s: &Suivi) -> Result<bool, ErreurNoyau> {
+    Ok(s.canon.sens == SensPaiement::Remboursement
+        && c.encaisse(&op::lien_remboursement(&s.initiale.numero))?)
+}
+
+/// Une réponse acceptée pour un autre montant que celui demandé n'est pas une issue : le débit
+/// réel est inconnu, la tentative reste à réconcilier (F-PAI-04).
+fn controler_montant(issue: Issue, demande: i64) -> Issue {
+    match issue {
+        Issue::Reponse(ReponseTpe::Acceptee { ticket }) if ticket.montant != demande => {
+            Issue::Incertaine {
+                motif: format!(
+                    "le TPE annonce {} centimes au lieu de {demande} demandés",
+                    ticket.montant
+                ),
+            }
+        }
+        autre => autre,
+    }
+}
+
 /// Tentatives citées par les règlements des tickets de la chaîne.
 fn utilisees<M: ModeCloture>(c: &Chaine<M>) -> BTreeSet<String> {
     c.tickets
@@ -190,6 +243,14 @@ fn utilisees<M: ModeCloture>(c: &Chaine<M>) -> BTreeSet<String> {
         .collect()
 }
 
+/// Réconciliation à inscrire au JET avec l'issue.
+struct Reconciliation<'a> {
+    suivi: &'a Suivi,
+    source_information: &'static str,
+    /// Responsable qui a accordé la clôture d'une issue inconnue.
+    responsable: Option<RefOperateur>,
+}
+
 /// Scelle une tentative (et, pour une réconciliation, le JET `RECONCILIATION_PAIEMENT` dans la
 /// même transaction : INA § 6.3 règle 1), puis met l'index à jour.
 fn sceller<M: ModeCloture>(
@@ -197,16 +258,21 @@ fn sceller<M: ModeCloture>(
     idx: &mut Option<Index>,
     x: &Ctx<'_>,
     canon: &PaiementTentativeCanonV1,
-    reconciliation: Option<(&Suivi, &'static str)>,
+    reconciliation: Option<Reconciliation<'_>>,
 ) -> Result<EnregistrementScelle, ErreurNoyau> {
     index_pret(c, idx)?;
     let enr = c.lot(|lot| {
         let enr = lot.ajouter(&x.meta(), |_, etat, p, s| {
             canon.sceller(etat, p, s).map_err(donnee)
         })?;
-        if let Some((suivi, source_information)) = reconciliation {
+        if let Some(Reconciliation {
+            suivi,
+            source_information,
+            responsable,
+        }) = reconciliation
+        {
             let session = lot.moteur()?.session_ouverte().map(|s| s.reference.clone());
-            let ev = lot
+            let mut ev = lot
                 .evenement(
                     CodeJet::ReconciliationPaiement,
                     &x.inst,
@@ -225,6 +291,7 @@ fn sceller<M: ModeCloture>(
                     "source_information",
                     ValeurCanonique::chaine(source_information),
                 );
+            ev.responsable = responsable;
             lot.ecrire_jet(&ev, &x.meta())?;
         }
         Ok(enr)
@@ -400,14 +467,20 @@ impl Coeur {
         chaine_et_index!(self, mode, c, idx => {
             let deja = utilisees(c);
             let i = index_pret(c, idx)?;
-            Ok(i.values()
-                .filter(|s| match s.phase() {
+            let mut vues = Vec::new();
+            for s in i.values() {
+                let a_traiter = match s.phase() {
                     PhaseTentative::Initiee => true,
-                    PhaseTentative::Acceptee => !deja.contains(&s.initiale.numero),
+                    PhaseTentative::Acceptee => {
+                        !deja.contains(&s.initiale.numero) && !credit_utilise(c, s)?
+                    }
                     _ => false,
-                })
-                .map(vue_suivi)
-                .collect())
+                };
+                if a_traiter {
+                    vues.push(vue_suivi(s));
+                }
+            }
+            Ok(vues)
         })
     }
 
@@ -428,8 +501,9 @@ impl Coeur {
         &mut self,
         montant: i64,
         moyen: Option<String>,
-        remboursement: bool,
+        objet: &ObjetPaiement<'_>,
     ) -> Result<Preparation, ErreurNoyau> {
+        let remboursement = matches!(objet, ObjetPaiement::Remboursement { .. });
         let operateur = self.exiger_operateur()?.clone();
         if !self.session_ouverte() {
             return Err(ErreurNoyau::SessionRequise);
@@ -469,7 +543,23 @@ impl Coeur {
                 "le moyen {moyen} n'autorise pas le remboursement"
             )));
         }
-        let commande = self.panier.as_ref().map(|p| p.commande.clone());
+        // Une tentative sans issue a peut-être débité le client : aucun nouvel envoi avant sa
+        // réconciliation, sinon le même achat serait payé deux fois (MS § 6.4).
+        if let Some(t) = self
+            .tentatives_a_traiter()?
+            .iter()
+            .find(|t| t.autorisation.is_none())
+        {
+            return Err(ErreurNoyau::Interdit(format!(
+                "la tentative {} n'a pas d'issue connue : interroger le TPE (réconciliation) \
+                 avant tout nouvel envoi",
+                t.tentative
+            )));
+        }
+        let commande = match objet {
+            ObjetPaiement::Vente => self.panier.as_ref().map(|p| p.commande.clone()),
+            ObjetPaiement::Remboursement { ticket } => Some((*ticket).to_owned()),
+        };
         if !remboursement {
             let commande = commande.as_deref().ok_or(ErreurNoyau::PanierVide)?;
             // Reste dû : total du panier moins les paiements carte déjà acceptés pour lui.
@@ -582,7 +672,11 @@ impl Coeur {
         };
         match traduire(&suivi, &x, operateur, issue) {
             Some((canon, statut, message, lignes)) => {
-                let rec = reconciliation.then_some((&suivi, "TPE"));
+                let rec = reconciliation.then_some(Reconciliation {
+                    suivi: &suivi,
+                    source_information: "TPE",
+                    responsable: None,
+                });
                 chaine_et_index!(self, mode, c, idx => sceller(c, idx, &x, &canon, rec))?;
                 vue.statut = statut;
                 vue.message = message;
@@ -622,6 +716,7 @@ impl Coeur {
                 "un paiement par carte est en cours".to_owned(),
             ));
         }
+        self.exiger_operateur()?;
         let mode = self.mode;
         let terminal = self
             .terminal_tpe(mode)
@@ -630,9 +725,11 @@ impl Coeur {
             index_pret(c, idx)?
                 .values()
                 .filter(|s| s.phase() == PhaseTentative::Initiee)
-                .map(|s| s.canon.transaction_id.clone())
+                .map(|s| (s.canon.transaction_id.clone(), s.canon.montant))
                 .collect::<Vec<_>>()
         });
+        // Un seul dialogue avec le TPE à la fois, interrogations comprises.
+        self.tpe.en_cours = true;
         Ok((mode, terminal, ids))
     }
 
@@ -640,6 +737,7 @@ impl Coeur {
         &mut self,
         transaction_id: &str,
         motif: &str,
+        responsable: Option<AutorisationDto>,
     ) -> Result<VuePaiementCarte, ErreurNoyau> {
         let operateur = self.exiger_operateur()?.clone();
         let motif = motif.trim();
@@ -653,6 +751,11 @@ impl Coeur {
                 "un paiement par carte est en cours".to_owned(),
             ));
         }
+        // Le débit reste possible et le panier redevient encaissable autrement : un responsable
+        // en répond (F-SEC-04), cité par RECONCILIATION_PAIEMENT.
+        let responsable = self
+            .exiger_responsable("paiement par carte d'issue inconnue", responsable)?
+            .map(|r| r.reference());
         let mode = self.mode;
         let inst = self.maintenant()?;
         let x = Ctx {
@@ -674,7 +777,12 @@ impl Coeur {
             }
             let mut canon = issue_de(&suivi, &x, operateur.reference(), PhaseTentative::Inconnue);
             canon.motif = Some(nettoyer(motif));
-            sceller(c, idx, &x, &canon, Some((&suivi, "OPERATEUR")))?;
+            let rec = Reconciliation {
+                suivi: &suivi,
+                source_information: "OPERATEUR",
+                responsable,
+            };
+            sceller(c, idx, &x, &canon, Some(rec))?;
             Ok(VuePaiementCarte {
                 statut: StatutPaiementCarte::Incertain,
                 transaction_id: transaction_id.to_owned(),
@@ -719,7 +827,7 @@ impl Coeur {
                     suivi.initiale.numero
                 )));
             }
-            if deja.contains(&suivi.initiale.numero) {
+            if deja.contains(&suivi.initiale.numero) || credit_utilise(c, suivi)? {
                 return Err(ErreurNoyau::Interdit(format!(
                     "le paiement {} est déjà utilisé dans un ticket : rembourser par une \
                      correction (LEG-INALT-02)",
@@ -730,6 +838,62 @@ impl Coeur {
         })?;
         self.tpe.en_cours = true;
         Ok((mode, terminal))
+    }
+
+    /// Vrai si un TPE intégré est branché.
+    pub(super) fn tpe_integre(&self) -> bool {
+        self.tpe.terminal.is_some()
+    }
+
+    /// Refuse l'encaissement d'un panier dont un paiement par carte n'a pas d'issue connue : le
+    /// client a peut-être déjà payé. Issues : la réconciliation, ou la clôture en issue inconnue
+    /// avec l'accord d'un responsable, puis un autre moyen de paiement.
+    pub(super) fn sans_tentative_en_suspens(&mut self, commande: &str) -> Result<(), ErreurNoyau> {
+        let mode = self.mode;
+        let suspens = chaine_et_index!(self, mode, c, idx => {
+            index_pret(c, idx)?
+                .values()
+                .find(|s| {
+                    s.phase() == PhaseTentative::Initiee
+                        && s.canon.commande.as_deref() == Some(commande)
+                })
+                .map(|s| s.initiale.numero.clone())
+        });
+        match suspens {
+            None => Ok(()),
+            Some(t) => Err(ErreurNoyau::Interdit(format!(
+                "le paiement par carte {t} n'a pas d'issue connue : interroger le TPE, ou faire \
+                 clore la tentative par un responsable, avant d'encaisser"
+            ))),
+        }
+    }
+
+    /// Crédit accepté pour ce ticket et sans correction scellée (coupure entre les deux).
+    fn credit_disponible(
+        &mut self,
+        ticket: &str,
+        moyen: &str,
+        montant: i64,
+        deja: &[CreditCarte],
+    ) -> Result<Option<CreditCarte>, ErreurNoyau> {
+        Ok(self
+            .tentatives_a_traiter()?
+            .into_iter()
+            .filter(|t| {
+                t.sens == SensPaiement::Remboursement.code()
+                    && t.commande.as_deref() == Some(ticket)
+                    && t.moyen == moyen
+                    && t.montant == montant
+                    && deja.iter().all(|c| c.tentative != t.tentative)
+            })
+            .find_map(|t| {
+                t.reference_reglement.map(|reference| CreditCarte {
+                    tentative: t.tentative,
+                    reference,
+                    moyen: t.moyen,
+                    montant: t.montant,
+                })
+            }))
     }
 
     /// Contrôle des règlements électroniques d'une vente quand un TPE intégré est branché
@@ -822,8 +986,12 @@ impl PosteNoyau {
             ActionTpe::ForcerInconnue {
                 transaction_id,
                 motif,
+                responsable,
             } => (
-                Some(self.verrou()?.forcer_inconnue(&transaction_id, &motif)?),
+                Some(
+                    self.verrou()?
+                        .forcer_inconnue(&transaction_id, &motif, responsable)?,
+                ),
                 Vec::new(),
             ),
             ActionTpe::Annuler { transaction_id } => (
@@ -842,10 +1010,60 @@ impl PosteNoyau {
         moyen: Option<String>,
         remboursement: bool,
     ) -> Result<VuePaiementCarte, ErreurNoyau> {
+        if remboursement {
+            return Err(ErreurNoyau::Interdit(
+                "remboursement par carte sans ticket : annuler le ticket ou faire un retour, le \
+                 crédit est alors demandé au TPE (LEG-INALT-02)"
+                    .to_owned(),
+            ));
+        }
         let prep = self
             .verrou()?
-            .preparer_paiement(montant, moyen, remboursement)?;
-        let issue = tilo_tpe::payer_avec_reprise(&*prep.terminal, &prep.demande, prep.reprise);
+            .preparer_paiement(montant, moyen, &ObjetPaiement::Vente)?;
+        self.dialoguer(&prep)
+    }
+
+    /// Crédit du client au TPE pour la correction de `ticket` (jamais refait s'il est déjà
+    /// obtenu).
+    pub(super) fn crediter_carte(
+        &self,
+        ticket: &str,
+        moyen: &str,
+        montant: i64,
+        deja: &[CreditCarte],
+    ) -> Result<CreditCarte, ErreurNoyau> {
+        let prep = {
+            let mut g = self.verrou()?;
+            if let Some(c) = g.credit_disponible(ticket, moyen, montant, deja)? {
+                return Ok(c);
+            }
+            g.preparer_paiement(
+                montant,
+                Some(moyen.to_owned()),
+                &ObjetPaiement::Remboursement { ticket },
+            )?
+        };
+        let vue = self.dialoguer(&prep)?;
+        match vue.reference_reglement {
+            Some(reference) if vue.statut == StatutPaiementCarte::Accepte => Ok(CreditCarte {
+                tentative: vue.tentative,
+                reference,
+                moyen: vue.moyen,
+                montant: vue.montant,
+            }),
+            _ => Err(ErreurNoyau::Peripherique(format!(
+                "remboursement par carte non obtenu, aucune correction enregistrée : {}",
+                vue.message
+            ))),
+        }
+    }
+
+    /// Dialogue hors verrou, puis issue scellée.
+    fn dialoguer(&self, prep: &Preparation) -> Result<VuePaiementCarte, ErreurNoyau> {
+        let issue = controler_montant(
+            tilo_tpe::payer_avec_reprise(&*prep.terminal, &prep.demande, prep.reprise),
+            prep.demande.montant,
+        );
         let mut g = self.verrou()?;
         g.tpe.en_cours = false;
         g.conclure(prep.mode, &prep.demande.transaction_id, &issue, false)
@@ -855,12 +1073,25 @@ impl PosteNoyau {
     /// mode courant ; issue retrouvée ⇒ scellée avec le JET `RECONCILIATION_PAIEMENT`.
     pub fn reconcilier_paiements(&self) -> Result<Vec<VuePaiementCarte>, ErreurNoyau> {
         let (mode, terminal, ids) = self.verrou()?.en_suspens()?;
+        let r = self.interroger_suspens(mode, &*terminal, ids);
+        self.verrou()?.tpe.en_cours = false;
+        r
+    }
+
+    fn interroger_suspens(
+        &self,
+        mode: Mode,
+        terminal: &dyn TerminalPaiement,
+        ids: Vec<(String, i64)>,
+    ) -> Result<Vec<VuePaiementCarte>, ErreurNoyau> {
         let mut vues = Vec::new();
-        for id in ids {
-            let r = tilo_tpe::reconcilier(&*terminal, &id);
+        for (id, montant) in ids {
+            let r = tilo_tpe::reconcilier(terminal, &id);
             let mut g = self.verrou()?;
             let vue = match r {
-                Ok(Some(issue)) => g.conclure(mode, &id, &issue, true)?,
+                Ok(Some(issue)) => {
+                    g.conclure(mode, &id, &controler_montant(issue, montant), true)?
+                }
                 Ok(None) => g.conclure(
                     mode,
                     &id,

@@ -61,8 +61,10 @@ export function creerClient(t: Transport) {
     // vérifie le PIN et le rôle, puis redémarre le poste.
     corrigerHeureDemarrage: async (responsable_id: string, pin: string) =>
       extraire(await poste({type: 'CORRIGER_HEURE_DEMARRAGE', responsable_id, pin}), 'DEMARRAGE'),
-    restaurerSauvegarde: async (responsable_id: string, pin: string) =>
-      extraire(await poste({type: 'RESTAURER_SAUVEGARDE', responsable_id, pin}), 'DEMARRAGE'),
+    restaurerSauvegarde: async (responsable_id: string, pin: string, accepte_plancher_inconnu = false) =>
+      extraire(await poste({type: 'RESTAURER_SAUVEGARDE', responsable_id, pin, accepte_plancher_inconnu}), 'DEMARRAGE'),
+    // Envoi au serveur suspendu après un refus définitif : relance par l'opérateur (F-SYN-02).
+    relancerSynchronisation: async () => extraire(await poste({type: 'RELANCER_SYNCHRONISATION'}), 'OK'),
 
     etat: async () => extraire(await tilo({type: 'ETAT'}), 'ETAT'),
     connexion: async (operateur_id: string, pin: string) =>

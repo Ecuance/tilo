@@ -703,6 +703,8 @@ pub(crate) fn fusionner(
 pub(crate) struct RegistreAttente {
     chemin: PathBuf,
     pub(crate) paniers: Vec<PanierAttente>,
+    /// Panier repris en caisse : conservé dans le fichier (coupure), masqué de la liste.
+    pub(crate) repris: Option<String>,
 }
 
 impl RegistreAttente {
@@ -727,10 +729,57 @@ impl RegistreAttente {
                 }
             },
         };
-        Self { chemin, paniers }
+        Self {
+            chemin,
+            paniers,
+            repris: None,
+        }
     }
 
-    /// Réécrit le fichier atomiquement (temporaire puis renommage).
+    /// Paniers proposés à la reprise.
+    pub(crate) fn visibles(&self) -> impl Iterator<Item = &PanierAttente> {
+        self.paniers
+            .iter()
+            .filter(|p| self.repris.as_deref() != Some(p.id.as_str()))
+    }
+
+    /// Position d'un panier proposé à la reprise.
+    pub(crate) fn position_visible(&self, id: &str) -> Option<usize> {
+        self.paniers
+            .iter()
+            .position(|p| p.id == id && self.repris.as_deref() != Some(id))
+    }
+
+    /// Met un panier en attente (remplace sa version précédente s'il avait été repris).
+    pub(crate) fn deposer(&mut self, p: PanierAttente) -> Result<(), ErreurNoyau> {
+        let avant = self.paniers.clone();
+        let id = p.id.clone();
+        self.paniers.retain(|x| x.id != id);
+        self.paniers.push(p);
+        if let Err(e) = self.enregistrer() {
+            self.paniers = avant;
+            return Err(e);
+        }
+        if self.repris.as_deref() == Some(id.as_str()) {
+            self.repris = None;
+        }
+        Ok(())
+    }
+
+    /// Retire un panier soldé ou abandonné (sans effet s'il n'est pas en attente).
+    pub(crate) fn retirer(&mut self, id: &str) -> Result<(), ErreurNoyau> {
+        if self.repris.as_deref() == Some(id) {
+            self.repris = None;
+        }
+        let n = self.paniers.len();
+        self.paniers.retain(|p| p.id != id);
+        if self.paniers.len() == n {
+            return Ok(());
+        }
+        self.enregistrer()
+    }
+
+    /// Réécrit le fichier de façon atomique et durable (fichier et répertoire synchronisés).
     pub(crate) fn enregistrer(&self) -> Result<(), ErreurNoyau> {
         let f = FichierAttente {
             format: FORMAT,
@@ -738,12 +787,7 @@ impl RegistreAttente {
         };
         let octets = serde_json::to_vec_pretty(&f)
             .map_err(|e| ErreurNoyau::Donnee(format!("paniers en attente : {e}")))?;
-        let tmp = self.chemin.with_extension("json.tmp");
-        let ecrire = || -> std::io::Result<()> {
-            std::fs::write(&tmp, &octets)?;
-            std::fs::rename(&tmp, &self.chemin)
-        };
-        ecrire()
+        tilo_store_local::ecrire_durable(&self.chemin, &octets)
             .map_err(|e| ErreurNoyau::Donnee(format!("paniers en attente non enregistrés : {e}")))
     }
 }

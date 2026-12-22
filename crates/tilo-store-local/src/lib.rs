@@ -25,17 +25,25 @@
 //!   [`restaurer`], F-ADM-04) ;
 //! - export de contrôle ([`StoreLocal::exporter_controle`]) au format d'entrée de `tilo-verify`.
 //!
+//! - liens d'encaissement ([`StoreLocal::encaissement`], F-ENC-16) : référence d'exploitation →
+//!   ticket, non fiscaux, écrits dans la transaction du ticket ;
+//! - vérification d'intégrité par tranches ([`StoreLocal::preparer_verification`]) : le calcul
+//!   se fait sans retenir la base.
+//!
 //! Aucune fonction de modification ni de suppression n'existe, par construction.
 
 mod consultation;
 mod depot;
+mod encaissements;
 mod erreurs;
 mod export;
+mod fichiers;
 mod lot;
 mod outbox;
 mod referentiel;
 mod sauvegarde;
 pub mod schema;
+mod verification;
 
 pub use consultation::{FiltreConsultation, LIMITE_MAX_CONSULTATION};
 pub use depot::{
@@ -43,11 +51,14 @@ pub use depot::{
 };
 pub use erreurs::{Alteration, ErreurStoreLocal};
 pub use export::{ComplementsExport, ResumeExport};
+pub use fichiers::{ecrire_durable, renommer_durable, synchroniser_repertoire};
 pub use lot::LotEcriture;
 pub use outbox::{AccuseReception, BornesLot, FileEnvoi, LotSortant, ResultatAccuse};
 pub use referentiel::{
     ApplicationCache, CacheReferentiel, CleVersionCache, ErreurCacheReferentiel, JeuCache,
 };
 pub use sauvegarde::{
-    RapportRestauration, RapportSauvegarde, TeteSource, restaurer, verifier_fichier,
+    RapportRestauration, RapportSauvegarde, SauvegardeAVerifier, TeteSource, restaurer,
+    restaurer_avec, verifier_fichier,
 };
+pub use verification::{Tranche, VerificationEnCours};

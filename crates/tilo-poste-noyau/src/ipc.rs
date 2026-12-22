@@ -779,6 +779,14 @@ pub struct EtatPoste {
     /// Caisse verrouillée (F-SEC-03) : panier conservé, déverrouillage par `CONNEXION`.
     #[serde(default)]
     pub verrouille: bool,
+    /// Envoi au serveur suspendu après un refus définitif (motif) : la vente continue hors
+    /// ligne ; l'envoi reprend sur demande de l'opérateur ou au redémarrage.
+    #[serde(default)]
+    pub sync_suspendue: Option<String>,
+    /// Mise à jour du catalogue refusée (poste bloqué, non enrôlé, publication refusée) : le
+    /// poste vend avec le dernier catalogue appliqué.
+    #[serde(default)]
+    pub erreur_referentiel: Option<String>,
 }
 
 /// Réponse du noyau. Sérialisée `{"type": "...", "donnees": ...}`.

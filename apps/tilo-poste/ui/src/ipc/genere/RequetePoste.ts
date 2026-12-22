@@ -50,4 +50,9 @@ responsable_id: string,
 /**
  * PIN du responsable (jamais journalisé).
  */
-pin: string, };
+pin: string, 
+/**
+ * Accord explicite pour restaurer sans connaître le dernier numéro acquitté par le
+ * serveur (refus `PLANCHER_INCONNU` sinon) ; tracé au JET `RESTAURATION`.
+ */
+accepte_plancher_inconnu: boolean, } | { "type": "RELANCER_SYNCHRONISATION" };
