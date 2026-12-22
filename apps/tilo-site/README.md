@@ -52,7 +52,7 @@ et supprime la base.
 - **Session** : 8 jours sans visite par défaut (`SESSION_LIFETIME`, en minutes), pour couvrir les
   7 jours de créneaux. Les requêtes d'une même session passent une à la fois, et un envoi va à son
   terme même si le navigateur coupe la connexion. Le verrou est en mémoire : une instance par site.
-- **Débit** : par adresse (réseau /64 en IPv6) et par minute, 600 pages, 120 choix de créneau,
+- **Débit** : par adresse (préfixe /56 en IPv6) et par minute, 600 pages, 120 choix de créneau,
   120 visiteurs sans session, 30 essais de lien de suivi et 240 notifications ; au-delà, 429. La
   carte est gardée 10 secondes, les créneaux 5 secondes ; le panier n'est jamais mis en cache.
 - **Limite de commandes** : le serveur reçoit une étiquette de l'adresse du client (HMAC-SHA-512,

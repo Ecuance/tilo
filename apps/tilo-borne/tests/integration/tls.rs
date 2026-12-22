@@ -11,7 +11,7 @@ use axum::routing::get;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
 use rustls::pki_types::{PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use tilo_borne::tls::{Limites, config_serveur, servir_avec};
+use tilo_borne::tls::{Limites, config_serveur, limites, servir_avec};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
@@ -21,6 +21,17 @@ type Ouverture = tokio::task::JoinHandle<std::io::Result<TlsStream<TcpStream>>>;
 
 /// Borne à une seule place ; rend son adresse et le connecteur d'un client.
 async fn borne(limites: Limites) -> (std::net::SocketAddr, TlsConnector) {
+    let (adresse, client, _) = borne_arretable(limites, std::future::pending()).await;
+    (adresse, client)
+}
+
+type Service = tokio::task::JoinHandle<std::io::Result<()>>;
+
+/// Comme [`borne`], arrêtée à la fin de `arret`.
+async fn borne_arretable(
+    limites: Limites,
+    arret: impl Future<Output = ()> + Send + 'static,
+) -> (std::net::SocketAddr, TlsConnector, Service) {
     let cle = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
     let certificat = CertificateParams::new(vec!["localhost".to_owned()])
         .unwrap()
@@ -40,15 +51,21 @@ async fn borne(limites: Limites) -> (std::net::SocketAddr, TlsConnector) {
     .unwrap();
     let ecouteur = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let adresse = ecouteur.local_addr().unwrap();
-    let routeur = Router::new().route("/", get(|| async { "ok" }));
-    tokio::spawn(servir_avec(
+    let routeur = Router::new().route("/", get(|| async { "ok" })).route(
+        "/lente",
+        get(|| async {
+            tokio::time::sleep(COURT).await;
+            "ok"
+        }),
+    );
+    let service = tokio::spawn(servir_avec(
         ecouteur,
         Arc::new(config),
         routeur,
-        std::future::pending(),
+        arret,
         limites,
     ));
-    (adresse, TlsConnector::from(Arc::new(client)))
+    (adresse, TlsConnector::from(Arc::new(client)), service)
 }
 
 fn ouvrir(adresse: std::net::SocketAddr, connecteur: &TlsConnector) -> Ouverture {
@@ -78,7 +95,7 @@ async fn connexion_sans_poignee_de_main_fermee_et_place_rendue() {
     let (adresse, connecteur) = borne(Limites {
         connexions: 1,
         poignee_de_main: COURT,
-        ..Limites::default()
+        ..limites()
     })
     .await;
     let mut muette = TcpStream::connect(adresse).await.unwrap();
@@ -113,7 +130,7 @@ async fn connexion_sans_poignee_de_main_fermee_et_place_rendue() {
 async fn client_muet_apres_la_poignee_de_main_ferme() {
     let (adresse, connecteur) = borne(Limites {
         en_tetes: COURT,
-        ..Limites::default()
+        ..limites()
     })
     .await;
     let mut client = ouvrir(adresse, &connecteur).await.unwrap().unwrap();
@@ -124,7 +141,7 @@ async fn client_muet_apres_la_poignee_de_main_ferme() {
 async fn entetes_au_compte_gouttes_fermes() {
     let (adresse, connecteur) = borne(Limites {
         en_tetes: COURT,
-        ..Limites::default()
+        ..limites()
     })
     .await;
     let mut client = ouvrir(adresse, &connecteur).await.unwrap().unwrap();
@@ -138,8 +155,8 @@ async fn entetes_au_compte_gouttes_fermes() {
 #[tokio::test]
 async fn duree_de_vie_d_une_connexion_bornee() {
     let (adresse, connecteur) = borne(Limites {
-        connexion: COURT,
-        ..Limites::default()
+        connexion: Some(COURT),
+        ..limites()
     })
     .await;
     let mut client = ouvrir(adresse, &connecteur).await.unwrap().unwrap();
@@ -151,4 +168,26 @@ async fn duree_de_vie_d_une_connexion_bornee() {
         ferme_avant(&mut client, LONG).await,
         "connexion inactive gardée"
     );
+}
+
+/// Arrêt (SIGTERM) : la commande en cours d'envoi reçoit sa réponse, puis le service s'arrête.
+#[tokio::test]
+async fn arret_laisse_finir_la_requete_en_cours() {
+    let (arreter, arret) = tokio::sync::oneshot::channel::<()>();
+    let (adresse, connecteur, service) = borne_arretable(limites(), async {
+        let _ = arret.await;
+    })
+    .await;
+    let mut client = ouvrir(adresse, &connecteur).await.unwrap().unwrap();
+    client
+        .write_all(b"GET /lente HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(COURT / 3).await;
+    arreter.send(()).unwrap();
+    let mut reponse = String::new();
+    client.read_to_string(&mut reponse).await.unwrap();
+    assert!(reponse.starts_with("HTTP/1.1 200"), "{reponse}");
+    let fin = tokio::time::timeout(LONG, service).await;
+    fin.expect("arrêt retenu").unwrap().unwrap();
 }

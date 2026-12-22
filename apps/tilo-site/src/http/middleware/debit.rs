@@ -3,7 +3,7 @@
 //! le site partage avec la synchronisation des postes.
 //!
 //! Les plafonds restent larges : les clients d'un même réseau (entreprise, opérateur mobile)
-//! partagent une adresse. En IPv6, le compte porte sur le réseau /64.
+//! partagent une adresse. En IPv6, le compte porte sur le préfixe /56.
 
 use laravel::http::middleware::Throttle;
 use laravel::http::{Middleware, Next, Request, Response};

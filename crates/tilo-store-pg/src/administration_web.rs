@@ -465,14 +465,17 @@ impl DepotPg {
         maintenant: Horodatage,
     ) -> Result<u64, ErreurDepot> {
         let oubliees: Vec<String> = sqlx::query_scalar(
-            "SELECT c.commande_id::text FROM web.commande c \
+            // Les commandes encore ouvertes d'abord : l'historique clos n'est pas recalculé.
+            "WITH ouvertes AS MATERIALIZED (SELECT c.* FROM web.commande c \
+               WHERE c.site = $1 AND c.mode_paiement = 'AU_RETRAIT' \
+                 AND NOT EXISTS (SELECT 1 FROM web.commande_etat e \
+                   WHERE e.commande_id = c.commande_id \
+                     AND e.etat IN ('RETIREE','EXPIREE','ANNULEE'))) \
+             SELECT c.commande_id::text FROM ouvertes c \
              JOIN web.creneau_reservation r USING (commande_id) \
              JOIN web.site s ON s.site = c.site AND s.version = c.site_version \
-             WHERE c.site = $1 AND c.mode_paiement = 'AU_RETRAIT' \
-               AND (date_trunc('day', r.debut AT TIME ZONE s.fuseau) + interval '1 day') \
+             WHERE (date_trunc('day', r.debut AT TIME ZONE s.fuseau) + interval '1 day') \
                    AT TIME ZONE s.fuseau + make_interval(mins => $2::integer) <= $3::timestamptz \
-               AND NOT EXISTS (SELECT 1 FROM web.commande_etat e \
-                 WHERE e.commande_id = c.commande_id AND e.etat IN ('RETIREE','EXPIREE','ANNULEE')) \
                AND (SELECT v.nature FROM web.retrait_reservation v \
                     WHERE v.commande_id = c.commande_id ORDER BY v.rang DESC LIMIT 1) \
                    IS DISTINCT FROM 'RESERVEE' \

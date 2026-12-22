@@ -28,10 +28,7 @@ use tilo_store_pg::{ChaineServeur, DepotPg, Enrolement, ResultatLot};
 use tilo_sync::{ErreurSync, FileMemoire};
 
 async fn base_neuve() -> Option<DepotPg> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let nom = format!("tilo_poste_noyau_{}_1", std::process::id());
     // Verrou de cluster entre processus (tilo-essais-pg) : CREATE DATABASE, migrations, rôles.
     let mut cluster = tilo_essais_pg::verrou_cluster().await.unwrap();

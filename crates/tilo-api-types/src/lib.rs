@@ -159,10 +159,17 @@ pub struct AccuseDto {
     pub idempotent: bool,
 }
 
-/// Refus (409, 404, 422, 423).
+/// 503 : une autre écriture occupe la chaîne ; réessayer dans quelques secondes. Rien n'a été écrit.
+pub const CODE_OCCUPE: &str = "OCCUPE";
+/// 503 : une anomalie d'intégrité relevée au démarrage bloque les écritures du serveur ; réessayer
+/// après l'intervention de l'exploitant.
+pub const CODE_LECTURE_SEULE: &str = "LECTURE_SEULE";
+
+/// Refus (409, 404, 422, 423, 503).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusDto {
-    /// Code stable : `TROU`, `INVALIDE`, `FORK`, `SOURCE_BLOQUEE`, `SOURCE_INCONNUE`, `REQUETE`.
+    /// Code stable : `TROU`, `INVALIDE`, `FORK`, `SOURCE_BLOQUEE`, `SOURCE_INCONNUE`, `REQUETE`,
+    /// [`CODE_OCCUPE`], [`CODE_LECTURE_SEULE`].
     pub code: String,
     /// Message en français.
     pub motif: String,

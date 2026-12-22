@@ -8,11 +8,9 @@
 //! doit proposer un groupe ML-KEM-1024 ; sinon un mandataire TLS 1.3 conforme à l'ADR 0001 est
 //! placé devant la borne, comme pour le back-office).
 
-use std::collections::HashMap;
 use std::future::Future;
-use std::io::ErrorKind;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -21,7 +19,10 @@ use hyper_util::server::conn::auto;
 use hyper_util::service::TowerToHyperService;
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+pub use tilo_tls::connexions::Limites;
+use tilo_tls::connexions::{Ouvertes, pause_apres_erreur};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 
@@ -38,116 +39,31 @@ pub fn config_serveur(
     Ok(config)
 }
 
-/// Bornes des connexions : la borne est joignable depuis le réseau des clients, une connexion
-/// muette ou lente ne doit pas occuper le service. Mêmes principes que `tilo-serveur` (F-SEC-08).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Limites {
-    /// Durée maximale de la poignée de main TLS.
-    pub poignee_de_main: Duration,
-    /// Durée maximale d'attente des en-têtes d'une requête HTTP/1.1, attente entre deux requêtes
-    /// comprise.
-    pub en_tetes: Duration,
-    /// Intervalle des PING HTTP/2 ; sans réponse dans le même délai, la connexion est fermée.
-    pub ping_http2: Duration,
-    /// Durée de vie d'une connexion : elle est ensuite fermée proprement, le navigateur en
-    /// ouvre une autre (les clients de la borne sont anonymes, contrairement aux postes).
-    pub connexion: Duration,
-    /// Connexions simultanées, toutes origines confondues ; au-delà, refus immédiat.
-    pub connexions: usize,
-    /// Connexions simultanées par adresse IPv4 ou par préfixe IPv6 /64. Plus haut que pour les
-    /// postes : derrière un mandataire ou un NAT, tous les clients ont la même adresse.
-    pub connexions_par_ip: usize,
-}
-
-impl Default for Limites {
-    fn default() -> Self {
-        Limites {
-            poignee_de_main: Duration::from_secs(10),
-            en_tetes: Duration::from_secs(60),
-            ping_http2: Duration::from_secs(30),
-            connexion: Duration::from_secs(600),
-            connexions: 1024,
-            connexions_par_ip: 256,
-        }
+/// Limites de la borne : joignable depuis le réseau des clients, elle sert des navigateurs anonymes
+/// (F-SEC-08). Une connexion est donc fermée après dix minutes, le navigateur en ouvre une autre ;
+/// le plafond par origine est plus haut que pour les postes : derrière un mandataire ou un NAT,
+/// tous les clients ont la même adresse.
+#[must_use]
+pub fn limites() -> Limites {
+    Limites {
+        connexion: Some(Duration::from_secs(600)),
+        connexions_par_ip: 256,
+        ..Limites::default()
     }
 }
 
 /// Requêtes HTTP/2 simultanées par connexion.
 const FLUX_HTTP2_MAX: u32 = 32;
-/// Pauses après une erreur d'`accept` qui dure (descripteurs épuisés…).
-const PAUSE_MIN: Duration = Duration::from_millis(100);
-const PAUSE_MAX: Duration = Duration::from_secs(1);
 
-/// Pause avant le prochain `accept` : aucune pour une erreur propre à une connexion, sinon
-/// croissante.
-fn pause_apres_erreur(erreur: ErrorKind, precedente: Option<Duration>) -> Option<Duration> {
-    match erreur {
-        ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset | ErrorKind::Interrupted => None,
-        _ => Some(precedente.map_or(PAUSE_MIN, |p| p.saturating_mul(2).min(PAUSE_MAX))),
-    }
-}
-
-/// Origine d'une connexion : IPv4, ou préfixe /64 d'une IPv6 (un client en possède un entier).
-fn origine(ip: IpAddr) -> IpAddr {
-    match ip.to_canonical() {
-        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
-        v4 @ IpAddr::V4(_) => v4,
-    }
-}
-
-/// Connexions ouvertes, par origine.
-#[derive(Clone, Default)]
-struct Ouvertes(Arc<Mutex<HashMap<IpAddr, usize>>>);
-
-/// Place occupée par une connexion, rendue à sa fermeture.
-struct Place {
-    ouvertes: Ouvertes,
-    origine: IpAddr,
-}
-
-impl Ouvertes {
-    fn prendre(&self, ip: IpAddr, limites: &Limites) -> Option<Place> {
-        let origine = origine(ip);
-        let mut table = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if table.values().sum::<usize>() >= limites.connexions
-            || table.get(&origine).copied().unwrap_or(0) >= limites.connexions_par_ip
-        {
-            return None;
-        }
-        let n = table.entry(origine).or_insert(0);
-        *n = n.saturating_add(1);
-        Some(Place {
-            ouvertes: self.clone(),
-            origine,
-        })
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let mut table = self
-            .ouvertes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(n) = table.get_mut(&self.origine) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                table.remove(&self.origine);
-            }
-        }
-    }
-}
-
-/// Sert `routeur` en HTTPS sur `ecouteur` jusqu'à la fin de `arret`, avec les [`Limites`] par
-/// défaut.
+/// Sert `routeur` en HTTPS sur `ecouteur` jusqu'à la fin de `arret`, avec les [`limites`] de
+/// la borne. À l'arrêt, les requêtes en cours ont [`Limites::vidange`] pour finir.
 pub async fn servir(
     ecouteur: TcpListener,
     config: Arc<ServerConfig>,
     routeur: Router,
     arret: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
-    servir_avec(ecouteur, config, routeur, arret, Limites::default()).await
+    servir_avec(ecouteur, config, routeur, arret, limites()).await
 }
 
 /// Comme [`servir`], avec des limites choisies.
@@ -163,6 +79,7 @@ pub async fn servir_avec(
     let mut connexions = JoinSet::new();
     let mut pause: Option<Duration> = None;
     let mut dernier_refus: Option<Instant> = None;
+    let (fin, fin_demandee) = watch::channel(false);
     tokio::pin!(arret);
     loop {
         let accepte = tokio::select! {
@@ -197,10 +114,23 @@ pub async fn servir_avec(
         };
         let accepteur = accepteur.clone();
         let routeur = routeur.clone();
+        let fin = fin_demandee.clone();
         connexions.spawn(async move {
             let _place = place;
-            connexion(flux, pair, accepteur, routeur, &limites).await;
+            connexion(flux, pair, accepteur, routeur, &limites, fin).await;
         });
+    }
+    drop(ecouteur);
+    let _ = fin.send(true);
+    let vidange = async { while connexions.join_next().await.is_some() {} };
+    if tokio::time::timeout(limites.vidange, vidange)
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            restantes = connexions.len(),
+            "arrêt : connexions interrompues"
+        );
     }
     connexions.shutdown().await;
     Ok(())
@@ -212,8 +142,14 @@ async fn connexion(
     accepteur: TlsAcceptor,
     routeur: Router,
     limites: &Limites,
+    mut fin: watch::Receiver<bool>,
 ) {
-    let tls = match tokio::time::timeout(limites.poignee_de_main, accepteur.accept(flux)).await {
+    let poignee = tokio::time::timeout(limites.poignee_de_main, accepteur.accept(flux));
+    let poignee = tokio::select! {
+        p = poignee => p,
+        _ = fin.changed() => return,
+    };
+    let tls = match poignee {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => {
             tracing::debug!(%pair, erreur = %e, "poignée de main TLS refusée");
@@ -245,51 +181,24 @@ async fn connexion(
     };
     let connexion = serveur.serve_connection(TokioIo::new(tls), TowerToHyperService::new(routeur));
     tokio::pin!(connexion);
-    let fin = tokio::select! {
-        fin = connexion.as_mut() => Ok(fin),
-        () = tokio::time::sleep(limites.connexion) => {
-            connexion.as_mut().graceful_shutdown();
-            tokio::time::timeout(limites.en_tetes, connexion).await
+    let duree = async {
+        match limites.connexion {
+            Some(d) => tokio::time::sleep(d).await,
+            None => std::future::pending().await,
         }
     };
-    if let Ok(Err(e)) = fin {
-        tracing::debug!(%pair, erreur = %e, "connexion terminée en erreur");
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pause_croissante_seulement_si_l_erreur_dure() {
-        assert_eq!(pause_apres_erreur(ErrorKind::ConnectionAborted, None), None);
-        let mut p = None;
-        let mut suite = Vec::new();
-        for _ in 0..6 {
-            p = pause_apres_erreur(ErrorKind::OutOfMemory, p);
-            suite.push(p.unwrap().as_millis());
+    let issue = tokio::select! {
+        issue = connexion.as_mut() => issue,
+        _ = fin.changed() => {
+            connexion.as_mut().graceful_shutdown();
+            connexion.await
         }
-        assert_eq!(suite, [100, 200, 400, 800, 1000, 1000]);
-    }
-
-    #[test]
-    fn places_comptees_par_origine_et_rendues() {
-        let limites = Limites {
-            connexions: 3,
-            connexions_par_ip: 2,
-            ..Limites::default()
-        };
-        let o = Ouvertes::default();
-        let [a, meme_prefixe, b, c]: [IpAddr; 4] =
-            ["2001:db8::1", "2001:db8::2", "192.0.2.1", "192.0.2.2"].map(|t| t.parse().unwrap());
-        let p1 = o.prendre(a, &limites).unwrap();
-        let _p2 = o.prendre(meme_prefixe, &limites).unwrap();
-        assert!(o.prendre(a, &limites).is_none(), "plafond par origine");
-        let _p3 = o.prendre(b, &limites).unwrap();
-        assert!(o.prendre(c, &limites).is_none(), "plafond global");
-        drop(p1);
-        assert!(o.prendre(c, &limites).is_some());
+        () = duree => {
+            connexion.as_mut().graceful_shutdown();
+            tokio::time::timeout(limites.en_tetes, connexion).await.unwrap_or(Ok(()))
+        }
+    };
+    if let Err(e) = issue {
+        tracing::debug!(%pair, erreur = %e, "connexion terminée en erreur");
     }
 }

@@ -4,6 +4,7 @@
 //! gardée entre deux écritures n'est qu'un cache, confronté à la tête verrouillée avant usage.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use tilo_fiscal::chaine::EnregistrementScelle;
 use tilo_fiscal::chaine::chronologie::horodatage_canon;
@@ -40,8 +41,9 @@ pub(crate) struct Memoire {
     /// Dernier enregistrement observé.
     tete: Option<(u64, Empreinte512)>,
     pub(crate) dernier_horodatage: Option<Horodatage>,
-    /// Paiements par identifiant de transaction.
-    pub(crate) paiements: BTreeMap<String, Suivi>,
+    /// Paiements par identifiant de transaction. Partagés entre copies de la mémoire : une lecture
+    /// ne recopie pas l'historique.
+    pub(crate) paiements: Arc<BTreeMap<String, Suivi>>,
     pub(crate) jeu: Option<Empreinte512>,
     /// Version portée par le dernier JET.
     pub(crate) version: Option<VersionLogicielle>,
@@ -49,7 +51,7 @@ pub(crate) struct Memoire {
     /// Dernière journée dont la clôture a été différée.
     pub(crate) differee: Option<String>,
     /// Remises réussies de chaque ticket de la chaîne, par position (INA § 8).
-    pub(crate) remises: BTreeMap<u64, u32>,
+    pub(crate) remises: Arc<BTreeMap<u64, u32>>,
 }
 
 impl Memoire {
@@ -63,12 +65,12 @@ impl Memoire {
             exercices_suivants,
             tete: None,
             dernier_horodatage: None,
-            paiements: BTreeMap::new(),
+            paiements: Arc::default(),
             jeu: None,
             version: None,
             version_precedente: None,
             differee: None,
-            remises: BTreeMap::new(),
+            remises: Arc::default(),
         })
     }
 
@@ -112,7 +114,9 @@ impl Memoire {
         } else if *t == TypeEnr::IMPRESSION {
             let i = ImpressionCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
             if i.nature.est_remise() && i.type_document == TypeEnr::TICKET.as_str() {
-                let n = self.remises.entry(i.document.seq.get()).or_default();
+                let n = Arc::make_mut(&mut self.remises)
+                    .entry(i.document.seq.get())
+                    .or_default();
                 *n = n.saturating_add(1);
             }
         } else if *t == TypeEnr::JET {
@@ -144,11 +148,18 @@ impl Memoire {
         Ok(())
     }
 
+    /// Dernier jour de l'exercice en cours si l'exercice suivant n'est pas réglé.
+    pub(crate) fn fin_sans_suite(&self) -> Result<Option<DateMetier>, ErreurPosteVirtuel> {
+        let fin = self.moteur.exercice().fin;
+        let lendemain = fin.lendemain().map_err(donnee)?;
+        let suivi = self.exercices_suivants.iter().any(|e| e.debut == lendemain);
+        Ok((!suivi).then_some(fin))
+    }
+
     fn observer_paiement(&mut self, enr: &EnregistrementScelle) -> Result<(), ErreurPosteVirtuel> {
         let t = PaiementTentativeCanonV1::depuis_enregistrement(enr).map_err(donnee)?;
         if t.phase.est_issue() {
-            let suivi = self
-                .paiements
+            let suivi = Arc::make_mut(&mut self.paiements)
                 .get_mut(&t.transaction_id)
                 .ok_or_else(|| donnee(format!("issue sans tentative : {}", t.transaction_id)))?;
             suivi.paiement.phase = t.phase;
@@ -165,7 +176,7 @@ impl Memoire {
             transaction_id: t.transaction_id.clone(),
             journee: t.date_metier,
         };
-        self.paiements.insert(
+        Arc::make_mut(&mut self.paiements).insert(
             t.transaction_id,
             Suivi {
                 paiement,

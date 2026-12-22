@@ -8,8 +8,14 @@
     clippy::indexing_slicing
 )]
 
-use tilo_store_pg::DepotPg;
-use tilo_store_pg::demarrage::{AnomalieDemarrage, EMPREINTE_SCHEMA, SuiteDemarrage};
+use tilo_fiscal::jet::{CodeJet, EvenementJet, VersionLogicielle};
+use tilo_fiscal::numerotation::{Siren, SourceId};
+use tilo_fiscal::signature::{SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::temps::Horodatage;
+use tilo_store_pg::demarrage::{
+    AnomalieDemarrage, EMPREINTE_SCHEMA, RapportDemarrage, SuiteDemarrage,
+};
+use tilo_store_pg::{ChaineServeur, DepotPg};
 
 use crate::commun::{Poste, base_neuve, proprietaire, url_sous_role};
 
@@ -159,4 +165,73 @@ async fn configuration_dangereuse_refusee() {
         "{r:?}"
     );
     assert_eq!(r.suite(), Some(SuiteDemarrage::RefuserDemarrage));
+}
+
+/// Une anomalie est inscrite au JET de la chaîne serveur, une fois même si le service redémarre
+/// en boucle (INA § 3.2 règle 3).
+#[tokio::test]
+async fn anomalie_inscrite_une_fois_au_jet() {
+    let Some((depot, _)) = base_neuve().await else {
+        return;
+    };
+    let srv = ChaineServeur::nouvelle(
+        SourceId::nouveau("SRV-E01").unwrap(),
+        "Serveur",
+        Siren::nouveau("123456789").unwrap(),
+        SignataireMlDsa87::generer().unwrap(),
+        SignataireEcdsaP384::generer().unwrap(),
+        VersionLogicielle::nouvelle(&format!("0.1.0+{}", "ab".repeat(64))).unwrap(),
+    )
+    .unwrap();
+    let mut r = depot.controler_demarrage().await.unwrap();
+    r.anomalies = vec![
+        AnomalieDemarrage::Tete {
+            source_id: "P-E01-P03".to_owned(),
+            motif: "essai".to_owned(),
+        },
+        AnomalieDemarrage::Parametre {
+            nom: "fsync",
+            attendu: "on",
+            obtenu: "off".to_owned(),
+        },
+    ];
+    let t = Horodatage::depuis_rfc3339("2027-01-04T08:00:00.000Z").unwrap();
+    let inscrire = async |r| {
+        depot
+            .inscrire_anomalies_demarrage(&srv, r, t)
+            .await
+            .unwrap()
+    };
+    assert!(!inscrire(&r).await, "chaîne pas encore enrôlée");
+    depot.enroler_serveur(&srv).await.unwrap();
+    assert!(inscrire(&r).await);
+    assert!(!inscrire(&r).await, "même anomalie : pas de doublon");
+    assert_eq!(
+        depot
+            .tete(srv.source_id())
+            .await
+            .unwrap()
+            .unwrap()
+            .dernier_seq,
+        1
+    );
+    let canon: Vec<u8> =
+        sqlx::query_scalar("SELECT canon FROM fiscal.enregistrement WHERE source_id = 'SRV-E01'")
+            .fetch_one(depot.pool())
+            .await
+            .unwrap();
+    let ev = EvenementJet::depuis_canon(&canon).unwrap();
+    assert_eq!(ev.code, CodeJet::AnomalieIntegrite);
+    assert_eq!(ev.details["nature"].en_chaine(), Some("CONFIGURATION"));
+    let detail = ev.details["detail"].en_chaine().unwrap();
+    assert!(
+        detail.contains("fsync") && detail.contains("P-E01-P03"),
+        "{detail}"
+    );
+    let conforme = depot.controler_demarrage().await.unwrap();
+    let conforme = RapportDemarrage {
+        anomalies: Vec::new(),
+        ..conforme
+    };
+    assert!(!inscrire(&conforme).await, "base conforme");
 }

@@ -78,9 +78,13 @@ Ce que fait `docker compose up` :
 2. `amorcage` (une seule fois) : clés de la chaîne serveur ML-DSA-87 + ECDSA P-384 (PKCS#8, par
    `tilo-backoffice cles:generer`), autorité, certificat serveur et certificat du poste
    `P-E01-P01` (ECDSA P-384), `APP_KEY` du back-office, dans le volume `demo` ;
-3. `serveur` : migrations fiscales au démarrage (`TILO_MIGRER=1`), enrôlement de la chaîne
-   `SRV-E01`, écoute mTLS sur 8443 ;
-4. `backoffice-migrations` puis `backoffice` : schéma `backoffice`, puis l'application sur 8000.
+3. `serveur-migrations` (`tilo-serveur migrer`) : migrations fiscales sous le rôle propriétaire, puis
+   `roles` : connexion ouverte au rôle applicatif `caisse_app` ;
+4. `serveur`, sous `caisse_app` : contrôle de la base, enrôlement de la chaîne `SRV-E01`, écoute
+   mTLS sur 8443 ;
+5. `backoffice-migrations` (rôle propriétaire) puis `backoffice` (`caisse_app`) : tables du schéma
+   `backoffice`, puis l'application sur 8000. Les serveurs MCP et la borne se connectent eux aussi
+   sous `caisse_app`.
 
 Valkey n'est pas déployé : le back-office n'en a pas besoin à ce stade (sessions en base, cache
 en mémoire).
@@ -168,7 +172,8 @@ pour des données fiscales réelles (CLAUDE.md, règles 1 et 6).
 |---|---|---|
 | Clés de signature (ML-DSA-87, ECDSA P-384) | générées en clair dans un volume | générées et conservées hors conteneur (HSM à venir, MS § 5.2), montées en lecture seule par des secrets Docker / Kubernetes, en `0400` pour le compte du service (uid 65532) ou en `0440` à root avec son groupe (le mode `0444` par défaut est refusé au démarrage) ; jamais générées au démarrage |
 | Certificats mTLS | autorité unique jetable | PKI des postes et du serveur distinctes et gérées (D-STO-02, D-STO-03) |
-| Rôle de base de données | propriétaire de la base, migrations au démarrage | migrations par le rôle de migration ; serveur et back-office avec le rôle applicatif (`REVOKE UPDATE/DELETE/TRUNCATE`) ; `TILO_MIGRER` absent |
+| Rôle de base de données | `caisse_app` pour les services, propriétaire pour les seules migrations ; même mot de passe par défaut | mots de passe distincts, celui de migration absent des services ; `tilo-serveur migrer` avant chaque mise à jour (voir « Migrations et démarrage ») |
+| Contrôle de la base | anomalies signalées au journal (`TILO_ENVIRONNEMENT=developpement`) | `TILO_ENVIRONNEMENT` absent ou `production` : refus de démarrer ou lecture seule |
 | Horodatage | aucun | TSA RFC 3161 (`TILO_ARCHIVE_TSA_URL`), ré-horodatage RFC 4998 |
 | Archives | aucune | archive annuelle scellée sur stockage objet WORM (S3 Object Lock, mode compliance), rétention ≥ 10 ans |
 | Sauvegardes | aucune | sauvegardes PostgreSQL chiffrées et testées ; aucune purge sans archive vérifiée |
@@ -181,6 +186,26 @@ Signature des images : les images ne sont **pas signées** pour l'instant. La si
 « keyless » (Sigstore) repose sur ECDSA P-256, interdit par l'ADR 0001 ; la question est
 suivie par la décision ouverte **D-DEP-01** ([registre](../decisions-ouvertes.md)), à rapprocher
 de D-IHM-06. Les attestations de provenance et le SBOM ne remplacent pas une signature.
+
+### Migrations et démarrage
+
+1. **Rôles** : la première migration crée `caisse_app` sans droit de connexion. L'administrateur lance
+   ensuite [`roles-admin.sql`](../../crates/tilo-store-pg/sql/roles-admin.sql), puis fixe le mot de
+   passe par `\password caisse_app`.
+2. **Migrations** : `tilo-serveur migrer`, avec `TILO_MIGRATION_DATABASE_URL` pour seule variable (rôle
+   propriétaire). `TILO_MIGRER=1` et `TILO_SANS_TLS=1` sont refusés en production.
+3. **Mise à jour** : arrêter l'ancienne version, migrer, démarrer la nouvelle. **Ne jamais laisser
+   deux livraisons différentes servir la même base**, donc pas de déploiement progressif
+   (*rolling update*) : chacune inscrirait à son tour sa version au JET des chaînes `SRV-…` et `WEB-…`,
+   et l'historique des versions (règle 10) ne dirait plus laquelle a scellé quoi. Rien n'empêche
+   techniquement une ancienne instance de redémarrer.
+4. **Contrôle au démarrage** (INA § 3.2 et § 3.8) : paramètre de durabilité ou rôle trop puissant,
+   le serveur refuse de démarrer ; schéma, trigger, droit ou registre altéré, il s'ouvre en
+   **lecture seule** (écritures refusées en 503 `LECTURE_SEULE`, vente en ligne fermée). Dans les deux
+   cas, l'anomalie est inscrite au JET (`ANOMALIE_INTEGRITE`). Les postes continuent hors ligne et
+   renvoient leurs lots après l'intervention.
+5. **Arrêt** : à SIGTERM, le serveur n'accepte plus de connexion et laisse 8 secondes aux requêtes en
+   cours. Garder un délai d'arrêt d'au moins 10 secondes (défaut de Docker).
 
 ## Site de vente en ligne (F-WEB-01 à F-WEB-04)
 
@@ -203,6 +228,7 @@ production, un site ne peut proposer que le paiement au retrait (sans la clé `v
       "mise_en_service": "2027-01-04",
       "exercices": [{ "id": "2027", "debut": "2027-01-01", "fin": "2027-12-31" }],
       "delai_issue_min": 15,
+      "tenue_max_min": 60,
       "prestataire": { "type": "SIMULE", "secret": "/secrets/web-shop1/notification" }
     }
   }]
@@ -214,14 +240,17 @@ production, un site ne peut proposer que le paiement au retrait (sans la clé `v
 | `territoire` | `METROPOLE` (défaut) ou `CORSE` |
 | `cloture_retrait_min` | minutes après la fin de la journée du créneau avant de clore une commande à payer au retrait jamais retirée (0 par défaut, D-FON-20) |
 | `delai_issue_min` | attente après minuit avant de sceller `INCONNUE` un paiement sans issue (15 par défaut, D-FON-16) |
-| `exercices` | dans l'ordre, celui de la mise en service d'abord ; ajouter le suivant avant la fin du dernier |
+| `tenue_max_min` | tenue d'un créneau quand le prestataire est injoignable (60 par défaut, 15 au moins) : la commande est peut-être payée, sa place reste prise jusque-là |
+| `exercices` | dans l'ordre, celui de la mise en service d'abord ; ajouter le suivant avant la fin du dernier, puis redémarrer. Un avertissement quotidien paraît au journal 60 jours avant ; passé le dernier jour, aucun paiement en ligne n'est ouvert |
 
 1. **Clés de signature du site** : une paire par site, distincte de celles du serveur et des postes
    (`tilo-backoffice cles:generer <dossier>`), fichiers privés en `0600`.
 2. **Certificat mTLS du site** : sur la machine qui détient l'autorité,
    `tilo-certificat-site --racine <dossiers> --site SHOP1` (image `tilo-outils`) écrit `WEB-SHOP1/tls/site.pem` et
    `site.cle.pem`, à remettre au site. 13 mois par défaut ; `--renouveler` avant l'échéance, puis
-   redémarrer le site. L'ancien certificat se révoque par `TILO_TLS_LCR_POSTES`.
+   redémarrer le site. L'ancien certificat se révoque par `TILO_TLS_LCR_POSTES`. Si le certificat du
+   serveur vient d'une autre PKI, déposer son autorité dans `autorite/ca-serveur.pem` : les postes
+   enrôlés ensuite s'y fieront.
 3. **Réglages** : au back-office (`/site/reglages`) ou par le serveur MCP (`site_definir`,
    `site_textes_definir`), définir le site, ses créneaux et ses textes obligatoires. Le site reste
    fermé tant qu'un texte manque ; Tilo n'en fournit aucun.

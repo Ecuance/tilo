@@ -5,13 +5,13 @@ use std::net::IpAddr;
 
 use aws_lc_rs::hmac;
 
-/// Ce qui identifie un client par son adresse. En IPv6, le réseau /64 : un abonné en change
-/// librement les 64 derniers bits.
+/// Ce qui identifie un client par son adresse : IPv4, ou préfixe /56 d'une IPv6, dont un abonné
+/// change librement ([`tilo_tls::connexions::origine`]).
 #[must_use]
 pub fn reseau(ip: IpAddr) -> Vec<u8> {
-    match ip.to_canonical() {
+    match tilo_tls::connexions::origine(ip) {
         IpAddr::V4(a) => a.octets().to_vec(),
-        IpAddr::V6(a) => a.octets().iter().take(8).copied().collect(),
+        IpAddr::V6(a) => a.octets().to_vec(),
     }
 }
 
@@ -48,7 +48,8 @@ mod tests {
         assert_eq!(e("192.0.2.1"), e("::ffff:192.0.2.1"));
         assert_ne!(e("192.0.2.1"), e("192.0.2.2"));
         assert_eq!(e("2001:db8::1"), e("2001:db8::ffff:1"));
-        assert_ne!(e("2001:db8::1"), e("2001:db8:0:1::1"));
+        assert_eq!(e("2001:db8::1"), e("2001:db8:0:1::1"));
+        assert_ne!(e("2001:db8::1"), e("2001:db8:0:100::1"));
         assert_eq!(e("192.0.2.1").len(), 128);
         let autre = Origines::nouvelles().unwrap();
         assert_ne!(

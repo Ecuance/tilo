@@ -18,7 +18,7 @@
 //! - **Secret de suivi** : en-tête [`ENTETE_SUIVI`], jamais dans une URL adressée au serveur. Un
 //!   secret faux et une commande inconnue rendent la même réponse 404.
 //! - **Montants** : centimes ; quantités : millièmes ; instants : RFC 3339 UTC. Le serveur calcule
-//!   tout ; un montant envoyé par le site n'est jamais lu.
+//!   tout ; le seul montant lu, [`NouvelleCommandeDto::total_affiche`], est comparé, jamais facturé.
 //! - **Refus** : [`crate::RefusDto`], dont `code` vaut l'une des constantes de [`codes`].
 //! - **Preuve** : le retour du navigateur après paiement ne prouve rien. Le site relit la commande ;
 //!   seul l'état `PAYEE` et les suivants annoncent une vente payée en ligne.
@@ -38,7 +38,7 @@ pub mod codes {
     pub const SAISIE: &str = "SAISIE";
     /// 409 : créneau complet, fermé ou trop proche ; en proposer un autre.
     pub const CRENEAU_INDISPONIBLE: &str = "CRENEAU_INDISPONIBLE";
-    /// 409 : la carte a changé depuis l'affichage ; recalculer et montrer le nouveau panier.
+    /// 409 : la carte ou un prix a changé depuis l'affichage ; recalculer et montrer le nouveau panier.
     pub const CARTE_CHANGEE: &str = "CARTE_CHANGEE";
     /// 409 : clé d'envoi déjà employée pour un autre contenu.
     pub const CLE_REUTILISEE: &str = "CLE_REUTILISEE";
@@ -199,7 +199,7 @@ pub struct CreneauxDto {
     pub creneaux: Vec<CreneauDto>,
 }
 
-/// Commande envoyée par le site. Un champ inconnu, comme un total, est ignoré.
+/// Commande envoyée par le site. Un champ inconnu est ignoré.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NouvelleCommandeDto {
     /// Clé d'envoi : UUID aléatoire tiré une fois par commande et gardé pour les renvois.
@@ -217,12 +217,14 @@ pub struct NouvelleCommandeDto {
     pub nom: String,
     /// Téléphone.
     pub telephone: String,
-    /// Étiquette opaque et stable du visiteur (par exemple l'empreinte à clé de son adresse), pour
-    /// limiter les envois d'une même origine. Gardée quelques minutes en mémoire, jamais stockée.
+    /// Étiquette opaque et stable du visiteur (par exemple l'empreinte à clé de son adresse ; en
+    /// IPv6, de son préfixe /56 : `tilo_tls::connexions::origine`), pour limiter les envois d'une
+    /// même origine. Gardée quelques minutes en mémoire, jamais stockée.
     #[serde(default)]
     pub origine: Option<String>,
-    /// Total TTC montré au client (centimes) : comparé au total recalculé, jamais facturé
-    /// (TECH-RES-03). S'il diffère, la commande est refusée par [`codes::CARTE_CHANGEE`].
+    /// Total montré au client (centimes TTC). Comparé au total recalculé par le serveur, qui refuse
+    /// la commande s'il diffère ([`codes::CARTE_CHANGEE`]) : un prix peut changer à une heure donnée
+    /// sans que la carte change. Ne sert jamais à facturer (TECH-RES-03).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_affiche: Option<i64>,
 }

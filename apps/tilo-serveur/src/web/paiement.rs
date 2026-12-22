@@ -12,9 +12,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use aws_lc_rs::hmac;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use tilo_api_types::commandes_table::{LigneDemandeeDto, RefTicketDto};
-use tilo_api_types::web::IssueSimuleeDto;
+use tilo_api_types::web::{IssueSimuleeDto, PaiementAOuvrirDto, codes};
 use tilo_carte::calcul::MOYEN_EN_LIGNE;
 use tilo_domain::reglement::ReglementSaisi;
 use tilo_domain::valeurs::{Code, Montant};
@@ -22,10 +22,10 @@ use tilo_fiscal::jet::RefOperateur;
 use tilo_fiscal::paiement::{PhaseTentative, SensPaiement};
 use tilo_fiscal::temps::Horodatage;
 use tilo_poste_virtuel::{DemandeAnnulation, ErreurPosteVirtuel, IssuePaiement, PaiementInitie};
-use tilo_store_pg::DepotPg;
 use tilo_store_pg::administration_web::AnnulationAExecuter;
 use tilo_store_pg::suivi_web::{AlerteWeb, NatureAlerte, SuiteAlerte};
 use tilo_store_pg::vente_en_ligne::{CommandeWeb, EtatCommandeWeb};
+use tilo_store_pg::{DepotPg, ErreurDepot};
 
 use super::{ErreurWeb, SiteServi, VenteEnLigne};
 
@@ -384,9 +384,77 @@ fn issue(p: &PaiementInitie, e: &EtatPaiement) -> Result<Option<IssuePaiement>, 
     }))
 }
 
+/// Paiements ouverts au plus pour une commande.
+const PAIEMENTS_MAX: i64 = 5;
+
+/// Panne passagère : la passe suivante, ou le prochain essai, a toutes les chances d'aboutir.
+pub(super) fn passagere(e: &ErreurWeb) -> bool {
+    matches!(
+        e,
+        ErreurWeb::Prestataire(ErreurPrestataire::Injoignable(_))
+            | ErreurWeb::Depot(ErreurDepot::Sql(_) | ErreurDepot::VerrouOccupe)
+            | ErreurWeb::Vente(
+                ErreurPosteVirtuel::Depot(ErreurDepot::Sql(_) | ErreurDepot::VerrouOccupe)
+                    | ErreurPosteVirtuel::ClotureDifferee { .. }
+            )
+    )
+}
+
 impl SiteServi {
+    /// Paiement à présenter au client d'une commande : celui déjà ouvert s'il n'a pas d'issue,
+    /// sinon un nouveau, dans la limite de [`PAIEMENTS_MAX`]. L'issue du précédent est relue
+    /// d'abord : jamais deux paiements ouverts à la fois.
+    pub(super) async fn reprendre_ou_ouvrir(
+        &self,
+        depot: &DepotPg,
+        v: &VenteEnLigne,
+        c: &CommandeWeb,
+        maintenant: Horodatage,
+    ) -> Result<PaiementAOuvrirDto, ErreurWeb> {
+        let impossible = |motif: &str| {
+            ErreurWeb::refus(
+                StatusCode::CONFLICT,
+                codes::PAIEMENT_REFUSE,
+                motif.to_owned(),
+            )
+        };
+        if c.etat != EtatCommandeWeb::EnPaiement {
+            return Err(impossible("aucun paiement attendu pour cette commande"));
+        }
+        let en_cours = v
+            .poste
+            .paiements_en_attente()
+            .await?
+            .into_iter()
+            .find(|p| p.commande_id == c.commande_id);
+        let reprise = match &en_cours {
+            None => false,
+            Some(p) => match self.conclure(depot, v, p, maintenant).await {
+                Ok(Conclusion::Vendue(_)) => return Err(impossible("commande déjà payée")),
+                Ok(Conclusion::Alerte) => {
+                    return Err(impossible(
+                        "paiement à vérifier : contacter l'établissement",
+                    ));
+                }
+                Ok(Conclusion::Echec) => false,
+                // Page jamais ouverte chez le prestataire : la même transaction est reprise.
+                Ok(Conclusion::SansIssue)
+                | Err(ErreurWeb::Prestataire(ErreurPrestataire::Inexploitable(_))) => true,
+                Err(e) => return Err(e),
+            },
+        };
+        if !reprise && depot.nombre_paiements_web(&c.commande_id).await? >= PAIEMENTS_MAX {
+            return Err(impossible("trop de tentatives de paiement"));
+        }
+        let (p, url) = self.ouvrir_paiement(v, c, maintenant).await?;
+        Ok(PaiementAOuvrirDto {
+            transaction_id: p.transaction_id,
+            url,
+        })
+    }
+
     /// Scelle la tentative d'une commande, puis ouvre la page du prestataire.
-    pub(super) async fn ouvrir_paiement(
+    async fn ouvrir_paiement(
         &self,
         v: &VenteEnLigne,
         c: &CommandeWeb,
@@ -449,6 +517,37 @@ impl SiteServi {
                 )
                 .await?;
         }
+        let vendue = self.vendre(depot, v, &c, p, &issue, maintenant).await;
+        if let Err(e) = &vendue
+            && !passagere(e)
+        {
+            // Client débité sans ticket : l'exploitant doit intervenir. La vente est retentée à
+            // chaque passe.
+            tracing::error!(site = %self.site, transaction = %p.transaction_id, erreur = %e,
+                "paiement accepté, vente impossible à sceller");
+            depot
+                .lever_alerte_web(
+                    NatureAlerte::PaiementSansIssue,
+                    &c,
+                    &p.transaction_id,
+                    issue.montant,
+                    maintenant,
+                )
+                .await?;
+        }
+        vendue
+    }
+
+    /// Scelle la vente d'une commande dont le paiement est accepté.
+    async fn vendre(
+        &self,
+        depot: &DepotPg,
+        v: &VenteEnLigne,
+        c: &CommandeWeb,
+        p: &PaiementInitie,
+        issue: &IssuePaiement,
+        maintenant: Horodatage,
+    ) -> Result<Conclusion, ErreurWeb> {
         let catalogue = self.catalogue_du_jeu(depot, &c.jeu_hash).await?;
         let demandes: Vec<LigneDemandeeDto> = c
             .lignes
@@ -475,7 +574,7 @@ impl SiteServi {
         )?;
         match v
             .poste
-            .sceller_vente_payee(&c.commande_id, &ticket, &issue, maintenant)
+            .sceller_vente_payee(&c.commande_id, &ticket, issue, maintenant)
             .await
         {
             Ok(t) => Ok(Conclusion::Vendue(t)),
@@ -483,7 +582,7 @@ impl SiteServi {
                 depot
                     .lever_alerte_web(
                         NatureAlerte::PaiementEnDouble,
-                        &c,
+                        c,
                         &transaction_id,
                         issue.montant,
                         maintenant,

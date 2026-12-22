@@ -45,10 +45,7 @@ static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 static MIGRATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn base_neuve() -> Option<DepotPg> {
-    let Ok(url) = std::env::var("TILO_TEST_DATABASE_URL") else {
-        eprintln!("TILO_TEST_DATABASE_URL absente : test PostgreSQL ignoré");
-        return None;
-    };
+    let url = tilo_essais_pg::url_de_test()?;
     let nom = format!(
         "tilo_ar_{}_{}",
         std::process::id(),
