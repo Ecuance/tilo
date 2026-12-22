@@ -10,40 +10,99 @@ use std::collections::BTreeMap;
 
 use laravel::model::create;
 use serde::Serialize;
+use tilo_domain::fuseau::Fuseau;
 use tilo_fiscal::auteur::AuteurAction;
+use tilo_fiscal::temps::Horodatage;
 use tilo_referentiel::VersionScellee;
 use tilo_referentiel::edition::derniere_version;
-use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
+use tilo_referentiel::modele::{Contenu, ContenuArticle, Domaine, PeriodePrix, ValeurPromotion};
 use tilo_store_pg::ErreurDepot;
 use tilo_store_pg::catalogue::{
-    ApercuCatalogue, BilanImport, MandatValidation, PublicationCatalogue, ValidationFiscale,
+    ApercuCatalogue, BilanImport, ConditionsImport, MandatValidation, PublicationCatalogue,
+    ValidationFiscale, VersionAttendue,
 };
 
-use crate::models::{DecisionProposition, Proposition};
-use crate::services::edition::{self, References};
+use crate::models::{Compte, DecisionProposition, Proposition};
+use crate::services::edition::{self, EtatPromotion, References};
 use crate::services::format;
 use crate::services::politique_fiscale::{POLITIQUE_V, PolitiqueValidation};
+use crate::services::programmation::en_vigueur;
 use crate::services::registre::{Registre, maintenant};
 
-/// Écrit des versions par le service commun ; `Err(motif)` pour un refus du référentiel.
-/// `auteur` (compte, rôle, origine `BACKOFFICE` ou `MCP:<compte>`, second facteur) est inscrit
-/// au JET (LEG-INALT-02).
+/// Motif d'un refus à montrer à la personne ; les autres erreurs restent techniques.
+pub fn motif_refus(e: ErreurDepot) -> laravel::Result<String> {
+    match e {
+        ErreurDepot::Referentiel(motif) => Ok(motif),
+        ErreurDepot::VersionPerimee { .. } => Ok(MODIFIE_ENTRE_TEMPS.to_owned()),
+        ErreurDepot::PropositionDecidee { decision, .. } => Ok(format!(
+            "une proposition a déjà été {} : rechargez la page",
+            if decision == "VALIDEE" {
+                "acceptée"
+            } else {
+                "refusée"
+            }
+        )),
+        e => Err(e.into()),
+    }
+}
+
+/// Quelqu'un d'autre a enregistré depuis l'affichage du formulaire.
+pub const MODIFIE_ENTRE_TEMPS: &str =
+    "modifié entre-temps par quelqu'un d'autre : rechargez la page avant de recommencer";
+
+/// Écrit des versions non fiscales par le service commun ; `Err(motif)` pour un refus. Chaque
+/// objet doit être encore à la version dont les nouvelles partent, contrôlée sous verrou : deux
+/// modifications simultanées ne s'écrasent pas. `auteur` (compte, rôle, origine `BACKOFFICE` ou
+/// `MCP:<compte>`, second facteur) est inscrit au JET (LEG-INALT-02).
 pub async fn ecrire(
     registre: &Registre,
     versions: &[VersionScellee],
     auteur: &AuteurAction,
-    validateurs: &[String],
+) -> laravel::Result<Result<BilanImport, String>> {
+    let mut premieres: BTreeMap<(Domaine, &str), u32> = BTreeMap::new();
+    for v in versions {
+        let n = premieres
+            .entry((v.version.domaine(), v.version.id.as_str()))
+            .or_insert(v.version.version);
+        *n = (*n).min(v.version.version);
+    }
+    let attendues: Vec<VersionAttendue> = premieres
+        .into_iter()
+        .map(|((domaine, id), premiere)| VersionAttendue {
+            domaine,
+            id: id.to_owned(),
+            version: premiere.saturating_sub(1),
+        })
+        .collect();
+    inscrire(registre, versions, auteur, &attendues).await
+}
+
+async fn inscrire(
+    registre: &Registre,
+    versions: &[VersionScellee],
+    auteur: &AuteurAction,
+    attendues: &[VersionAttendue],
 ) -> laravel::Result<Result<BilanImport, String>> {
     let serveur = registre.serveur()?;
     registre.depot().enroler_serveur(serveur).await?;
+    let conditions = ConditionsImport {
+        attendues,
+        ..ConditionsImport::default()
+    };
     match registre
         .depot()
-        .importer_catalogue(serveur, versions, auteur, validateurs, maintenant()?)
+        .importer_catalogue_sous_conditions(
+            serveur,
+            versions,
+            auteur,
+            ValidationFiscale::Validateurs(&[]),
+            conditions,
+            maintenant()?,
+        )
         .await
     {
         Ok(b) => Ok(Ok(b)),
-        Err(ErreurDepot::Referentiel(motif)) => Ok(Err(motif)),
-        Err(e) => Err(e.into()),
+        Err(e) => motif_refus(e).map(Err),
     }
 }
 
@@ -61,8 +120,7 @@ pub async fn publier(
         .await
     {
         Ok(p) => Ok(Ok(p)),
-        Err(ErreurDepot::Referentiel(motif)) => Ok(Err(motif)),
-        Err(e) => Err(e.into()),
+        Err(e) => motif_refus(e).map(Err),
     }
 }
 
@@ -90,8 +148,7 @@ pub async fn publier_pour(
         .await
     {
         Ok(p) => Ok(Ok(p)),
-        Err(ErreurDepot::Referentiel(motif)) => Ok(Err(motif)),
-        Err(e) => Err(e.into()),
+        Err(e) => motif_refus(e).map(Err),
     }
 }
 
@@ -243,7 +300,7 @@ pub async fn importer_fichier(
         .await?
         .map(IssueImport::Propose));
     }
-    Ok(ecrire(registre, &a_ecrire, auteur, &[])
+    Ok(inscrire(registre, &a_ecrire, auteur, &[])
         .await?
         .map(|mut b| {
             b.deja_presentes = b.deja_presentes.saturating_add(deja_presentes);
@@ -279,40 +336,171 @@ pub struct VueVersion {
     pub empreinte: String,
 }
 
-/// Fiche d'un article : dernière version, périodes de prix, historique des versions.
+/// Changement programmé d'un article.
+#[derive(Clone, Debug, Serialize)]
+pub struct VueProgramme {
+    /// Version.
+    pub version: u32,
+    /// Date d'application.
+    pub depuis: String,
+    /// Champs changés : libellé, valeur avant, valeur après.
+    pub changements: Vec<(String, String, String)>,
+}
+
+/// Fiche d'un article : version en vigueur, changements programmés, périodes de prix, historique.
 #[derive(Clone, Debug, Serialize)]
 pub struct FicheArticle {
-    /// Contenu de la dernière version (avec `id`, `version`, `effet`).
+    /// Contenu de la version en vigueur au jour demandé (avec `id`, `version`, `effet`, et
+    /// `derniere` : le plus grand numéro inscrit).
     pub article: serde_json::Value,
-    /// Périodes de prix de chaque série (dernière version de la série).
+    /// Changements programmés après ce jour.
+    pub programmes: Vec<VueProgramme>,
+    /// Périodes de prix de chaque série, en vigueur et programmées.
     pub prix: Vec<VuePeriode>,
     /// Versions, de la plus récente à la plus ancienne.
     pub historique: Vec<VueVersion>,
 }
 
-/// Construit la fiche d'un article (`None` : article inconnu).
+/// Champs lisibles d'un article, dans l'ordre du formulaire.
+fn champs_article(a: &ContenuArticle, references: &References) -> Vec<(&'static str, String)> {
+    let nommer = |liste: &[edition::Choix], id: &str| {
+        liste
+            .iter()
+            .find(|c| c.valeur == id)
+            .map_or_else(|| id.to_owned(), |c| c.libelle.clone())
+    };
+    let code = |v: serde_json::Result<serde_json::Value>| {
+        v.ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let oui = |b: bool| if b { "oui" } else { "non" }.to_owned();
+    let ou = |v: String, vide: &str| if v.is_empty() { vide.to_owned() } else { v };
+    vec![
+        ("Libellé", a.libelle.clone()),
+        (
+            "Libellé du ticket",
+            ou(a.libelle_ticket.clone().unwrap_or_default(), "aucun"),
+        ),
+        ("Catégorie", nommer(&references.categories, &a.categorie)),
+        (
+            "Classe fiscale",
+            nommer(&references.classes, &a.classe_fiscale),
+        ),
+        ("Nature", code(serde_json::to_value(a.nature))),
+        (
+            "Nature d'opération",
+            code(serde_json::to_value(a.nature_operation)),
+        ),
+        ("Unité", code(serde_json::to_value(a.unite))),
+        (
+            "Mode de quantité",
+            code(serde_json::to_value(a.mode_quantite)),
+        ),
+        ("Codes-barres", ou(a.codes_barres.join(" "), "aucun")),
+        ("Établissements", ou(a.etablissements.join(" "), "tous")),
+        ("Prix libre", oui(a.prix_libre)),
+        ("Actif", oui(a.actif)),
+    ]
+}
+
+/// Minuit à Paris du jour `AAAA-MM-JJ`, en RFC 3339.
+fn minuit(jour: &str) -> Option<String> {
+    let midi = tilo_referentiel::modele::instant_ms(&format!("{jour}T12:00:00.000Z")).ok()?;
+    let ms = Fuseau::Paris.instant_mural(Fuseau::Paris.jour_local(midi)?, 0);
+    Some(Horodatage::depuis_ms_unix(ms).ok()?.en_rfc3339())
+}
+
+/// Périodes d'une série de prix, celles de la version en vigueur le jour `jour` puis celles des
+/// versions programmées, chacune bornée à la durée où sa version s'applique (TECH-CAT-04).
+#[must_use]
+pub fn periodes_prix(versions: &[VersionScellee], serie: &str, jour: &str) -> Vec<PeriodePrix> {
+    let Some((courante, futures)) = en_vigueur(versions, Domaine::Prix, serie, jour) else {
+        return Vec::new();
+    };
+    let bornes: Vec<Option<String>> = futures.iter().map(|f| minuit(&f.depuis)).collect();
+    let etapes = std::iter::once((courante, None))
+        .chain(
+            futures
+                .iter()
+                .map(|f| f.version)
+                .zip(bornes.iter().cloned()),
+        )
+        .zip(bornes.iter().cloned().chain(std::iter::once(None)));
+    let mut periodes: Vec<PeriodePrix> = Vec::new();
+    for ((version, depuis), jusqu_a) in etapes {
+        let Contenu::Prix(p) = &version.version.contenu else {
+            continue;
+        };
+        for periode in &p.periodes {
+            let mut periode = periode.clone();
+            if let Some(d) = &depuis {
+                periode.debut = periode.debut.max(d.clone());
+            }
+            if let Some(j) = &jusqu_a {
+                periode.fin = Some(periode.fin.map_or_else(|| j.clone(), |f| f.min(j.clone())));
+            }
+            if periode.fin.as_ref().is_some_and(|f| *f <= periode.debut) {
+                continue;
+            }
+            // Même prix de part et d'autre d'un changement de version : une seule période.
+            match periodes.iter_mut().find(|q| {
+                q.palier_milli == periode.palier_milli
+                    && q.montant == periode.montant
+                    && q.fin.as_ref() == Some(&periode.debut)
+            }) {
+                Some(q) => q.fin = periode.fin,
+                None => periodes.push(periode),
+            }
+        }
+    }
+    periodes
+}
+
+/// Construit la fiche d'un article au jour `jour` (`None` : article inconnu). La version affichée
+/// est celle qui s'applique ce jour-là, jamais un changement encore à venir (TECH-CAT-04).
 #[must_use]
 pub fn fiche_article(
     versions: &[VersionScellee],
     references: &References,
     id: &str,
+    jour: &str,
 ) -> Option<FicheArticle> {
     let derniere = derniere_version(versions, Domaine::Article, id)?;
-    let mut article = serde_json::to_value(&derniere.version.contenu)
+    let (courante, futures) = en_vigueur(versions, Domaine::Article, id, jour)?;
+    let mut article = serde_json::to_value(&courante.version.contenu)
         .ok()?
         .get("article")
         .cloned()
         .unwrap_or_default();
     if let Some(objet) = article.as_object_mut() {
         objet.insert("id".to_owned(), serde_json::json!(id));
-        objet.insert(
-            "version".to_owned(),
-            serde_json::json!(derniere.version.version),
-        );
-        objet.insert(
-            "effet".to_owned(),
-            serde_json::json!(derniere.version.effet),
-        );
+        for (cle, valeur) in [
+            ("version", serde_json::json!(courante.version.version)),
+            ("effet", serde_json::json!(courante.version.effet)),
+            ("derniere", serde_json::json!(derniere.version.version)),
+        ] {
+            objet.insert(cle.to_owned(), valeur);
+        }
+    }
+    let mut programmes = Vec::with_capacity(futures.len());
+    let mut precedente = courante;
+    for f in futures {
+        if let (Contenu::Article(a), Contenu::Article(b)) =
+            (&precedente.version.contenu, &f.version.version.contenu)
+        {
+            programmes.push(VueProgramme {
+                version: f.version.version.version,
+                depuis: f.depuis,
+                changements: champs_article(a, references)
+                    .into_iter()
+                    .zip(champs_article(b, references))
+                    .filter(|((_, avant), (_, apres))| avant != apres)
+                    .map(|((nom, avant), (_, apres))| (nom.to_owned(), avant, apres))
+                    .collect(),
+            });
+        }
+        precedente = f.version;
     }
     let nom_liste = |l: &str| {
         references
@@ -330,7 +518,7 @@ pub fn fiche_article(
     series.dedup_by(|a, b| a.version.id == b.version.id);
     for s in series {
         if let Contenu::Prix(p) = &s.version.contenu {
-            for periode in &p.periodes {
+            for periode in periodes_prix(versions, &s.version.id, jour) {
                 prix.push(VuePeriode {
                     liste: nom_liste(&p.liste),
                     palier: format::quantite(periode.palier_milli),
@@ -354,35 +542,72 @@ pub fn fiche_article(
     historique.sort_by_key(|v| core::cmp::Reverse(v.version));
     Some(FicheArticle {
         article,
+        programmes,
         prix,
         historique,
     })
 }
 
-/// Promotion affichée.
+/// Promotion affichée (dernière version).
 #[derive(Clone, Debug, Serialize)]
 pub struct VuePromotion {
+    /// Clé (UUID).
+    pub id: String,
+    /// Version.
+    pub version: u32,
+    /// Où elle en est.
+    pub etat: EtatPromotion,
     /// Code.
     pub code: String,
     /// Libellé.
     pub libelle: String,
     /// Valeur lisible.
     pub valeur: String,
+    /// Type de valeur (`REMISE_POURCENT`…).
+    pub type_valeur: String,
+    /// Valeur à corriger, comme on la saisit (« 12,50 »).
+    pub valeur_saisie: String,
     /// Début.
     pub debut: String,
     /// Fin.
     pub fin: Option<String>,
     /// Établissements.
     pub etablissements: Vec<String>,
+    /// Articles visés nommément (UUID).
+    pub articles: Vec<String>,
+    /// Quantité minimale (« 2 »).
+    pub quantite_min: String,
+    /// Cumulable.
+    pub cumulable: bool,
+    /// Priorité.
+    pub priorite: i32,
     /// Annonce de réduction.
     pub annonce_reduction: bool,
     /// Prix de référence (article, montant formaté).
     pub prix_reference: Vec<(String, String)>,
 }
 
-/// Promotions du catalogue.
-#[must_use]
-pub fn promotions(versions: &[VersionScellee], references: &References) -> Vec<VuePromotion> {
+/// Entier à `decimales` décimales → texte de saisie (« 12,50 »).
+fn saisie_fixe(valeur: i64, decimales: u32) -> String {
+    let echelle = 10_i64.saturating_pow(decimales);
+    let largeur = usize::try_from(decimales).unwrap_or_default();
+    let (entier, reste) = (
+        valeur.checked_div(echelle).unwrap_or_default(),
+        valeur.checked_rem(echelle).unwrap_or_default(),
+    );
+    if reste == 0 {
+        entier.to_string()
+    } else {
+        format!("{entier},{reste:0largeur$}")
+    }
+}
+
+/// Promotions du catalogue, une ligne chacune : en cours et à venir d'abord.
+pub fn promotions(
+    versions: &[VersionScellee],
+    references: &References,
+    maintenant_ms: i64,
+) -> Result<Vec<VuePromotion>, edition::ErreurSaisie> {
     let nom_article = |a: &str| {
         references
             .articles
@@ -390,34 +615,62 @@ pub fn promotions(versions: &[VersionScellee], references: &References) -> Vec<V
             .find(|c| c.valeur == a)
             .map_or_else(|| a.to_owned(), |c| c.libelle.clone())
     };
-    versions
-        .iter()
-        .filter_map(|v| match &v.version.contenu {
-            Contenu::ReglePrix(r) => Some(VuePromotion {
-                code: r.code.clone(),
-                libelle: r.libelle.clone(),
-                valeur: match &r.valeur {
-                    ValeurPromotion::PrixFixe(m) => format!("prix fixe {}", format::montant(*m)),
-                    ValeurPromotion::RemisePourcent(bp) => {
-                        format!("remise {} %", format::taux(u32::from(*bp)))
-                    }
-                    ValeurPromotion::RemiseMontant(m) => {
-                        format!("remise {}", format::montant(*m))
-                    }
-                },
-                debut: r.debut.clone(),
-                fin: r.fin.clone(),
-                etablissements: r.etablissements.clone(),
-                annonce_reduction: r.annonce_reduction,
-                prix_reference: r
-                    .prix_reference
-                    .iter()
-                    .map(|p| (nom_article(&p.article), format::montant(p.montant)))
-                    .collect(),
-            }),
-            _ => None,
-        })
-        .collect()
+    let mut vues = Vec::new();
+    for v in versions {
+        let Contenu::ReglePrix(r) = &v.version.contenu else {
+            continue;
+        };
+        if derniere_version(versions, Domaine::ReglePrix, &v.version.id)
+            .is_none_or(|d| d.version.version != v.version.version)
+        {
+            continue;
+        }
+        let (type_valeur, valeur_saisie, valeur) = match &r.valeur {
+            ValeurPromotion::PrixFixe(m) => (
+                "PRIX_FIXE",
+                saisie_fixe(*m, 2),
+                format!("prix fixe {}", format::montant(*m)),
+            ),
+            ValeurPromotion::RemisePourcent(bp) => (
+                "REMISE_POURCENT",
+                saisie_fixe(i64::from(*bp), 2),
+                format!("remise {}", format::taux(u32::from(*bp))),
+            ),
+            ValeurPromotion::RemiseMontant(m) => (
+                "REMISE_MONTANT",
+                saisie_fixe(*m, 2),
+                format!("remise {}", format::montant(*m)),
+            ),
+        };
+        vues.push(VuePromotion {
+            id: v.version.id.clone(),
+            version: v.version.version,
+            etat: edition::etat_promotion(r, maintenant_ms)?,
+            code: r.code.clone(),
+            libelle: r.libelle.clone(),
+            valeur,
+            type_valeur: type_valeur.to_owned(),
+            valeur_saisie,
+            debut: r.debut.clone(),
+            fin: r.fin.clone(),
+            etablissements: r.etablissements.clone(),
+            articles: edition::articles_cibles(r),
+            quantite_min: saisie_fixe(r.quantite_min_milli, 3),
+            cumulable: r.cumulable,
+            priorite: r.priorite,
+            annonce_reduction: r.annonce_reduction,
+            prix_reference: r
+                .prix_reference
+                .iter()
+                .map(|p| (nom_article(&p.article), format::montant(p.montant)))
+                .collect(),
+        });
+    }
+    vues.sort_by_key(|p| {
+        let close = matches!(p.etat, EtatPromotion::Terminee | EtatPromotion::Annulee);
+        (close, p.debut.clone(), p.code.clone())
+    });
+    Ok(vues)
 }
 
 /// Bascule affichée.
@@ -509,18 +762,95 @@ pub struct VueProposition {
     pub peut_decider: bool,
 }
 
-/// Cent dernières propositions, vues par le compte `compte_id`.
-pub async fn propositions(compte_id: u64) -> laravel::Result<Vec<VueProposition>> {
-    let liste = Proposition::query()
+/// Propositions décidées gardées à l'affichage.
+const HISTORIQUE_MAX: usize = 100;
+
+/// Toutes les propositions en attente et les [`HISTORIQUE_MAX`] dernières décidées, de la plus
+/// récente à la plus ancienne. Une décision inscrite au registre et absente d'ici (service arrêté
+/// entre les deux écritures) est d'abord recopiée.
+async fn en_attente_et_recentes(
+    registre: &Registre,
+) -> laravel::Result<Vec<(Proposition, Option<DecisionProposition>)>> {
+    let mut decisions: BTreeMap<u64, DecisionProposition> = DecisionProposition::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|d| (d.proposition_id, d))
+        .collect();
+    let toutes = Proposition::query()
         .order_by(Proposition::id.desc())
-        .limit(100)
         .get()
         .await?;
-    let decisions = DecisionProposition::query().get().await?;
-    Ok(liste
+    let mut sortie = Vec::new();
+    let mut decidees = 0_usize;
+    for p in toutes {
+        let decision = match decisions.remove(&p.id) {
+            Some(d) => Some(d),
+            None => recopier_decision(registre, &p).await?,
+        };
+        if decision.is_some() {
+            decidees = decidees.saturating_add(1);
+        }
+        if decision.is_none() || decidees <= HISTORIQUE_MAX {
+            sortie.push((p, decision));
+        }
+    }
+    Ok(sortie)
+}
+
+/// Référence d'une proposition au registre : l'empreinte évite qu'un identifiant réutilisé après
+/// une réinstallation passe pour déjà décidé.
+fn reference(p: &Proposition) -> String {
+    format!("{}:{}", p.id, p.empreinte)
+}
+
+/// Recopie ici la décision inscrite au registre, qui fait foi ; `None` : pas encore décidée.
+async fn recopier_decision(
+    registre: &Registre,
+    p: &Proposition,
+) -> laravel::Result<Option<DecisionProposition>> {
+    let Some(d) = registre.depot().decision_proposition(&reference(p)).await? else {
+        return Ok(None);
+    };
+    let agent = d.auteur.starts_with("MCP:");
+    let identifiant = d.auteur.trim_start_matches("MCP:");
+    let compte = Compte::query()
+        .filter(Compte::identifiant.eq(identifiant))
+        .first()
+        .await?;
+    let vers_i64 = |s: u64| i64::try_from(s).ok();
+    let (source, premier, dernier) = match d.jets {
+        Some((s, p, d)) => (Some(s), vers_i64(p), vers_i64(d)),
+        None => (None, None, None),
+    };
+    let decision = create!(DecisionProposition {
+        proposition_id: p.id,
+        compte_id: compte.map_or(p.compte_id, |c| c.id),
+        validateur: &d.auteur,
+        decision: if d.validee { "VALIDEE" } else { "REFUSEE" },
+        motif: Some(format!(
+            "décision du {} relue au registre",
+            d.decidee_le.en_rfc3339()
+        )),
+        mandat: Some(d.validee && agent),
+        jet_source: source,
+        jet_premier: premier,
+        jet_dernier: dernier,
+    })
+    .await?;
+    Ok(Some(decision))
+}
+
+/// Propositions en attente et dernières décidées, vues par le compte `compte_id`.
+pub async fn propositions(
+    registre: &Registre,
+    compte_id: u64,
+) -> laravel::Result<Vec<VueProposition>> {
+    Ok(en_attente_et_recentes(registre)
+        .await?
         .into_iter()
-        .map(|p| {
-            let d = decisions.iter().find(|d| d.proposition_id == p.id);
+        .map(|(p, d)| {
+            let d = d.as_ref();
             VueProposition {
                 id: p.id,
                 peut_decider: d.is_none() && p.compte_id != compte_id,
@@ -631,18 +961,15 @@ pub struct VueLot {
     pub jet: Option<VueTraceJet>,
 }
 
-/// Lots en attente et journal des lots décidés (cent dernières propositions), vus par le
-/// compte `compte_id`.
-pub async fn lots(compte_id: u64) -> laravel::Result<(Vec<VueLot>, Vec<VueLot>)> {
-    let liste = Proposition::query()
-        .order_by(Proposition::id.desc())
-        .limit(100)
-        .get()
-        .await?;
-    let decisions = DecisionProposition::query().get().await?;
+/// Lots en attente (tous) et journal des lots décidés (derniers), vus par le compte `compte_id`.
+pub async fn lots(
+    registre: &Registre,
+    compte_id: u64,
+) -> laravel::Result<(Vec<VueLot>, Vec<VueLot>)> {
+    let liste = en_attente_et_recentes(registre).await?;
     let mut groupes: Vec<(String, Vec<&Proposition>, Option<&DecisionProposition>)> = Vec::new();
-    for p in &liste {
-        let d = decisions.iter().find(|d| d.proposition_id == p.id);
+    for (p, d) in &liste {
+        let d = d.as_ref();
         let cle = match d {
             None => format!("{}|EN_ATTENTE", cle_lot(p)),
             Some(d) => format!(
@@ -747,7 +1074,10 @@ pub struct BilanLot {
 }
 
 /// Propositions en attente parmi `ids` ; `Err(motif)` si l'une est inconnue ou décidée.
-pub async fn en_attente(ids: &[u64]) -> laravel::Result<Result<Vec<Proposition>, String>> {
+pub async fn en_attente(
+    registre: &Registre,
+    ids: &[u64],
+) -> laravel::Result<Result<Vec<Proposition>, String>> {
     let mut sortie = Vec::new();
     for id in ids {
         let Some(p) = Proposition::query()
@@ -761,6 +1091,7 @@ pub async fn en_attente(ids: &[u64]) -> laravel::Result<Result<Vec<Proposition>,
             .filter(DecisionProposition::proposition_id.eq(*id))
             .exists()
             .await?
+            || recopier_decision(registre, &p).await?.is_some()
         {
             return Ok(Err(format!("proposition {id} déjà décidée")));
         }
@@ -773,7 +1104,8 @@ pub async fn en_attente(ids: &[u64]) -> laravel::Result<Result<Vec<Proposition>,
 }
 
 /// Valide un lot en **une** écriture (une transaction, ajout seul, un JET
-/// `PARAM_FISCAL_MODIFIE` par version) puis inscrit une décision par proposition.
+/// `PARAM_FISCAL_MODIFIE` par version, une décision par proposition), puis recopie les décisions
+/// ici pour l'affichage : un refus simultané ne peut plus contredire l'écriture (TECH-CAT-04).
 /// Humain : auteur unique et distinct du décideur (validateurs : auteur puis décideur).
 /// Mandat : propositions du seul compte de service, JET avec la mention du mandat et
 /// l'empreinte de chaque proposition (D-MCP-02). `Err(motif)` : rien n'est écrit.
@@ -845,14 +1177,25 @@ pub async fn valider_lot(
         Some(m) => ValidationFiscale::Mandat(m),
         None => ValidationFiscale::Validateurs(&validateurs),
     };
+    let references: Vec<String> = propositions.iter().map(reference).collect();
+    let conditions = ConditionsImport {
+        propositions: &references,
+        ..ConditionsImport::default()
+    };
     let bilan = match registre
         .depot()
-        .importer_catalogue_valide(serveur, &versions, auteur, validation, maintenant()?)
+        .importer_catalogue_sous_conditions(
+            serveur,
+            &versions,
+            auteur,
+            validation,
+            conditions,
+            maintenant()?,
+        )
         .await
     {
         Ok(b) => b,
-        Err(ErreurDepot::Referentiel(motif)) => return Ok(Err(motif)),
-        Err(e) => return Err(e.into()),
+        Err(e) => return motif_refus(e).map(Err),
     };
     let source = serveur.source_id().as_str().to_owned();
     let vers_i64 = |s: Option<u64>| s.and_then(|s| i64::try_from(s).ok());
@@ -899,13 +1242,24 @@ pub async fn valider_lot(
     }))
 }
 
-/// Refuse un lot (une décision par proposition, rien n'est écrit au registre fiscal).
+/// Refuse un lot : une décision par proposition, inscrite d'abord au registre où elle exclut une
+/// acceptation simultanée ; aucune version n'est écrite. `Err(motif)` si l'une est déjà décidée.
 pub async fn refuser_lot(
+    registre: &Registre,
     propositions: &[Proposition],
+    auteur: &AuteurAction,
     compte_id: u64,
     decideur: &str,
     motif: &str,
-) -> laravel::Result<()> {
+) -> laravel::Result<Result<(), String>> {
+    let references: Vec<String> = propositions.iter().map(reference).collect();
+    if let Err(e) = registre
+        .depot()
+        .refuser_propositions(&references, auteur, maintenant()?)
+        .await
+    {
+        return motif_refus(e).map(Err);
+    }
     for p in propositions {
         create!(DecisionProposition {
             proposition_id: p.id,
@@ -920,5 +1274,42 @@ pub async fn refuser_lot(
         })
         .await?;
     }
-    Ok(())
+    Ok(Ok(()))
+}
+
+#[cfg(test)]
+#[allow(clippy::panic, clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    /// Le café passe de 1,80 à 1,90 € le 1er mars 2027 par une version programmée : l'écran montre
+    /// les deux prix, bout à bout, et non le seul prix à venir.
+    #[test]
+    fn un_prix_programme_ne_cache_pas_le_prix_en_cours() {
+        let versions = tilo_referentiel::exemple::catalogue_test()
+            .and_then(|f| f.versions_scellees())
+            .unwrap();
+        let cafe = versions
+            .iter()
+            .find(|v| matches!(&v.version.contenu, Contenu::Article(a) if a.code == "CAFE"))
+            .unwrap();
+        let serie = versions
+            .iter()
+            .find(
+                |v| matches!(&v.version.contenu, Contenu::Prix(p) if p.article == cafe.version.id),
+            )
+            .unwrap();
+        let prix = |jour: &str| -> Vec<(i64, String, Option<String>)> {
+            periodes_prix(&versions, &serie.version.id, jour)
+                .into_iter()
+                .map(|p| (p.montant, p.debut, p.fin))
+                .collect()
+        };
+        let bascule = "2027-02-28T23:00:00.000Z".to_owned();
+        let avant = prix("2026-12-22");
+        assert_eq!(avant.len(), 2, "{avant:?}");
+        assert_eq!((avant[0].0, &avant[0].2), (180, &Some(bascule.clone())));
+        assert_eq!(avant[1], (190, bascule, None));
+        assert_eq!(prix("2027-03-02").len(), 1);
+    }
 }

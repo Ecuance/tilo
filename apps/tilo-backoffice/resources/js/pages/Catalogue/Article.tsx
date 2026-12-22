@@ -4,11 +4,15 @@ import {Banner, Button, Card, Heading, HStack, Text, TextInput, VStack} from '@a
 import {Gabarit} from '../../composants/Gabarit';
 import {ChampCase, ChampChoix, ChampDate, MODES_QUANTITE, NATURES, NATURES_OPERATION, UNITES} from '../../composants/Champs';
 import type {References} from '../../types-edition';
+import {instantFr, jourFr} from '../../dates';
 import {versIso} from '../../webauthn';
+import {Grille} from '../../composants/Grille';
 
 interface Article {
   id: string;
   version: number;
+  /** Dernier numéro inscrit : une saisie faite avant est refusée. */
+  derniere: number;
   effet: string;
   code: string;
   libelle: string;
@@ -28,15 +32,24 @@ interface Article {
 interface Props {
   references: References;
   article: Article | null;
+  programmes: {version: number; depuis: string; changements: [string, string, string][]}[];
   prix: {liste: string; palier: string; debut: string; fin: string | null; montant: string}[];
   historique: {version: number; valide_depuis: string; effet: string; empreinte: string}[];
+  /** Jour futur affiché ; absent : aujourd'hui. */
+  jour?: string | null;
 }
 
 /**
  * Article : chaque enregistrement crée une nouvelle version (ajout seul, JET PARAM_MODIFIE).
  * Les montants saisis sont convertis en centimes par Rust ; rien n'est calculé ici.
  */
-export default function ArticlePage({references, article, prix, historique}: Props) {
+export default function ArticlePage(props: Props) {
+  const {article, jour} = props;
+  // Chaque version inscrite repart d'un formulaire neuf ; un refus garde la saisie.
+  return <Fiche key={`${article?.id}-${article?.derniere}-${jour}`} {...props} />;
+}
+
+function Fiche({references, article, programmes, prix, historique, jour}: Props) {
   const form = useForm({
     code: article?.code ?? '',
     libelle: article?.libelle ?? '',
@@ -51,26 +64,56 @@ export default function ArticlePage({references, article, prix, historique}: Pro
     actif: article?.actif ?? true,
     codes_barres: (article?.codes_barres ?? []).join(' '),
     etablissements: (article?.etablissements ?? []).join(' '),
-    effet: '',
+    effet: jour ?? '',
     liste: references.listes[0]?.valeur ?? '',
     prix: '',
   });
   const prixForm = useForm({liste: references.listes[0]?.valeur ?? '', montant: '', palier: '', debut: '', fin: ''});
   const erreurs = form.errors as Record<string, string | undefined>;
+  const {second_facteur: _, prix: __, etablissements: ___, ...autres} = {...(prixForm.errors as Record<string, string | undefined>), ...erreurs};
+  const erreur = Object.values(autres)[0];
 
   return (
     <Gabarit titre={article ? `Article ${article.code}` : 'Nouvel article'}>
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>{article ? `Article ${article.code} (v${article.version})` : 'Nouvel article'}</Heading>
         <Button label="Retour au catalogue" variant="secondary" href="/catalogue" as={Link} />
       </HStack>
-      {erreurs.formulaire && <Banner status="error" title={erreurs.formulaire} />}
+      {erreur && <Banner status="error" title={erreur} />}
+      {article && jour && (
+        <Banner
+          status="info"
+          title={`Fiche telle qu'elle sera le ${jourFr(jour)}`}
+          description={<Link href={`/catalogue/articles/${article.id}`}>Voir la fiche d’aujourd’hui</Link>}
+        />
+      )}
+      {article && programmes.length > 0 && (
+        <Card padding={4}>
+          <VStack gap={2}>
+            <Heading level={2}>Changements programmés</Heading>
+            <Text>Une modification faite maintenant ne les annule pas : elle s’y ajoute.</Text>
+            <ul aria-label="Changements programmés">
+              {programmes.map((p) => (
+                <li key={p.version}>
+                  À partir du {jourFr(p.depuis)} :{' '}
+                  {p.changements.length === 0
+                    ? 'aucun champ changé'
+                    : p.changements.map(([champ, avant, apres]) => `${champ} « ${avant} » devient « ${apres} »`).join(' ; ')}{' '}
+                  <Link href={`/catalogue/articles/${article.id}?au=${p.depuis}`}>Ouvrir à cette date</Link>
+                </li>
+              ))}
+            </ul>
+          </VStack>
+        </Card>
+      )}
       <Card padding={4}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             form.transform((d) => ({
               ...d,
+              version: article?.version ?? null,
+              derniere: article?.derniere ?? null,
               codes_barres: d.codes_barres.split(/[\s,;]+/).filter(Boolean),
               etablissements: d.etablissements.split(/[\s,;]+/).filter(Boolean).map((e) => e.toUpperCase()),
               effet: d.effet || null,
@@ -138,8 +181,7 @@ export default function ArticlePage({references, article, prix, historique}: Pro
           <Card padding={4}>
             <VStack gap={3}>
               <Heading level={2}>Prix datés</Heading>
-              <table className="tableau">
-                <caption className="sr-only">Prix datés</caption>
+              <Grille legende="Prix datés">
                 <thead>
                   <tr>
                     <th scope="col">Liste</th>
@@ -154,13 +196,13 @@ export default function ArticlePage({references, article, prix, historique}: Pro
                     <tr key={`${p.liste}-${p.palier}-${p.debut}`}>
                       <td>{p.liste}</td>
                       <td>{p.palier}</td>
-                      <td>{p.debut}</td>
-                      <td>{p.fin ?? '—'}</td>
+                      <td>{instantFr(p.debut)}</td>
+                      <td>{p.fin ? instantFr(p.fin) : '—'}</td>
                       <td>{p.montant}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </Grille>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -168,7 +210,7 @@ export default function ArticlePage({references, article, prix, historique}: Pro
                   prixForm.post(`/catalogue/articles/${article.id}/prix`, {onSuccess: () => prixForm.reset()});
                 }}>
                 <VStack gap={2}>
-                  <Text>Un changement de prix n'est jamais rétroactif : il s'applique à partir du début choisi.</Text>
+                  <Text>Un changement de prix n'est jamais rétroactif : il s'applique à partir du début choisi. Sans date de fin, il remplace aussi les prix déjà prévus après ce début.</Text>
                   <ChampChoix libelle="Liste" valeur={prixForm.data.liste} choix={references.listes} onChange={(v) => prixForm.setData('liste', v)} />
                   <TextInput
                     label="Nouveau prix (€)"
@@ -190,7 +232,7 @@ export default function ArticlePage({references, article, prix, historique}: Pro
               <ul aria-label="Historique des versions">
                 {historique.map((h) => (
                   <li key={h.version}>
-                    v{h.version} — valide depuis {h.valide_depuis}, effet {h.effet}, empreinte <span className="empreinte">{h.empreinte}…</span>
+                    v{h.version} — inscrite le {instantFr(h.valide_depuis)}, effet {jourFr(h.effet)}, empreinte <span className="empreinte">{h.empreinte}…</span>
                   </li>
                 ))}
               </ul>

@@ -82,9 +82,9 @@ Ce que fait `docker compose up` :
    `roles` : connexion ouverte au rôle applicatif `caisse_app` ;
 4. `serveur`, sous `caisse_app` : contrôle de la base, enrôlement de la chaîne `SRV-E01`, écoute
    mTLS sur 8443 ;
-5. `backoffice-migrations` (rôle propriétaire) puis `backoffice` (`caisse_app`) : tables du schéma
-   `backoffice`, puis l'application sur 8000. Les serveurs MCP et la borne se connectent eux aussi
-   sous `caisse_app`.
+5. `backoffice-migrations` puis `backoffice`, sous `caisse_app` : tables du schéma `backoffice`
+   (créé par l'étape 3), puis l'application sur 8000. Les serveurs MCP et la borne se connectent eux
+   aussi sous `caisse_app`.
 
 Valkey n'est pas déployé : le back-office n'en a pas besoin à ce stade (sessions en base, cache
 en mémoire).
@@ -172,7 +172,7 @@ pour des données fiscales réelles (CLAUDE.md, règles 1 et 6).
 |---|---|---|
 | Clés de signature (ML-DSA-87, ECDSA P-384) | générées en clair dans un volume | générées et conservées hors conteneur (HSM à venir, MS § 5.2), montées en lecture seule par des secrets Docker / Kubernetes, en `0400` pour le compte du service (uid 65532) ou en `0440` à root avec son groupe (le mode `0444` par défaut est refusé au démarrage) ; jamais générées au démarrage |
 | Certificats mTLS | autorité unique jetable | PKI des postes et du serveur distinctes et gérées (D-STO-02, D-STO-03) |
-| Rôle de base de données | `caisse_app` pour les services, propriétaire pour les seules migrations ; même mot de passe par défaut | mots de passe distincts, celui de migration absent des services ; `tilo-serveur migrer` avant chaque mise à jour (voir « Migrations et démarrage ») |
+| Rôle de base de données | `caisse_app` pour les services, propriétaire pour les seules migrations ; même mot de passe par défaut | mots de passe distincts, celui de migration absent des services ; `tilo-serveur migrer` avant chaque mise à jour, puis `tilo-backoffice migrate` sous `caisse_app` (voir « Migrations et démarrage ») |
 | Contrôle de la base | anomalies signalées au journal (`TILO_ENVIRONNEMENT=developpement`) | `TILO_ENVIRONNEMENT` absent ou `production` : refus de démarrer ou lecture seule |
 | Horodatage | aucun | TSA RFC 3161 (`TILO_ARCHIVE_TSA_URL`), ré-horodatage RFC 4998 |
 | Archives | aucune | archive annuelle scellée sur stockage objet WORM (S3 Object Lock, mode compliance), rétention ≥ 10 ans |

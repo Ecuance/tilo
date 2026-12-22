@@ -8,7 +8,8 @@
 //!   cite (CAT § 8.1 règle 1). Une version déjà présente avec le même contenu est ignorée
 //!   (import idempotent) ; avec un autre contenu, l'import est refusé (jamais de réécriture).
 //! - [`DepotPg::publier_catalogue`] : calcule le jeu de l'établissement de la chaîne serveur
-//!   (`SRV-<etab>`), refuse un jeu incohérent (instantané `tilo-domain` à chaque bascule), puis
+//!   (`SRV-<etab>`), refuse un jeu incohérent (instantané `tilo-domain` à chaque bascule) ou une
+//!   réduction annoncée dont le prix de référence a baissé avant son début (LEG-CAT-11), puis
 //!   inscrit le jeu et le JET `REFERENTIEL_PUBLIE` doublement signé dans la même transaction.
 //! - lecture pour l'API : publication courante, manifeste, versions par clé (empreinte revérifiée
 //!   à chaque lecture).
@@ -27,6 +28,7 @@ use tilo_fiscal::hachage::{Empreinte512, sha512};
 use tilo_fiscal::jet::CodeJet;
 use tilo_fiscal::referentiel::{PublicationJeu, decoder_manifeste};
 use tilo_fiscal::temps::{DateMetier, Horodatage};
+use tilo_referentiel::edition::{derniere_version, etablissements_connus, references_en_baisse};
 use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
 use tilo_referentiel::{JeuCatalogue, VersionScellee};
 
@@ -93,9 +95,10 @@ pub struct VersionAttendue {
 pub struct ConditionsImport<'a> {
     /// Versions courantes exigées ; sinon [`ErreurDepot::VersionPerimee`].
     pub attendues: &'a [VersionAttendue],
-    /// Proposition acceptée par cet import : sa décision `VALIDEE` est inscrite dans la même
-    /// transaction ; [`ErreurDepot::PropositionDecidee`] si elle est déjà décidée.
-    pub proposition: Option<&'a str>,
+    /// Propositions acceptées par cet import (un lot, D-MCP-02) : leurs décisions `VALIDEE` sont
+    /// inscrites dans la même transaction ; [`ErreurDepot::PropositionDecidee`] si l'une est déjà
+    /// décidée.
+    pub propositions: &'a [String],
 }
 
 /// Décision inscrite d'une proposition de paramètres (migration 0020).
@@ -147,6 +150,22 @@ pub struct PublicationCatalogue {
 }
 
 const VALIDEE: &str = "VALIDEE";
+
+/// Inscrit la même décision pour chaque proposition d'un lot, dans l'ordre des références : deux
+/// lots qui se recoupent ne s'attendent jamais l'un l'autre.
+async fn inscrire_decisions(
+    tx: &mut Transaction<'_, Postgres>,
+    references: &[String],
+    validee: bool,
+    auteur: &AuteurAction,
+    maintenant: Horodatage,
+    jets: Option<(String, u64, u64)>,
+) -> Result<(), ErreurDepot> {
+    for reference in references.iter().collect::<BTreeSet<_>>() {
+        inscrire_decision(tx, reference, validee, auteur, maintenant, jets.clone()).await?;
+    }
+    Ok(())
+}
 
 /// Inscrit la décision d'une proposition, une seule fois : la clé primaire départage deux
 /// décisions simultanées, la seconde attend la fin de la première.
@@ -446,13 +465,12 @@ impl DepotPg {
             bilan.jet_premier.get_or_insert(seq);
             bilan.jet_dernier = Some(seq);
         }
-        if let Some(reference) = conditions.proposition {
-            let jets = bilan
-                .jet_premier
-                .zip(bilan.jet_dernier)
-                .map(|(p, d)| (serveur.source_id.as_str().to_owned(), p, d));
-            inscrire_decision(&mut tx, reference, true, auteur, maintenant, jets).await?;
-        }
+        let jets = bilan
+            .jet_premier
+            .zip(bilan.jet_dernier)
+            .map(|(p, d)| (serveur.source_id.as_str().to_owned(), p, d));
+        let acceptees = conditions.propositions;
+        inscrire_decisions(&mut tx, acceptees, true, auteur, maintenant, jets).await?;
         tx.commit().await?;
         tracing::info!(
             inserees = bilan.inserees,
@@ -462,16 +480,17 @@ impl DepotPg {
         Ok(bilan)
     }
 
-    /// Refuse une proposition. [`ErreurDepot::PropositionDecidee`] si elle est déjà décidée, y
-    /// compris par une acceptation simultanée : ses versions sont alors en vigueur.
-    pub async fn refuser_proposition(
+    /// Refuse les propositions d'un lot, toutes ou aucune. [`ErreurDepot::PropositionDecidee`] si
+    /// l'une est déjà décidée, y compris par une acceptation simultanée : ses versions sont alors
+    /// en vigueur.
+    pub async fn refuser_propositions(
         &self,
-        reference: &str,
+        references: &[String],
         auteur: &AuteurAction,
         maintenant: Horodatage,
     ) -> Result<(), ErreurDepot> {
         let mut tx = self.pool.begin().await?;
-        inscrire_decision(&mut tx, reference, false, auteur, maintenant, None).await?;
+        inscrire_decisions(&mut tx, references, false, auteur, maintenant, None).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -586,11 +605,8 @@ impl DepotPg {
         for l in lignes {
             versions.push(lire_version(&l)?);
         }
-        let jeu = JeuCatalogue::construire(versions)
-            .and_then(|j| j.pour_etablissement(&etab, t, aujourd_hui))
-            .map_err(|e| refus(e.to_string()))?;
-        jeu.verifier_coherence(&etab, t, aujourd_hui)
-            .map_err(|e| refus(format!("jeu incohérent, publication refusée : {e}")))?;
+        let (jeu, coherence) = jeu_a_publier(versions, &etab, t, aujourd_hui)?;
+        coherence.map_err(refus)?;
         let jeu_hash = jeu.jeu_hash();
         let precedent = sqlx::query(
             "SELECT jeu_hash, manifeste, jet_source_id, jet_seq FROM referentiel.jeu \
@@ -699,12 +715,7 @@ impl DepotPg {
         for l in lignes {
             versions.push(lire_version(&l)?);
         }
-        let jeu = JeuCatalogue::construire(versions)
-            .and_then(|j| j.pour_etablissement(etablissement, t, aujourd_hui))
-            .map_err(|e| refus(e.to_string()))?;
-        let coherence = jeu
-            .verifier_coherence(etablissement, t, aujourd_hui)
-            .map_err(|e| e.to_string());
+        let (jeu, coherence) = jeu_a_publier(versions, etablissement, t, aujourd_hui)?;
         let jeu_hash = jeu.jeu_hash();
         let source = tilo_fiscal::referentiel::source_publication(etablissement)
             .map_err(|e| refus(e.to_string()))?;
@@ -833,6 +844,59 @@ impl DepotPg {
         }
         Ok(resultat)
     }
+}
+
+/// Jeu de l'établissement et motif qui empêcherait sa publication : jeu incohérent, ou réduction
+/// annoncée dont le prix de référence a baissé avant son début (LEG-CAT-11, TECH-CAT-11).
+fn jeu_a_publier(
+    versions: Vec<VersionScellee>,
+    etab: &str,
+    t: i64,
+    aujourd_hui: DateMetier,
+) -> Result<(JeuCatalogue, Result<(), String>), ErreurDepot> {
+    let complet = JeuCatalogue::construire(versions).map_err(|e| refus(e.to_string()))?;
+    let jeu = complet
+        .pour_etablissement(etab, t, aujourd_hui)
+        .map_err(|e| refus(e.to_string()))?;
+    let verdict = match jeu.verifier_coherence(etab, t, aujourd_hui) {
+        Err(e) => Err(format!("jeu incohérent, publication refusée : {e}")),
+        Ok(()) => references_a_jour(&complet, &jeu, etab, t),
+    };
+    Ok((jeu, verdict))
+}
+
+/// Les prix des 30 jours passés ne sont que dans l'historique `complet` ; seules les promotions
+/// publiées dans `jeu` comptent.
+fn references_a_jour(
+    complet: &JeuCatalogue,
+    jeu: &JeuCatalogue,
+    etab: &str,
+    t: i64,
+) -> Result<(), String> {
+    let connus = etablissements_connus(complet.versions(), Some(etab));
+    let baisses = references_en_baisse(complet, &connus, t).map_err(|e| e.to_string())?;
+    let dernier = |domaine: Domaine, id: &str| derniere_version(complet.versions(), domaine, id);
+    let motifs: Vec<String> = baisses
+        .iter()
+        .filter(|b| {
+            jeu.versions().iter().any(|v| {
+                v.version.domaine() == Domaine::ReglePrix
+                    && v.version.id == b.promotion_id
+                    && v.version.version == b.version
+            })
+        })
+        .map(|b| {
+            let article = match dernier(Domaine::Article, &b.article).map(|v| &v.version.contenu) {
+                Some(Contenu::Article(a)) => a.code.as_str(),
+                _ => b.article.as_str(),
+            };
+            b.to_string().replace(&b.article, article)
+        })
+        .collect();
+    if motifs.is_empty() {
+        return Ok(());
+    }
+    Err(format!("publication refusée : {}", motifs.join(" ; ")))
 }
 
 /// Relit une version de la vue `version_canon` : canon strict, empreinte et clé revérifiées.

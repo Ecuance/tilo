@@ -59,16 +59,17 @@ pub struct ConfigMcp {
     /// SIREN de l'assujetti, repris de la configuration du back-office (`TILO_SIREN`) au
     /// démarrage.
     pub siren: Option<String>,
-    /// `TILO_MCP_POSTES_REPERTOIRE` : racine des dossiers de poste de **démonstration** créés par
-    /// `poste_enroler` (clés, certificats mTLS, `tilo-poste.json`), hors dépôt ; défaut
-    /// `<HOME>/.local/mcp/tilo-postes`.
+    /// `TILO_MCP_POSTES_REPERTOIRE` : racine des dossiers de poste créés par `poste_enroler` (clés,
+    /// certificats mTLS, `tilo-poste.json`), de l'autorité des postes (`autorite/`) et des clés des
+    /// chaînes serveur d'établissement (`serveurs/SRV-<etab>/`), fournies par l'exploitant ; hors
+    /// dépôt ; défaut `<HOME>/.local/mcp/tilo-postes`.
     pub postes_repertoire: Option<PathBuf>,
     /// `TILO_MCP_SERVEUR_URL` : URL du serveur de synchronisation écrite dans la configuration
     /// des postes enrôlés (défaut `https://127.0.0.1:8443`).
     pub serveur_url: String,
 }
 
-/// Racine par défaut des dossiers de poste de démonstration : `<HOME>/.local/mcp/tilo-postes`
+/// Racine par défaut des dossiers de poste : `<HOME>/.local/mcp/tilo-postes`
 /// (`USERPROFILE` sous Windows).
 #[must_use]
 pub fn postes_repertoire_par_defaut() -> Option<PathBuf> {

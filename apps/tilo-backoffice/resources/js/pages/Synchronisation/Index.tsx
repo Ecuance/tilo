@@ -8,11 +8,13 @@ import type {VueLigneJet, VueSource} from '../../types';
 export default function Index({
   sources,
   anomalies,
+  total_anomalies,
   en_retard,
   seuil_heures,
 }: {
   sources: VueSource[];
   anomalies: VueLigneJet[];
+  total_anomalies: number;
   en_retard: number;
   seuil_heures: number;
 }) {
@@ -27,6 +29,11 @@ export default function Index({
       <TableauSources sources={sources} />
       <Heading level={2}>Trous et anomalies</Heading>
       <Text>Événements JET de synchronisation et d'intégrité (trou, fork, rollback, blocage, horloge…), du plus récent au plus ancien.</Text>
+      {total_anomalies > anomalies.length && (
+        <Text>
+          Les {anomalies.length} plus récentes sur {total_anomalies}. Les autres se retrouvent au journal, par code.
+        </Text>
+      )}
       <TableauJet elements={anomalies} libelle="anomalie" />
     </Gabarit>
   );

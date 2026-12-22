@@ -3,6 +3,7 @@ import {Link, router} from '@inertiajs/react';
 import {Badge, Button, EmptyState, HStack, Text} from '@astryxdesign/core';
 
 import type {Filtres, VueLigneCloture, VueLigneJet, VueLigneTicket, VueSource} from '../types';
+import {Grille} from './Grille';
 
 /** Base d'URL de pagination qui conserve les filtres (se termine par « ? » ou « & »). */
 export function basePagination(chemin: string, filtres: Partial<Filtres>): string {
@@ -87,8 +88,7 @@ function lien(base: string, l: {source_id: string; seq: number; numero: string})
 export function TableauTickets({elements}: {elements: VueLigneTicket[]}) {
   if (elements.length === 0) return <Vide libelle="ticket" />;
   return (
-    <table className="tableau">
-      <caption className="sr-only">Tickets</caption>
+    <Grille legende="Tickets">
       <thead>
         <tr>
           <th scope="col">Numéro</th>
@@ -115,7 +115,7 @@ export function TableauTickets({elements}: {elements: VueLigneTicket[]}) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </Grille>
   );
 }
 
@@ -125,8 +125,7 @@ const NIVEAUX: Record<string, string> = {J: 'Z journalier', M: 'Mensuelle', A: '
 export function TableauClotures({elements}: {elements: VueLigneCloture[]}) {
   if (elements.length === 0) return <Vide libelle="clôture" />;
   return (
-    <table className="tableau">
-      <caption className="sr-only">Clôtures</caption>
+    <Grille legende="Clôtures">
       <thead>
         <tr>
           <th scope="col">Numéro</th>
@@ -155,7 +154,7 @@ export function TableauClotures({elements}: {elements: VueLigneCloture[]}) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </Grille>
   );
 }
 
@@ -163,8 +162,7 @@ export function TableauClotures({elements}: {elements: VueLigneCloture[]}) {
 export function TableauJet({elements, libelle = 'événement'}: {elements: VueLigneJet[]; libelle?: string}) {
   if (elements.length === 0) return <Vide libelle={libelle} />;
   return (
-    <table className="tableau">
-      <caption className="sr-only">Événements du JET</caption>
+    <Grille legende="Événements du JET">
       <thead>
         <tr>
           <th scope="col">Numéro</th>
@@ -189,7 +187,7 @@ export function TableauJet({elements, libelle = 'événement'}: {elements: VueLi
           </tr>
         ))}
       </tbody>
-    </table>
+    </Grille>
   );
 }
 
@@ -205,8 +203,7 @@ const STATUTS: Record<string, string> = {
 export function TableauSources({sources}: {sources: VueSource[]}) {
   if (sources.length === 0) return <EmptyState title="Aucune source enrôlée" description="Les postes apparaissent après leur enrôlement." />;
   return (
-    <table className="tableau">
-      <caption className="sr-only">Sources</caption>
+    <Grille legende="Sources">
       <thead>
         <tr>
           <th scope="col">Source</th>
@@ -242,6 +239,6 @@ export function TableauSources({sources}: {sources: VueSource[]}) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </Grille>
   );
 }

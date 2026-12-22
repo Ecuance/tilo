@@ -43,6 +43,14 @@ pub fn routes(route: &mut Router) {
         route.post("/catalogue/listes", edition_catalogue::creer_liste);
         route.get("/catalogue/promotions", edition_catalogue::promotions);
         route.post("/catalogue/promotions", edition_catalogue::creer_promotion);
+        route.post(
+            "/catalogue/promotions/{id}",
+            edition_catalogue::corriger_promotion,
+        );
+        route.post(
+            "/catalogue/promotions/{id}/arret",
+            edition_catalogue::arreter_promotion,
+        );
         route.get("/catalogue/propositions", edition_catalogue::propositions);
         route.post(
             "/catalogue/propositions/classes",
@@ -87,6 +95,7 @@ pub fn routes(route: &mut Router) {
         route.post("/site/textes", site_web::definir_textes);
         route.get("/compte/securite", securite::edit);
         route.post("/compte/securite/cles", securite::enroler);
+        route.post("/compte/securite/cles/{id}/retrait", securite::retirer);
         route.post("/compte/securite/codes", securite::regenerer_codes);
         route.get(
             "/compte/securite/verification",

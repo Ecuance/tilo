@@ -10,14 +10,19 @@
 //! Amorçage : le premier enrôlement d'un compte est permis avec son seul mot de passe (il n'a pas
 //! encore de facteur) ; les suivants exigent une session déjà vérifiée.
 
+use laravel::db;
 use laravel::errors::Status;
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
+use tilo_fiscal::auteur::AuteurAction;
 
 use crate::config::tilo::TiloConfig;
 use crate::models::{CleWebauthn, CodeSecours, Compte};
+use crate::services::journal_acces;
 use crate::services::mots_de_passe;
+use crate::services::registre::Registre;
 use crate::services::webauthn::{
     self, AlgorithmeCle, CleConnue, DUREE_DEFI_MS, ErreurWebauthn, Rp,
 };
@@ -68,13 +73,22 @@ pub struct SecondFacteur {
     pub politique: Politique,
 }
 
+/// Champ d'erreur du refus « second facteur requis », affiché par toutes les pages.
+pub const CHAMP_REQUIS: &str = "second_facteur";
+
+/// Refus d'une écriture sans second facteur vérifié : une erreur de formulaire, pour que la
+/// saisie reste à l'écran (422 pour un appel JSON).
+#[must_use]
+pub fn requis() -> InvalidInput {
+    InvalidInput::new().with(
+        CHAMP_REQUIS,
+        "Rien n'est enregistré : vérifiez d'abord votre clé de sécurité, puis recommencez.",
+    )
+}
+
 /// Refus lié au second facteur.
 #[derive(Debug, thiserror::Error, Status)]
 pub enum ErreurSecondFacteur {
-    /// Vérification exigée avant une écriture fiscale.
-    #[error("second facteur exigé : vérifiez votre clé de sécurité (D-REF-06)")]
-    #[status(403)]
-    Requis,
     /// Cérémonie refusée.
     #[error(transparent)]
     #[status(422)]
@@ -113,11 +127,11 @@ impl SecondFacteur {
     }
 
     /// Exige un second facteur vérifié dans la session avant une écriture fiscale.
-    pub fn exiger(&self, session: &Session, compte: &Compte) -> Result<(), ErreurSecondFacteur> {
+    pub fn exiger(&self, session: &Session, compte: &Compte) -> Result<(), InvalidInput> {
         if self.politique == Politique::Aucun || est_verifie(session, compte) {
             Ok(())
         } else {
-            Err(ErreurSecondFacteur::Requis)
+            Err(requis())
         }
     }
 }
@@ -189,13 +203,55 @@ pub fn consommer_defi(
     }
 }
 
-/// Clés enrôlées d'un compte.
+/// Clés en service d'un compte : les seules proposées et acceptées à la connexion.
 pub async fn cles(compte: &Compte) -> laravel::Result<Vec<CleWebauthn>> {
+    let mut cles = toutes_les_cles(compte).await?;
+    cles.retain(|c| c.revoquee_le.is_none());
+    Ok(cles)
+}
+
+/// Clés d'un compte, retirées comprises.
+pub async fn toutes_les_cles(compte: &Compte) -> laravel::Result<Vec<CleWebauthn>> {
     CleWebauthn::query()
         .filter(CleWebauthn::compte_id.eq(compte.id))
         .order_by(CleWebauthn::id)
         .get()
         .await
+}
+
+/// Retire une clé du compte : date de révocation, jamais d'effacement. `Err(motif)` : clé absente
+/// ou déjà retirée, ou dernière clé en service (enrôler d'abord sa remplaçante). JET
+/// `SECRET_UTILISATEUR_MODIFIE` avant le retrait (TECH-JET-01) ; `par` : `None` pour l'intéressé.
+pub async fn revoquer_cle(
+    registre: Option<&Registre>,
+    compte: &Compte,
+    cle_id: u64,
+    par: Option<&AuteurAction>,
+) -> laravel::Result<Result<(), &'static str>> {
+    const ABSENTE: &str = "clé inconnue ou déjà retirée";
+    const DERNIERE: &str = "dernière clé du compte : enrôlez d'abord sa remplaçante";
+    let en_service = cles(compte).await?;
+    if !en_service.iter().any(|c| c.id == cle_id) {
+        return Ok(Err(ABSENTE));
+    }
+    if en_service.len() < 2 {
+        return Ok(Err(DERNIERE));
+    }
+    if let Some(registre) = registre {
+        journal_acces::secret_modifie(registre, compte, "CLE_WEBAUTHN", par).await?;
+    }
+    // Clés du compte verrouillées puis recomptées : deux retraits simultanés n'en laissent pas
+    // un compte sans clé.
+    let compte_id = compte.id;
+    let retirees = db::query!(
+        "WITH en_service AS (SELECT id FROM cles_webauthn \
+           WHERE compte_id = {compte_id} AND revoquee_le IS NULL ORDER BY id FOR UPDATE) \
+         UPDATE cles_webauthn SET revoquee_le = now() WHERE id = {cle_id} \
+           AND id IN (SELECT id FROM en_service) AND (SELECT count(*) FROM en_service) > 1"
+    )
+    .update()
+    .await?;
+    Ok(if retirees == 1 { Ok(()) } else { Err(DERNIERE) })
 }
 
 /// Poignée d'utilisateur WebAuthn du compte (celle de sa première clé, sinon une nouvelle).
@@ -243,12 +299,13 @@ pub async fn verifier_assertion(
         let avances = CleWebauthn::query()
             .filter(CleWebauthn::id.eq(cle.id))
             .filter(CleWebauthn::compteur.eq(cle.compteur))
+            .filter(CleWebauthn::revoquee_le.is_null())
             .update()
             .compteur(i64::from(compteur))
             .await?;
         if avances != 1 {
             return Err(ErreurSecondFacteur::from(ErreurWebauthn::Ceremonie(
-                "clé utilisée au même moment".to_owned(),
+                "clé utilisée ou retirée au même moment".to_owned(),
             ))
             .into());
         }

@@ -141,22 +141,23 @@ async fn sans_chaine_serveur_la_publication_est_indisponible(
 
 #[laravel::test(app = commun::app)]
 async fn sans_second_facteur_aucune_ecriture_fiscale(app: Application) -> laravel::Result<()> {
-    // D-REF-06, politique DROITS_FISCAUX : 403 avant tout autre contrôle.
+    // D-REF-06, politique DROITS_FISCAUX : refus avant tout autre contrôle, en erreur de
+    // formulaire pour que la saisie reste à l'écran.
     let compte = Compte::factory().gestionnaire().create().await?;
     app.post("/catalogue/publications")
         .acting_as(&compte)
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     app.post("/catalogue/import")
         .acting_as(&compte)
         .form([("catalogue", "{}")])
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     app.post("/catalogue/propositions/classes")
         .acting_as(&compte)
         .json(serde_json::json!({ "code": "X" }))
         .await
-        .assert_forbidden();
+        .assert_invalid(&["second_facteur"]);
     Ok(())
 }
 

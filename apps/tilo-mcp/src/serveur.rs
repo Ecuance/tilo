@@ -21,12 +21,13 @@ use crate::config::ConfigMcp;
 use crate::contexte::{Contexte, ORIGINE, registre};
 use crate::erreurs::ErreurOutil;
 use crate::parametres::{
-    ChangementPrix, ChangementRole, CreationArticle, CreationCategorie, CreationCompte,
-    CreationEtablissement, CreationListe, Enregistrement, EnrolementPoste, EtablissementFacultatif,
-    EtatCompte, FiltresClotures, FiltresJet, FiltresListe, IdArticle, ModificationArticle,
-    ModificationCategorie, Periode, ProductionArchive, Promotion, PropositionClasse,
-    PropositionRegleTva, PropositionTaux, Publication, RefusPropositions, ReservationCategorie,
-    Seuil, SourceFacultative, ValidationPropositions, VerificationArchive,
+    ArretPromotion, ChangementPrix, ChangementRole, CorrectionPromotion, CreationArticle,
+    CreationCategorie, CreationCompte, CreationEtablissement, CreationListe, Enregistrement,
+    EnrolementPoste, EtablissementFacultatif, EtatCompte, FiltresClotures, FiltresJet,
+    FiltresListe, IdArticle, ModificationArticle, ModificationCategorie, Periode,
+    ProductionArchive, Promotion, PropositionClasse, PropositionRegleTva, PropositionTaux,
+    Publication, RefusPropositions, ReservationCategorie, Seuil, SourceFacultative,
+    ValidationPropositions, VerificationArchive,
 };
 use crate::{consultation, diagnostic, gestion, justification, organisation};
 
@@ -710,6 +711,50 @@ impl ServeurMcp {
             .await
     }
 
+    /// Arrête une promotion : en cours, elle finit maintenant ; à venir, elle est annulée. Nouvelle
+    /// version (ajout seul), appliquée aux postes par catalogue_publier.
+    #[tool(
+        name = "promotion_arreter",
+        annotations(
+            title = "Arrêter une promotion",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn promotion_arreter(
+        &self,
+        Parameters(p): Parameters<ArretPromotion>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("promotion_arreter", move |c| {
+            gestion::promotion_arreter(c, p)
+        })
+        .await
+    }
+
+    /// Corrige une promotion par une nouvelle version (champs absents inchangés) ; commencée, seuls
+    /// le libellé et la fin changent. À publier par catalogue_publier.
+    #[tool(
+        name = "promotion_corriger",
+        annotations(
+            title = "Corriger une promotion",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn promotion_corriger(
+        &self,
+        Parameters(p): Parameters<CorrectionPromotion>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.executer("promotion_corriger", move |c| {
+            gestion::promotion_corriger(c, p)
+        })
+        .await
+    }
+
     /// Valide par mandat un lot entier (ids, lot ou toutes) de propositions de l'agent :
     /// politique AGENT_MANDATE seulement (sinon refus POLITIQUE_HUMAIN) ; confirmer=true.
     #[tool(
@@ -1033,8 +1078,8 @@ impl ServeurMcp {
         .await
     }
 
-    /// Enrôle une caisse (P01…, rôle SALLE, COMPTOIR ou BAR) : source P-<etab>-<poste>, clés de
-    /// démonstration ML-DSA-87 + ECDSA P-384, certificat mTLS, configuration du poste ; JET
+    /// Enrôle une caisse (P01…, rôle SALLE, COMPTOIR ou BAR) : source P-<etab>-<poste>, clés
+    /// ML-DSA-87 + ECDSA P-384, certificat mTLS, configuration du poste ; JET
     /// CLE_ENROLEMENT et PARAM_FISCAL_MODIFIE (mandat).
     #[tool(
         name = "poste_enroler",

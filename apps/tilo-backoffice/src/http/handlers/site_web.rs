@@ -70,18 +70,20 @@ pub async fn commandes(
     let decalage = choisi.page.saturating_sub(1).saturating_mul(PAR_PAGE);
     let (mut commandes, mut suite) = (Vec::new(), false);
     let (mut alertes, mut refusees) = (Vec::new(), Vec::new());
+    let (mut anciennes, mut anciennes_tronquees) = (Vec::new(), false);
     if let Some(s) = &site {
         (commandes, suite) =
             site_web::commandes(&registre, s, filtre, (PAR_PAGE, decalage)).await?;
         alertes = site_web::alertes(&registre, s).await?;
         refusees = site_web::annulations_refusees(&registre, s).await?;
+        (anciennes, anciennes_tronquees) = site_web::payees_non_retirees(&registre, s).await?;
     }
     let peut_traiter = compte.a_droit(Droit::Responsable);
     Ok(inertia::render(
         "Site/Commandes",
         props! {
             sites, site, filtre => code, page => choisi.page, suite, commandes, alertes, refusees,
-            peut_traiter,
+            anciennes, anciennes_tronquees, peut_traiter,
         },
     ))
 }

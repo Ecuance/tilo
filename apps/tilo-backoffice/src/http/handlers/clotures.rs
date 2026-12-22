@@ -6,7 +6,6 @@
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use tilo_store_pg::consultation::{LIMITE_BALAYAGE, Selection};
 
 use crate::http::handlers::{PAR_PAGE, Pagination, exiger_droit, non_vide};
 use crate::models::{Compte, Droit};
@@ -36,17 +35,7 @@ pub async fn index(
     )
     .await?;
     // Derniers grands totaux perpétuels (toutes périodes, source filtrée le cas échéant).
-    let recentes = depot
-        .lister_canons(
-            TYPE,
-            &Selection {
-                source: pagination.source(),
-                ..Selection::default()
-            },
-            LIMITE_BALAYAGE,
-            0,
-        )
-        .await?;
+    let recentes = depot.dernieres_clotures(pagination.source()).await?;
     let perpetuels = consultation::perpetuels(&recentes);
     Ok(inertia::render(
         "Clotures/Index",

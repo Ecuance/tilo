@@ -1,11 +1,11 @@
 import type {VueTaux} from '../types';
+import {Grille} from './Grille';
 
 /** Ventilation par taux de TVA, telle que calculée par Rust. */
 export function TableauTaux({ventilation, titre = 'Ventilation de la TVA'}: {ventilation: VueTaux[]; titre?: string}) {
   if (ventilation.length === 0) return null;
   return (
-    <table className="tableau">
-      <caption className="sr-only">{titre}</caption>
+    <Grille legende={`${titre}`}>
       <thead>
         <tr>
           <th scope="col">Taux</th>
@@ -24,6 +24,6 @@ export function TableauTaux({ventilation, titre = 'Ventilation de la TVA'}: {ven
           </tr>
         ))}
       </tbody>
-    </table>
+    </Grille>
   );
 }

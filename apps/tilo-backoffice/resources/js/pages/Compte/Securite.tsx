@@ -1,9 +1,12 @@
 import {useState} from 'react';
-import {router} from '@inertiajs/react';
 import {Badge, Banner, Button, Card, Heading, HStack, Text, TextInput, VStack} from '@astryxdesign/core';
 
+import {BoutonConfirme} from '../../composants/BoutonConfirme';
+import {useEnvoi} from '../../composants/envoi';
+import {useVerification} from '../../composants/SecondFacteur';
 import {Gabarit} from '../../composants/Gabarit';
-import {authentifier, inscrire, webauthnDisponible} from '../../webauthn';
+import {instantFr} from '../../dates';
+import {inscrire, webauthnDisponible} from '../../webauthn';
 
 interface Cle {
   id: number;
@@ -12,6 +15,8 @@ interface Cle {
   utilisee: string;
   uv: boolean;
   algorithme: string;
+  /** Date de retrait ; null : en service. */
+  retiree: string | null;
 }
 
 interface Props {
@@ -26,7 +31,12 @@ interface Props {
 /** Sécurité du compte (D-REF-06) : clés ES384 (préférées) ou ES256 (tolérées), codes de secours, vérification de la session. */
 export default function Securite({cles, verifie, options, codes_restants, codes, politique}: Props) {
   const [nom, setNom] = useState('');
-  const [erreur, setErreur] = useState<string | null>(null);
+  const [refus, setErreur] = useState<string | null>(null);
+  const {enCours, erreur: refusServeur, envoyer} = useEnvoi();
+  const verification = useVerification();
+  const erreur = refus ?? refusServeur ?? verification.erreur;
+  const enService = cles.filter((c) => c.retiree === null);
+  const retirees = cles.filter((c) => c.retiree !== null);
   const disponible = webauthnDisponible();
 
   async function enroler() {
@@ -34,21 +44,9 @@ export default function Securite({cles, verifie, options, codes_restants, codes,
     setErreur(null);
     try {
       const reponse = await inscrire(options);
-      router.post('/compte/securite/cles', {nom: nom || 'Clé de sécurité', reponse}, {onError: (e) => setErreur(e.reponse ?? e.nom ?? 'Refus.')});
+      envoyer('/compte/securite/cles', {nom: nom || 'Clé de sécurité', reponse}, () => setNom(''));
     } catch (e) {
       setErreur(e instanceof Error ? e.message : 'Enrôlement impossible.');
-    }
-  }
-
-  async function verifier() {
-    setErreur(null);
-    try {
-      const r = await fetch('/compte/securite/verification', {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
-      const opts = (await r.json()) as Record<string, unknown>;
-      const reponse = await authentifier(opts);
-      router.post('/compte/securite/verification', {reponse}, {onError: (e) => setErreur(e.reponse ?? 'Refus.')});
-    } catch (e) {
-      setErreur(e instanceof Error ? e.message : 'Vérification impossible.');
     }
   }
 
@@ -84,23 +82,45 @@ export default function Securite({cles, verifie, options, codes_restants, codes,
       <Card padding={4}>
         <VStack gap={3}>
           <Heading level={2}>Clés enrôlées</Heading>
-          {cles.length === 0 ? (
+          {enService.length === 0 ? (
             <Text>
               Aucune clé : enrôlez une clé de sécurité ES384 (ECDSA P-384, préférée) ou un authentificateur intégré ES256 (Windows Hello, Touch ID,
               Android), toléré pour l'ouverture de session seulement.
             </Text>
           ) : (
             <ul aria-label="Clés enrôlées">
-              {cles.map((c) => (
+              {enService.map((c) => (
                 <li key={c.id}>
-                  {c.nom} — enrôlée le {c.enrolee}, dernière utilisation {c.utilisee} <Badge label={c.algorithme} /> {c.uv && <Badge label="UV" />}
+                  {c.nom} — enrôlée le {instantFr(c.enrolee)}, dernière utilisation le {instantFr(c.utilisee)} <Badge label={c.algorithme} /> {c.uv && <Badge label="UV" />}
+                  {verifie && enService.length > 1 && (
+                    <BoutonConfirme
+                      label={`Retirer ${c.nom}`}
+                      question="La clé n’ouvrira plus rien et ne pourra plus être enrôlée. Sa trace est conservée."
+                      confirmer={`Confirmer le retrait de ${c.nom}`}
+                      variant="secondary"
+                      enCours={enCours}
+                      onConfirme={() => envoyer(`/compte/securite/cles/${c.id}/retrait`, {})}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {verifie && enService.length === 1 && (
+            <Text>Dernière clé en service : pour la retirer, enrôlez d’abord sa remplaçante.</Text>
+          )}
+          {retirees.length > 0 && (
+            <ul aria-label="Clés retirées">
+              {retirees.map((c) => (
+                <li key={c.id}>
+                  {c.nom} — retirée le {instantFr(c.retiree ?? '')}
                 </li>
               ))}
             </ul>
           )}
           <Text>{codes_restants} code(s) de secours utilisable(s).</Text>
-          {cles.length > 0 && !verifie && (
-            <Button label="Vérifier ma clé pour cette session" variant="primary" onClick={() => void verifier()} isDisabled={!disponible} />
+          {enService.length > 0 && !verifie && (
+            <Button label="Vérifier ma clé pour cette session" variant="primary" onClick={() => void verification.verifier()} isLoading={verification.enCours} isDisabled={!disponible} />
           )}
         </VStack>
       </Card>
@@ -109,10 +129,17 @@ export default function Securite({cles, verifie, options, codes_restants, codes,
           <VStack gap={3}>
             <Heading level={2}>Enrôler une clé</Heading>
             <TextInput label="Nom de la clé" value={nom} onChange={setNom} />
-            <HStack gap={2}>
-              <Button label="Enrôler" variant="primary" onClick={() => void enroler()} isDisabled={!disponible} />
-              {cles.length > 0 && (
-                <Button label="Régénérer les codes de secours" variant="secondary" onClick={() => router.post('/compte/securite/codes')} />
+            <HStack gap={2} wrap="wrap">
+              <Button label="Enrôler" variant="primary" onClick={() => void enroler()} isLoading={enCours} isDisabled={!disponible} />
+              {enService.length > 0 && (
+                <BoutonConfirme
+                  label="Régénérer les codes de secours"
+                  question="Les codes déjà notés ne marcheront plus."
+                  confirmer="Générer de nouveaux codes"
+                  variant="secondary"
+                  enCours={enCours}
+                  onConfirme={() => envoyer('/compte/securite/codes', {})}
+                />
               )}
             </HStack>
           </VStack>

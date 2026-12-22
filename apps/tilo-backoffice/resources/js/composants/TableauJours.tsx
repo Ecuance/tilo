@@ -1,10 +1,10 @@
 import type {VueJour} from '../types';
+import {Grille} from './Grille';
 
 /** Chiffre d'affaires par journée commerciale (montants calculés par Rust). */
 export function TableauJours({jours}: {jours: VueJour[]}) {
   return (
-    <table className="tableau">
-      <caption className="sr-only">Chiffre d'affaires par journée</caption>
+    <Grille legende="Chiffre d'affaires par journée">
       <thead>
         <tr>
           <th scope="col">Journée</th>
@@ -27,6 +27,6 @@ export function TableauJours({jours}: {jours: VueJour[]}) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </Grille>
   );
 }

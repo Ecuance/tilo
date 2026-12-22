@@ -33,6 +33,8 @@ pub struct CleWebauthn {
     pub compteur: i64,
     /// Vérification de l'utilisateur à l'enrôlement.
     pub uv: bool,
+    /// Retrait (clé perdue ou volée) : elle n'ouvre plus rien, et la ligne reste.
+    pub revoquee_le: Option<Timestamp>,
     /// Création.
     pub created_at: Timestamp,
     /// Dernière utilisation.

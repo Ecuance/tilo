@@ -2,12 +2,12 @@
 //! Configuration de l'application : migrations, garde de session, routes, services.
 
 use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia, model};
+use laravel::{Application, inertia};
 
 use crate::config::tilo::TiloConfig;
 use crate::http::middleware::HandleInertiaRequests;
-use crate::models::Compte;
 use crate::routes;
+use crate::services::comptes::ComptesActifs;
 use crate::services::exports::Exports;
 use crate::services::registre::Registre;
 use crate::services::second_facteur::SecondFacteur;
@@ -39,9 +39,10 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_auth(|auth, _| {
-            auth.session::<model::Users<Compte>>();
+            auth.session::<ComptesActifs>();
         })
         .with_services(|app| {
+            app.instance(ComptesActifs);
             app.singleton(async |app| {
                 let config = app.config().section::<TiloConfig>().clone();
                 Registre::depuis_config(&config).await

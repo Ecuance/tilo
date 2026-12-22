@@ -145,18 +145,15 @@ services:
     build:
       <<: *build
       target: tilo-backoffice
-    # Sous le rôle propriétaire, comme les migrations fiscales, qui créent le schéma « backoffice »
-    # et donnent à caisse_app les droits sur ses tables.
+    # Sous le rôle applicatif, propriétaire des tables du back-office ; le schéma « backoffice »
+    # vient des migrations fiscales, passées d'abord (ARC-01).
     command: ["migrate", "--force"]
     depends_on:
-      serveur-migrations:
+      roles:
         condition: service_completed_successfully
       amorcage:
         condition: service_completed_successfully
-    environment:
-      <<: *env-backoffice
-      TILO_DATABASE_URL: *url-migration
-      DATABASE_URL: *url-migration
+    environment: *env-backoffice
     # Laravel Rust lit .env (APP_KEY) dans le répertoire courant.
     working_dir: /var/lib/tilo/demo/backoffice
     volumes:

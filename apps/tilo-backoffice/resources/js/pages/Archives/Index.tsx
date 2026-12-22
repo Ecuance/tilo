@@ -13,7 +13,17 @@ const STATUTS: Record<string, {libelle: string; variant?: 'success' | 'warning' 
 };
 
 /** État des archives fiscales scellées (F-FIS-08) et procédure d'archivage au JET (lecture seule). */
-export default function Index({archives, evenements}: {archives: VueArchive[]; evenements: VueLigneJet[]}) {
+export default function Index({
+  archives,
+  evenements,
+  total_evenements,
+  tronque,
+}: {
+  archives: VueArchive[];
+  evenements: VueLigneJet[];
+  total_evenements: number;
+  tronque: boolean;
+}) {
   return (
     <Gabarit titre="Archives fiscales">
       <Heading level={1}>Archives fiscales</Heading>
@@ -25,7 +35,7 @@ export default function Index({archives, evenements}: {archives: VueArchive[]; e
           return (
             <Card key={`${a.source_id}-${a.seq}`} padding={4}>
               <VStack gap={1}>
-                <HStack gap={2}>
+                <HStack gap={2} wrap="wrap">
                   <Heading level={2}>{a.nom}</Heading>
                   <Badge label={statut.libelle} variant={statut.variant} />
                   {a.mode === 'FORMATION' && <Badge label="FORMATION" variant="error" />}
@@ -47,6 +57,11 @@ export default function Index({archives, evenements}: {archives: VueArchive[]; e
         })
       )}
       <Heading level={2}>Procédure d'archivage (JET)</Heading>
+      {tronque && (
+        <Text>
+          Les {evenements.length} plus récents sur {total_evenements}. Les autres se retrouvent au journal, par code.
+        </Text>
+      )}
       <TableauJet elements={evenements} libelle="événement d'archivage" />
     </Gabarit>
   );

@@ -12,8 +12,8 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
-use tilo_referentiel::edition::derniere_version;
-use tilo_referentiel::modele::{Contenu, Domaine, ValeurPromotion};
+use tilo_referentiel::edition::{date_de, derniere_version};
+use tilo_referentiel::modele::{Contenu, Domaine};
 
 use crate::http::handlers::exiger_droit;
 use crate::http::handlers::imports_catalogue::exiger_gestionnaire;
@@ -25,6 +25,7 @@ use crate::services::edition::{
 };
 use crate::services::format;
 use crate::services::politique_fiscale::{self, PolitiqueValidation};
+use crate::services::programmation::en_vigueur;
 use crate::services::registre::{Registre, maintenant};
 use crate::services::second_facteur::SecondFacteur;
 
@@ -98,6 +99,10 @@ pub struct FormArticle {
     /// Date d'effet.
     #[validate(max_length(10))]
     effet: Option<String>,
+    /// Version affichée : seuls les champs qui en diffèrent sont modifiés.
+    version: Option<u32>,
+    /// Dernière version inscrite à l'affichage : la saisie est refusée si une autre a suivi.
+    derniere: Option<u32>,
     /// Liste du prix initial (création).
     #[validate(max_length(64))]
     liste: Option<String>,
@@ -124,6 +129,7 @@ impl FormArticle {
             // Le formulaire envoie toujours la portée complète (vide : tous).
             etablissements: Some(self.etablissements.clone().unwrap_or_default()),
             effet: self.effet.clone(),
+            lue: self.version,
         }
     }
 }
@@ -139,32 +145,55 @@ pub async fn nouveau(
     let article: Option<serde_json::Value> = None;
     let prix: Vec<catalogue::VuePeriode> = Vec::new();
     let historique: Vec<catalogue::VueVersion> = Vec::new();
+    let programmes: Vec<catalogue::VueProgramme> = Vec::new();
     Ok(inertia::render(
         "Catalogue/Article",
-        props! { references, article, prix, historique },
+        props! { references, article, programmes, prix, historique },
     ))
 }
 
-/// Fiche d'un article (dernière version, prix, historique des versions).
+/// Jour dont on veut voir l'article (défaut : aujourd'hui).
+#[laravel::query]
+pub struct JourArticle {
+    /// Jour (`AAAA-MM-JJ`).
+    au: Option<String>,
+}
+
+/// Fiche d'un article : version en vigueur, changements programmés, prix, historique.
 pub async fn afficher(
     registre: Inject<Registre>,
     Authenticated(compte): Authenticated<Compte>,
     Params(id): Params<String>,
+    Query(q): Query<JourArticle>,
 ) -> laravel::Result<Page> {
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let Some(fiche) = catalogue::fiche_article(&versions, &references, &id) else {
+    let aujourd_hui = date_de(maintenant()?.ms_unix())
+        .map_err(edition::ErreurSaisie::from)?
+        .en_texte();
+    let jour =
+        q.au.filter(|j| tilo_referentiel::modele::date(j).is_ok())
+            .map_or_else(|| aujourd_hui.clone(), |j| j.max(aujourd_hui.clone()));
+    let Some(fiche) = catalogue::fiche_article(&versions, &references, &id, &jour) else {
         return Err(laravel::abort(404));
     };
     let FicheArticle {
         article,
+        programmes,
         prix,
         historique,
     } = fiche;
     Ok(inertia::render(
         "Catalogue/Article",
-        props! { references, article, prix, historique },
+        props! {
+            references,
+            article,
+            programmes,
+            prix,
+            historique,
+            jour => (jour != aujourd_hui).then_some(jour),
+        },
     ))
 }
 
@@ -183,8 +212,10 @@ pub async fn creer(
         Ok(v) => v,
         Err(e) => invalid!(formulaire => e.0),
     };
-    let id = article.version.id.clone();
-    let mut nouvelles = vec![article];
+    let Some(id) = article.first().map(|v| v.version.id.clone()) else {
+        invalid!(formulaire => "article non créé".to_owned());
+    };
+    let mut nouvelles = article;
     if let (Some(liste), Some(prix)) = (vide(form.liste.clone()), vide(form.prix.clone())) {
         let montant = match edition::centimes(&prix) {
             Ok(m) => m,
@@ -200,18 +231,11 @@ pub async fn creer(
             fin_ms: None,
         };
         match edition::version_prix(&avec, &id, &donnees, maintenant_ms) {
-            Ok(v) => nouvelles.push(v),
+            Ok(v) => nouvelles.extend(v),
             Err(e) => invalid!(prix => e.0),
         }
     }
-    match catalogue::ecrire(
-        &registre,
-        &nouvelles,
-        &auteur_session(&session, &compte)?,
-        &[],
-    )
-    .await?
-    {
+    match catalogue::ecrire(&registre, &nouvelles, &auteur_session(&session, &compte)?).await? {
         Ok(_) => {
             inertia::flash("succes", "Article créé (à publier).")?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
@@ -232,23 +256,24 @@ pub async fn modifier(
     exiger_ecriture(&registre, &service, &session, &compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let maintenant_ms = maintenant()?.ms_unix();
-    let version =
+    let derniere = derniere_version(&versions, Domaine::Article, &id).map(|v| v.version.version);
+    if form.derniere.is_some() && form.derniere != derniere {
+        invalid!(formulaire => format!("Article {}", catalogue::MODIFIE_ENTRE_TEMPS));
+    }
+    let nouvelles =
         match edition::version_article(&versions, Some(&id), &form.donnees(), maintenant_ms) {
             Ok(v) => v,
             Err(e) => invalid!(formulaire => e.0),
         };
-    match catalogue::ecrire(
-        &registre,
-        &[version],
-        &auteur_session(&session, &compte)?,
-        &[],
-    )
-    .await?
-    {
+    match catalogue::ecrire(&registre, &nouvelles, &auteur_session(&session, &compte)?).await? {
         Ok(_) => {
             inertia::flash(
                 "succes",
-                "Nouvelle version de l'article enregistrée (à publier).",
+                if nouvelles.len() > 1 {
+                    "Article modifié (à publier). Les changements programmés sont conservés."
+                } else {
+                    "Article modifié (à publier)."
+                },
             )?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
         }
@@ -306,18 +331,11 @@ pub async fn changer_prix(
         Ok(d) => d,
         Err(e) => invalid!(montant => e.0),
     };
-    let version = match edition::version_prix(&versions, &id, &donnees, maintenant_ms) {
+    let nouvelles = match edition::version_prix(&versions, &id, &donnees, maintenant_ms) {
         Ok(v) => v,
         Err(e) => invalid!(montant => e.0),
     };
-    match catalogue::ecrire(
-        &registre,
-        &[version],
-        &auteur_session(&session, &compte)?,
-        &[],
-    )
-    .await?
-    {
+    match catalogue::ecrire(&registre, &nouvelles, &auteur_session(&session, &compte)?).await? {
         Ok(_) => {
             inertia::flash("succes", "Prix enregistré (à publier).")?;
             Ok(Redirect::to(format!("/catalogue/articles/{id}")))
@@ -390,7 +408,7 @@ pub async fn creer_liste(
         Err(e) => invalid!(formulaire => e.0),
     };
     let auteur = auteur_session(&session, &compte)?;
-    match catalogue::ecrire(&registre, &[version], &auteur, &[]).await? {
+    match catalogue::ecrire(&registre, &[version], &auteur).await? {
         Ok(_) => {
             inertia::flash("succes", "Liste de prix créée (à publier).")?;
             Ok(Redirect::to("/catalogue/listes"))
@@ -411,7 +429,7 @@ pub async fn promotions(
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let promotions = catalogue::promotions(&versions, &references);
+    let promotions = catalogue::promotions(&versions, &references, maintenant()?.ms_unix())?;
     Ok(inertia::render(
         "Catalogue/Promotions",
         props! { references, promotions },
@@ -453,6 +471,52 @@ pub struct FormPromotion {
     priorite: Option<i32>,
     /// Annonce de réduction (prix barré).
     annonce_reduction: Option<bool>,
+    /// Version affichée (correction).
+    version: Option<u32>,
+}
+
+impl FormPromotion {
+    fn donnees(&self, maintenant_ms: i64) -> Result<DonneesPromotion, edition::ErreurSaisie> {
+        Ok(DonneesPromotion {
+            code: self.code.clone(),
+            libelle: self.libelle.clone(),
+            valeur: edition::valeur_promotion(&self.type_valeur, &self.valeur)?,
+            debut_ms: ms_saisi(self.debut.as_deref(), Some(maintenant_ms))?
+                .unwrap_or(maintenant_ms),
+            fin_ms: ms_saisi(self.fin.as_deref(), None)?,
+            etablissements: self.etablissements.clone().unwrap_or_default(),
+            articles: self.articles.clone().unwrap_or_default(),
+            quantite_min_milli: match vide(self.quantite_min.clone()) {
+                Some(q) => edition::milliemes(&q)?,
+                None => 0,
+            },
+            cumulable: self.cumulable.unwrap_or(false),
+            priorite: self.priorite.unwrap_or(0),
+            annonce_reduction: self.annonce_reduction.unwrap_or(false),
+        })
+    }
+}
+
+/// Écrit la version d'une promotion et revient à la liste.
+async fn ecrire_promotion(
+    registre: &Registre,
+    session: &Session,
+    compte: &Compte,
+    version: Result<tilo_referentiel::VersionScellee, edition::ErreurSaisie>,
+    succes: &str,
+) -> laravel::Result<Redirect> {
+    let version = match version {
+        Ok(v) => v,
+        Err(e) => invalid!(formulaire => e.0),
+    };
+    let auteur = auteur_session(session, compte)?;
+    match catalogue::ecrire(registre, &[version], &auteur).await? {
+        Ok(_) => {
+            inertia::flash("succes", succes)?;
+            Ok(Redirect::to("/catalogue/promotions"))
+        }
+        Err(motif) => invalid!(formulaire => motif),
+    }
 }
 
 /// Crée une promotion ; avec annonce de réduction, le prix de référence de chaque article est
@@ -467,60 +531,78 @@ pub async fn creer_promotion(
     exiger_ecriture(&registre, &service, &session, &compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let maintenant_ms = maintenant()?.ms_unix();
-    let donnees = (|| {
-        let valeur = match form.type_valeur.as_str() {
-            "PRIX_FIXE" => ValeurPromotion::PrixFixe(edition::centimes(&form.valeur)?),
-            "REMISE_POURCENT" => {
-                ValeurPromotion::RemisePourcent(edition::points_de_base(&form.valeur)?)
-            }
-            "REMISE_MONTANT" => ValeurPromotion::RemiseMontant(edition::centimes(&form.valeur)?),
-            _ => return Err(edition::ErreurSaisie("type de valeur inconnu".to_owned())),
-        };
-        Ok(DonneesPromotion {
-            code: form.code.clone(),
-            libelle: form.libelle.clone(),
-            valeur,
-            debut_ms: ms_saisi(form.debut.as_deref(), Some(maintenant_ms))?
-                .unwrap_or(maintenant_ms),
-            fin_ms: ms_saisi(form.fin.as_deref(), None)?,
-            etablissements: form.etablissements.clone().unwrap_or_default(),
-            articles: form.articles.clone().unwrap_or_default(),
-            quantite_min_milli: match vide(form.quantite_min.clone()) {
-                Some(q) => edition::milliemes(&q)?,
-                None => 0,
-            },
-            cumulable: form.cumulable.unwrap_or(false),
-            priorite: form.priorite.unwrap_or(0),
-            annonce_reduction: form.annonce_reduction.unwrap_or(false),
-        })
-    })();
-    let donnees = match donnees {
-        Ok(d) => d,
-        Err(e) => invalid!(formulaire => e.0),
-    };
-    let version = match edition::version_promotion(
-        &versions,
-        &donnees,
-        registre.etablissement().as_deref(),
-        maintenant_ms,
-    ) {
-        Ok(v) => v,
-        Err(e) => invalid!(formulaire => e.0),
-    };
-    match catalogue::ecrire(
-        &registre,
-        &[version],
-        &auteur_session(&session, &compte)?,
-        &[],
-    )
-    .await?
-    {
-        Ok(_) => {
-            inertia::flash("succes", "Promotion créée (à publier).")?;
-            Ok(Redirect::to("/catalogue/promotions"))
-        }
-        Err(motif) => invalid!(formulaire => motif),
+    let etab = registre.etablissement();
+    let version = form
+        .donnees(maintenant_ms)
+        .and_then(|d| edition::version_promotion(&versions, &d, etab.as_deref(), maintenant_ms));
+    let succes = "Promotion créée (à publier).";
+    ecrire_promotion(&registre, &session, &compte, version, succes).await
+}
+
+/// Refuse une action sur une promotion modifiée depuis l'affichage.
+fn promotion_inchangee(
+    versions: &[tilo_referentiel::VersionScellee],
+    id: &str,
+    lue: Option<u32>,
+) -> Result<(), edition::ErreurSaisie> {
+    let courante = derniere_version(versions, Domaine::ReglePrix, id).map(|v| v.version.version);
+    if lue.is_some() && lue != courante {
+        return Err(edition::ErreurSaisie(format!(
+            "Promotion {}",
+            catalogue::MODIFIE_ENTRE_TEMPS
+        )));
     }
+    Ok(())
+}
+
+/// Corrige une promotion par une nouvelle version (ajout seul, LEG-INALT-01).
+pub async fn corriger_promotion(
+    registre: Inject<Registre>,
+    service: Inject<SecondFacteur>,
+    session: Session,
+    Authenticated(compte): Authenticated<Compte>,
+    Params(id): Params<String>,
+    Valid(form): Valid<FormPromotion>,
+) -> laravel::Result<Redirect> {
+    exiger_ecriture(&registre, &service, &session, &compte)?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let maintenant_ms = maintenant()?.ms_unix();
+    let etab = registre.etablissement();
+    let version = promotion_inchangee(&versions, &id, form.version)
+        .and_then(|()| form.donnees(maintenant_ms))
+        .and_then(|d| {
+            edition::correction_promotion(&versions, &id, &d, etab.as_deref(), maintenant_ms)
+        });
+    let succes = "Promotion corrigée (à publier).";
+    ecrire_promotion(&registre, &session, &compte, version, succes).await
+}
+
+/// Arrêt d'une promotion.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct FormArret {
+    /// Version affichée.
+    #[validate(required)]
+    version: u32,
+}
+
+/// Arrête une promotion en cours, ou annule une promotion à venir, par une nouvelle version. Les
+/// postes l'appliquent après publication.
+pub async fn arreter_promotion(
+    registre: Inject<Registre>,
+    service: Inject<SecondFacteur>,
+    session: Session,
+    Authenticated(compte): Authenticated<Compte>,
+    Params(id): Params<String>,
+    Valid(form): Valid<FormArret>,
+) -> laravel::Result<Redirect> {
+    exiger_ecriture(&registre, &service, &session, &compte)?;
+    let versions = registre.depot().versions_catalogue_completes().await?;
+    let maintenant_ms = maintenant()?.ms_unix();
+    let version = promotion_inchangee(&versions, &id, Some(form.version))
+        .and_then(|()| edition::arret_promotion(&versions, &id, maintenant_ms));
+    let succes = "Promotion arrêtée. Publiez le catalogue pour l'arrêter aux postes.";
+    ecrire_promotion(&registre, &session, &compte, version, succes).await
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -564,7 +646,7 @@ pub async fn propositions(
     exiger_gestionnaire(&compte)?;
     let versions = registre.depot().versions_catalogue_completes().await?;
     let references = edition::references(&versions, registre.etablissement().as_deref());
-    let (lots, journal) = catalogue::lots(compte.id).await?;
+    let (lots, journal) = catalogue::lots(&registre, compte.id).await?;
     let tracee = politique_fiscale::derniere_tracee(&registre)
         .await
         .ok()
@@ -584,6 +666,9 @@ pub async fn propositions(
         "variable": politique_fiscale::VAR_POLITIQUE,
         "trace": tracee,
     });
+    let aujourd_hui = date_de(maintenant()?.ms_unix())
+        .map_err(edition::ErreurSaisie::from)?
+        .en_texte();
     let classes: Vec<serde_json::Value> = versions
         .iter()
         .filter_map(|v| match &v.version.contenu {
@@ -594,7 +679,25 @@ pub async fn propositions(
             derniere_version(&versions, Domaine::ClasseFiscale, &v.version.id)
                 .is_some_and(|d| d.version.version == v.version.version)
         })
-        .map(|(v, c)| serde_json::json!({ "id": v.version.id, "code": c.code, "actif": c.actif, "version": v.version.version }))
+        .filter_map(|(v, c)| {
+            let id = &v.version.id;
+            let (courante, futures) =
+                en_vigueur(&versions, Domaine::ClasseFiscale, id, &aujourd_hui)?;
+            let actif = |v: &tilo_referentiel::VersionScellee| {
+                matches!(&v.version.contenu, Contenu::ClasseFiscale(c) if c.actif)
+            };
+            let programmes: Vec<_> = futures
+                .iter()
+                .map(|f| (f.depuis.clone(), actif(f.version)))
+                .collect();
+            Some(serde_json::json!({
+                "id": id,
+                "code": c.code,
+                "actif": actif(courante),
+                "version": courante.version.version,
+                "programmes": programmes,
+            }))
+        })
         .collect();
     let taux: Vec<serde_json::Value> = versions
         .iter()
@@ -666,7 +769,7 @@ pub async fn proposer_classe(
         &compte.identifiant,
         "CLASSE_FISCALE",
         None,
-        &[v],
+        &v,
         &versions,
     )
     .await?
@@ -745,7 +848,7 @@ pub async fn proposer_taux(
         &compte.identifiant,
         "TAUX_TVA",
         None,
-        &[v],
+        &v,
         &versions,
     )
     .await?
@@ -770,7 +873,7 @@ async fn valider_ids(
     compte: &Compte,
     ids: &[u64],
 ) -> laravel::Result<Redirect> {
-    let propositions = match catalogue::en_attente(ids).await? {
+    let propositions = match catalogue::en_attente(registre, ids).await? {
         Ok(p) => p,
         Err(m) => {
             inertia::flash("erreur", m)?;
@@ -818,24 +921,44 @@ pub struct FormRefus {
 
 /// Refuse une proposition (décision inscrite, rien n'est écrit au registre fiscal).
 pub async fn refuser(
+    registre: Inject<Registre>,
+    session: Session,
     Authenticated(compte): Authenticated<Compte>,
     proposition: Proposition,
     Valid(form): Valid<FormRefus>,
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
-    refuser_ids(&compte, &[proposition.id], &form.motif).await
+    refuser_ids(&registre, &session, &compte, &[proposition.id], &form.motif).await
 }
 
-async fn refuser_ids(compte: &Compte, ids: &[u64], motif: &str) -> laravel::Result<Redirect> {
-    let propositions = match catalogue::en_attente(ids).await? {
+async fn refuser_ids(
+    registre: &Registre,
+    session: &Session,
+    compte: &Compte,
+    ids: &[u64],
+    motif: &str,
+) -> laravel::Result<Redirect> {
+    let propositions = match catalogue::en_attente(registre, ids).await? {
         Ok(p) => p,
         Err(m) => {
             inertia::flash("erreur", m)?;
             return Ok(Redirect::to("/catalogue/propositions"));
         }
     };
-    catalogue::refuser_lot(&propositions, compte.id, &compte.identifiant, motif).await?;
-    inertia::flash("succes", "Refusé : rien n'a été inscrit au registre.")?;
+    let auteur = auteur_session(session, compte)?;
+    match catalogue::refuser_lot(
+        registre,
+        &propositions,
+        &auteur,
+        compte.id,
+        &compte.identifiant,
+        motif,
+    )
+    .await?
+    {
+        Ok(()) => inertia::flash("succes", "Refusé : le catalogue n'a pas changé.")?,
+        Err(m) => inertia::flash("erreur", m)?,
+    }
     Ok(Redirect::to("/catalogue/propositions"))
 }
 
@@ -874,9 +997,11 @@ pub struct FormRefusLot {
 
 /// Refuse un lot entier en une décision (rien n'est écrit au registre fiscal).
 pub async fn refuser_lot(
+    registre: Inject<Registre>,
+    session: Session,
     Authenticated(compte): Authenticated<Compte>,
     Valid(form): Valid<FormRefusLot>,
 ) -> laravel::Result<Redirect> {
     exiger_gestionnaire(&compte)?;
-    refuser_ids(&compte, &form.ids, &form.motif).await
+    refuser_ids(&registre, &session, &compte, &form.ids, &form.motif).await
 }

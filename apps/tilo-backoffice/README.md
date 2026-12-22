@@ -18,7 +18,11 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   `TILO_SECOND_FACTEUR` : `DROITS_FISCAUX` (défaut, toute écriture fiscale exige une vérification
   dans la session, export de contrôle compris) ou `AUCUN` (développement seulement : ignoré, avec une
   erreur au journal technique, quand `APP_ENV=production`, valeur par défaut). Le premier enrôlement se fait avec le seul mot de
-  passe (amorçage), les suivants après vérification. Écarts au protocole : [addendum 1 à l'ADR
+  passe (amorçage), les suivants après vérification. Une clé perdue ou volée se **retire** sur
+  `/compte/securite`, ou en console (`cle-securite:lister`, `cle-securite:retirer`) : retrait daté,
+  jamais effacé, inscrit au JET (`SECRET_UTILISATEUR_MODIFIE`) ; la dernière clé en service ne se
+  retire pas sans remplaçante. Après un vol, changer aussi le mot de passe, ce qui ferme les sessions.
+  Sans clé vérifiée, un bandeau prévient avant la saisie ; la vérification se fait sur place. Écarts au protocole : [addendum 1 à l'ADR
   0001](../../docs/adr/0001-addendum-1-second-facteur-webauthn.md) (accepté le 2026-12-19).
 - Catalogue : articles et prix datés relus par `tilo-store-pg` ; import d'un fichier
   (`importer_catalogue` : JET `PARAM_*`). Un fichier qui apporte une classe fiscale, un taux ou une
@@ -30,7 +34,10 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   convertis en centimes par Rust ; prix et taux jamais rétroactifs (I-CAT-06) ; codes-barres GS1
   contrôlés (écart provisoire à D-CAT-27 : portés par la version d'article) ; promotions annoncées
   avec **prix de référence 30 jours** calculé et figé en Rust (LEG-CAT-11 ; chaînes de réductions
-  et périssables non calculées). **Aperçu** du jeu avant publication (`/catalogue/apercu`).
+  et périssables non calculées). La fiche d'un article montre la version en vigueur et ses
+  **changements programmés** : une modification immédiate s'y ajoute sans les annuler. Une promotion
+  se **corrige** ou s'**arrête** par une nouvelle version (LEG-INALT-01) ; commencée, seuls son
+  libellé et sa fin changent. Une saisie faite sur une version dépassée est refusée. **Aperçu** du jeu avant publication (`/catalogue/apercu`).
   **Listes de prix** (`/catalogue/listes`) : création de la liste de la vente en ligne (type
   `CANAL`, code `WEB` ou `WEB-<site>`, F-WEB-01).
   Catégories (code, libellé, parent, ordre), autres listes de prix (`BASE` TTC unique, établissement)
@@ -43,7 +50,7 @@ Back-office web de Tilo : **Laravel Rust 0.4** (bêta, MIT) + Inertia + React 19
   d'avance en lecture. Paramètres non fiscaux, inscrits au JET (`PARAM_MODIFIE`, sans prénom) après
   second facteur ; une saisie faite sur une version dépassée est refusée.
 - **Site de vente** (`/site/commandes`, `/site/reglages`, F-WEB-01 à F-WEB-04) : commandes et leur
-  suivi, alertes, réglages, créneaux et textes obligatoires (aucun texte n'est proposé ; site fermé
+  suivi, commandes payées et jamais retirées (montrées à part, jamais closes d'office), alertes, réglages, créneaux et textes obligatoires (aucun texte n'est proposé ; site fermé
   tant qu'il en manque). Annuler une commande (droit `CORRECTION`, motif obligatoire) inscrit une
   demande que `tilo-serveur` exécute : remboursement, puis inverse exact du ticket. Lever la
   réservation d'un poste et traiter une alerte demandent le droit `RESPONSABLE` ; toute écriture
@@ -107,7 +114,7 @@ valider une à une est un non-sens ergonomique. Règles pour toute page du back-
 - **Jetons de service** du serveur MCP d'administration ([`apps/tilo-mcp`](../tilo-mcp/README.md)) :
   `jeton:creer` / `jeton:revoquer`, empreinte Argon2id, rôle plafond, échéance (D-MCP-01) ;
   droits `UTILISATEUR_GERER` et `DROITS_GERER` (rôle `ADMIN`).
-- Tableau de bord : CA par journée et par taux, agrégé en Rust par `tilo_fiscal::cloture::Agregats`
+- Tableau de bord (366 jours au plus, journée à l'heure de Paris) : CA par journée et par taux, agrégé en Rust par `tilo_fiscal::cloture::Agregats`
   (formation exclue). React n'affiche que des chaînes formatées par Rust.
 
 Aucune route ne modifie ni ne supprime une donnée fiscale ; aucun SQL fiscal n'est écrit ici.
@@ -123,7 +130,7 @@ cargo fmt --all --check && cargo clippy -p tilo-backoffice --all-targets -- -D w
 TILO_TEST_DATABASE_URL=… cargo test -p tilo-backoffice   # bases tilo_backoffice_test* et tilo_backoffice_fiscal_test
 cargo deny check                                          # depuis la racine
 bun install --frozen-lockfile && bun run build && bun run test && bun run licences   # front (bun)
-cargo run -p tilo-backoffice -- migrate                   # tables du schéma backoffice
+cargo run -p tilo-backoffice -- migrate                   # tables du schéma backoffice, après les migrations du registre
 cargo run -p tilo-backoffice -- compte:creer <identifiant> "<nom>" --role ADMIN
 cargo run -p tilo-backoffice                              # http://127.0.0.1:8000
 ```

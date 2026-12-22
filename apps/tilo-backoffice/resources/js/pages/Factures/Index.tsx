@@ -3,6 +3,7 @@ import {Badge, Heading, Text} from '@astryxdesign/core';
 
 import {Gabarit, PaginationListe} from '../../composants/Gabarit';
 import type {VueLigneFacture} from '../../types';
+import {Grille} from '../../composants/Grille';
 
 /** Factures sur demande et avoirs (lecture seule, F-DOC-01) ; émission par le serveur MCP. */
 export default function Index({elements, total, page, par_page}: {elements: VueLigneFacture[]; total: number; page: number; par_page: number}) {
@@ -10,8 +11,7 @@ export default function Index({elements, total, page, par_page}: {elements: VueL
     <Gabarit titre="Factures">
       <Heading level={1}>Factures</Heading>
       <Text color="secondary">Factures établies à la demande depuis des tickets (TVA déjà collectée) et avoirs. Une facture ne se modifie jamais : elle s'annule par un avoir.</Text>
-      <table className="tableau">
-        <caption className="sr-only">Factures</caption>
+      <Grille legende="Factures">
         <thead>
           <tr>
             <th scope="col">Numéro</th>
@@ -40,7 +40,7 @@ export default function Index({elements, total, page, par_page}: {elements: VueL
             </tr>
           ))}
         </tbody>
-      </table>
+      </Grille>
       <PaginationListe page={page} total={total} parPage={par_page} base="/factures?" />
     </Gabarit>
   );

@@ -11,7 +11,7 @@ const NIVEAUX: Record<string, string> = {J: 'Z journalier', M: 'Clôture mensuel
 export default function Show({detail, enregistrement}: {detail: VueCloture; enregistrement: VueEnregistrement}) {
   return (
     <Gabarit titre={`Clôture ${enregistrement.numero}`}>
-      <HStack gap={3}>
+      <HStack gap={3} wrap="wrap">
         <Heading level={1}>
           {NIVEAUX[detail.niveau] ?? detail.niveau} n° {detail.numero_niveau}
         </Heading>
