@@ -189,5 +189,5 @@ async fn arret_laisse_finir_la_requete_en_cours() {
     client.read_to_string(&mut reponse).await.unwrap();
     assert!(reponse.starts_with("HTTP/1.1 200"), "{reponse}");
     let fin = tokio::time::timeout(LONG, service).await;
-    fin.expect("arrêt retenu").unwrap().unwrap();
+    assert!(matches!(fin, Ok(Ok(Ok(())))), "arrêt retenu : {fin:?}");
 }
