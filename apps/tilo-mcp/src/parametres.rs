@@ -243,12 +243,14 @@ pub struct CreationListe {
     pub code: String,
     /// Libellé (jamais le nom d'une personne).
     pub libelle: String,
-    /// `BASE` (une seule, TTC, priorité 0) ou `ETABLISSEMENT` ; défaut : `BASE` sans
-    /// établissement, `ETABLISSEMENT` sinon.
+    /// `BASE` (une seule, TTC, priorité 0), `ETABLISSEMENT`, ou `CANAL` pour la vente en ligne :
+    /// code `WEB` (tous les sites) ou `WEB-<site>` (établissement du site obligatoire), en TTC.
+    /// Défaut : `BASE` sans établissement, `ETABLISSEMENT` sinon.
     pub type_liste: Option<String>,
     /// Base des prix : `TTC` (défaut) ou `HT`.
     pub base: Option<String>,
-    /// Établissements visés (codes, voir catalogue_references) ; obligatoires hors `BASE`.
+    /// Établissements visés (codes, voir catalogue_references) ; obligatoires hors `BASE`
+    /// et `WEB`.
     pub etablissements: Option<Vec<String>>,
     /// Priorité (0 à 999) ; défaut : 0 pour `BASE`, 10 sinon.
     pub priorite: Option<i32>,

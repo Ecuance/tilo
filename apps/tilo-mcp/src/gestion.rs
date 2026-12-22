@@ -273,7 +273,8 @@ pub async fn categorie_modifier(
     Ok(bilan(&b, "categorie", &p.id))
 }
 
-/// Crée une liste de prix (version 1) : `BASE` unique en TTC, ou liste d'établissement.
+/// Crée une liste de prix (version 1) : `BASE` unique en TTC, liste d'établissement, ou liste de
+/// canal de la vente en ligne (`WEB`, `WEB-<site>`, F-WEB-01).
 pub async fn liste_prix_creer(ctx: Contexte, p: CreationListe) -> Result<Value, ErreurOutil> {
     ctx.exiger_gestionnaire()?;
     ctx.exiger(Droit::PrixGerer)?;
@@ -288,7 +289,7 @@ pub async fn liste_prix_creer(ctx: Contexte, p: CreationListe) -> Result<Value, 
         .map(|e| e.trim().to_ascii_uppercase())
         .filter(|e| !e.is_empty())
         .collect();
-    let connus = etablissements_publiables(&registre).await?;
+    let connus = registre.etablissements().await?;
     if let Some(inconnu) = etablissements.iter().find(|e| !connus.contains(e)) {
         return Err(ErreurOutil::Introuvable(format!(
             "établissement {inconnu} inconnu (connus : {}) : etablissement_creer d'abord",
@@ -631,7 +632,7 @@ pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, E
     let registre = registre().await?;
     registre.serveur()?;
     let auteur = ctx.auteur_action()?;
-    let connus = etablissements_publiables(&registre).await?;
+    let connus = registre.etablissements().await?;
     let demandes: Vec<String> = p
         .etablissements
         .unwrap_or_default()
@@ -698,19 +699,6 @@ pub async fn catalogue_publier(ctx: Contexte, p: Publication) -> Result<Value, E
         }
     }
     Ok(reponse)
-}
-
-/// Établissements publiables : celui de la chaîne serveur et les établissements créés.
-pub async fn etablissements_publiables(
-    registre: &app::services::registre::Registre,
-) -> Result<Vec<String>, ErreurOutil> {
-    let mut codes: Vec<String> = registre.etablissement().into_iter().collect();
-    for e in registre.depot().etablissements().await? {
-        if !codes.contains(&e.fiche.code) {
-            codes.push(e.fiche.code);
-        }
-    }
-    Ok(codes)
 }
 
 /// Export de contrôle complet (format `tilo-verify`, JET compris), en lecture seule du registre.

@@ -524,7 +524,7 @@ pub struct DonneesListe {
     pub code: String,
     /// Libellé (jamais le nom d'une personne, TECH-CAT-22).
     pub libelle: String,
-    /// Type : `BASE` ou `ETABLISSEMENT` (seuls publiés dans le MVP).
+    /// Type : `BASE`, `ETABLISSEMENT` ou `CANAL` (vente en ligne seulement).
     pub type_liste: String,
     /// Base des prix : `TTC` ou `HT`.
     pub base_prix: String,
@@ -538,7 +538,8 @@ pub struct DonneesListe {
 
 /// Nouvelle liste de prix (version 1). Une seule liste `BASE`, en TTC et de priorité 0
 /// (I-CAT-20, CP-05 ; prix affichés TTC, LEG-CAT-08) ; une liste d'établissement vise au moins un
-/// établissement.
+/// établissement ; une liste de canal est celle de la vente en ligne (F-WEB-01), en TTC : `WEB`
+/// pour tous les sites, ou `WEB-<site>`, qui vise l'établissement du site.
 pub fn version_liste(
     versions: &[VersionScellee],
     d: &DonneesListe,
@@ -583,9 +584,32 @@ pub fn version_liste(
                 return Err(refus("liste d'établissement : au moins un établissement"));
             }
         }
+        TypeListe::Canal => {
+            let site = code_liste.strip_prefix("WEB-");
+            let site_valide = site.is_some_and(|s| {
+                (1..=16).contains(&s.len())
+                    && s.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            });
+            if code_liste != "WEB" && !site_valide {
+                return Err(refus(
+                    "liste de canal : code WEB (tous les sites) ou WEB-<site> ([A-Z0-9], 16 au plus)",
+                ));
+            }
+            // La résolution ne connaît que le canal et l'établissement : sans lui, la liste d'un
+            // site s'appliquerait à tous les autres.
+            if site.is_some() && etablissements.is_empty() {
+                return Err(refus(format!(
+                    "liste {code_liste} : établissement du site obligatoire"
+                )));
+            }
+            if base_prix != Base::Ttc {
+                return Err(refus("liste de canal : prix TTC (LEG-CAT-08)"));
+            }
+        }
         _ => {
             return Err(refus(
-                "type de liste : BASE ou ETABLISSEMENT (seuls publiés dans le MVP)",
+                "type de liste : BASE, ETABLISSEMENT ou CANAL (seuls publiés)",
             ));
         }
     }
@@ -1422,6 +1446,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// F-WEB-01 : `WEB` vaut pour tous les sites, `WEB-<site>` nomme son établissement ; un autre
+    /// code de canal ne s'appliquerait à aucune vente.
+    #[test]
+    fn liste_de_canal_reservee_a_la_vente_en_ligne() {
+        let versions = catalogue();
+        let creer = |code: &str, base: &str, etabs: &[&str]| {
+            version_liste(
+                &versions,
+                &DonneesListe {
+                    code: code.to_owned(),
+                    libelle: "Prix du site".to_owned(),
+                    type_liste: "CANAL".to_owned(),
+                    base_prix: base.to_owned(),
+                    priorite: 10,
+                    etablissements: etabs.iter().map(|e| (*e).to_owned()).collect(),
+                    devise: "EUR".to_owned(),
+                },
+                MAINTENANT_MS,
+            )
+        };
+        assert!(creer("WEB", "TTC", &[]).is_ok());
+        assert!(creer("WEB", "TTC", &["E01"]).is_ok());
+        assert!(creer("WEB-LYON2", "TTC", &["E01"]).is_ok());
+        for (code, base, etabs) in [
+            ("C-1", "TTC", &["E01"][..]),
+            ("WEBLYON", "TTC", &["E01"]),
+            ("WEB-", "TTC", &["E01"]),
+            ("WEB-A_B", "TTC", &["E01"]),
+            ("WEB-ABCDEFGHIJKLMNOPQ", "TTC", &["E01"]),
+            ("WEB-LYON2", "TTC", &[]),
+            ("WEB", "HT", &[]),
+        ] {
+            assert!(creer(code, base, etabs).is_err(), "{code} {base} {etabs:?}");
+        }
     }
 
     #[test]

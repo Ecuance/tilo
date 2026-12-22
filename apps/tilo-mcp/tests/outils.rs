@@ -150,6 +150,192 @@ fn app_signee() -> Application {
         .create()
 }
 
+/// F-RES-07 : temps et capacités (rubriques absentes conservées), préparateurs et tâches d'avance,
+/// avec le droit CATALOGUE_GERER et le JET `PARAM_MODIFIE` d'auteur `MCP:<compte>`.
+#[laravel::test(app = app_signee)]
+async fn la_cuisine_se_parametre_avec_trace(app: Application) {
+    let (_, lecteur) = compte_et_jeton(Role::Lecteur, Role::Lecteur).await;
+    let refuse = connecter(&app, &lecteur).await;
+    for (outil, args) in [
+        ("temps_preparation_lire", json!({ "etablissement": "E01" })),
+        (
+            "temps_preparation_definir",
+            json!({ "etablissement": "E01" }),
+        ),
+        ("preparateurs_lister", json!({ "etablissement": "E01" })),
+        (
+            "preparateur_creer",
+            json!({ "etablissement": "E01", "nom": "Zoé" }),
+        ),
+        (
+            "preparateur_modifier",
+            json!({ "etablissement": "E01", "preparateur_id": "x" }),
+        ),
+        (
+            "preparateur_effacer",
+            json!({ "etablissement": "E01", "preparateur_id": "x", "confirmer": true }),
+        ),
+        ("taches_avance_lister", json!({ "etablissement": "E01" })),
+    ] {
+        let (err, v) = appeler(&refuse, outil, args).await;
+        assert!(err && erreur(&v) == "REFUS", "{outil} : {v}");
+    }
+
+    let (compte, jeton) = compte_et_jeton(Role::Gestionnaire, Role::Gestionnaire).await;
+    let client = connecter(&app, &jeton).await;
+    let (err, v) = appeler(
+        &client,
+        "routage_cuisine_definir",
+        json!({ "etablissement": "E01", "postes_preparation": [
+            { "code": "CUISINE", "libelle": "Cuisine", "defaut": true },
+            { "code": "BAR", "libelle": "Bar" },
+        ] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+
+    // Temps et capacités.
+    let (err, v) = appeler(
+        &client,
+        "temps_preparation_lire",
+        json!({ "etablissement": "e01" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["version"], 0, "{v}");
+    assert_eq!(
+        v["postes"][0],
+        json!({ "code": "CUISINE", "libelle": "Cuisine", "capacite": 1, "fixe_s": 300,
+                "par_unite_s": 0, "parametre": false })
+    );
+    let (err, v) = appeler(
+        &client,
+        "temps_preparation_definir",
+        json!({ "etablissement": "E01",
+            "postes": [{ "code": "cuisine", "capacite": 3, "fixe_s": 120, "par_unite_s": 30 }],
+            "articles": [{ "code": "CAFE", "fixe_s": 45 }] }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!((&v["version"], &v["inchange"]), (&json!(1), &json!(false)));
+    let (err, v) = appeler(
+        &client,
+        "temps_preparation_definir",
+        json!({ "etablissement": "E01", "delai_sans_promesse_s": 600 }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["version"], 2);
+    assert_eq!(v["postes"][0]["capacite"], 3, "rubrique absente conservée");
+    assert_eq!(v["articles"][0]["code"], "CAFE");
+    for args in [
+        json!({ "etablissement": "E01", "postes": [{ "code": "FOUR", "capacite": 1, "fixe_s": 60 }] }),
+        json!({ "etablissement": "E01", "postes": [{ "code": "BAR", "capacite": 0, "fixe_s": 60 }] }),
+        json!({ "etablissement": "E01", "postes": [
+            { "code": "BAR", "capacite": 1, "fixe_s": 60 },
+            { "code": "bar", "capacite": 2, "fixe_s": 60 },
+        ] }),
+        json!({ "etablissement": "E01", "articles": [{ "code": "INCONNU", "fixe_s": 60 }] }),
+        json!({ "etablissement": "E99", "delai_sans_promesse_s": 60 }),
+    ] {
+        let (err, v) = appeler(&client, "temps_preparation_definir", args.clone()).await;
+        assert!(err && erreur(&v) == "SAISIE_INVALIDE", "{args} : {v}");
+    }
+
+    // Préparateurs.
+    let (err, v) = appeler(
+        &client,
+        "preparateur_creer",
+        json!({ "etablissement": "E01", "nom": "Zoé" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let id = v["preparateur"]["preparateur_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (err, v) = appeler(
+        &client,
+        "preparateur_modifier",
+        json!({ "etablissement": "E01", "preparateur_id": id, "actif": false }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    assert_eq!(v["preparateur"]["nom"], "Zoé", "nom absent : conservé");
+    assert_eq!(v["preparateur"]["actif"], false);
+    let effacer = json!({ "etablissement": "E01", "preparateur_id": id });
+    let (err, v) = appeler(&client, "preparateur_effacer", effacer).await;
+    assert!(err && erreur(&v) == "CONFIRMATION_REQUISE", "{v}");
+    let effacer = json!({ "etablissement": "E01", "preparateur_id": id, "confirmer": true });
+    let (err, v) = appeler(&client, "preparateur_effacer", effacer).await;
+    assert!(!err, "{v}");
+    let (_, v) = appeler(
+        &client,
+        "preparateurs_lister",
+        json!({ "etablissement": "E01" }),
+    )
+    .await;
+    let vu = &v["preparateurs"][0];
+    assert_eq!((&vu["nom"], &vu["efface"]), (&Value::Null, &json!(true)));
+
+    // Tâches d'avance : créées aux écrans de cuisine, seulement listées ici.
+    let depot = DepotPg::connecter(&banc().url).await.unwrap();
+    let jour = |j| tilo_fiscal::temps::DateMetier::nouvelle(2030, 1, j).unwrap();
+    depot
+        .ajouter_tache_avance(
+            "E01",
+            &tilo_store_pg::preparation::NouvelleTacheAvance {
+                libelle: "Éplucher les oignons".to_owned(),
+                quantite_milli: 1500,
+                poste: "CUISINE".to_owned(),
+                duree_s: Some(600),
+                echeance_min: 675,
+                a_partir_du: jour(7),
+                jours: vec![],
+            },
+            "KDS:test",
+            maintenant(),
+        )
+        .await
+        .unwrap();
+    for (date, nombre) in [("2030-01-07", 1), ("2030-01-08", 0)] {
+        let (err, v) = appeler(
+            &client,
+            "taches_avance_lister",
+            json!({ "etablissement": "E01", "a_partir_du": date }),
+        )
+        .await;
+        assert!(!err, "{v}");
+        assert_eq!(v["nombre"], nombre, "{date} : {v}");
+    }
+
+    let (_, page) = appeler(
+        &client,
+        "jet_lister",
+        json!({ "source": SERVEUR, "code": "PARAM_MODIFIE" }),
+    )
+    .await;
+    let mut vues = std::collections::BTreeSet::new();
+    for l in page["elements"].as_array().unwrap() {
+        let (_, d) = appeler(
+            &client,
+            "jet_detail",
+            json!({ "source": SERVEUR, "seq": l["seq"] }),
+        )
+        .await;
+        let texte = d.to_string();
+        assert!(!texte.contains("Zoé"), "jamais de prénom au JET");
+        if texte.contains(&format!("MCP:{}", compte.identifiant)) {
+            for table in ["preparation.temps", "preparation.preparateur"] {
+                if texte.contains(table) {
+                    vues.insert(table);
+                }
+            }
+        }
+    }
+    assert_eq!(vues.len(), 2, "{page}");
+}
+
 /// Application sans chaîne serveur (lecture seule).
 fn app_lecture() -> Application {
     app::testing::configure()
@@ -766,15 +952,36 @@ async fn un_gestionnaire_cree_categories_et_listes_de_prix_en_ajout_seul(app: Ap
         ),
         (
             json!({ "code": format!("C-{}", compte.id), "libelle": "Canal", "type_liste": "CANAL", "etablissements": ["E01"] }),
-            "type hors MVP",
+            "canal autre que WEB",
+        ),
+        (
+            json!({ "code": "WEB-LYON", "libelle": "Site", "type_liste": "CANAL" }),
+            "site sans établissement",
         ),
     ] {
         let (err, v) = appeler(&client, "liste_prix_creer", args).await;
         assert!(err, "{motif}");
         assert_eq!(erreur(&v), "SAISIE_INVALIDE", "{motif} : {v}");
     }
+    // Vente en ligne (F-WEB-01) : liste de canal WEB, puis un prix propre au site.
+    let (err, v) = appeler(
+        &client,
+        "liste_prix_creer",
+        json!({ "code": "WEB", "libelle": "Prix en ligne", "type_liste": "CANAL" }),
+    )
+    .await;
+    assert!(!err, "{v}");
+    let web = v["id"].as_str().unwrap().to_owned();
     let (err, v) = appeler(&client, "liste_prix_consulter", json!({})).await;
     assert!(!err, "{v}");
+    let vue_web = v["listes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == web.as_str())
+        .unwrap();
+    assert_eq!(vue_web["type_liste"], "CANAL");
+    assert_eq!(vue_web["etablissements"], json!([]));
     let creee = v["listes"]
         .as_array()
         .unwrap()

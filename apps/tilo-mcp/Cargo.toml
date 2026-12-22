@@ -42,6 +42,7 @@ tilo-enrolement.workspace = true
 tilo-referentiel.workspace = true
 # Restauration (plan de salle, routage cuisine) : types et contrôles sans I/O.
 tilo-domain.workspace = true
+tilo-preparation.workspace = true
 tilo-store-pg.workspace = true
 # Factures (XML CII EN 16931, PDF) et e-reporting B2C (lot N) : métier sans I/O.
 tilo-facturation.workspace = true

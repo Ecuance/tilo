@@ -102,6 +102,16 @@ impl From<app::services::registre::ErreurRegistre> for ErreurOutil {
     }
 }
 
+impl From<app::services::cuisine::ErreurCuisine> for ErreurOutil {
+    fn from(e: app::services::cuisine::ErreurCuisine) -> Self {
+        use app::services::cuisine::ErreurCuisine;
+        match e {
+            ErreurCuisine::Saisie(m) => ErreurOutil::Saisie(m),
+            ErreurCuisine::Registre(r) => r.into(),
+        }
+    }
+}
+
 impl From<app::services::edition::ErreurSaisie> for ErreurOutil {
     fn from(e: app::services::edition::ErreurSaisie) -> Self {
         ErreurOutil::Saisie(e.0)

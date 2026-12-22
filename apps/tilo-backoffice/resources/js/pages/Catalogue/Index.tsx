@@ -23,6 +23,7 @@ export default function Index({articles, publication, nb_versions, ecriture_poss
         {gestion && (
           <>
             <Button label="Nouvel article" variant="secondary" href="/catalogue/articles/nouveau" as={Link} />
+            <Button label="Listes de prix" variant="secondary" href="/catalogue/listes" as={Link} />
             <Button label="Promotions" variant="secondary" href="/catalogue/promotions" as={Link} />
             <Button label="Paramètres fiscaux" variant="secondary" href="/catalogue/propositions" as={Link} />
             <Button label="Importer un fichier" variant="secondary" href="/catalogue/import" as={Link} />
