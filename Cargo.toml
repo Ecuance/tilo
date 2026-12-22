@@ -15,6 +15,7 @@ default-members = [
     "crates/tilo-fiscal",
     "crates/tilo-peripheriques",
     "crates/tilo-poste-noyau",
+    "crates/tilo-preparation",
     "crates/tilo-referentiel",
     "crates/tilo-scellement",
     "crates/tilo-store-local",
@@ -52,6 +53,7 @@ tilo-store-local = { path = "crates/tilo-store-local" }
 tilo-sync = { path = "crates/tilo-sync" }
 tilo-poste-noyau = { path = "crates/tilo-poste-noyau" }
 tilo-referentiel = { path = "crates/tilo-referentiel" }
+tilo-preparation = { path = "crates/tilo-preparation" }
 tilo-peripheriques = { path = "crates/tilo-peripheriques" }
 tilo-tpe = { path = "crates/tilo-tpe" }
 tilo-version = { path = "crates/tilo-version" }

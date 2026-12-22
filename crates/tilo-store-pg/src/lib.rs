@@ -28,6 +28,7 @@ mod controle;
 pub mod export;
 pub mod facturation;
 pub mod organisation;
+pub mod preparation;
 pub mod restauration;
 
 use std::collections::BTreeMap;
@@ -105,6 +106,22 @@ pub enum ErreurDepot {
     /// Restauration refusée (plan de salle incohérent, bon de préparation, écran de cuisine).
     #[error("restauration : {0}")]
     Restauration(String),
+    /// Planning de préparation : saisie refusée (temps, capacité, préparateur, tâche d'avance).
+    #[error("planning : {0}")]
+    Preparation(String),
+    /// Changement d'état refusé : la tâche a déjà été prise, terminée ou annulée, ou n'a pas été
+    /// prise (F-RES-07).
+    #[error("tâche {tache} à l'état {} : passage à {} refusé", .courant.code(), .demande.code())]
+    TacheIndisponible {
+        /// Identifiant de la tâche ([`preparation::RefTache::code`]).
+        tache: String,
+        /// État actuel.
+        courant: tilo_preparation::EtatTache,
+        /// État demandé.
+        demande: tilo_preparation::EtatTache,
+        /// Prénom ou code du préparateur affecté.
+        preparateur: Option<String>,
+    },
     /// Facture, avoir ou e-reporting refusé (ticket indisponible, client invalide, écart de
     /// rapprochement, F-DOC-01, TECH-EINV-04).
     #[error("facturation : {0}")]

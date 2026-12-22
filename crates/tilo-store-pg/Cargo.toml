@@ -16,6 +16,8 @@ tilo-facturation.workspace = true
 tilo-referentiel.workspace = true
 # Commandes à table (F-RES-12) : types de tilo-domain, sans dépendance au protocole d'échange.
 tilo-domain.workspace = true
+# Planning de préparation (F-RES-07) : états, temps et capacités, sans I/O.
+tilo-preparation.workspace = true
 # Aléa des jetons et identifiants de borne (ADR 0001).
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde_json.workspace = true

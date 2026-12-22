@@ -15,6 +15,7 @@ pub const CRATES_PERIMETRE: &[&str] = &[
     "crates/tilo-fiscal",
     "crates/tilo-peripheriques",
     "crates/tilo-poste-noyau",
+    "crates/tilo-preparation",
     "crates/tilo-referentiel",
     "crates/tilo-scellement",
     "crates/tilo-store-local",

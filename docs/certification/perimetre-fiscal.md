@@ -33,6 +33,7 @@ régressions `proptest` n'en font pas partie : ils ne sont pas compilés dans le
 | `crates/tilo-archivage` | archive annuelle scellée, RFC 3161, dépôt WORM |
 | `crates/tilo-facturation` | canon de l'enregistrement `FACTURE` (facture sur demande et avoir), XML CII EN 16931 et PDF, préparation de l'e-reporting B2C (sans I/O) |
 | `crates/tilo-poste-noyau` | noyau du poste (ventes, corrections, clôtures, JET, version) |
+| `crates/tilo-preparation` | planning de préparation : aucun rôle fiscal, inclus parce que `tilo-store-pg` en dépend (sans I/O) |
 | `crates/tilo-peripheriques` | impression des tickets et duplicatas, tiroir (JET `TIROIR_OUVERT`) |
 | `crates/tilo-version` | calcul de l'empreinte du périmètre, version du noyau, détails `VERSION_LOGICIEL` |
 | `tools/tilo-verify` | vérificateur d'intégrité open source (Apache-2.0 OR MIT) |

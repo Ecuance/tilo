@@ -13,6 +13,7 @@
 /crates/tilo-api-types/     @jmorille
 /crates/tilo-archivage/     @jmorille
 /crates/tilo-poste-noyau/   @jmorille
+/crates/tilo-preparation/   @jmorille
 /crates/tilo-peripheriques/ @jmorille
 /crates/tilo-version/       @jmorille
 /crates/tilo-facturation/   @jmorille

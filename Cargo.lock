@@ -6739,6 +6739,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilo-preparation"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+ "tilo-domain",
+]
+
+[[package]]
 name = "tilo-referentiel"
 version = "0.1.0"
 dependencies = [
@@ -6848,6 +6858,7 @@ dependencies = [
  "tilo-essais-pg",
  "tilo-facturation",
  "tilo-fiscal",
+ "tilo-preparation",
  "tilo-referentiel",
  "tilo-scellement",
  "tilo-verify",

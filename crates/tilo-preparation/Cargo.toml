@@ -1,0 +1,21 @@
+[package]
+name = "tilo-preparation"
+description = "Planning de préparation Tilo sans I/O : temps et capacités des postes, états des tâches, calcul à rebours depuis l'heure promise"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license = "LicenseRef-Tilo-Proprietaire" # ADR 0003 (D-STO-13)
+
+[dependencies]
+# Codes et limites du plan de salle (postes de préparation) : crate sans I/O.
+tilo-domain.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
