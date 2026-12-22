@@ -223,6 +223,10 @@ Premier `-p` après un `--workspace` (fonctionnalités non unifiées) : `tilo-fi
 sans donnée à garder, jamais à une base partagée durable ni réelle :
 `ALTER SYSTEM SET fsync = off; SELECT pg_reload_conf();`.
 
+**Base absente** : les tests obtiennent leur URL par `tilo_essais_pg::url_de_test()`. Sans base, ils sont
+ignorés en local et échouent si `CI` est définie ou si `TILO_EXIGER_PG=1` ; `TILO_EXIGER_PG=0` en
+dispense explicitement (tâche Windows).
+
 ### 6.3 Tests d'intégration : un binaire par crate
 
 `tests/integration/main.rs` déclare un module par sujet ; cargo le découvre sans toucher au
