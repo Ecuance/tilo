@@ -33,6 +33,8 @@ export type {VueCloture} from './genere/VueCloture';
 export type {VueComptage} from './genere/VueComptage';
 export type {VueCommandeTable} from './genere/VueCommandeTable';
 export type {VueCommandesTable} from './genere/VueCommandesTable';
+export type {VueCommandeRetrait} from './genere/VueCommandeRetrait';
+export type {VueCommandesRetrait} from './genere/VueCommandesRetrait';
 export type {VueDemandeTable} from './genere/VueDemandeTable';
 export type {VueLigneCommandeTable} from './genere/VueLigneCommandeTable';
 export type {VueDemarrage} from './genere/VueDemarrage';

@@ -105,7 +105,23 @@ etat: string, } | { "type": "TRAITER_DEMANDE_TABLE",
 /**
  * Identifiant de la demande.
  */
-demande_id: number, } | { "type": "ANNULER", 
+demande_id: number, } | { "type": "COMMANDES_RETRAIT" } | { "type": "RESERVER_RETRAIT", 
+/**
+ * Identifiant de la commande.
+ */
+commande_id: string, } | { "type": "LIBERER_RETRAIT", 
+/**
+ * Identifiant de la commande.
+ */
+commande_id: string, } | { "type": "ENCAISSER_RETRAIT", 
+/**
+ * Identifiant de la commande.
+ */
+commande_id: string, } | { "type": "REMETTRE_RETRAIT", 
+/**
+ * Identifiant de la commande.
+ */
+commande_id: string, } | { "type": "ANNULER", 
 /**
  * Numéro du ticket d'origine.
  */

@@ -34,6 +34,16 @@ pub const EXPIRATION_PAIEMENT_MS: i64 = 15 * 60_000;
 /// Commandes rendues au plus par [`DepotPg::commandes_web_a_expirer`].
 const EXPIRATIONS_MAX: i64 = 500;
 
+/// Commandes simultanément en attente de paiement en ligne, par site : au-delà, un robot
+/// viderait les créneaux.
+pub const EN_PAIEMENT_MAX: i64 = 50;
+
+/// Commandes à payer au retrait, créneau non passé, par site.
+pub const AU_RETRAIT_MAX: i64 = 200;
+
+/// Commandes non payées d'un même téléphone, créneau non passé.
+pub const PAR_TELEPHONE_MAX: i64 = 3;
+
 /// Table citée par le JET `PARAM_MODIFIE` d'un site.
 const TABLE_SITE: &str = "web.site";
 
@@ -95,7 +105,8 @@ impl EtatCommandeWeb {
         Self::TOUS.into_iter().find(|e| e.code() == code)
     }
 
-    /// Transition permise, sans saut ni retour. `EXPIREE → PAYEE` : un paiement accepté après
+    /// Transition permise, sans retour. La remise peut sauter la préparation : elle est constatée
+    /// au comptoir, que la cuisine ait ou non marqué la commande. `EXPIREE → PAYEE` : un paiement accepté après
     /// l'expiration est scellé et honoré. Une commande en paiement n'est pas annulée, elle expire :
     /// un paiement peut encore aboutir.
     #[must_use]
@@ -107,7 +118,10 @@ impl EtatCommandeWeb {
                 | (E::Expiree, E::Payee)
                 | (E::Payee | E::PayeeARetirer, E::EnPreparation)
                 | (E::EnPreparation, E::Prete)
-                | (E::Prete, E::Retiree)
+                | (
+                    E::Payee | E::PayeeARetirer | E::EnPreparation | E::Prete,
+                    E::Retiree
+                )
                 | (
                     E::Payee | E::PayeeARetirer | E::EnPreparation | E::Prete | E::Retiree,
                     E::Annulee
@@ -283,6 +297,8 @@ pub enum ReceptionCommandeWeb {
     CleReutilisee,
     /// Créneau complet, fermé ou trop proche.
     CreneauIndisponible,
+    /// Trop de commandes non payées pour ce site ou ce téléphone.
+    Limite,
 }
 
 /// Commande en ligne.
@@ -312,7 +328,7 @@ pub struct CommandeWeb {
     pub creneau: Creneau,
     /// État courant.
     pub etat: EtatCommandeWeb,
-    /// Ticket de la vente en ligne, si elle a été payée.
+    /// Ticket de la vente : poste virtuel si elle est payée en ligne, poste de caisse au retrait.
     pub ticket: Option<RefTicketDto>,
     /// Ticket d'annulation, s'il existe.
     pub annulation: Option<RefTicketDto>,
@@ -331,7 +347,7 @@ macro_rules! utc {
     };
 }
 
-const SELECTION_COMMANDE: &str = concat!(
+pub(crate) const SELECTION_COMMANDE: &str = concat!(
     "SELECT c.commande_id::text AS commande_id, c.numero, c.site, c.etablissement, \
      c.mode_paiement, c.lignes::text AS lignes, c.total_ttc, c.jeu_hash, c.tz_min, ",
     utc!("c.recue_le"),
@@ -343,7 +359,8 @@ const SELECTION_COMMANDE: &str = concat!(
      (SELECT e.etat FROM web.commande_etat e WHERE e.commande_id = c.commande_id \
         ORDER BY e.rang DESC LIMIT 1) AS etat, \
      (SELECT e.ticket::text FROM web.commande_etat e WHERE e.commande_id = c.commande_id \
-        AND e.etat = 'PAYEE') AS ticket, \
+        AND e.etat IN ('PAYEE','RETIREE') AND e.ticket IS NOT NULL ORDER BY e.rang LIMIT 1) \
+        AS ticket, \
      (SELECT e.ticket::text FROM web.commande_etat e WHERE e.commande_id = c.commande_id \
         AND e.etat = 'ANNULEE') AS annulation \
      FROM web.commande c \
@@ -367,7 +384,7 @@ fn reference(
         .map_err(donnee)
 }
 
-fn commande_depuis(ligne: &sqlx::postgres::PgRow) -> Result<CommandeWeb, ErreurDepot> {
+pub(crate) fn commande_depuis(ligne: &sqlx::postgres::PgRow) -> Result<CommandeWeb, ErreurDepot> {
     let lignes: String = ligne.try_get("lignes")?;
     let etat: String = ligne.try_get("etat")?;
     let mode: String = ligne.try_get("mode_paiement")?;
@@ -819,6 +836,10 @@ impl DepotPg {
         .bind(version)
         .fetch_one(&mut *tx)
         .await?;
+        if self.trop_de_commandes(&mut tx, nouvelle, &client).await? {
+            tracing::warn!(site = %nouvelle.site, "commande en ligne refusée : limite atteinte");
+            return Ok(ReceptionCommandeWeb::Limite);
+        }
         let creneau = sqlx::query(CRENEAUX)
             .bind(&nouvelle.site)
             .bind(&jour)
@@ -893,6 +914,36 @@ impl DepotPg {
             .ok_or_else(|| donnee("commande enregistrée introuvable"))
     }
 
+    /// Bornes des commandes non payées, comptées sous le verrou des créneaux de l'établissement.
+    async fn trop_de_commandes(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        n: &NouvelleCommandeWeb,
+        client: &ClientWeb,
+    ) -> Result<bool, ErreurDepot> {
+        let (du_mode, du_telephone): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE c.mode_paiement = $2), \
+                    count(*) FILTER (WHERE k.telephone = $3) \
+             FROM web.commande c JOIN web.creneau_reservation r ON r.commande_id = c.commande_id \
+             LEFT JOIN web.commande_client k ON k.commande_id = c.commande_id \
+             WHERE c.site = $1 AND r.fin > $4::timestamptz \
+               AND NOT EXISTS (SELECT 1 FROM web.commande_etat e \
+                     WHERE e.commande_id = c.commande_id \
+                       AND e.etat IN ('PAYEE','RETIREE','EXPIREE','ANNULEE'))",
+        )
+        .bind(&n.site)
+        .bind(n.mode.code())
+        .bind(&client.telephone)
+        .bind(n.recue_le.en_rfc3339())
+        .fetch_one(&mut **tx)
+        .await?;
+        let max = match n.mode {
+            ModePaiementWeb::EnLigne => EN_PAIEMENT_MAX,
+            ModePaiementWeb::AuRetrait => AU_RETRAIT_MAX,
+        };
+        Ok(du_mode >= max || du_telephone >= PAR_TELEPHONE_MAX)
+    }
+
     /// Commande d'un site (jamais celle d'un autre site).
     pub async fn commande_web(
         &self,
@@ -918,7 +969,8 @@ impl DepotPg {
     /// accepté sans écriture (relance).
     ///
     /// `PAYEE`, et l'annulation d'une commande payée en ligne, sont refusés ici : ils
-    /// s'inscrivent avec leur ticket scellé, dans la même transaction (LEG-INALT-02).
+    /// s'inscrivent avec leur ticket scellé, dans la même transaction (LEG-INALT-02). La remise
+    /// d'une commande à payer au retrait aussi ([`DepotPg::encaisser_retrait`]).
     pub async fn changer_etat_commande_web(
         &self,
         site: &str,
@@ -956,6 +1008,16 @@ impl DepotPg {
                 "commande payée en ligne : l'annulation exige un ticket d'annulation scellé",
             ));
         }
+        if commande.mode == ModePaiementWeb::AuRetrait {
+            if suivant == EtatCommandeWeb::Retiree {
+                return Err(refus(
+                    "commande à payer au retrait : la remise cite le ticket du poste",
+                ));
+            }
+            if suivant == EtatCommandeWeb::Annulee {
+                crate::retrait_web::exiger_non_reservee(&mut tx, &commande).await?;
+            }
+        }
         ajouter_etat(&mut tx, &commande, suivant, acteur, motif, None, maintenant).await?;
         tx.commit().await?;
         self.commande_web(site, commande_id).await
@@ -987,6 +1049,58 @@ impl DepotPg {
         .bind(EXPIRATIONS_MAX)
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    /// Commandes de l'établissement qui occupent la cuisine, tous sites confondus : créneau
+    /// réservé, pas encore prêtes. Une commande jamais retirée cesse de compter douze heures après
+    /// son créneau.
+    pub async fn commandes_web_en_cuisine(
+        &self,
+        etablissement: &str,
+        maintenant: Horodatage,
+    ) -> Result<Vec<CommandeWeb>, ErreurDepot> {
+        self.lire_commandes(
+            "s.etat IN ('EN_PAIEMENT','PAYEE','PAYEE_A_RETIRER','EN_PREPARATION') \
+             AND s.creneau_fin::timestamptz > $2::timestamptz - interval '12 hours' \
+             ORDER BY s.creneau_debut, s.numero LIMIT 500",
+            etablissement,
+            maintenant,
+        )
+        .await
+    }
+
+    /// Cinquante dernières commandes honorées ou en cours, reçues depuis `depuis`.
+    pub async fn commandes_web_recentes(
+        &self,
+        etablissement: &str,
+        depuis: Horodatage,
+    ) -> Result<Vec<CommandeWeb>, ErreurDepot> {
+        self.lire_commandes(
+            "s.etat NOT IN ('EN_PAIEMENT','EXPIREE','ANNULEE') \
+             AND s.recue_le::timestamptz >= $2::timestamptz \
+             ORDER BY s.recue_le DESC, s.numero DESC LIMIT 50",
+            etablissement,
+            depuis,
+        )
+        .await
+    }
+
+    async fn lire_commandes(
+        &self,
+        filtre: &'static str,
+        etablissement: &str,
+        instant: Horodatage,
+    ) -> Result<Vec<CommandeWeb>, ErreurDepot> {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT * FROM ({SELECTION_COMMANDE} WHERE c.etablissement = $1) s WHERE {filtre}"
+        )))
+        .bind(etablissement)
+        .bind(instant.en_rfc3339())
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(commande_depuis)
+        .collect()
     }
 
     /// Efface les coordonnées d'une commande close (RGPD) ; la commande, ses états et la vente

@@ -8,7 +8,12 @@
 //! - `POST /v1/etablissements/{etab}/demandes-table/{demande_id}/traitee` : demande traitée ;
 //! - `POST /v1/etablissements/{etab}/bons-preparation` : bons de préparation émis par le poste
 //!   (cuisine, bar ; F-RES-02), affichés par l'écran de cuisine (F-RES-07) ; non fiscaux,
-//!   idempotents. La file servie porte aussi le plan de salle courant (F-RES-01).
+//!   idempotents. La file servie porte aussi le plan de salle courant (F-RES-01) ;
+//! - `GET  /v1/etablissements/{etab}/commandes-retrait` : commandes du site à remettre au comptoir
+//!   ([`FileRetraitsDto`], F-WEB-03) ;
+//! - `POST /v1/etablissements/{etab}/commandes-retrait/{commande_id}/actions` : réservation,
+//!   encaissement, remise ([`ActionRetraitDto`]). Un poste n'encaisse une commande qu'après l'avoir
+//!   réservée ici : hors ligne, il ne peut pas en encaisser une seconde fois.
 //!
 //! Contrôle d'accès : seul un **poste réel** de l'établissement (`P-<etab>-<poste>`, identité
 //! mTLS) consulte et alimente la file ; une chaîne de formation n'y a pas accès (CLAUDE.md
@@ -21,9 +26,13 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tilo_api_types::commandes_table::ChangementEtatDto;
+use tilo_api_types::web::{ActionRetraitDto, CommandeRetraitDto, FileRetraitsDto};
 use tilo_fiscal::numerotation::NatureSource;
 use tilo_store_pg::ErreurDepot;
+use tilo_store_pg::retrait_web::{IssueEncaissement, Retrait};
+use tilo_store_pg::vente_en_ligne::CommandeWeb;
 
+use crate::web::{creneau_dto, etat_dto, mode_dto};
 use crate::{EtatServeur, IdentiteClient, erreur_interne, exiger_poste_actif, maintenant, refus};
 
 /// Établissement de l'URL contrôlé contre l'identité mTLS ; rend l'acteur (source du poste).
@@ -71,7 +80,7 @@ async fn poste_autorise(
 
 fn erreur_depot(e: &ErreurDepot) -> Response {
     match e {
-        ErreurDepot::Borne(m) | ErreurDepot::Restauration(m) => {
+        ErreurDepot::Borne(m) | ErreurDepot::Restauration(m) | ErreurDepot::VenteEnLigne(m) => {
             refus(StatusCode::CONFLICT, "REFUS", m.clone())
         }
         autre => erreur_interne(autre),
@@ -184,6 +193,119 @@ pub(crate) async fn bons_preparation(
         .await
     {
         Ok(n) => Json(serde_json::json!({ "nouveaux": n })).into_response(),
+        Err(e) => erreur_depot(&e),
+    }
+}
+
+fn retrait_dto(c: CommandeWeb, reservee_par: Option<String>) -> CommandeRetraitDto {
+    CommandeRetraitDto {
+        etat: etat_dto(c.etat),
+        mode: mode_dto(c.mode),
+        creneau: creneau_dto(&c.creneau),
+        commande_id: c.commande_id,
+        numero: c.numero,
+        nom: c.client.map(|k| k.nom),
+        lignes: c.lignes,
+        total_ttc: c.total_ttc,
+        reservee_par,
+    }
+}
+
+/// `GET /v1/etablissements/{etab}/commandes-retrait`.
+pub(crate) async fn file_retraits(
+    State(etat): State<EtatServeur>,
+    identite: Option<Extension<IdentiteClient>>,
+    Path(etab): Path<String>,
+) -> Response {
+    if let Err(r) = poste_autorise(&etat, &etab, identite.as_deref()).await {
+        return r;
+    }
+    match etat.depot.file_retraits(&etab).await {
+        Ok(f) => Json(FileRetraitsDto {
+            commandes: f
+                .into_iter()
+                .map(|r| retrait_dto(r.commande, r.reservee_par))
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => erreur_depot(&e),
+    }
+}
+
+/// `POST /v1/etablissements/{etab}/commandes-retrait/{commande_id}/actions`.
+pub(crate) async fn agir_sur_retrait(
+    State(etat): State<EtatServeur>,
+    identite: Option<Extension<IdentiteClient>>,
+    Path((etab, id)): Path<(String, String)>,
+    Json(action): Json<ActionRetraitDto>,
+) -> Response {
+    let poste = match poste_autorise(&etat, &etab, identite.as_deref()).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let instant = match maintenant() {
+        Ok(h) => h,
+        Err(e) => return erreur_interne(&e),
+    };
+    let depot = &etat.depot;
+    let issue = match action {
+        ActionRetraitDto::Reserver => depot
+            .reserver_retrait(&etab, &id, &poste, instant)
+            .await
+            .map(|r| {
+                r.map(
+                    |Retrait {
+                         commande,
+                         reservee_par,
+                     }| retrait_dto(commande, reservee_par),
+                )
+            }),
+        ActionRetraitDto::Liberer => {
+            return match depot
+                .liberer_retrait(&etab, &id, &poste, &poste, instant)
+                .await
+            {
+                // Rien à libérer : déjà fait, ou réservée par un autre poste.
+                Ok(_) => StatusCode::NO_CONTENT.into_response(),
+                Err(e) => erreur_depot(&e),
+            };
+        }
+        ActionRetraitDto::Encaisser { ticket } => {
+            if ticket.source_id != poste {
+                return refus(
+                    StatusCode::FORBIDDEN,
+                    "IDENTITE",
+                    "le ticket cité n'appartient pas à la chaîne de ce poste",
+                );
+            }
+            match depot.encaisser_retrait(&etab, &id, &ticket, instant).await {
+                Ok(Some(IssueEncaissement::DejaEncaissee(t))) => {
+                    return refus(
+                        StatusCode::CONFLICT,
+                        "DOUBLE_ENCAISSEMENT",
+                        format!(
+                            "commande déjà encaissée par le ticket {} : un des deux est à annuler",
+                            t.numero
+                        ),
+                    );
+                }
+                Ok(Some(IssueEncaissement::Encaissee(c))) => Ok(Some(retrait_dto(*c, None))),
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        ActionRetraitDto::Remettre => depot
+            .remettre_retrait(&etab, &id, &poste, instant)
+            .await
+            .map(|c| c.map(|c| retrait_dto(c, None))),
+    };
+    match issue {
+        Ok(Some(c)) => Json(c).into_response(),
+        Ok(None) => refus(
+            StatusCode::NOT_FOUND,
+            "COMMANDE_INCONNUE",
+            "commande inconnue dans cet établissement",
+        ),
         Err(e) => erreur_depot(&e),
     }
 }

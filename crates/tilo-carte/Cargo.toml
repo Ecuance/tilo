@@ -13,7 +13,6 @@ tilo-domain.workspace = true
 tilo-fiscal = { workspace = true, features = ["aws-lc"] }
 tilo-referentiel.workspace = true
 tilo-api-types.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

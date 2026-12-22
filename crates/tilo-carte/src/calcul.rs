@@ -10,10 +10,10 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
 use tilo_api_types::commandes_table::{
     LIGNES_MAX_COMMANDE, LigneCommandeTableDto, LigneDemandeeDto, MENTION_NON_JUSTIFICATIF,
 };
+pub use tilo_api_types::web::{ArticleCarteDto, CarteDto, CategorieCarteDto, PanierCalculeDto};
 use tilo_domain::catalogue::{Canal, LigneResolue};
 use tilo_domain::reglement::{FamilleMoyen, MoyenPaiement, MoyensPaiement, ReglementSaisi};
 use tilo_domain::temps::InstantLigne;
@@ -73,64 +73,6 @@ impl InstantVente {
     pub fn horodatage(&self) -> Result<Horodatage, ErreurCalcul> {
         Horodatage::depuis_ms_unix(self.ms_unix).map_err(catalogue)
     }
-}
-
-/// Catégorie de la carte.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CategorieCarteDto {
-    /// Code figé.
-    pub code: String,
-    /// Libellé affiché.
-    pub libelle: String,
-    /// Ordre d'affichage.
-    pub ordre: u16,
-}
-
-/// Article de la carte (prix TTC du régime et du canal de vente, résolu par `tilo-domain`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ArticleCarteDto {
-    /// Code article.
-    pub code: String,
-    /// Libellé.
-    pub libelle: String,
-    /// Code de la catégorie.
-    pub categorie: String,
-    /// Prix unitaire TTC en centimes (promotion comprise).
-    pub pu_ttc: i64,
-    /// Prix de référence barré (promotion annoncée), en centimes.
-    pub prix_barre: Option<i64>,
-    /// Taux de TVA en points de base.
-    pub taux_bp: Option<u16>,
-}
-
-/// Carte servie à la borne ou au site.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CarteDto {
-    /// Racine du jeu publié (hex).
-    pub jeu_hash: String,
-    /// Catégories (ordre, puis libellé).
-    pub categories: Vec<CategorieCarteDto>,
-    /// Articles vendables à l'instant (catégorie, puis libellé).
-    pub articles: Vec<ArticleCarteDto>,
-    /// Mention des allergènes (LEG-CAT-17).
-    pub mention_allergenes: String,
-}
-
-/// Panier calculé (affichage ; la commande envoyée est recalculée par le serveur).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PanierCalculeDto {
-    /// Lignes calculées.
-    pub lignes: Vec<LigneCommandeTableDto>,
-    /// Total HT en centimes.
-    pub total_ht: i64,
-    /// TVA en centimes.
-    pub total_tva: i64,
-    /// Total TTC en centimes.
-    pub total_ttc: i64,
-    /// Racine du jeu publié (hex).
-    pub jeu_hash: String,
-    /// Mention « NOTE NON VALANT TICKET » (TECH-RES-01).
-    pub mention: String,
 }
 
 /// Mention des allergènes : le référentiel MVP ne porte pas encore les 14 allergènes (D-BOR-06).

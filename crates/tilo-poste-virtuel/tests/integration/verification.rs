@@ -14,6 +14,11 @@ use crate::banc::*;
 /// Activité complète : ventes, annulation, clôtures J et M, nouvelle version logicielle.
 async fn activite(b: &Banc) {
     let (c, _) = b.vendre(2, "2027-01-04T10:00:00.000Z").await;
+    for _ in 0..2 {
+        b.pv.remettre_ticket(&c.commande_id, h("2027-01-04T10:05:00.000Z"))
+            .await
+            .unwrap();
+    }
     b.vendre(1, "2027-01-31T10:00:00.000Z").await;
     let t = h("2027-02-01T10:00:00.000Z");
     let pv = b.autre_instance("cd", "2027-02-01T10:00:00.000Z").await;
@@ -82,7 +87,7 @@ async fn export_accepte_par_tilo_verify() {
     let rapport = verifier(racine.path(), &dir, &dir);
     let texte = rapport.en_texte();
     assert_eq!(rapport.code_sortie(), 0, "{texte}");
-    for controle in ["TICKET", "CLOTURE", "PAIEMENT_TENTATIVE"] {
+    for controle in ["TICKET", "CLOTURE", "PAIEMENT_TENTATIVE", "IMPRESSION"] {
         assert!(rapport.controles_par_type.contains_key(controle), "{texte}");
     }
 }

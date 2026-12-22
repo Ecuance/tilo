@@ -8,6 +8,7 @@ use tilo_fiscal::jet::{RefOperateur, VersionLogicielle};
 use tilo_fiscal::numerotation::SourceId;
 use tilo_fiscal::paiement::{CarteMasquee, PhaseTentative, SensPaiement, TerminalRef};
 use tilo_fiscal::signature::{Signataire, SignataireEcdsaP384, SignataireMlDsa87};
+use tilo_fiscal::temps::DateMetier;
 use tilo_fiscal::ticket::RefDocument;
 use tilo_store_pg::ErreurDepot;
 
@@ -67,6 +68,8 @@ pub struct PaiementInitie {
     pub tentative: RefDocument,
     /// Dernière phase scellée.
     pub phase: PhaseTentative,
+    /// Journée commerciale de la tentative, dont elle retient la clôture.
+    pub journee: DateMetier,
 }
 
 impl PaiementInitie {
@@ -94,6 +97,17 @@ pub struct IssuePaiement {
     pub motif: Option<String>,
     /// Données non sensibles de la carte.
     pub carte: Option<CarteMasquee>,
+}
+
+/// Ticket remis en ligne.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TicketRemis {
+    /// Numéro.
+    pub numero: String,
+    /// Texte à chasse fixe, rendu depuis le canon scellé.
+    pub texte: String,
+    /// Rang du duplicata ; `None` : original.
+    pub duplicata: Option<u32>,
 }
 
 /// Annulation demandée par un responsable.
@@ -151,6 +165,15 @@ pub enum ErreurPosteVirtuel {
         /// Transaction en trop.
         transaction_id: String,
     },
+    /// Commande sans ticket en ligne à remettre.
+    #[error("commande sans ticket en ligne")]
+    TicketAbsent,
+    /// Original et duplicata déjà remis : un autre duplicata exige un responsable (D-INA-06).
+    #[error("ticket {0} déjà dupliqué : nouveau duplicata par un responsable seulement")]
+    DuplicataResponsable(String),
+    /// Mise en page du ticket.
+    #[error("mise en page : {0}")]
+    Rendu(#[from] tilo_peripheriques::ErreurPeripherique),
     /// Clôture d'une journée passée différée : ces paiements n'ont pas encore d'issue. Demander
     /// leur état au prestataire, sceller leur issue, puis recommencer.
     #[error("clôture du {journee} différée : paiements sans issue ({})", transactions.join(", "))]

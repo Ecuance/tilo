@@ -107,6 +107,8 @@ pub(crate) struct Coeur {
     attente_formation: crate::attente::RegistreAttente,
     /// Commandes à table reçues des bornes (F-RES-12, non fiscales).
     tables: table::EtatTables,
+    /// Commandes du site à remettre au comptoir (F-WEB-03, non fiscales).
+    retraits: retrait::EtatRetraits,
     /// Commandes ouvertes par table (F-RES-01, non fiscales, fichiers séparés par mode).
     salle_reel: crate::salle::RegistreSalle,
     salle_formation: crate::salle::RegistreSalle,
@@ -181,6 +183,7 @@ mod journal_sync;
 mod paiement_carte;
 mod rapports;
 mod referentiel;
+mod retrait;
 mod salle;
 mod table;
 mod tiroir;
@@ -591,6 +594,7 @@ impl Coeur {
         let pc = self.panier.as_ref().ok_or(ErreurNoyau::PanierVide)?;
         let mut liens = vec![op::lien_panier(&id_commande)];
         liens.extend(self.lien_commande_table(&id_commande));
+        liens.extend(self.lien_retrait(&id_commande));
         // Le panier n'est consommé qu'après le stockage durable du ticket.
         let ticket = pc
             .panier
@@ -1004,6 +1008,7 @@ impl PosteNoyau {
                 source_formation.as_str(),
             ),
             tables: table::EtatTables::ouvrir(&cfg_rep, source.as_str()),
+            retraits: retrait::EtatRetraits::ouvrir(&cfg_rep, source.as_str()),
             salle_reel: crate::salle::RegistreSalle::ouvrir(&cfg_rep, source.as_str()),
             salle_formation: crate::salle::RegistreSalle::ouvrir(
                 &cfg_rep,
@@ -1458,6 +1463,19 @@ impl PosteNoyau {
             }
             Requete::PaniersAttente => Reponse::PaniersAttente(self.paniers_attente()?),
             Requete::CommandesTable => Reponse::CommandesTable(self.commandes_table()?),
+            Requete::CommandesRetrait => Reponse::CommandesRetrait(self.commandes_retrait()?),
+            Requete::ReserverRetrait { commande_id } => {
+                Reponse::CommandesRetrait(self.reserver_retrait(&commande_id)?)
+            }
+            Requete::LibererRetrait { commande_id } => {
+                Reponse::CommandesRetrait(self.liberer_retrait(&commande_id)?)
+            }
+            Requete::EncaisserRetrait { commande_id } => {
+                Reponse::Panier(self.encaisser_retrait(&commande_id)?)
+            }
+            Requete::RemettreRetrait { commande_id } => {
+                Reponse::CommandesRetrait(self.remettre_retrait(&commande_id)?)
+            }
             Requete::ReprendreCommandeTable { commande_id } => {
                 Reponse::Panier(self.reprendre_commande_table(&commande_id)?)
             }

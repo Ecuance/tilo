@@ -11,6 +11,7 @@
 //! dans `tilo-enrolement`.
 
 pub mod referentiel;
+pub mod web;
 
 /// Commandes à table (F-RES-12) : types définis dans `tilo-domain` (partagés avec
 /// `tilo-store-pg`, qui ne dépend pas du protocole), réexportés ici pour le transport.

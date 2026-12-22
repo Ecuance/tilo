@@ -115,10 +115,18 @@ pub fn brancher(
                 Err(e) => tracing::warn!(erreur = %e, "synchronisation du référentiel"),
             }
             // Commandes à table des bornes (F-RES-12) : changements envoyés, file relue.
-            if let Err(e) = n.synchroniser_commandes_table(&client).await {
+            let r = n.synchroniser_commandes_table(&client).await;
+            if let Err(e) = &r {
                 tracing::debug!(erreur = %e, "synchronisation des commandes à table");
             }
-            tokio::time::sleep(periode).await;
+            // Une réservation de commande du site n'attend pas la période entière (F-WEB-03),
+            // sauf si le serveur vient d'échouer.
+            for _ in 0..periode.as_secs() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if r.is_ok() && n.retraits_a_envoyer() {
+                    break;
+                }
+            }
         }
     });
 }

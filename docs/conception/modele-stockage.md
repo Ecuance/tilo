@@ -1938,7 +1938,7 @@ Si un poste a perdu des enregistrements non synchronisés (disque détruit) : JE
 - Le module web appelle `POST /v1/fiscal/web/{site}/tickets` avec la commande payée (ou `…/tentatives`, `…/impressions` pour l'envoi électronique du justificatif).
 - Le serveur : `fiscal.verrouiller_tete('WEB-<site>')` (`SELECT … FOR UPDATE` sur la tête ; **remplace** le `pg_advisory_xact_lock(hashtext('WEB-' || site))` de la r1, ADR 0002, I-INA-01) ; lit la tête et le compteur (`fiscal.lire_compteur`) ; construit le canon (même code `tilo-fiscal`) ; signe via le HSM avec les clés de service `WEB-<site>` (deux PKI), le verrou étant tenu pendant la signature (quelques ms **[à mesurer]**) ; insère (miroir JET le cas échéant) ; commit. Au-delà de quelques centaines de ventes par seconde sur un même site : plusieurs sources `WEB-<site>-<n>`, chacune sa série. Pas de contre-signature distincte (le signataire est déjà le serveur), mais même ancrage quotidien.
 - Z journalier automatique de la source `WEB-<site>` à l'heure de coupure.
-- Les paiements PSP sont des règlements `CB_EN_LIGNE` avec la référence de transaction ; la dispense éventuelle (BOI §35-37) n'est pas présumée.
+- Les paiements PSP sont des règlements `PAIEMENT_EN_LIGNE` (D-FON-18, proposée) avec la référence de transaction ; la dispense éventuelle (BOI §35-37) n'est pas présumée.
 - Le module web n'a **aucun** droit d'écriture direct en base.
 
 ---

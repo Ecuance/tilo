@@ -15,6 +15,12 @@ tilo-api-types.workspace = true
 tilo-tls.workspace = true
 tilo-store-pg.workspace = true
 tilo-referentiel.workspace = true
+tilo-domain.workspace = true
+tilo-carte.workspace = true
+tilo-preparation.workspace = true
+tilo-poste-virtuel.workspace = true
+tilo-scellement.workspace = true
+aws-lc-rs.workspace = true # HMAC-SHA-512 des notifications du prestataire simulé
 clap.workspace = true
 axum.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
@@ -23,6 +29,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
+serde.workspace = true
 hyper = { workspace = true, features = ["server", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["server-auto", "tokio", "service"] }
 tower = { workspace = true, features = ["util"] }
@@ -34,6 +41,7 @@ tokio = { workspace = true, features = ["io-util"] }
 # Verrou de cluster PostgreSQL entre processus de test (migrations, rôles partagés).
 tilo-essais-pg.workspace = true
 rcgen.workspace = true
+tempfile.workspace = true
 http-body-util.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 serde_json.workspace = true

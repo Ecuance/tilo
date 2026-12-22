@@ -237,6 +237,28 @@ pub enum Requete {
         /// Identifiant de la demande.
         demande_id: i64,
     },
+    /// File des commandes du site à remettre au comptoir (F-WEB-03, non fiscales).
+    CommandesRetrait,
+    /// Demande au serveur de réserver à ce poste une commande à payer au retrait.
+    ReserverRetrait {
+        /// Identifiant de la commande.
+        commande_id: String,
+    },
+    /// Rend la réservation d'une commande.
+    LibererRetrait {
+        /// Identifiant de la commande.
+        commande_id: String,
+    },
+    /// Reprise d'une commande réservée dans le panier (lignes rejouées par le catalogue du poste).
+    EncaisserRetrait {
+        /// Identifiant de la commande.
+        commande_id: String,
+    },
+    /// Remise d'une commande déjà payée en ligne.
+    RemettreRetrait {
+        /// Identifiant de la commande.
+        commande_id: String,
+    },
     /// Annulation totale d'un ticket (contre-passation, jamais de suppression).
     Annuler {
         /// Numéro du ticket d'origine.
@@ -842,6 +864,8 @@ pub enum Reponse {
     Partage(VuePartage),
     /// File des commandes à table (F-RES-12).
     CommandesTable(VueCommandesTable),
+    /// File des commandes du site (F-WEB-03).
+    CommandesRetrait(VueCommandesRetrait),
     /// TPE intégré : terminal, résultat du paiement, tentatives à traiter (F-PAI-04).
     Tpe(Box<crate::ipc_tpe::VueTpe>),
 }
@@ -910,6 +934,56 @@ pub struct VueCommandesTable {
     pub erreur: Option<String>,
     /// Commande reprise dans le panier en cours.
     pub reprise: Option<String>,
+}
+
+/// Commande du site à remettre au comptoir (F-WEB-03).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueCommandeRetrait {
+    /// Identifiant.
+    pub commande_id: String,
+    /// Numéro annoncé par le client.
+    pub numero: i64,
+    /// État (`PAYEE`, `PAYEE_A_RETIRER`, `EN_PREPARATION`, `PRETE`).
+    pub etat: String,
+    /// `AU_RETRAIT` : à encaisser ; `EN_LIGNE` : déjà payée.
+    pub mode: String,
+    /// Nom donné pour le retrait.
+    pub nom: Option<String>,
+    /// Début du créneau (RFC 3339).
+    pub creneau_debut: String,
+    /// Fin du créneau (RFC 3339).
+    pub creneau_fin: String,
+    /// Total annoncé au client, centimes (le ticket du poste fait foi).
+    pub total_ttc: i64,
+    /// Lignes.
+    pub lignes: Vec<VueLigneCommandeTable>,
+    /// Poste qui a réservé l'encaissement.
+    pub reservee_par: Option<String>,
+    /// Réservée par ce poste : encaissable, même hors ligne.
+    pub reservee_ici: bool,
+    /// Réservation demandée, réponse du serveur attendue.
+    pub reservation_demandee: bool,
+}
+
+/// File des commandes du site connue du poste.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VueCommandesRetrait {
+    /// Commandes, par créneau.
+    pub commandes: Vec<VueCommandeRetrait>,
+    /// Actions en attente d'envoi au serveur.
+    pub en_attente_envoi: u32,
+    /// Dernière lecture réussie de la file (RFC 3339).
+    pub lue_le: Option<String>,
+    /// Dernière erreur de synchronisation.
+    pub erreur: Option<String>,
+    /// Dernière action refusée par le serveur.
+    pub avis: Option<String>,
+    /// Commande reprise dans le panier en cours.
+    pub reprise: Option<String>,
+    /// Total du panier moins total annoncé au client, centimes, pour la commande reprise.
+    pub ecart: Option<i64>,
 }
 
 /// Panier en attente (non fiscal, F-ENC-09).

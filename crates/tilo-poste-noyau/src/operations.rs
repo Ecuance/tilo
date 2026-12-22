@@ -573,6 +573,11 @@ pub(crate) fn lien_commande_table(commande_id: &str) -> String {
     format!("COMMANDE_TABLE:{commande_id}")
 }
 
+/// Lien d'encaissement d'une commande du site payée au retrait (F-WEB-03, TECH-RES-02).
+pub(crate) fn lien_commande_web(commande_id: &str) -> String {
+    format!("COMMANDE_WEB:{commande_id}")
+}
+
 /// Lien d'un crédit au TPE avec la correction qui l'utilise (F-PAI-04).
 pub(crate) fn lien_remboursement(tentative: &str) -> String {
     format!("REMBOURSEMENT:{tentative}")

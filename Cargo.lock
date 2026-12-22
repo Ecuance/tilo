@@ -6550,7 +6550,6 @@ dependencies = [
 name = "tilo-carte"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tilo-api-types",
@@ -6590,6 +6589,7 @@ dependencies = [
  "tilo-api-types",
  "tilo-backoffice",
  "tilo-borne",
+ "tilo-carte",
  "tilo-domain",
  "tilo-essais-pg",
  "tilo-fiscal",
@@ -6765,6 +6765,7 @@ dependencies = [
  "tilo-domain",
  "tilo-essais-pg",
  "tilo-fiscal",
+ "tilo-peripheriques",
  "tilo-referentiel",
  "tilo-scellement",
  "tilo-store-pg",
@@ -6812,6 +6813,7 @@ dependencies = [
 name = "tilo-serveur"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "clap",
  "http-body-util",
@@ -6819,13 +6821,20 @@ dependencies = [
  "hyper-util",
  "rcgen",
  "rustls",
+ "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tilo-api-types",
+ "tilo-carte",
+ "tilo-domain",
  "tilo-essais-pg",
  "tilo-fiscal",
+ "tilo-poste-virtuel",
+ "tilo-preparation",
  "tilo-referentiel",
+ "tilo-scellement",
  "tilo-store-pg",
  "tilo-tls",
  "tilo-version",

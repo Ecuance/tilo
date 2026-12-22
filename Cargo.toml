@@ -57,6 +57,7 @@ tilo-sync = { path = "crates/tilo-sync" }
 tilo-poste-noyau = { path = "crates/tilo-poste-noyau" }
 tilo-referentiel = { path = "crates/tilo-referentiel" }
 tilo-preparation = { path = "crates/tilo-preparation" }
+tilo-poste-virtuel = { path = "crates/tilo-poste-virtuel" }
 tilo-peripheriques = { path = "crates/tilo-peripheriques" }
 tilo-tpe = { path = "crates/tilo-tpe" }
 tilo-version = { path = "crates/tilo-version" }
