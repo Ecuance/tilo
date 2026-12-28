@@ -19,7 +19,7 @@
 #   docker buildx build -f docker/Dockerfile --target tilo-serveur -t tilo-serveur .
 
 # --- Toolchain Rust : même version que rust-toolchain.toml (contrôlé par la CI) ---------------
-FROM rust:1.100.1-trixie@sha256:a3425cc9e3be1e8aca3742fa9d3e149779c8c53f444da067f6747d5d0d6af882 AS chef
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS chef
 # rust-toolchain.toml demande aussi rust-analyzer, inutile ici : on force la toolchain de l'image,
 # de version identique (étape « Cohérence des versions » de docker.yml).
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -206,7 +206,7 @@ CMD ["--help"]
 # --- tilo-demo-amorcage : DÉMONSTRATION UNIQUEMENT ---------------------------------------------
 # Clés de signature et certificats mTLS jetables, générés au premier lancement dans un volume.
 # Jamais pour des données fiscales réelles (docs/deploiement/docker.md, « Production »).
-FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 AS tilo-demo-amorcage
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS tilo-demo-amorcage
 ARG TILO_REVISION=inconnue
 LABEL org.opencontainers.image.title="tilo-demo-amorcage" \
       org.opencontainers.image.description="DÉMONSTRATION UNIQUEMENT : clés et certificats jetables pour docker-compose.yml (jamais en production)" \
